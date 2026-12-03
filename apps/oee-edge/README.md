@@ -67,6 +67,9 @@ reads every machine once and prints the values.
 
 ## Run
 
+Linux builds for x86_64 and ARM64 are on the GitHub Releases page (`oee-edge-v<version>`, made by
+`.github/workflows/release-oee-edge.yml`). Or build it:
+
 ```
 cargo build --release -p oee-edge          # target/release/oee-edge
 oee-edge --config /etc/oee-edge.yaml       # RUST_LOG=debug for more detail
