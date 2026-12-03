@@ -7,6 +7,14 @@ export interface ModbusConfig {
   endianness?: string;
 }
 
+/** What a device preset knows about one value of a block: its register name, unit and scale. */
+export interface ValueMeta {
+  name: string;
+  unit?: string;
+  /** Multiply the polled number by this to get engineering units (default 1). */
+  scale?: number;
+}
+
 export interface ReadBlock {
   name: string;
   address: number;
@@ -15,6 +23,10 @@ export interface ReadBlock {
   area: string;
   register_area?: string;
   scale?: number;
+  /** Id of the device preset (presets.ts) this block came from. */
+  preset?: string;
+  /** Per-value metadata, one entry per value of the block, set by a device preset. */
+  meta?: ValueMeta[];
 }
 
 export interface SlaveLogEvent {

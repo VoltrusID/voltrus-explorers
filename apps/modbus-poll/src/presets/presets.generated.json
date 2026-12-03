@@ -1,0 +1,3638 @@
+[
+ {
+  "id": "deep-sea-electronics/dse7320-mkii",
+  "vendor": "Deep Sea Electronics",
+  "model": "DSE7320 MKII",
+  "category": "genset",
+  "protocol": "Modbus RTU (GenComm, function codes 03 and 16)",
+  "summary": "The DSE7320 MKII is an automatic mains (utility) failure control module with RS232 and RS485 Modbus RTU ports. DSE's operator manual says the module register table is available on request, so this map uses DSE's GenComm register standard (document SP-228, titled DSE7310 GENCOMM), which defines the registers by page. It covers communications status, generating set status, basic, extended and derived instrumentation, accumulated counters, system control keys, identity strings and the named alarm conditions. The document is shared by many DSE families and does not list per model which registers the DSE7320 MKII implements, so unimplemented registers return the sentinel values described in the document. The document never names the DSE7320 MKII: the rows are chosen from its allocations headed 72xx/73xx and 72xx/73xx/61xx/74xx MKII (page 154), the generic 8xxx/7xxx/6xxx allocation (pages 6 and 7) and the all-product tables, and applying them to the 7320 MKII is an inference from those family headings. Register values for read-only flags on registers 256, 259 and 264 follow the document's note for 72xx/73xx modules. Identity strings are listed as read only, but the document says they may be read/write or read only depending on the product.",
+  "defaults": "Factory settings per the DSE7310 MKII and DSE7320 MKII operator manual 057-253 (issue 4 p. 103 to 104, issue 7 p. 104 to 105): 19200 baud, Modbus slave address 10. GenComm byte format (SP-228 p. 4): 8 data bits, no parity, 2 stop bits on RS485 with 73xx modules always using 1 stop bit, and 1 stop bit on RS232. Only function 03 (read multiple registers) and function 16 (write multiple registers) are defined; reads of up to 125 registers and writes of up to 123 registers.",
+  "addressing": {
+   "printed": "zero-based",
+   "note": "SP-228 section 8 states that register_address = page_number * 256 + register_offset, and that the document always refers to register addresses which start at 0 as defined in the Modbus protocol and not to one-based register numbers. Addresses in this file are page times 256 plus offset, for example page 4 offset 7 is 1031. The cite column gives the page and offset table in SP-228. Some registers need a password first: write the password and its ones-complement to registers 288 and 289 (page 1 offsets 32 and 33); the document does not say whether a given module has the passwords enabled."
+  },
+  "wordOrder": "big",
+  "wordOrderNote": "SP-228 section 8 note 15 states that 32-bit values are stored with the most significant bits in the register with the lowest address, and that the first register of a 32-bit number is always aligned at an even address. Two ASCII characters in one register put the first character in the most significant bits. Bits within registers are numbered 1 to 16 in the document with bit 16 as the most significant. Instrumentation values can return sentinel values: 0xFFFF unimplemented, 0xFFFE over range, 0xFFFD under range, 0xFFFC transducer fault, 0xFFFB bad data (0x7FFF and so on for signed, 0xFFFFFFFF and so on for 32-bit).",
+  "source": {
+   "title": "GenComm standard for use with generating set control equipment (DSE7310 GENCOMM, SP-228)",
+   "url": "https://www.wincogen.com/wp-content/uploads/PD/Spec_Sheets/Accessories/SP-228_%20DSE7310-GENCOMM.pdf",
+   "document": "SP-228 REV A, Deep Sea Electronics GenComm register standard titled DSE7310 GENCOMM (copy hosted by a third party; the vendor-hosted copy could not be fetched). The document prints no issue date. Its register tables name 72xx/73xx, 73xx MKII, 61xx MkII, 74xx MKII and 8xxx families.",
+   "fetched": "2026-10-24"
+  },
+  "confidence": "inferred",
+  "confidenceNote": "Inferred, not a confirmed DSE7320 MKII table. DSE says the module's register table is available on request; this map applies the generic GenComm standard (SP-228) and picks rows by the 72xx/73xx family headings. Registers a 7320 MKII does not implement read back as the document's sentinel values.",
+  "featured": [
+   "Oil_Pressure",
+   "Coolant_Temperature",
+   "Fuel_Level",
+   "Engine_Battery_Voltage",
+   "Engine_Speed",
+   "Gen_Frequency",
+   "Gen_Voltage_L1_N",
+   "Gen_Voltage_L2_N",
+   "Gen_Voltage_L3_N",
+   "Gen_Current_L1",
+   "Gen_Current_L2",
+   "Gen_Current_L3",
+   "Gen_Total_Watts",
+   "Gen_Power_Factor_Average",
+   "Mains_Frequency",
+   "Mains_Voltage_L1_N",
+   "Engine_Run_Time",
+   "Number_Of_Starts"
+  ],
+  "registers": [
+   {
+    "address": 0,
+    "name": "Extended_Exception_Code",
+    "label": "Extended exception code",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "note": "Must be read together with register 1 in one message for the values to be meaningful. Reading clears it."
+   },
+   {
+    "address": 1,
+    "name": "Extended_Exception_Address",
+    "label": "Extended exception address",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "note": "Read together with register 0."
+   },
+   {
+    "address": 6,
+    "name": "Password_Status",
+    "label": "Password status",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "note": "0 no valid password, 1 read password entered, 2 control password entered, 3 configure password entered."
+   },
+   {
+    "address": 9,
+    "name": "GenComm_Version",
+    "label": "GenComm version number",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "note": "72xx and 73xx modules are identified by GenComm version 2."
+   },
+   {
+    "address": 10,
+    "name": "Baud_Rates_Available",
+    "label": "Baud rates available (flags)",
+    "type": "uint32",
+    "scale": 1,
+    "access": "R",
+    "note": "Bit 1 corresponds to baud rate code 0, and so on. A set bit means that baud rate is available. Code table is under register 259."
+   },
+   {
+    "address": 19,
+    "name": "RS485_Received_Rate_Counter",
+    "label": "RS485 port 1 received rate counter",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R"
+   },
+   {
+    "address": 20,
+    "name": "RS485_Lost_Rate_Counter",
+    "label": "RS485 port 1 lost rate counter",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R"
+   },
+   {
+    "address": 21,
+    "name": "RS485_Quality",
+    "label": "RS485 port 1 quality instrument",
+    "type": "uint16",
+    "scale": 1,
+    "unit": "%",
+    "access": "R"
+   },
+   {
+    "address": 256,
+    "name": "Slave_Address",
+    "label": "Current slave address",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "note": "The document lists this as read/write but says registers 0 to 9 are read only on 72xx and 73xx modules, so the Modbus address is set in the module configuration. Range 1 to 247."
+   },
+   {
+    "address": 259,
+    "name": "Baud_Rate_Code",
+    "label": "Baud rate code",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "note": "Code: 0 110, 1 150, 2 300, 3 600, 4 1200, 5 2400, 6 4800, 7 9600, 8 14400, 9 19200, 10 28800, 11 38400, 12 57600, 13 115200. Read only on 72xx and 73xx modules."
+   },
+   {
+    "address": 264,
+    "name": "Master_Inactivity_Timeout",
+    "label": "Master inactivity time-out (0 means never)",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "s",
+    "access": "R",
+    "note": "Printed scaling 0.1 and units Seconds, range 0 to 36000. Read only on 72xx and 73xx modules."
+   },
+   {
+    "address": 288,
+    "name": "Password_Entry",
+    "label": "Current password",
+    "type": "uint16",
+    "scale": 1,
+    "access": "W",
+    "note": "Write the 4 digit password here and its ones-complement in register 289 with one function 16 message. Range 0 to 9999."
+   },
+   {
+    "address": 289,
+    "name": "Password_Entry_Complement",
+    "label": "Complement of current password",
+    "type": "uint16",
+    "scale": 1,
+    "access": "W",
+    "note": "Ones-complement of the password written to register 288. Printed range 55536 to 65535."
+   },
+   {
+    "address": 768,
+    "name": "Manufacturer_Code",
+    "label": "Manufacturer code",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "note": "A unique code assigned to each manufacturer. The document gives no value for DSE."
+   },
+   {
+    "address": 769,
+    "name": "Model_Number",
+    "label": "Model number",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "note": "Manufacturer specific. The document gives no model number table."
+   },
+   {
+    "address": 770,
+    "name": "Serial_Number",
+    "label": "Serial number",
+    "type": "uint32",
+    "scale": 1,
+    "access": "R"
+   },
+   {
+    "address": 772,
+    "name": "Control_Mode",
+    "label": "Control mode",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "note": "0 stop, 1 auto, 2 manual, 3 test on load, 4 auto with manual restore or prohibit return, 5 user configuration, 6 test off load, 7 off, 65535 unimplemented."
+   },
+   {
+    "address": 774,
+    "name": "Status_Flags",
+    "label": "Control unit status flags",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "note": "Bits are numbered 1 to 16 in the document with 16 as the most significant bit. Bit 16 control unit not configured; bit 14 control unit failure; bit 13 shutdown alarm active; bit 12 electrical trip; bit 11 warning alarm active; bit 10 telemetry alarm flag; bit 9 satellite telemetry alarm flag; bit 8 no font file; bit 7 controlled shutdown alarm active. Bits 15 and 1 to 6 are unimplemented. Each flag is Yes when set."
+   },
+   {
+    "address": 775,
+    "name": "State_Machine_Status",
+    "label": "State machine 1 to 8 status",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "note": "Two bits per state machine, S.M. 1 in bits 16 and 15 down to S.M. 8 in bits 2 and 1. Value 0 implemented and unchanged since the last read of the state string, 1 implemented and changed, 2 reserved, 3 unimplemented."
+   },
+   {
+    "address": 1024,
+    "name": "Oil_Pressure",
+    "label": "Oil pressure",
+    "type": "uint16",
+    "scale": 1,
+    "unit": "kPa",
+    "access": "R"
+   },
+   {
+    "address": 1025,
+    "name": "Coolant_Temperature",
+    "label": "Coolant temperature",
+    "type": "int16",
+    "scale": 1,
+    "unit": "°C",
+    "access": "R"
+   },
+   {
+    "address": 1026,
+    "name": "Oil_Temperature",
+    "label": "Oil temperature",
+    "type": "int16",
+    "scale": 1,
+    "unit": "°C",
+    "access": "R"
+   },
+   {
+    "address": 1027,
+    "name": "Fuel_Level",
+    "label": "Fuel level",
+    "type": "uint16",
+    "scale": 1,
+    "unit": "%",
+    "access": "R"
+   },
+   {
+    "address": 1028,
+    "name": "Charge_Alternator_Voltage",
+    "label": "Charge alternator voltage",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R"
+   },
+   {
+    "address": 1029,
+    "name": "Engine_Battery_Voltage",
+    "label": "Engine battery voltage",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R"
+   },
+   {
+    "address": 1030,
+    "name": "Engine_Speed",
+    "label": "Engine speed",
+    "type": "uint16",
+    "scale": 1,
+    "unit": "RPM",
+    "access": "R"
+   },
+   {
+    "address": 1031,
+    "name": "Gen_Frequency",
+    "label": "Generator frequency",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "Hz",
+    "access": "R"
+   },
+   {
+    "address": 1032,
+    "name": "Gen_Voltage_L1_N",
+    "label": "Generator L1-N voltage",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R"
+   },
+   {
+    "address": 1034,
+    "name": "Gen_Voltage_L2_N",
+    "label": "Generator L2-N voltage",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R"
+   },
+   {
+    "address": 1036,
+    "name": "Gen_Voltage_L3_N",
+    "label": "Generator L3-N voltage",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R"
+   },
+   {
+    "address": 1038,
+    "name": "Gen_Voltage_L1_L2",
+    "label": "Generator L1-L2 voltage",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R"
+   },
+   {
+    "address": 1040,
+    "name": "Gen_Voltage_L2_L3",
+    "label": "Generator L2-L3 voltage",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R"
+   },
+   {
+    "address": 1042,
+    "name": "Gen_Voltage_L3_L1",
+    "label": "Generator L3-L1 voltage",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R"
+   },
+   {
+    "address": 1044,
+    "name": "Gen_Current_L1",
+    "label": "Generator L1 current",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R"
+   },
+   {
+    "address": 1046,
+    "name": "Gen_Current_L2",
+    "label": "Generator L2 current",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R"
+   },
+   {
+    "address": 1048,
+    "name": "Gen_Current_L3",
+    "label": "Generator L3 current",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R"
+   },
+   {
+    "address": 1050,
+    "name": "Gen_Earth_Current",
+    "label": "Generator earth current",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R"
+   },
+   {
+    "address": 1052,
+    "name": "Gen_Watts_L1",
+    "label": "Generator L1 watts",
+    "type": "int32",
+    "scale": 1,
+    "unit": "W",
+    "access": "R"
+   },
+   {
+    "address": 1054,
+    "name": "Gen_Watts_L2",
+    "label": "Generator L2 watts",
+    "type": "int32",
+    "scale": 1,
+    "unit": "W",
+    "access": "R"
+   },
+   {
+    "address": 1056,
+    "name": "Gen_Watts_L3",
+    "label": "Generator L3 watts",
+    "type": "int32",
+    "scale": 1,
+    "unit": "W",
+    "access": "R"
+   },
+   {
+    "address": 1058,
+    "name": "Gen_Current_Lag_Lead",
+    "label": "Generator current lag/lead",
+    "type": "int16",
+    "scale": 1,
+    "unit": "degrees",
+    "access": "R"
+   },
+   {
+    "address": 1059,
+    "name": "Mains_Frequency",
+    "label": "Mains frequency",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "Hz",
+    "access": "R"
+   },
+   {
+    "address": 1060,
+    "name": "Mains_Voltage_L1_N",
+    "label": "Mains L1-N voltage",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R"
+   },
+   {
+    "address": 1062,
+    "name": "Mains_Voltage_L2_N",
+    "label": "Mains L2-N voltage",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R"
+   },
+   {
+    "address": 1064,
+    "name": "Mains_Voltage_L3_N",
+    "label": "Mains L3-N voltage",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R"
+   },
+   {
+    "address": 1066,
+    "name": "Mains_Voltage_L1_L2",
+    "label": "Mains L1-L2 voltage",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R"
+   },
+   {
+    "address": 1068,
+    "name": "Mains_Voltage_L2_L3",
+    "label": "Mains L2-L3 voltage",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R"
+   },
+   {
+    "address": 1070,
+    "name": "Mains_Voltage_L3_L1",
+    "label": "Mains L3-L1 voltage",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R"
+   },
+   {
+    "address": 1072,
+    "name": "Mains_Voltage_Phase_Lag_Lead",
+    "label": "Mains voltage phase lag/lead",
+    "type": "int16",
+    "scale": 1,
+    "unit": "degrees",
+    "access": "R"
+   },
+   {
+    "address": 1073,
+    "name": "Gen_Phase_Rotation",
+    "label": "Generator phase rotation",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "note": "Code: 0 indeterminate, 1 L1 leads L2 which leads L3, 2 L3 leads L2 which leads L1, 3 phase error, 65535 unimplemented."
+   },
+   {
+    "address": 1074,
+    "name": "Mains_Phase_Rotation",
+    "label": "Mains phase rotation",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "note": "Code: 0 indeterminate, 1 L1 leads L2 which leads L3, 2 L3 leads L2 which leads L1, 3 phase error, 65535 unimplemented."
+   },
+   {
+    "address": 1076,
+    "name": "Mains_Current_L1",
+    "label": "Mains L1 current",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R"
+   },
+   {
+    "address": 1078,
+    "name": "Mains_Current_L2",
+    "label": "Mains L2 current",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R"
+   },
+   {
+    "address": 1080,
+    "name": "Mains_Current_L3",
+    "label": "Mains L3 current",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R"
+   },
+   {
+    "address": 1082,
+    "name": "Mains_Earth_Current",
+    "label": "Mains earth current",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R"
+   },
+   {
+    "address": 1084,
+    "name": "Mains_Watts_L1",
+    "label": "Mains L1 watts",
+    "type": "int32",
+    "scale": 1,
+    "unit": "W",
+    "access": "R"
+   },
+   {
+    "address": 1086,
+    "name": "Mains_Watts_L2",
+    "label": "Mains L2 watts",
+    "type": "int32",
+    "scale": 1,
+    "unit": "W",
+    "access": "R"
+   },
+   {
+    "address": 1088,
+    "name": "Mains_Watts_L3",
+    "label": "Mains L3 watts",
+    "type": "int32",
+    "scale": 1,
+    "unit": "W",
+    "access": "R"
+   },
+   {
+    "address": 1219,
+    "name": "Governor_Output",
+    "label": "Governor output",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "%",
+    "access": "R"
+   },
+   {
+    "address": 1220,
+    "name": "AVR_Output",
+    "label": "AVR output",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "%",
+    "access": "R"
+   },
+   {
+    "address": 1280,
+    "name": "Coolant_Pressure_1",
+    "label": "Coolant pressure 1",
+    "type": "uint16",
+    "scale": 1,
+    "unit": "kPa",
+    "access": "R",
+    "note": "Engine ECU or sender value. Page 5 is extended instrumentation; an unimplemented value reads as the sentinel 0xFFFF (unsigned) or 0x7FFF (signed)."
+   },
+   {
+    "address": 1282,
+    "name": "Fuel_Pressure_1",
+    "label": "Fuel pressure 1",
+    "type": "uint16",
+    "scale": 1,
+    "unit": "kPa",
+    "access": "R",
+    "note": "Engine ECU or sender value. Page 5 is extended instrumentation; an unimplemented value reads as the sentinel 0xFFFF (unsigned) or 0x7FFF (signed)."
+   },
+   {
+    "address": 1284,
+    "name": "Turbo_Pressure_1",
+    "label": "Turbo pressure 1",
+    "type": "uint16",
+    "scale": 1,
+    "unit": "kPa",
+    "access": "R",
+    "note": "Engine ECU or sender value. Page 5 is extended instrumentation; an unimplemented value reads as the sentinel 0xFFFF (unsigned) or 0x7FFF (signed)."
+   },
+   {
+    "address": 1286,
+    "name": "Inlet_Manifold_Temperature_1",
+    "label": "Inlet manifold temperature 1",
+    "type": "int16",
+    "scale": 1,
+    "unit": "°C",
+    "access": "R",
+    "note": "Engine ECU or sender value. Page 5 is extended instrumentation; an unimplemented value reads as the sentinel 0xFFFF (unsigned) or 0x7FFF (signed)."
+   },
+   {
+    "address": 1288,
+    "name": "Exhaust_Temperature_1",
+    "label": "Exhaust temperature 1",
+    "type": "int16",
+    "scale": 1,
+    "unit": "°C",
+    "access": "R",
+    "note": "Engine ECU or sender value. Page 5 is extended instrumentation; an unimplemented value reads as the sentinel 0xFFFF (unsigned) or 0x7FFF (signed)."
+   },
+   {
+    "address": 1290,
+    "name": "Fuel_Consumption",
+    "label": "Fuel consumption",
+    "type": "uint32",
+    "scale": 0.01,
+    "unit": "L/hour",
+    "access": "R",
+    "note": "Engine ECU or sender value. Page 5 is extended instrumentation; an unimplemented value reads as the 32-bit sentinel 0xFFFFFFFF (unsigned)."
+   },
+   {
+    "address": 1294,
+    "name": "Atmospheric_Pressure",
+    "label": "Atmospheric pressure",
+    "type": "uint16",
+    "scale": 1,
+    "unit": "kPa",
+    "access": "R",
+    "note": "Engine ECU or sender value. Page 5 is extended instrumentation; an unimplemented value reads as the sentinel 0xFFFF (unsigned) or 0x7FFF (signed)."
+   },
+   {
+    "address": 1295,
+    "name": "Fuel_Temperature",
+    "label": "Fuel temperature",
+    "type": "int16",
+    "scale": 1,
+    "unit": "°C",
+    "access": "R",
+    "note": "Engine ECU or sender value. Page 5 is extended instrumentation; an unimplemented value reads as the sentinel 0xFFFF (unsigned) or 0x7FFF (signed)."
+   },
+   {
+    "address": 1350,
+    "name": "Engine_Percentage_Torque",
+    "label": "Engine percentage torque",
+    "type": "int32",
+    "scale": 1,
+    "unit": "%",
+    "access": "R",
+    "note": "Engine ECU or sender value. Page 5 is extended instrumentation; an unimplemented value reads as the sentinel 0xFFFF (unsigned) or 0x7FFF (signed)."
+   },
+   {
+    "address": 1354,
+    "name": "Percentage_Load_At_Speed",
+    "label": "Percentage load at speed",
+    "type": "uint16",
+    "scale": 1,
+    "unit": "%",
+    "access": "R",
+    "note": "Engine ECU or sender value. Page 5 is extended instrumentation; an unimplemented value reads as the sentinel 0xFFFF (unsigned) or 0x7FFF (signed)."
+   },
+   {
+    "address": 1357,
+    "name": "Oil_Level",
+    "label": "Oil level",
+    "type": "uint16",
+    "scale": 1,
+    "unit": "%",
+    "access": "R",
+    "note": "Engine ECU or sender value. Page 5 is extended instrumentation; an unimplemented value reads as the sentinel 0xFFFF (unsigned) or 0x7FFF (signed)."
+   },
+   {
+    "address": 1359,
+    "name": "Coolant_Level",
+    "label": "Coolant level",
+    "type": "uint16",
+    "scale": 1,
+    "unit": "%",
+    "access": "R",
+    "note": "Engine ECU or sender value. Page 5 is extended instrumentation; an unimplemented value reads as the sentinel 0xFFFF (unsigned) or 0x7FFF (signed)."
+   },
+   {
+    "address": 1388,
+    "name": "Air_Inlet_Pressure",
+    "label": "Air inlet pressure",
+    "type": "uint16",
+    "scale": 1,
+    "unit": "kPa",
+    "access": "R",
+    "note": "Engine ECU or sender value. Page 5 is extended instrumentation; an unimplemented value reads as the sentinel 0xFFFF (unsigned) or 0x7FFF (signed)."
+   },
+   {
+    "address": 1536,
+    "name": "Gen_Total_Watts",
+    "label": "Generator total watts",
+    "type": "int32",
+    "scale": 1,
+    "unit": "W",
+    "access": "R"
+   },
+   {
+    "address": 1538,
+    "name": "Gen_VA_L1",
+    "label": "Generator L1 VA",
+    "type": "uint32",
+    "scale": 1,
+    "unit": "VA",
+    "access": "R"
+   },
+   {
+    "address": 1540,
+    "name": "Gen_VA_L2",
+    "label": "Generator L2 VA",
+    "type": "uint32",
+    "scale": 1,
+    "unit": "VA",
+    "access": "R"
+   },
+   {
+    "address": 1542,
+    "name": "Gen_VA_L3",
+    "label": "Generator L3 VA",
+    "type": "uint32",
+    "scale": 1,
+    "unit": "VA",
+    "access": "R"
+   },
+   {
+    "address": 1544,
+    "name": "Gen_Total_VA",
+    "label": "Generator total VA",
+    "type": "int32",
+    "scale": 1,
+    "unit": "VA",
+    "access": "R",
+    "note": "The page lists this as a signed 32-bit value (32S) with minimum 0."
+   },
+   {
+    "address": 1546,
+    "name": "Gen_Var_L1",
+    "label": "Generator L1 Var",
+    "type": "int32",
+    "scale": 1,
+    "unit": "Var",
+    "access": "R"
+   },
+   {
+    "address": 1548,
+    "name": "Gen_Var_L2",
+    "label": "Generator L2 Var",
+    "type": "int32",
+    "scale": 1,
+    "unit": "Var",
+    "access": "R"
+   },
+   {
+    "address": 1550,
+    "name": "Gen_Var_L3",
+    "label": "Generator L3 Var",
+    "type": "int32",
+    "scale": 1,
+    "unit": "Var",
+    "access": "R"
+   },
+   {
+    "address": 1552,
+    "name": "Gen_Total_Var",
+    "label": "Generator total Var",
+    "type": "int32",
+    "scale": 1,
+    "unit": "Var",
+    "access": "R"
+   },
+   {
+    "address": 1554,
+    "name": "Gen_Power_Factor_L1",
+    "label": "Generator power factor L1",
+    "type": "int16",
+    "scale": 0.01,
+    "access": "R",
+    "note": "Printed range -1 to 1."
+   },
+   {
+    "address": 1555,
+    "name": "Gen_Power_Factor_L2",
+    "label": "Generator power factor L2",
+    "type": "int16",
+    "scale": 0.01,
+    "access": "R",
+    "note": "Printed range -1 to 1."
+   },
+   {
+    "address": 1556,
+    "name": "Gen_Power_Factor_L3",
+    "label": "Generator power factor L3",
+    "type": "int16",
+    "scale": 0.01,
+    "access": "R",
+    "note": "Printed range -1 to 1."
+   },
+   {
+    "address": 1557,
+    "name": "Gen_Power_Factor_Average",
+    "label": "Generator average power factor",
+    "type": "int16",
+    "scale": 0.01,
+    "access": "R",
+    "note": "Printed range -1 to 1."
+   },
+   {
+    "address": 1558,
+    "name": "Gen_Percent_Full_Power",
+    "label": "Generator percentage of full power",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "%",
+    "access": "R"
+   },
+   {
+    "address": 1559,
+    "name": "Gen_Percent_Full_Var",
+    "label": "Generator percentage of full Var",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "%",
+    "access": "R"
+   },
+   {
+    "address": 1560,
+    "name": "Mains_Total_Watts",
+    "label": "Mains total watts",
+    "type": "int32",
+    "scale": 1,
+    "unit": "W",
+    "access": "R"
+   },
+   {
+    "address": 1568,
+    "name": "Mains_Total_VA",
+    "label": "Mains total VA",
+    "type": "uint32",
+    "scale": 1,
+    "unit": "VA",
+    "access": "R"
+   },
+   {
+    "address": 1576,
+    "name": "Mains_Total_Var",
+    "label": "Mains total Var",
+    "type": "int32",
+    "scale": 1,
+    "unit": "Var",
+    "access": "R"
+   },
+   {
+    "address": 1581,
+    "name": "Mains_Power_Factor_Average",
+    "label": "Mains average power factor",
+    "type": "int16",
+    "scale": 0.01,
+    "access": "R",
+    "note": "Printed range -1 to 1."
+   },
+   {
+    "address": 1614,
+    "name": "Gen_L1_Lead_Lag",
+    "label": "Generator L1 lead or lag",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "note": "Registers 78 to 81 return 0 for leading, 1 for indeterminate, 2 for lagging on 72xx and 73xx modules (page 6 note 3)."
+   },
+   {
+    "address": 1615,
+    "name": "Gen_L2_Lead_Lag",
+    "label": "Generator L2 lead or lag",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "note": "Registers 78 to 81 return 0 for leading, 1 for indeterminate, 2 for lagging on 72xx and 73xx modules (page 6 note 3)."
+   },
+   {
+    "address": 1616,
+    "name": "Gen_L3_Lead_Lag",
+    "label": "Generator L3 lead or lag",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "note": "Registers 78 to 81 return 0 for leading, 1 for indeterminate, 2 for lagging on 72xx and 73xx modules (page 6 note 3)."
+   },
+   {
+    "address": 1617,
+    "name": "Gen_Total_Lead_Lag",
+    "label": "Generator total lead or lag",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "note": "Registers 78 to 81 return 0 for leading, 1 for indeterminate, 2 for lagging on 72xx and 73xx modules (page 6 note 3)."
+   },
+   {
+    "address": 1792,
+    "name": "Current_Time",
+    "label": "Current time since 1/1/70",
+    "type": "uint32",
+    "scale": 1,
+    "unit": "s",
+    "access": "RW",
+    "note": "Page 7 registers are read/write, though some systems do not support writing to some registers."
+   },
+   {
+    "address": 1794,
+    "name": "Time_To_Next_Maintenance",
+    "label": "Time to next engine maintenance",
+    "type": "int32",
+    "scale": 1,
+    "unit": "s",
+    "access": "RW",
+    "note": "Page 7 registers are read/write, though some systems do not support writing to some registers."
+   },
+   {
+    "address": 1796,
+    "name": "Time_Of_Next_Maintenance",
+    "label": "Time of next engine maintenance since 1/1/70",
+    "type": "uint32",
+    "scale": 1,
+    "unit": "s",
+    "access": "RW",
+    "note": "Page 7 registers are read/write, though some systems do not support writing to some registers."
+   },
+   {
+    "address": 1798,
+    "name": "Engine_Run_Time",
+    "label": "Engine run time",
+    "type": "uint32",
+    "scale": 1,
+    "unit": "s",
+    "access": "RW",
+    "note": "Page 7 registers are read/write, though some systems do not support writing to some registers."
+   },
+   {
+    "address": 1800,
+    "name": "Gen_Positive_kWh",
+    "label": "Generator positive kW hours",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "kW hour",
+    "access": "RW",
+    "note": "Page 7 registers are read/write, though some systems do not support writing to some registers."
+   },
+   {
+    "address": 1802,
+    "name": "Gen_Negative_kWh",
+    "label": "Generator negative kW hours",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "kW hour",
+    "access": "RW",
+    "note": "Page 7 registers are read/write, though some systems do not support writing to some registers."
+   },
+   {
+    "address": 1804,
+    "name": "Gen_kVAh",
+    "label": "Generator kVA hours",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "kVA hour",
+    "access": "RW",
+    "note": "Page 7 registers are read/write, though some systems do not support writing to some registers."
+   },
+   {
+    "address": 1806,
+    "name": "Gen_kVArh",
+    "label": "Generator kVAr hours",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "kVAr hour",
+    "access": "RW",
+    "note": "Page 7 registers are read/write, though some systems do not support writing to some registers."
+   },
+   {
+    "address": 1808,
+    "name": "Number_Of_Starts",
+    "label": "Number of starts",
+    "type": "uint32",
+    "scale": 1,
+    "access": "RW",
+    "note": "Page 7 registers are read/write, though some systems do not support writing to some registers."
+   },
+   {
+    "address": 1810,
+    "name": "Mains_Positive_kWh",
+    "label": "Mains positive kW hours",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "kW hour",
+    "access": "RW",
+    "note": "Page 7 registers are read/write, though some systems do not support writing to some registers."
+   },
+   {
+    "address": 1812,
+    "name": "Mains_Negative_kWh",
+    "label": "Mains negative kW hours",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "kW hour",
+    "access": "RW",
+    "note": "Page 7 registers are read/write, though some systems do not support writing to some registers."
+   },
+   {
+    "address": 1814,
+    "name": "Mains_kVAh",
+    "label": "Mains kVA hours",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "kVA hour",
+    "access": "RW",
+    "note": "Page 7 registers are read/write, though some systems do not support writing to some registers."
+   },
+   {
+    "address": 1816,
+    "name": "Mains_kVArh",
+    "label": "Mains kVAr hours",
+    "type": "uint32",
+    "scale": 0.1,
+    "unit": "kVAr hour",
+    "access": "RW",
+    "note": "Page 7 registers are read/write, though some systems do not support writing to some registers."
+   },
+   {
+    "address": 1826,
+    "name": "Fuel_Used",
+    "label": "Fuel used",
+    "type": "uint32",
+    "scale": 1,
+    "unit": "Litre",
+    "access": "RW",
+    "note": "Page 7 registers are read/write, though some systems do not support writing to some registers."
+   },
+   {
+    "address": 4096,
+    "name": "System_Control_Supported_0_15",
+    "label": "System control functions 0 to 15 supported",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "note": "Bit 16 (most significant) is function 0 down to bit 1 for function 15. A set bit means the function code is available. Registers 4097 to 4103 carry functions 16 to 127 in blocks of 16."
+   },
+   {
+    "address": 4104,
+    "name": "System_Control_Key",
+    "label": "System control key",
+    "type": "uint16",
+    "scale": 1,
+    "access": "W",
+    "note": "Write the key and its ones-complement in register 4105 with one function 16 message. Keys: 35700 stop mode, 35701 auto mode, 35702 manual mode, 35703 test on load mode, 35704 auto with manual restore mode, 35705 start engine if in manual or test mode, 35706 mute alarm, 35707 reset alarms (button), 35708 transfer to generator, 35709 transfer to mains, 35710 reset mains failure, 35732 telemetry start if in auto mode, 35733 cancel telemetry start in auto mode, 35734 reset alarms, 35735 clear telemetry alarm flag, 35736 lock the user controls, 35737 unlock the user controls, 35776 select Off mode. The full key table also lists keys 35711 to 35775 for bus tie, data logging, maintenance resets, DPF and battery charger functions. Which keys a module supports is shown by registers 4096 to 4103. Needs the control password (status 2) or higher."
+   },
+   {
+    "address": 4105,
+    "name": "System_Control_Key_Complement",
+    "label": "Complement of system control key",
+    "type": "uint16",
+    "scale": 1,
+    "access": "W",
+    "note": "Ones-complement of the key written to register 4104."
+   },
+   {
+    "address": 6144,
+    "name": "Identity_String_1",
+    "label": "Identity string 1",
+    "type": "string",
+    "scale": 1,
+    "access": "R",
+    "words": 32,
+    "note": "32 Unicode characters, first character at the lowest register, 16 bits each so 32 registers. The document says these may be read/write or read only depending on the product."
+   },
+   {
+    "address": 6176,
+    "name": "Identity_String_2",
+    "label": "Identity string 2",
+    "type": "string",
+    "scale": 1,
+    "access": "R",
+    "words": 32,
+    "note": "32 Unicode characters, first character at the lowest register, 16 bits each so 32 registers. The document says these may be read/write or read only depending on the product."
+   },
+   {
+    "address": 6208,
+    "name": "Identity_String_3",
+    "label": "Identity string 3",
+    "type": "string",
+    "scale": 1,
+    "access": "R",
+    "words": 32,
+    "note": "32 Unicode characters, first character at the lowest register, 16 bits each so 32 registers. The document says these may be read/write or read only depending on the product."
+   },
+   {
+    "address": 6240,
+    "name": "Identity_String_4",
+    "label": "Identity string 4",
+    "type": "string",
+    "scale": 1,
+    "access": "R",
+    "words": 32,
+    "note": "32 Unicode characters, first character at the lowest register, 16 bits each so 32 registers. The document says these may be read/write or read only depending on the product."
+   },
+   {
+    "address": 6272,
+    "name": "Identity_String_5",
+    "label": "Identity string 5",
+    "type": "string",
+    "scale": 1,
+    "access": "R",
+    "words": 32,
+    "note": "32 Unicode characters, first character at the lowest register, 16 bits each so 32 registers. The document says these may be read/write or read only depending on the product."
+   },
+   {
+    "address": 6304,
+    "name": "Identity_String_6",
+    "label": "Identity string 6",
+    "type": "string",
+    "scale": 1,
+    "access": "R",
+    "words": 32,
+    "note": "32 Unicode characters, first character at the lowest register, 16 bits each so 32 registers. The document says these may be read/write or read only depending on the product."
+   },
+   {
+    "address": 6336,
+    "name": "Identity_String_7",
+    "label": "Identity string 7",
+    "type": "string",
+    "scale": 1,
+    "access": "R",
+    "words": 32,
+    "note": "32 Unicode characters, first character at the lowest register, 16 bits each so 32 registers. The document says these may be read/write or read only depending on the product."
+   },
+   {
+    "address": 6368,
+    "name": "Identity_String_8",
+    "label": "Identity string 8",
+    "type": "string",
+    "scale": 1,
+    "access": "R",
+    "words": 32,
+    "note": "32 Unicode characters, first character at the lowest register, 16 bits each so 32 registers. The document says these may be read/write or read only depending on the product."
+   },
+   {
+    "address": 39424,
+    "name": "Named_Alarm_Count",
+    "label": "Number of named alarms",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "note": "Printed minimum 30, maximum 256."
+   },
+   {
+    "address": 39425,
+    "name": "Named_Alarms_1",
+    "label": "Named alarm conditions, register 1",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "note": "Four 4-bit alarm condition codes: bits 13 to 16 Emergency stop; bits 9 to 12 Low oil pressure; bits 5 to 8 High coolant temperature; bits 1 to 4 Low coolant temperature. Each alarm is a 4-bit condition code: 0 disabled digital input, 1 not active, 2 warning alarm, 3 shutdown alarm, 4 electrical trip alarm, 8 inactive indication (no string), 9 inactive indication (displayed string), 10 active indication, 15 unimplemented alarm. Bits are numbered 1 to 16 in the document with 16 as the most significant bit."
+   },
+   {
+    "address": 39426,
+    "name": "Named_Alarms_2",
+    "label": "Named alarm conditions, register 2",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "note": "Four 4-bit alarm condition codes: bits 13 to 16 Under speed; bits 9 to 12 Over speed; bits 5 to 8 Generator Under frequency; bits 1 to 4 Generator Over frequency. Each alarm is a 4-bit condition code: 0 disabled digital input, 1 not active, 2 warning alarm, 3 shutdown alarm, 4 electrical trip alarm, 8 inactive indication (no string), 9 inactive indication (displayed string), 10 active indication, 15 unimplemented alarm. Bits are numbered 1 to 16 in the document with 16 as the most significant bit."
+   },
+   {
+    "address": 39427,
+    "name": "Named_Alarms_3",
+    "label": "Named alarm conditions, register 3",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "note": "Four 4-bit alarm condition codes: bits 13 to 16 Generator low voltage; bits 9 to 12 Generator high voltage; bits 5 to 8 Battery low voltage; bits 1 to 4 Battery high voltage. Each alarm is a 4-bit condition code: 0 disabled digital input, 1 not active, 2 warning alarm, 3 shutdown alarm, 4 electrical trip alarm, 8 inactive indication (no string), 9 inactive indication (displayed string), 10 active indication, 15 unimplemented alarm. Bits are numbered 1 to 16 in the document with 16 as the most significant bit."
+   },
+   {
+    "address": 39428,
+    "name": "Named_Alarms_4",
+    "label": "Named alarm conditions, register 4",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "note": "Four 4-bit alarm condition codes: bits 13 to 16 Charge alternator failure; bits 9 to 12 Fail to start; bits 5 to 8 Fail to stop; bits 1 to 4 Generator fail to close. Each alarm is a 4-bit condition code: 0 disabled digital input, 1 not active, 2 warning alarm, 3 shutdown alarm, 4 electrical trip alarm, 8 inactive indication (no string), 9 inactive indication (displayed string), 10 active indication, 15 unimplemented alarm. Bits are numbered 1 to 16 in the document with 16 as the most significant bit."
+   },
+   {
+    "address": 39429,
+    "name": "Named_Alarms_5",
+    "label": "Named alarm conditions, register 5",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "note": "Four 4-bit alarm condition codes: bits 13 to 16 Mains fail to close; bits 9 to 12 Oil pressure sender fault; bits 5 to 8 Loss of magnetic pick up; bits 1 to 4 Magnetic pick up open circuit. Each alarm is a 4-bit condition code: 0 disabled digital input, 1 not active, 2 warning alarm, 3 shutdown alarm, 4 electrical trip alarm, 8 inactive indication (no string), 9 inactive indication (displayed string), 10 active indication, 15 unimplemented alarm. Bits are numbered 1 to 16 in the document with 16 as the most significant bit."
+   },
+   {
+    "address": 39430,
+    "name": "Named_Alarms_6",
+    "label": "Named alarm conditions, register 6",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "note": "Four 4-bit alarm condition codes: bits 13 to 16 Generator high current; bits 9 to 12 Calibration lost; bits 5 to 8 Low fuel level; bits 1 to 4 CAN ECU Warning. Each alarm is a 4-bit condition code: 0 disabled digital input, 1 not active, 2 warning alarm, 3 shutdown alarm, 4 electrical trip alarm, 8 inactive indication (no string), 9 inactive indication (displayed string), 10 active indication, 15 unimplemented alarm. Bits are numbered 1 to 16 in the document with 16 as the most significant bit."
+   },
+   {
+    "address": 39431,
+    "name": "Named_Alarms_7",
+    "label": "Named alarm conditions, register 7",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "note": "Four 4-bit alarm condition codes: bits 13 to 16 CAN ECU Shutdown; bits 9 to 12 CAN ECU Data fail; bits 5 to 8 Low oil level switch; bits 1 to 4 High temperature switch. Each alarm is a 4-bit condition code: 0 disabled digital input, 1 not active, 2 warning alarm, 3 shutdown alarm, 4 electrical trip alarm, 8 inactive indication (no string), 9 inactive indication (displayed string), 10 active indication, 15 unimplemented alarm. Bits are numbered 1 to 16 in the document with 16 as the most significant bit."
+   },
+   {
+    "address": 39432,
+    "name": "Named_Alarms_8",
+    "label": "Named alarm conditions, register 8",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "note": "Four 4-bit alarm condition codes: bits 13 to 16 Low fuel level switch; bits 9 to 12 Expansion unit watchdog alarm; bits 5 to 8 kW overload alarm; bits 1 to 4 Negative phase sequence current alarm. Each alarm is a 4-bit condition code: 0 disabled digital input, 1 not active, 2 warning alarm, 3 shutdown alarm, 4 electrical trip alarm, 8 inactive indication (no string), 9 inactive indication (displayed string), 10 active indication, 15 unimplemented alarm. Bits are numbered 1 to 16 in the document with 16 as the most significant bit."
+   },
+   {
+    "address": 39433,
+    "name": "Named_Alarms_9",
+    "label": "Named alarm conditions, register 9",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "note": "Four 4-bit alarm condition codes: bits 13 to 16 Earth fault trip alarm; bits 9 to 12 Generator phase rotation alarm; bits 5 to 8 Auto Voltage Sense Fail; bits 1 to 4 Maintenance alarm. Each alarm is a 4-bit condition code: 0 disabled digital input, 1 not active, 2 warning alarm, 3 shutdown alarm, 4 electrical trip alarm, 8 inactive indication (no string), 9 inactive indication (displayed string), 10 active indication, 15 unimplemented alarm. Bits are numbered 1 to 16 in the document with 16 as the most significant bit."
+   },
+   {
+    "address": 39434,
+    "name": "Named_Alarms_10",
+    "label": "Named alarm conditions, register 10",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "note": "Four 4-bit alarm condition codes: bits 13 to 16 Loading frequency alarm; bits 9 to 12 Loading voltage alarm; bits 5 to 8 Fuel usage running; bits 1 to 4 Fuel usage stopped. Each alarm is a 4-bit condition code: 0 disabled digital input, 1 not active, 2 warning alarm, 3 shutdown alarm, 4 electrical trip alarm, 8 inactive indication (no string), 9 inactive indication (displayed string), 10 active indication, 15 unimplemented alarm. Bits are numbered 1 to 16 in the document with 16 as the most significant bit."
+   },
+   {
+    "address": 39435,
+    "name": "Named_Alarms_11",
+    "label": "Named alarm conditions, register 11",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "note": "Four 4-bit alarm condition codes: bits 13 to 16 Protections disabled; bits 9 to 12 Protections blocked; bits 5 to 8 Generator Short Circuit; bits 1 to 4 Mains High Current. Each alarm is a 4-bit condition code: 0 disabled digital input, 1 not active, 2 warning alarm, 3 shutdown alarm, 4 electrical trip alarm, 8 inactive indication (no string), 9 inactive indication (displayed string), 10 active indication, 15 unimplemented alarm. Bits are numbered 1 to 16 in the document with 16 as the most significant bit."
+   },
+   {
+    "address": 39436,
+    "name": "Named_Alarms_12",
+    "label": "Named alarm conditions, register 12",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "note": "Four 4-bit alarm condition codes: bits 13 to 16 Mains Earth Fault; bits 9 to 12 Mains Short Circuit; bits 5 to 8 ECU protect; bits 1 to 4 ECU Malfunction. Each alarm is a 4-bit condition code: 0 disabled digital input, 1 not active, 2 warning alarm, 3 shutdown alarm, 4 electrical trip alarm, 8 inactive indication (no string), 9 inactive indication (displayed string), 10 active indication, 15 unimplemented alarm. Bits are numbered 1 to 16 in the document with 16 as the most significant bit."
+   },
+   {
+    "address": 39437,
+    "name": "Named_Alarms_13",
+    "label": "Named alarm conditions, register 13",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "note": "Four 4-bit alarm condition codes: bits 13 to 16 ECU Information; bits 9 to 12 ECU Shutdown; bits 5 to 8 ECU Warning; bits 1 to 4 ECU Electrical Trip. Each alarm is a 4-bit condition code: 0 disabled digital input, 1 not active, 2 warning alarm, 3 shutdown alarm, 4 electrical trip alarm, 8 inactive indication (no string), 9 inactive indication (displayed string), 10 active indication, 15 unimplemented alarm. Bits are numbered 1 to 16 in the document with 16 as the most significant bit."
+   },
+   {
+    "address": 39438,
+    "name": "Named_Alarms_14",
+    "label": "Named alarm conditions, register 14",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "note": "Four 4-bit alarm condition codes: bits 13 to 16 ECU After treatment; bits 9 to 12 ECU Water In Fuel; bits 5 to 8 Generator Reverse Power; bits 1 to 4 Generator Positive VAr. Each alarm is a 4-bit condition code: 0 disabled digital input, 1 not active, 2 warning alarm, 3 shutdown alarm, 4 electrical trip alarm, 8 inactive indication (no string), 9 inactive indication (displayed string), 10 active indication, 15 unimplemented alarm. Bits are numbered 1 to 16 in the document with 16 as the most significant bit."
+   },
+   {
+    "address": 39439,
+    "name": "Named_Alarms_15",
+    "label": "Named alarm conditions, register 15",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "note": "Four 4-bit alarm condition codes: bits 13 to 16 Generator Negative VAr; bits 9 to 12 LCD Heater Low Voltage; bits 5 to 8 LCD Heater High Voltage; bits 1 to 4 DEF Level Low. Each alarm is a 4-bit condition code: 0 disabled digital input, 1 not active, 2 warning alarm, 3 shutdown alarm, 4 electrical trip alarm, 8 inactive indication (no string), 9 inactive indication (displayed string), 10 active indication, 15 unimplemented alarm. Bits are numbered 1 to 16 in the document with 16 as the most significant bit."
+   },
+   {
+    "address": 39440,
+    "name": "Named_Alarms_16",
+    "label": "Named alarm conditions, register 16",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "note": "Four 4-bit alarm condition codes: bits 13 to 16 SCR Inducement; bits 9 to 12 MSC Old version; bits 5 to 8 MSC ID alarm; bits 1 to 4 MSC failure. Each alarm is a 4-bit condition code: 0 disabled digital input, 1 not active, 2 warning alarm, 3 shutdown alarm, 4 electrical trip alarm, 8 inactive indication (no string), 9 inactive indication (displayed string), 10 active indication, 15 unimplemented alarm. Bits are numbered 1 to 16 in the document with 16 as the most significant bit."
+   },
+   {
+    "address": 39441,
+    "name": "Named_Alarms_17",
+    "label": "Named alarm conditions, register 17",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "note": "Four 4-bit alarm condition codes: bits 13 to 16 MSC priority Error; bits 9 to 12 Fuel Sender open circuit; bits 5 to 8 Over speed runaway; bits 1 to 4 Over frequency run away. Each alarm is a 4-bit condition code: 0 disabled digital input, 1 not active, 2 warning alarm, 3 shutdown alarm, 4 electrical trip alarm, 8 inactive indication (no string), 9 inactive indication (displayed string), 10 active indication, 15 unimplemented alarm. Bits are numbered 1 to 16 in the document with 16 as the most significant bit."
+   },
+   {
+    "address": 39442,
+    "name": "Named_Alarms_18",
+    "label": "Named alarm conditions, register 18",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "note": "Four 4-bit alarm condition codes: bits 13 to 16 Coolant sensor open circuit; bits 9 to 12 Unimplemented; bits 5 to 8 Unimplemented; bits 1 to 4 Unimplemented. Each alarm is a 4-bit condition code: 0 disabled digital input, 1 not active, 2 warning alarm, 3 shutdown alarm, 4 electrical trip alarm, 8 inactive indication (no string), 9 inactive indication (displayed string), 10 active indication, 15 unimplemented alarm. Bits are numbered 1 to 16 in the document with 16 as the most significant bit."
+   }
+  ]
+ },
+ {
+  "id": "solis/inverter-modbus-protocol",
+  "vendor": "Solis (Ginlong)",
+  "model": "Grid-connected PV inverters (RS485 protocol)",
+  "category": "solar-inverter",
+  "protocol": "Modbus RTU over RS485 (function codes 0x03, 0x04, 0x06, 0x10)",
+  "summary": "The Solis RS485_MODBUS protocol for its grid-connected PV inverters in all power ranges, for machines manufactured after mid-2023. It gives read access to energy counters, DC and MPPT inputs, phase values, status and fault bit fields, and read and write access to the clock, the on or off command and the active power, reactive power and power factor controls. Solis publishes its hybrid inverter Modbus table as a separate document, which this file does not cover.",
+  "defaults": "Slave address 1 to 99, 9600 baud, no parity, 8 data bits, 1 stop bit (p. 4). At least 300 ms between acquisition frames and 700 ms between control frames. The document recommends at most 100 bytes (50 registers) per frame (p. 5). Unimplemented registers inside the valid range read as 0x0000 without an exception, and writes to them are discarded with a normal response (p. 5). Only one write action is allowed per frame, so function 0x06 is recommended (p. 5).",
+  "addressing": {
+   "printed": "zero-based",
+   "note": "The document prints decimal register numbers (for example 2999, 3000, 35000) and its function code table says 0x04 covers 30001-39999 and 0x03 covers 40001-49999, but the frame examples show the printed number used as the wire address with no offset: section 6.2 reads 'Reg. Start Address (2999)' as 0x0B 0xB7 (0x0BB7 is 2999) and returns the product model and DSP version, section 6.3 does the same with function 0x03, and the Appendix 4 frames write 3068, 3069 and 3070 as 0x0BFC, 0x0BFD and 0x0BFE and 3080 as 0x0C08. Registers 5.1 are read with function 0x04 (input) and 5.2 with 0x03, 0x06 and 0x10 (holding). The same number can appear in both tables as different registers (for example 3050 and 3051)."
+  },
+  "wordOrder": "big",
+  "wordOrderNote": "Section 3.1 states for 32-bit values that the high word comes first and the low word second, and that the high byte precedes the low byte within a register.",
+  "source": {
+   "title": "RS485_MODBUS Communication (Solis grid-connected inverters)",
+   "url": "https://oss.soliscloud.com/templet/RS485_MODBUS%C2%A0Solis%20PV%C2%A0Grid-Connected%C2%A0Inverter.pdf",
+   "document": "Ver3.7 (PDF title: ModbusRTU Communication Protocol for Grid-connected Inverters_Ver.3.7_EN), revision V000B000D001 dated 2026/6/16, Ginlong (Solis). Hosted by Solis and linked from the Solis Service Center article 'Modus table for grid and hybrid inverters'",
+   "fetched": "2026-10-24"
+  },
+  "confidence": "documented",
+  "confidenceNote": "From the Solis RS485_MODBUS protocol document. Not tested against a physical inverter.",
+  "featured": [
+   "Active_Power",
+   "Energy_Today",
+   "Energy_Total",
+   "DC_Voltage_1",
+   "DC_Current_1",
+   "DC_Voltage_2",
+   "DC_Current_2",
+   "Grid_Voltage_AB_Or_A",
+   "Grid_Voltage_BC_Or_B",
+   "Grid_Voltage_CA_Or_C",
+   "Phase_Current_A",
+   "Phase_Current_B",
+   "Phase_Current_C",
+   "Inverter_Temperature",
+   "Grid_Frequency",
+   "Inverter_Status"
+  ],
+  "registers": [
+   {
+    "address": 35000,
+    "name": "Inverter_Type",
+    "label": "Inverter type code",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "area": "input",
+    "note": "Codes in Appendix 1, for example 0x1010 single-phase inverter, 0x1020 three-phase inverter, 0x1021 three-phase grid-tied string inverter. Some entries list two values (for example 0x1010/0x3F2)."
+   },
+   {
+    "address": 2999,
+    "name": "Product_Model",
+    "label": "Product model code",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "area": "input",
+    "note": "The document gives no code table for this register. The p. 14 example reads it together with DSP_Version and returns 0x0043."
+   },
+   {
+    "address": 3000,
+    "name": "DSP_Version",
+    "label": "DSP version",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "area": "input",
+    "note": "Example format 0xAABB: AA is the major version of the slave DSP and BB the major version of the main DSP."
+   },
+   {
+    "address": 3001,
+    "name": "HMI_Version_Major",
+    "label": "HMI major version",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "area": "input",
+    "note": "Only the major version is present, in the low byte. The high byte is empty."
+   },
+   {
+    "address": 3003,
+    "name": "DC_Input_Type",
+    "label": "DC input type",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "area": "input",
+    "note": "0 is 1 DC input, 1 is 2 DC input, 2 is 3 DC input, 3 is 4 DC input, and so on."
+   },
+   {
+    "address": 3004,
+    "name": "Active_Power",
+    "label": "Active power",
+    "type": "int32",
+    "scale": 1,
+    "unit": "W",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3006,
+    "name": "Total_DC_Output_Power",
+    "label": "Total DC output power",
+    "type": "uint32",
+    "scale": 1,
+    "unit": "W",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3008,
+    "name": "Energy_Total",
+    "label": "Total energy",
+    "type": "uint32",
+    "scale": 1,
+    "unit": "kWh",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3010,
+    "name": "Energy_This_Month",
+    "label": "Energy this month",
+    "type": "uint32",
+    "scale": 1,
+    "unit": "kWh",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3012,
+    "name": "Energy_Last_Month",
+    "label": "Energy last month",
+    "type": "uint32",
+    "scale": 1,
+    "unit": "kWh",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3014,
+    "name": "Energy_Today",
+    "label": "Energy today",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "kWh",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3015,
+    "name": "Energy_Yesterday",
+    "label": "Energy yesterday",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "kWh",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3020,
+    "name": "HMI_Version",
+    "label": "HMI version",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "area": "input",
+    "note": "Example format 0xAABB: AA is the minor version number and BB the major version number."
+   },
+   {
+    "address": 3021,
+    "name": "DC_Voltage_1",
+    "label": "DC voltage 1",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R",
+    "area": "input",
+    "note": "The remark lists the DC voltage and current registers 3021 to 3028 as applicable to non-string inverters: 0.7 to 10K single phase, 5 to 25K series and 25 to 50K series."
+   },
+   {
+    "address": 3022,
+    "name": "DC_Current_1",
+    "label": "DC current 1",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3023,
+    "name": "DC_Voltage_2",
+    "label": "DC voltage 2",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3024,
+    "name": "DC_Current_2",
+    "label": "DC current 2",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3025,
+    "name": "DC_Voltage_3",
+    "label": "DC voltage 3",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3026,
+    "name": "DC_Current_3",
+    "label": "DC current 3",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3027,
+    "name": "DC_Voltage_4",
+    "label": "DC voltage 4",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3028,
+    "name": "DC_Current_4",
+    "label": "DC current 4",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3029,
+    "name": "Alarm_Code_Data",
+    "label": "Alarm code data",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "area": "input",
+    "note": "Used together with register 3043 to subdivide the fault message display. Value tables are in Appendix 2."
+   },
+   {
+    "address": 3033,
+    "name": "Grid_Voltage_AB_Or_A",
+    "label": "AB line voltage or A phase voltage",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3034,
+    "name": "Grid_Voltage_BC_Or_B",
+    "label": "BC line voltage or B phase voltage",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3035,
+    "name": "Grid_Voltage_CA_Or_C",
+    "label": "CA line voltage or C phase voltage",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3036,
+    "name": "Phase_Current_A",
+    "label": "A phase current",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3037,
+    "name": "Phase_Current_B",
+    "label": "B phase current",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3038,
+    "name": "Phase_Current_C",
+    "label": "C phase current",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3040,
+    "name": "Standard_Working_Mode",
+    "label": "Standard working mode",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "area": "input",
+    "note": "0 No response mode, 1 Volt-watt default, 2 Volt-var, 3 Fixed power factor, 4 Fix reactive power, 5 Power-PF, 6 Rule21 Volt-watt."
+   },
+   {
+    "address": 3041,
+    "name": "Inverter_Temperature",
+    "label": "Inverter temperature (AC NTC, IGBT)",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "degC",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3042,
+    "name": "Grid_Frequency",
+    "label": "Grid frequency",
+    "type": "uint16",
+    "scale": 0.01,
+    "unit": "Hz",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3043,
+    "name": "Inverter_Status",
+    "label": "Inverter status",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "area": "input",
+    "note": "Used together with register 3029 to subdivide the status display. Value tables are in Appendix 2."
+   },
+   {
+    "address": 3044,
+    "name": "Limited_Active_Power_Output",
+    "label": "Limited active power adjustment rated power output value",
+    "type": "int32",
+    "scale": 1,
+    "unit": "W",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3046,
+    "name": "Reactive_Power_Regulation_Output",
+    "label": "Reactive power regulation rated power output value",
+    "type": "int32",
+    "scale": 1,
+    "unit": "Var",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3049,
+    "name": "Active_Power_Percentage",
+    "label": "Active power percentage value",
+    "type": "uint16",
+    "scale": 0.01,
+    "unit": "%",
+    "access": "R",
+    "area": "input",
+    "note": "The unit column prints 0.10% but the remark and the section 6.12 example (reading 3049, bytes 0x2710) read 10000 as 100 %, so one count is 0.01 %. Taking the unit column literally (0.1 %) would make 10000 equal 1000 %, so the remark is used. Section 6.13 is internally inconsistent: its frame carries 0x2710 but its parameter table shows 0x03E8 labelled 10000."
+   },
+   {
+    "address": 3051,
+    "name": "Power_Factor_Adjustment",
+    "label": "Actual power factor adjustment",
+    "type": "int16",
+    "scale": 0.001,
+    "access": "R",
+    "area": "input",
+    "note": "The unit column prints 0.01 but the remark ('800<-->0.8'), the section 6.8 example (reading 3051 returns 800, PF 0.8) and Appendix 4 (writing 1000 for PF 1) all give 0.001 per count."
+   },
+   {
+    "address": 3052,
+    "name": "Reactive_Power_Percentage",
+    "label": "Reactive power percentage value",
+    "type": "int16",
+    "scale": 0.01,
+    "unit": "%",
+    "access": "R",
+    "area": "input",
+    "note": "The unit column prints 0.10% but the remark and the section 6.10 example (reading 3052 returns 10000, 100 %) give 0.01 % per count."
+   },
+   {
+    "address": 3055,
+    "name": "Reactive_Power",
+    "label": "Reactive power value",
+    "type": "int32",
+    "scale": 1,
+    "unit": "Var",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3057,
+    "name": "Apparent_Power",
+    "label": "Apparent power value",
+    "type": "int32",
+    "scale": 1,
+    "unit": "VA",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3060,
+    "name": "Inverter_Serial_Number_1",
+    "label": "Inverter serial number word 1 (SN_1)",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "area": "input",
+    "note": "Serial number word, shown as hexadecimal. The p. 9 example (SN 12345679ABCDEF uploads 0x4321, 0x8765, 0xCBA9, 0x0FED) labels the values 3061 to 3064, while the table lists SN_1 to SN_4 at 3060 to 3063. Check the order on the device."
+   },
+   {
+    "address": 3061,
+    "name": "Inverter_Serial_Number_2",
+    "label": "Inverter serial number word 2 (SN_2)",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3062,
+    "name": "Inverter_Serial_Number_3",
+    "label": "Inverter serial number word 3 (SN_3)",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3063,
+    "name": "Inverter_Serial_Number_4",
+    "label": "Inverter serial number word 4 (SN_4)",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3071,
+    "name": "Working_Status",
+    "label": "Working status bits",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "area": "input",
+    "note": "Bit definitions in Appendix 3: bit 0 normal operation, 1 initial standby, 2 controlled shutdown, 3 fault shutdown, 4 standby, 5 derating operation, 6 power-limit operation, 7 over voltage reduction, 8 grid surge, 9 internal fan fault, 10 external fan fault, 11 grid surge protector abnormal, 12 DC surge protector abnormal, 14 phase-ground alarm, 15 IGBT fault."
+   },
+   {
+    "address": 3072,
+    "name": "System_Time_Year",
+    "label": "System time, year",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "area": "input",
+    "note": "Year range is 0 to 99."
+   },
+   {
+    "address": 3073,
+    "name": "System_Time_Month",
+    "label": "System time, month",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3074,
+    "name": "System_Time_Day",
+    "label": "System time, day",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3075,
+    "name": "System_Time_Hour",
+    "label": "System time, hour",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3076,
+    "name": "System_Time_Minute",
+    "label": "System time, minute",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3077,
+    "name": "System_Time_Second",
+    "label": "System time, second",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3089,
+    "name": "Power_Limit_Switch",
+    "label": "Power limit switch",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "area": "input",
+    "note": "0x55 is OFF, 0xAA is ON."
+   },
+   {
+    "address": 3090,
+    "name": "Reactive_Power_Switch",
+    "label": "Reactive power switch",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "area": "input",
+    "note": "0x55 is OFF. Both 0xA1 and 0xA2 are printed as ON."
+   },
+   {
+    "address": 3094,
+    "name": "Limiting_Status",
+    "label": "Limiting (derating) status bits",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "area": "input",
+    "note": "Bit definitions in Appendix 3: bit 0 over temperature derating, 1 over frequency derating, 2 over voltage derating, 3 reactive power derating, 4 under frequency derating, 5 power soft run, 6 bypass derating, 7 AC over temperature derating, 8 DRM controlling limit, 9 PLmt controlling limit."
+   },
+   {
+    "address": 3095,
+    "name": "Fault_Code_01",
+    "label": "Fault code 01 (fault info 1 bits)",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "area": "input",
+    "note": "Bit definitions in Appendix 3."
+   },
+   {
+    "address": 3096,
+    "name": "Fault_Code_02",
+    "label": "Fault code 02 (fault info 2 bits)",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3097,
+    "name": "Fault_Code_03",
+    "label": "Fault code 03 (fault info 3 bits)",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3098,
+    "name": "Fault_Code_04",
+    "label": "Fault code 04 (fault info 4 bits)",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3099,
+    "name": "Fault_Code_05",
+    "label": "Fault code 05 (fault info 5 bits)",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3100,
+    "name": "Fault_Code_06",
+    "label": "Fault code 06 (fault info 6 bits)",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3101,
+    "name": "Fault_Code_07",
+    "label": "Fault code 07 (fault info 7 bits)",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3102,
+    "name": "Fault_Code_08",
+    "label": "Fault code 08 (fault info 8 bits)",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3103,
+    "name": "Warning_Message_DSP",
+    "label": "Warning message from the DSP",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "area": "input",
+    "note": "Bit definitions in Appendix 3."
+   },
+   {
+    "address": 3104,
+    "name": "Warning_Message_HMI",
+    "label": "Warning message from the HMI",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "area": "input",
+    "note": "Bit definitions in Appendix 3."
+   },
+   {
+    "address": 3109,
+    "name": "Factory_Rated_Output_Power",
+    "label": "Factory rated output power",
+    "type": "uint16",
+    "scale": 10,
+    "unit": "W",
+    "access": "R",
+    "area": "input",
+    "note": "The unit column prints 10W, so one count is 10 W."
+   },
+   {
+    "address": 3288,
+    "name": "PV21_Current",
+    "label": "PV21 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3289,
+    "name": "PV22_Current",
+    "label": "PV22 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3290,
+    "name": "PV23_Current",
+    "label": "PV23 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3291,
+    "name": "PV24_Current",
+    "label": "PV24 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3292,
+    "name": "PV25_Current",
+    "label": "PV25 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3293,
+    "name": "PV26_Current",
+    "label": "PV26 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3294,
+    "name": "PV27_Current",
+    "label": "PV27 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3295,
+    "name": "PV28_Current",
+    "label": "PV28 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3296,
+    "name": "PV29_Current",
+    "label": "PV29 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3297,
+    "name": "PV30_Current",
+    "label": "PV30 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3299,
+    "name": "Total_PV_Current",
+    "label": "Total PV current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input",
+    "note": "Register 3298 is also named Total PV current but with unit 0.1V and is not listed here."
+   },
+   {
+    "address": 3300,
+    "name": "PV1_Current",
+    "label": "PV1 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3301,
+    "name": "PV2_Current",
+    "label": "PV2 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3302,
+    "name": "PV3_Current",
+    "label": "PV3 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3303,
+    "name": "PV4_Current",
+    "label": "PV4 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3304,
+    "name": "PV5_Current",
+    "label": "PV5 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3305,
+    "name": "PV6_Current",
+    "label": "PV6 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3306,
+    "name": "PV7_Current",
+    "label": "PV7 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3307,
+    "name": "PV8_Current",
+    "label": "PV8 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3308,
+    "name": "PV9_Current",
+    "label": "PV9 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3309,
+    "name": "PV10_Current",
+    "label": "PV10 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3310,
+    "name": "PV11_Current",
+    "label": "PV11 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3311,
+    "name": "PV12_Current",
+    "label": "PV12 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3312,
+    "name": "PV13_Current",
+    "label": "PV13 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3313,
+    "name": "PV14_Current",
+    "label": "PV14 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3314,
+    "name": "PV15_Current",
+    "label": "PV15 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3315,
+    "name": "PV16_Current",
+    "label": "PV16 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3316,
+    "name": "PV17_Current",
+    "label": "PV17 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3317,
+    "name": "PV18_Current",
+    "label": "PV18 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3318,
+    "name": "PV19_Current",
+    "label": "PV19 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3319,
+    "name": "PV20_Current",
+    "label": "PV20 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3336,
+    "name": "PV31_Current",
+    "label": "PV31 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3337,
+    "name": "PV32_Current",
+    "label": "PV32 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3471,
+    "name": "Fault_Code_10",
+    "label": "Fault code 10 (fault info 10 bits)",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "area": "input",
+    "note": "Bit definitions in Appendix 3."
+   },
+   {
+    "address": 3472,
+    "name": "Fault_Code_11",
+    "label": "Fault code 11 (fault info 11 bits)",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3473,
+    "name": "Fault_Code_12",
+    "label": "Fault code 12 (fault info 12 bits)",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3499,
+    "name": "MPPT1_Voltage",
+    "label": "MPPT 1 voltage",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3500,
+    "name": "MPPT2_Voltage",
+    "label": "MPPT 2 voltage",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3501,
+    "name": "MPPT3_Voltage",
+    "label": "MPPT 3 voltage",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3502,
+    "name": "MPPT4_Voltage",
+    "label": "MPPT 4 voltage",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3503,
+    "name": "MPPT5_Voltage",
+    "label": "MPPT 5 voltage",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3504,
+    "name": "MPPT6_Voltage",
+    "label": "MPPT 6 voltage",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3505,
+    "name": "MPPT7_Voltage",
+    "label": "MPPT 7 voltage",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3506,
+    "name": "MPPT8_Voltage",
+    "label": "MPPT 8 voltage",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3507,
+    "name": "MPPT9_Voltage",
+    "label": "MPPT 9 voltage",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3508,
+    "name": "MPPT10_Voltage",
+    "label": "MPPT 10 voltage",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3509,
+    "name": "MPPT11_Voltage",
+    "label": "MPPT 11 voltage",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3510,
+    "name": "MPPT12_Voltage",
+    "label": "MPPT 12 voltage",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3511,
+    "name": "MPPT13_Voltage",
+    "label": "MPPT 13 voltage",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3512,
+    "name": "MPPT14_Voltage",
+    "label": "MPPT 14 voltage",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3513,
+    "name": "MPPT15_Voltage",
+    "label": "MPPT 15 voltage",
+    "type": "uint16",
+    "scale": 0.1,
+    "unit": "V",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3529,
+    "name": "MPPT1_Current",
+    "label": "MPPT 1 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3530,
+    "name": "MPPT2_Current",
+    "label": "MPPT 2 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3531,
+    "name": "MPPT3_Current",
+    "label": "MPPT 3 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3532,
+    "name": "MPPT4_Current",
+    "label": "MPPT 4 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3533,
+    "name": "MPPT5_Current",
+    "label": "MPPT 5 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3534,
+    "name": "MPPT6_Current",
+    "label": "MPPT 6 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3535,
+    "name": "MPPT7_Current",
+    "label": "MPPT 7 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3536,
+    "name": "MPPT8_Current",
+    "label": "MPPT 8 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3537,
+    "name": "MPPT9_Current",
+    "label": "MPPT 9 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3538,
+    "name": "MPPT10_Current",
+    "label": "MPPT 10 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3539,
+    "name": "MPPT11_Current",
+    "label": "MPPT 11 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3540,
+    "name": "MPPT12_Current",
+    "label": "MPPT 12 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3541,
+    "name": "MPPT13_Current",
+    "label": "MPPT 13 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3542,
+    "name": "MPPT14_Current",
+    "label": "MPPT 14 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3543,
+    "name": "MPPT15_Current",
+    "label": "MPPT 15 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input"
+   },
+   {
+    "address": 3545,
+    "name": "MPPT16_Current",
+    "label": "MPPT 16 current",
+    "type": "int16",
+    "scale": 0.1,
+    "unit": "A",
+    "access": "R",
+    "area": "input",
+    "note": "Register 3544 is also printed as MPPT 16 current with unit 0.1V and S16 is printed for 3545, so 3544 is not listed here."
+   },
+   {
+    "address": 2999,
+    "name": "Set_Time_Year",
+    "label": "Set system time, year",
+    "type": "uint16",
+    "scale": 1,
+    "access": "RW",
+    "area": "holding",
+    "note": "Year range is 0 to 99."
+   },
+   {
+    "address": 3000,
+    "name": "Set_Time_Month",
+    "label": "Set system time, month",
+    "type": "uint16",
+    "scale": 1,
+    "access": "RW",
+    "area": "holding"
+   },
+   {
+    "address": 3001,
+    "name": "Set_Time_Day",
+    "label": "Set system time, day",
+    "type": "uint16",
+    "scale": 1,
+    "access": "RW",
+    "area": "holding"
+   },
+   {
+    "address": 3002,
+    "name": "Set_Time_Hour",
+    "label": "Set system time, hour",
+    "type": "uint16",
+    "scale": 1,
+    "access": "RW",
+    "area": "holding"
+   },
+   {
+    "address": 3003,
+    "name": "Set_Time_Minutes",
+    "label": "Set system time, minutes",
+    "type": "uint16",
+    "scale": 1,
+    "access": "RW",
+    "area": "holding"
+   },
+   {
+    "address": 3004,
+    "name": "Set_Time_Seconds",
+    "label": "Set system time, seconds",
+    "type": "uint16",
+    "scale": 1,
+    "access": "RW",
+    "area": "holding"
+   },
+   {
+    "address": 3006,
+    "name": "On_Off",
+    "label": "Inverter on or off command",
+    "type": "uint16",
+    "scale": 1,
+    "access": "RW",
+    "area": "holding",
+    "note": "0xBE is ON, 0xDE is OFF."
+   },
+   {
+    "address": 3050,
+    "name": "Reactive_Power_Limitation_Set",
+    "label": "Reactive power limitation",
+    "type": "int16",
+    "scale": 0.01,
+    "unit": "%",
+    "access": "RW",
+    "area": "holding",
+    "note": "Range -60 % to +60 %, default 0, only available for working mode 04. 10000 is 100 % (the 30 % example in Appendix 4 writes 3000 in frame 01 06 0B EA 0B B8, where 0x0BEA is 3050). Section 6.11 labels its frame address 3053 but the bytes 0x0BEA are 3050. The unit column printing 0.10% conflicts with the remark and is not used. Set register 3070 to 0xA1 first, see Appendix 4."
+   },
+   {
+    "address": 3051,
+    "name": "Active_Power_Percentage_Set",
+    "label": "Percentage of active power",
+    "type": "uint16",
+    "scale": 0.01,
+    "unit": "%",
+    "access": "RW",
+    "area": "holding",
+    "note": "Range 0 % to 110 %. 10000 is 100 % (Appendix 4 writes 10000 for 100 %, frame 01 06 0B EB 27 10). The unit column printing 0.10% conflicts with this and is not used. Section 6.13 is internally inconsistent: its frame carries 0x2710 but its parameter table shows 0x03E8 labelled 10000. Set register 3069 to 0xAA first, see Appendix 4."
+   },
+   {
+    "address": 3053,
+    "name": "Power_Factor_Adjustment_Set",
+    "label": "Actual power factor adjustment",
+    "type": "int16",
+    "scale": 0.001,
+    "access": "RW",
+    "area": "holding",
+    "note": "The unit column prints 0.01 but the remark ('800<-->0.800'), the section 6.9 example (writing 800 gives PF 0.8) and Appendix 4 (writing 1000 gives PF 1) give 0.001 per count. Appendix 4 says to set register 3070 to 0xA2 first, and its step 2 text names register 3082 although its example frame writes register 3053 (0x0BED)."
+   },
+   {
+    "address": 3068,
+    "name": "Power_Off_Saving_Function",
+    "label": "Power-off saving function bits",
+    "type": "bitfield16",
+    "scale": 1,
+    "access": "RW",
+    "area": "holding",
+    "note": "Bit 0: 1 saves register 3051 across power off. Bit 2: same for register 3050. Bit 3: same for register 3053. Bit 1 and bits 4 to 15 are reserved."
+   },
+   {
+    "address": 3069,
+    "name": "Active_Power_Switch",
+    "label": "Active power switch",
+    "type": "uint16",
+    "scale": 1,
+    "access": "RW",
+    "area": "holding",
+    "note": "0x55 is OFF, 0xAA enables registers 3051 and 3080. Default 0xAA. Written values are saved automatically to flash (WS), so frequent writes are not recommended."
+   },
+   {
+    "address": 3070,
+    "name": "Reactive_Power_Switch_Set",
+    "label": "Reactive power switch",
+    "type": "uint16",
+    "scale": 1,
+    "access": "RW",
+    "area": "holding",
+    "note": "0x55 is OFF, 0xA1 enables registers 3050 and 3082, 0xA2 enables register 3053. Default 0x55. Written values are saved automatically to flash (WS), so frequent writes are not recommended."
+   },
+   {
+    "address": 3080,
+    "name": "Active_Power_Set_Point_1",
+    "label": "Active power set-point 1",
+    "type": "int16",
+    "scale": 10,
+    "unit": "W",
+    "access": "RW",
+    "area": "holding",
+    "note": "The unit column prints 10W, so one count is 10 W (Appendix 4: writing 10000 gives a 100 kW limit). Range 0 to +32768 as printed. Appendix 4 uses this register for inverters under the 320K series. Set register 3069 to 0xAA first, see Appendix 4."
+   },
+   {
+    "address": 3082,
+    "name": "Reactive_Power_Set_Point_1",
+    "label": "Reactive power set-point 1",
+    "type": "int16",
+    "scale": 10,
+    "unit": "Var",
+    "access": "RW",
+    "area": "holding",
+    "note": "The unit column prints 10Var, so one count is 10 Var (Appendix 4: writing 6000 gives a 60 kW limit). Range -32767 to +32768 as printed. Appendix 4 uses this register for inverters under the 320K series; its step 2 text names register 3082 and its example text names register 3080, but the example frame address 0x0C0A is 3082. Set register 3070 to 0xA1 first, see Appendix 4."
+   },
+   {
+    "address": 3222,
+    "name": "Active_Power_Set_Point_2",
+    "label": "Active power set-point 2",
+    "type": "int32",
+    "scale": 10,
+    "unit": "W",
+    "access": "RW",
+    "area": "holding",
+    "note": "The unit column prints 10W, so one count is 10 W. Only for the 320K series. Set register 3069 to 0xAA first, see Appendix 4."
+   },
+   {
+    "address": 3224,
+    "name": "Reactive_Power_Set_Point_2",
+    "label": "Reactive power set-point 2",
+    "type": "int32",
+    "scale": 10,
+    "unit": "Var",
+    "access": "RW",
+    "area": "holding",
+    "note": "The unit column prints 10Var, so one count is 10 Var. Only for the 320K series. Set register 3070 to 0xA1 first, see Appendix 4."
+   }
+  ]
+ },
+ {
+  "id": "schneider-electric/pm5560",
+  "vendor": "Schneider Electric",
+  "model": "PM5560",
+  "category": "power-meter",
+  "protocol": "Modbus TCP and Modbus RTU",
+  "summary": "Front panel mounted power and energy meter in a 96 x 96 mm case, with four digital inputs, two digital outputs, dual Ethernet ports and a serial port. It reports current, voltage, power, power factor, frequency, harmonic distortion, demand and energy, and works as a Modbus TCP to Modbus RTU gateway.",
+  "defaults": "Serial port: the register list gives factory values of protocol Modbus, address 1, 19200 baud and even parity (registers 6500 to 6503); valid Modbus addresses are 1 to 247.",
+  "addressing": {
+   "printed": "one-based",
+   "note": "Schneider's PM5500 register list does not state whether its register numbers are one-based or zero-based, and neither does the PM5500 user manual. Schneider's PM3200 user manual (DOCA0006EN-09, p. 50) and iEM3000 manual (DOCA0005EN-16, p. 56) both say register = address + 1, and the PM5500 list uses the same numbering style (3000 for the first current, 3204 for the first energy counter), so one-based is assumed here: wire address = printed number minus 1. Confirm on the meter by reading printed register 3000 (wire address 2999) as a float32 and checking it is a sensible current value; if it is not, shift every address by one."
+  },
+  "wordOrder": "unspecified",
+  "wordOrderNote": "The register list does not state the word order for 32-bit and 64-bit values. Schneider FAQ FA237865 gives two examples for the 64-bit energy registers that disagree with each other (one treats the first register as the low half, the other as the highest word), so check against the meter before relying on either.",
+  "source": {
+   "title": "PM556x Public Modbus Register List (PM5560, PM5561, PM5563 and related models)",
+   "url": "https://se.my.site.com/ckmContent/sfc/servlet.shepherd/document/download/069Kj00000TH2DFIA1",
+   "document": "PM556x_PublicModbusRegisterList_10th_August-23.xlsx; revision sheet lists versions up to 1.4 (PM5560 firmware 4.1.8)",
+   "fetched": "2026-10-24"
+  },
+  "confidence": "documented",
+  "confidenceNote": "From Schneider's public PM556x register list. The list does not state whether its numbers are one-based; this preset assumes one-based (wire address = printed number − 1). Confirm on the meter.",
+  "featured": [
+   "Current_A",
+   "Current_B",
+   "Current_C",
+   "Voltage_AN",
+   "Voltage_BN",
+   "Voltage_CN",
+   "Voltage_AB",
+   "Voltage_BC",
+   "Voltage_CA",
+   "Active_Power_Total",
+   "Reactive_Power_Total",
+   "Apparent_Power_Total",
+   "Power_Factor_Total",
+   "Frequency",
+   "Active_Energy_Delivered_F",
+   "THD_Current_A"
+  ],
+  "registers": [
+   {
+    "address": 30,
+    "name": "Meter_Name",
+    "label": "Meter name",
+    "type": "string",
+    "access": "RW",
+    "words": 20,
+    "note": "Written only through the setup command interface (C in the list's Access column)."
+   },
+   {
+    "address": 50,
+    "name": "Meter_Model",
+    "label": "Meter model",
+    "type": "string",
+    "access": "RW",
+    "words": 20,
+    "note": "Written only through the setup command interface (C in the list's Access column)."
+   },
+   {
+    "address": 70,
+    "name": "Manufacturer",
+    "label": "Manufacturer name",
+    "type": "string",
+    "access": "RW",
+    "words": 20,
+    "note": "Written only through the setup command interface (C in the list's Access column)."
+   },
+   {
+    "address": 90,
+    "name": "Product_ID",
+    "label": "Product ID number",
+    "type": "uint16",
+    "scale": 1,
+    "access": "RW",
+    "note": "Model code; the list gives 15235 for PM5560. Written only through the setup command interface (C in the list's Access column)."
+   },
+   {
+    "address": 130,
+    "name": "Serial_Number",
+    "label": "Serial number",
+    "type": "uint32",
+    "scale": 1,
+    "access": "R"
+   },
+   {
+    "address": 136,
+    "name": "Hardware_Revision",
+    "label": "Hardware revision",
+    "type": "string",
+    "access": "R",
+    "words": 5
+   },
+   {
+    "address": 1637,
+    "name": "Firmware_Version",
+    "label": "Present firmware version",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "note": "Encoded as XXYYT in the list's DLF format."
+   },
+   {
+    "address": 2004,
+    "name": "Meter_Operation_Timer",
+    "label": "Meter operation timer",
+    "type": "uint32",
+    "scale": 1,
+    "unit": "s",
+    "access": "R"
+   },
+   {
+    "address": 2014,
+    "name": "Number_Of_Phases",
+    "label": "Number of phases",
+    "type": "uint16",
+    "scale": 1,
+    "access": "RW",
+    "note": "Written only through the setup command interface (C in the list's Access column)."
+   },
+   {
+    "address": 2015,
+    "name": "Number_Of_Wires",
+    "label": "Number of wires",
+    "type": "uint16",
+    "scale": 1,
+    "access": "RW",
+    "note": "Written only through the setup command interface (C in the list's Access column)."
+   },
+   {
+    "address": 2016,
+    "name": "Power_System_Config",
+    "label": "Power system configuration",
+    "type": "uint16",
+    "scale": 1,
+    "access": "RW",
+    "note": "Enumeration from 0 to 13, factory value 11; the list names the wiring for each value. Written only through the setup command interface (C in the list's Access column)."
+   },
+   {
+    "address": 2017,
+    "name": "Nominal_Frequency",
+    "label": "Nominal frequency",
+    "type": "uint16",
+    "scale": 1,
+    "unit": "Hz",
+    "access": "RW",
+    "note": "Written only through the setup command interface (C in the list's Access column)."
+   },
+   {
+    "address": 2018,
+    "name": "Nominal_Voltage",
+    "label": "Nominal voltage",
+    "type": "float32",
+    "scale": 1,
+    "unit": "V",
+    "access": "RW",
+    "note": "Written only through the setup command interface (C in the list's Access column)."
+   },
+   {
+    "address": 2026,
+    "name": "VT_Primary",
+    "label": "VT primary voltage",
+    "type": "float32",
+    "scale": 1,
+    "unit": "V",
+    "access": "RW",
+    "note": "Written only through the setup command interface (C in the list's Access column)."
+   },
+   {
+    "address": 2028,
+    "name": "VT_Secondary",
+    "label": "VT secondary voltage",
+    "type": "uint16",
+    "scale": 1,
+    "unit": "V",
+    "access": "RW",
+    "note": "Written only through the setup command interface (C in the list's Access column)."
+   },
+   {
+    "address": 2030,
+    "name": "CT_Primary",
+    "label": "CT primary current",
+    "type": "uint16",
+    "scale": 1,
+    "unit": "A",
+    "access": "RW",
+    "note": "Range 1 to 32767 in the list; the unit column is blank. Written only through the setup command interface (C in the list's Access column)."
+   },
+   {
+    "address": 3000,
+    "name": "Current_A",
+    "label": "Phase A current",
+    "type": "float32",
+    "scale": 1,
+    "unit": "A",
+    "access": "R"
+   },
+   {
+    "address": 3002,
+    "name": "Current_B",
+    "label": "Phase B current",
+    "type": "float32",
+    "scale": 1,
+    "unit": "A",
+    "access": "R"
+   },
+   {
+    "address": 3004,
+    "name": "Current_C",
+    "label": "Phase C current",
+    "type": "float32",
+    "scale": 1,
+    "unit": "A",
+    "access": "R"
+   },
+   {
+    "address": 3006,
+    "name": "Current_N",
+    "label": "Neutral current",
+    "type": "float32",
+    "scale": 1,
+    "unit": "A",
+    "access": "R"
+   },
+   {
+    "address": 3010,
+    "name": "Current_Avg",
+    "label": "Average current",
+    "type": "float32",
+    "scale": 1,
+    "unit": "A",
+    "access": "R"
+   },
+   {
+    "address": 3018,
+    "name": "Current_Unbalance_Worst",
+    "label": "Worst current unbalance",
+    "type": "float32",
+    "scale": 1,
+    "unit": "%",
+    "access": "R"
+   },
+   {
+    "address": 3020,
+    "name": "Voltage_AB",
+    "label": "Voltage A to B",
+    "type": "float32",
+    "scale": 1,
+    "unit": "V",
+    "access": "R"
+   },
+   {
+    "address": 3022,
+    "name": "Voltage_BC",
+    "label": "Voltage B to C",
+    "type": "float32",
+    "scale": 1,
+    "unit": "V",
+    "access": "R"
+   },
+   {
+    "address": 3024,
+    "name": "Voltage_CA",
+    "label": "Voltage C to A",
+    "type": "float32",
+    "scale": 1,
+    "unit": "V",
+    "access": "R"
+   },
+   {
+    "address": 3026,
+    "name": "Voltage_LL_Avg",
+    "label": "Average line to line voltage",
+    "type": "float32",
+    "scale": 1,
+    "unit": "V",
+    "access": "R"
+   },
+   {
+    "address": 3028,
+    "name": "Voltage_AN",
+    "label": "Voltage A to neutral",
+    "type": "float32",
+    "scale": 1,
+    "unit": "V",
+    "access": "R"
+   },
+   {
+    "address": 3030,
+    "name": "Voltage_BN",
+    "label": "Voltage B to neutral",
+    "type": "float32",
+    "scale": 1,
+    "unit": "V",
+    "access": "R"
+   },
+   {
+    "address": 3032,
+    "name": "Voltage_CN",
+    "label": "Voltage C to neutral",
+    "type": "float32",
+    "scale": 1,
+    "unit": "V",
+    "access": "R"
+   },
+   {
+    "address": 3036,
+    "name": "Voltage_LN_Avg",
+    "label": "Average line to neutral voltage",
+    "type": "float32",
+    "scale": 1,
+    "unit": "V",
+    "access": "R"
+   },
+   {
+    "address": 3044,
+    "name": "Voltage_Unbalance_LL_Worst",
+    "label": "Worst line to line voltage unbalance",
+    "type": "float32",
+    "scale": 1,
+    "unit": "%",
+    "access": "R"
+   },
+   {
+    "address": 3052,
+    "name": "Voltage_Unbalance_LN_Worst",
+    "label": "Worst line to neutral voltage unbalance",
+    "type": "float32",
+    "scale": 1,
+    "unit": "%",
+    "access": "R"
+   },
+   {
+    "address": 3054,
+    "name": "Active_Power_A",
+    "label": "Phase A active power",
+    "type": "float32",
+    "scale": 1,
+    "unit": "kW",
+    "access": "R"
+   },
+   {
+    "address": 3056,
+    "name": "Active_Power_B",
+    "label": "Phase B active power",
+    "type": "float32",
+    "scale": 1,
+    "unit": "kW",
+    "access": "R"
+   },
+   {
+    "address": 3058,
+    "name": "Active_Power_C",
+    "label": "Phase C active power",
+    "type": "float32",
+    "scale": 1,
+    "unit": "kW",
+    "access": "R"
+   },
+   {
+    "address": 3060,
+    "name": "Active_Power_Total",
+    "label": "Total active power",
+    "type": "float32",
+    "scale": 1,
+    "unit": "kW",
+    "access": "R"
+   },
+   {
+    "address": 3062,
+    "name": "Reactive_Power_A",
+    "label": "Phase A reactive power",
+    "type": "float32",
+    "scale": 1,
+    "unit": "kVAR",
+    "access": "R"
+   },
+   {
+    "address": 3064,
+    "name": "Reactive_Power_B",
+    "label": "Phase B reactive power",
+    "type": "float32",
+    "scale": 1,
+    "unit": "kVAR",
+    "access": "R"
+   },
+   {
+    "address": 3066,
+    "name": "Reactive_Power_C",
+    "label": "Phase C reactive power",
+    "type": "float32",
+    "scale": 1,
+    "unit": "kVAR",
+    "access": "R"
+   },
+   {
+    "address": 3068,
+    "name": "Reactive_Power_Total",
+    "label": "Total reactive power",
+    "type": "float32",
+    "scale": 1,
+    "unit": "kVAR",
+    "access": "R"
+   },
+   {
+    "address": 3070,
+    "name": "Apparent_Power_A",
+    "label": "Phase A apparent power",
+    "type": "float32",
+    "scale": 1,
+    "unit": "kVA",
+    "access": "R"
+   },
+   {
+    "address": 3072,
+    "name": "Apparent_Power_B",
+    "label": "Phase B apparent power",
+    "type": "float32",
+    "scale": 1,
+    "unit": "kVA",
+    "access": "R"
+   },
+   {
+    "address": 3074,
+    "name": "Apparent_Power_C",
+    "label": "Phase C apparent power",
+    "type": "float32",
+    "scale": 1,
+    "unit": "kVA",
+    "access": "R"
+   },
+   {
+    "address": 3076,
+    "name": "Apparent_Power_Total",
+    "label": "Total apparent power",
+    "type": "float32",
+    "scale": 1,
+    "unit": "kVA",
+    "access": "R"
+   },
+   {
+    "address": 3078,
+    "name": "Power_Factor_A",
+    "label": "Phase A power factor",
+    "type": "float32",
+    "scale": 1,
+    "access": "R",
+    "note": "Four-quadrant power factor encoding with values between -2 and 2; the Data Types sheet gives the decode steps."
+   },
+   {
+    "address": 3080,
+    "name": "Power_Factor_B",
+    "label": "Phase B power factor",
+    "type": "float32",
+    "scale": 1,
+    "access": "R",
+    "note": "Four-quadrant power factor encoding with values between -2 and 2; the Data Types sheet gives the decode steps."
+   },
+   {
+    "address": 3082,
+    "name": "Power_Factor_C",
+    "label": "Phase C power factor",
+    "type": "float32",
+    "scale": 1,
+    "access": "R",
+    "note": "Four-quadrant power factor encoding with values between -2 and 2; the Data Types sheet gives the decode steps."
+   },
+   {
+    "address": 3084,
+    "name": "Power_Factor_Total",
+    "label": "Total power factor",
+    "type": "float32",
+    "scale": 1,
+    "access": "R",
+    "note": "Four-quadrant power factor encoding with values between -2 and 2; the Data Types sheet gives the decode steps."
+   },
+   {
+    "address": 3110,
+    "name": "Frequency",
+    "label": "Frequency",
+    "type": "float32",
+    "scale": 1,
+    "unit": "Hz",
+    "access": "R"
+   },
+   {
+    "address": 3132,
+    "name": "Temperature",
+    "label": "Meter temperature",
+    "type": "float32",
+    "scale": 1,
+    "unit": "°C",
+    "access": "R"
+   },
+   {
+    "address": 21300,
+    "name": "THD_Current_A",
+    "label": "Phase A current THD",
+    "type": "float32",
+    "scale": 1,
+    "unit": "%",
+    "access": "R"
+   },
+   {
+    "address": 21302,
+    "name": "THD_Current_B",
+    "label": "Phase B current THD",
+    "type": "float32",
+    "scale": 1,
+    "unit": "%",
+    "access": "R"
+   },
+   {
+    "address": 21304,
+    "name": "THD_Current_C",
+    "label": "Phase C current THD",
+    "type": "float32",
+    "scale": 1,
+    "unit": "%",
+    "access": "R"
+   },
+   {
+    "address": 21328,
+    "name": "THD_Voltage_LL",
+    "label": "Line to line voltage THD",
+    "type": "float32",
+    "scale": 1,
+    "unit": "%",
+    "access": "R"
+   },
+   {
+    "address": 21338,
+    "name": "THD_Voltage_LN",
+    "label": "Line to neutral voltage THD",
+    "type": "float32",
+    "scale": 1,
+    "unit": "%",
+    "access": "R"
+   },
+   {
+    "address": 2700,
+    "name": "Active_Energy_Delivered_F",
+    "label": "Active energy delivered (float)",
+    "type": "float32",
+    "scale": 1,
+    "unit": "kWh",
+    "access": "R",
+    "note": "Float32 copy of the 64-bit energy counter."
+   },
+   {
+    "address": 2702,
+    "name": "Active_Energy_Received_F",
+    "label": "Active energy received (float)",
+    "type": "float32",
+    "scale": 1,
+    "unit": "kWh",
+    "access": "R",
+    "note": "Float32 copy of the 64-bit energy counter."
+   },
+   {
+    "address": 3204,
+    "name": "Active_Energy_Delivered",
+    "label": "Active energy delivered (into load)",
+    "type": "int64",
+    "scale": 1,
+    "unit": "Wh",
+    "access": "R",
+    "note": "The Data Types sheet lists INT64 as a signed 64-bit integer."
+   },
+   {
+    "address": 3208,
+    "name": "Active_Energy_Received",
+    "label": "Active energy received (out of load)",
+    "type": "int64",
+    "scale": 1,
+    "unit": "Wh",
+    "access": "R"
+   },
+   {
+    "address": 3212,
+    "name": "Active_Energy_Total",
+    "label": "Active energy delivered plus received",
+    "type": "int64",
+    "scale": 1,
+    "unit": "Wh",
+    "access": "R"
+   },
+   {
+    "address": 3220,
+    "name": "Reactive_Energy_Delivered",
+    "label": "Reactive energy delivered",
+    "type": "int64",
+    "scale": 1,
+    "unit": "VARh",
+    "access": "R"
+   },
+   {
+    "address": 3224,
+    "name": "Reactive_Energy_Received",
+    "label": "Reactive energy received",
+    "type": "int64",
+    "scale": 1,
+    "unit": "VARh",
+    "access": "R"
+   },
+   {
+    "address": 3236,
+    "name": "Apparent_Energy_Delivered",
+    "label": "Apparent energy delivered",
+    "type": "int64",
+    "scale": 1,
+    "unit": "VAh",
+    "access": "R"
+   },
+   {
+    "address": 3240,
+    "name": "Apparent_Energy_Received",
+    "label": "Apparent energy received",
+    "type": "int64",
+    "scale": 1,
+    "unit": "VAh",
+    "access": "R"
+   },
+   {
+    "address": 4190,
+    "name": "Tariff_Mode",
+    "label": "Time of use / multi-tariff mode",
+    "type": "uint16",
+    "scale": 1,
+    "access": "RW",
+    "note": "Range 0 to 2. Written only through the setup command interface (C in the list's Access column)."
+   },
+   {
+    "address": 4191,
+    "name": "Tariff_Active_Rate",
+    "label": "Active tariff rate",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "note": "Range 0 to 8."
+   },
+   {
+    "address": 3766,
+    "name": "Active_Power_Demand",
+    "label": "Active power present demand",
+    "type": "float32",
+    "scale": 1,
+    "unit": "kW",
+    "access": "R"
+   },
+   {
+    "address": 3770,
+    "name": "Active_Power_Peak_Demand",
+    "label": "Active power peak demand",
+    "type": "float32",
+    "scale": 1,
+    "unit": "kW",
+    "access": "R"
+   },
+   {
+    "address": 3782,
+    "name": "Reactive_Power_Demand",
+    "label": "Reactive power present demand",
+    "type": "float32",
+    "scale": 1,
+    "unit": "kVAR",
+    "access": "R"
+   },
+   {
+    "address": 3786,
+    "name": "Reactive_Power_Peak_Demand",
+    "label": "Reactive power peak demand",
+    "type": "float32",
+    "scale": 1,
+    "unit": "kVAR",
+    "access": "R"
+   },
+   {
+    "address": 3798,
+    "name": "Apparent_Power_Demand",
+    "label": "Apparent power present demand",
+    "type": "float32",
+    "scale": 1,
+    "unit": "kVA",
+    "access": "R"
+   },
+   {
+    "address": 3802,
+    "name": "Apparent_Power_Peak_Demand",
+    "label": "Apparent power peak demand",
+    "type": "float32",
+    "scale": 1,
+    "unit": "kVA",
+    "access": "R"
+   },
+   {
+    "address": 6500,
+    "name": "RS485_Protocol",
+    "label": "RS-485 protocol",
+    "type": "uint16",
+    "scale": 1,
+    "access": "RW",
+    "note": "0 = Modbus, 1 = Jbus, 2 = Modbus ASCII 8-bit, 3 = Modbus ASCII 7-bit; factory value 0. Written only through the setup command interface (C in the list's Access column)."
+   },
+   {
+    "address": 6501,
+    "name": "RS485_Address",
+    "label": "RS-485 address",
+    "type": "uint16",
+    "scale": 1,
+    "access": "RW",
+    "note": "Valid Modbus addresses 1 to 247; factory value 1. Written only through the setup command interface (C in the list's Access column)."
+   },
+   {
+    "address": 6502,
+    "name": "RS485_Baud_Rate",
+    "label": "RS-485 baud rate code",
+    "type": "uint16",
+    "scale": 1,
+    "access": "RW",
+    "note": "0 = 9600, 1 = 19200 (factory value), 2 = 38400. Written only through the setup command interface (C in the list's Access column)."
+   },
+   {
+    "address": 6503,
+    "name": "RS485_Parity",
+    "label": "RS-485 parity code",
+    "type": "uint16",
+    "scale": 1,
+    "access": "RW",
+    "note": "0 = even (factory value), 1 = odd, 2 = none. Written only through the setup command interface (C in the list's Access column)."
+   },
+   {
+    "address": 7274,
+    "name": "DI1_Control_Mode",
+    "label": "Digital input 1 control mode",
+    "type": "uint16",
+    "scale": 1,
+    "access": "RW",
+    "note": "0 = normal (alarm), 1 = demand interval sync pulse, 2 = multi-tariff control, 3 = input metering, 4 = conditional energy control, 5 = incremental energy reset. Written only through the setup command interface (C in the list's Access column)."
+   },
+   {
+    "address": 8905,
+    "name": "DI_Status",
+    "label": "Digital input status, base unit",
+    "type": "bitfield16",
+    "access": "R",
+    "note": "One bit per digital input."
+   },
+   {
+    "address": 9667,
+    "name": "DO_Status",
+    "label": "Digital output status, base unit",
+    "type": "bitfield16",
+    "access": "R",
+    "note": "Range 0x0000 to 0x000F."
+   },
+   {
+    "address": 9673,
+    "name": "DO1_Control_Mode_Status",
+    "label": "Digital output 1 control mode status",
+    "type": "uint16",
+    "scale": 1,
+    "access": "R",
+    "note": "0 = external, 1 = demand sync, 2 = alarm, 3 = energy."
+   },
+   {
+    "address": 5000,
+    "name": "Command_Requested",
+    "label": "Requested command number",
+    "type": "uint16",
+    "scale": 1,
+    "access": "RW",
+    "note": "Range 1 to 32767. Schneider FAQ FA241856 describes the sequence: read the semaphore at 5680, then write the command number to 5000, the semaphore to 5001 and parameters from 5002."
+   },
+   {
+    "address": 5680,
+    "name": "Command_Semaphore",
+    "label": "Command semaphore",
+    "type": "uint16",
+    "scale": 1,
+    "access": "RW",
+    "note": "Read once to get the semaphore value used with commands; see the FAQ named at register 5000."
+   }
+  ]
+ }
+]

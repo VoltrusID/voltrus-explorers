@@ -5,22 +5,74 @@ import {
 import { Button, Section, SheetSelect } from "@mactools/ui";
 import { Pause, Play, Plus } from "lucide-react";
 import { useStore } from "../store";
+import { PRESETS, findPreset, formatScaled, type DevicePreset } from "../presets";
+import { PresetNote } from "./PresetNote";
 
 interface Props {
   applyProfile: (profile: import("../templates").DeviceProfile) => void;
+  applyPresetSim: (preset: DevicePreset) => void;
   toggleSimulation: () => void;
   saveCustomTemplate: () => void;
 }
 
-export function TemplatePanel({ applyProfile, toggleSimulation, saveCustomTemplate }: Props) {
+export function TemplatePanel({ applyProfile, applyPresetSim, toggleSimulation, saveCustomTemplate }: Props) {
   const {
     activeProfile, simValues, simRunning, simSpeed, setSimSpeed,
     customTemplates, showCustomDialog, setShowCustomDialog,
     customName, setCustomName, customRegs, setCustomRegs,
+    presetSim, presetSimRunning, setPresetSimRunning, slaveRunning,
   } = useStore();
 
   return (
     <>
+      <Section title="Simulated device preset">
+        <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-muted)", lineHeight: 1.5 }}>
+          Answers a real device's register map with generated values, so a master can read named, scaled values without hardware.
+        </div>
+        <SheetSelect
+          sheetTitle="Device preset"
+          aria-label="Simulate device preset"
+          value={presetSim?.preset.id ?? ""}
+          onChange={(id) => { const p = findPreset(id); if (p) applyPresetSim(p); }}
+          options={[
+            { value: "", label: "Select device preset…" },
+            ...PRESETS.map((p) => ({ value: p.id, label: `${p.vendor} ${p.model}`, hint: p.confidence === "inferred" ? "inferred map" : p.category, group: p.vendor })),
+          ]}
+        />
+        {presetSim && (
+          <>
+            <div role="status" data-testid="sim-banner" style={{ fontSize: "var(--fs-xs)", fontWeight: 700, letterSpacing: 0.4, textTransform: "uppercase", color: "var(--warn, #b45309)", border: "1px solid currentColor", borderRadius: 4, padding: "4px 8px" }}>
+              Simulated device: {presetSim.preset.model}. Values are generated, not read from hardware.
+            </div>
+            {slaveRunning ? (
+              <Button
+                size="sm"
+                variant={presetSimRunning ? "danger" : "primary"}
+                onClick={() => setPresetSimRunning(!presetSimRunning)}
+                icon={presetSimRunning ? <Pause size={14} strokeWidth={1.75} /> : <Play size={14} strokeWidth={1.75} />}
+              >
+                {presetSimRunning ? "Pause" : "Resume"}
+              </Button>
+            ) : (
+              <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-muted)" }}>Start the server to answer reads.</div>
+            )}
+            <PresetNote preset={presetSim.preset} />
+            <div>
+              <div style={{ fontSize: "var(--fs-xs)", fontWeight: 600, color: "var(--text)", marginBottom: 6, paddingBottom: 4, borderBottom: "1px solid var(--border)" }}>
+                Live values ({presetSim.items.length}, simulated)
+              </div>
+              {presetSim.items.map((it) => (
+                <div key={`${it.wire.address}-${it.wire.reg.name}`} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "3px 0", borderBottom: "1px solid var(--border)", fontSize: "var(--fs-xs)" }}>
+                  <span style={{ color: "var(--text-dim)" }} title={`${it.wire.reg.label ?? ""} (${it.wire.type} @ ${it.wire.address})`}>{it.wire.reg.name}</span>
+                  <span style={{ color: "var(--text)", fontFamily: "var(--font-mono)" }}>
+                    {formatScaled(it.value / (it.wire.reg.scale ?? 1), it.wire.type, { name: it.wire.reg.name, unit: it.wire.reg.unit, scale: it.wire.reg.scale })}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </Section>
       <Section title="Device template">
       <SheetSelect
         sheetTitle="Device template"

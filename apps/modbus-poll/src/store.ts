@@ -4,6 +4,7 @@ import type { DeviceProfile, RegisterDef } from "./templates";
 import type { ReadBlock, DisplayFormat, ConnProfile } from "./types";
 import type { TrendSeries } from "./TrendPanel";
 import { loadCustomTemplates } from "./templates";
+import type { PresetSim } from "./presets";
 import { defaultBlocks } from "./constants";
 import { loadConnProfiles } from "./helpers";
 import { newSessionFields, pickSessionFields, type Session, type SessionFields } from "./sessions";
@@ -133,6 +134,11 @@ export interface AppState {
   simValues: number[];
   setSimValues: (v: number[]) => void;
   simRunning: boolean;
+  /** Simulated device built from a device preset (presets.ts); null when none is loaded. */
+  presetSim: PresetSim | null;
+  setPresetSim: (s: PresetSim | null) => void;
+  presetSimRunning: boolean;
+  setPresetSimRunning: (r: boolean) => void;
   setSimRunning: (r: boolean) => void;
   simSpeed: number;
   setSimSpeed: (s: number) => void;
@@ -346,6 +352,10 @@ export const useStore = create<AppState>((set, get) => ({
   simValues: [],
   setSimValues: (simValues) => set({ simValues }),
   simRunning: false,
+  presetSim: null,
+  setPresetSim: (presetSim) => set({ presetSim }),
+  presetSimRunning: false,
+  setPresetSimRunning: (presetSimRunning) => set({ presetSimRunning }),
   setSimRunning: (simRunning) => set({ simRunning }),
   simSpeed: 1000,
   setSimSpeed: (simSpeed) => set({ simSpeed }),

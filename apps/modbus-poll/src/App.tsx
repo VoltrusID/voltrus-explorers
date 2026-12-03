@@ -129,7 +129,7 @@ function App() {
 
   // ── Hooks ──
   const {
-    applyProfile, toggleSimulation, saveCustomTemplate,
+    applyProfile, applyPresetSim, toggleSimulation, saveCustomTemplate,
     handleSlaveStart, handleSlaveStop, handleSlaveRegWrite,
   } = useSlave();
   const masterFormRef = useRef<Record<string, string | number> | null>({
@@ -425,7 +425,9 @@ function App() {
     if (!trendSeries.has(name) && !requirePro("Live trends")) return;
     toggleTrend(name);
   };
-  const activeBlockData = blocks.length > 1 ? tableData.filter((r) => r._blockIdx === activeBlockTab) : tableData;
+  // A device preset splits into many small blocks by register type; its values read best as one list, not one tab per block.
+  const oneList = blocks.length <= 1 || blocks.every((b) => b.preset);
+  const activeBlockData = oneList ? tableData : tableData.filter((r) => r._blockIdx === activeBlockTab);
 
   // ── Write dialog ──
   const [writeError, setWriteError] = useState<string | null>(null);
@@ -477,7 +479,7 @@ function App() {
   // ── Data table section ──
   const dataTable = mode === "master" ? (
     <div style={{ display: "flex", flexDirection: "column", flex: 1, overflow: "hidden" }}>
-      {blocks.length > 1 && (
+      {!oneList && (
         <div style={{ flexShrink: 0, background: "var(--card)" }}>
           <Tabs
             label="Read blocks"
@@ -594,7 +596,7 @@ function App() {
                 title="Data"
                 caption={rt.connected ? `${tableData.length} values · ${rt.pollCount.toLocaleString()} polls` : `${tableData.length} values · not connected`}
               />
-              {blocks.length > 1 && (
+              {blocks.length > 1 && !oneList && (
                 <SheetSelect
                   sheetTitle="Read blocks"
                   aria-label="Read block"
@@ -622,7 +624,7 @@ function App() {
           {mobileTab === "template" && mode === "slave" && (
             <div className="vm-body">
               <PageTitle title="Template" caption="Registers the simulated device exposes" />
-              <TemplatePanel applyProfile={applyProfile} toggleSimulation={toggleSimulation} saveCustomTemplate={saveCustomTemplate} />
+              <TemplatePanel applyProfile={applyProfile} applyPresetSim={applyPresetSim} toggleSimulation={toggleSimulation} saveCustomTemplate={saveCustomTemplate} />
             </div>
           )}
           {mobileTab === "log" && (
@@ -713,7 +715,7 @@ function App() {
               ? <AssistantHost error={rt.error} />
               : mode === "master"
               ? <BlocksPanel onExportCsv={exportBlocksCsv} onImportCsv={importBlocksCsv} onExportScada={openScadaExport} />
-              : <TemplatePanel applyProfile={applyProfile} toggleSimulation={toggleSimulation} saveCustomTemplate={saveCustomTemplate} />
+              : <TemplatePanel applyProfile={applyProfile} applyPresetSim={applyPresetSim} toggleSimulation={toggleSimulation} saveCustomTemplate={saveCustomTemplate} />
             }
           </aside>
         </div>

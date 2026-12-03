@@ -6,6 +6,7 @@
     "dev": "vite",
     "build": "vite build",
     "test": "vitest run",
+    "presets:sync": "node scripts/sync-presets.mjs",
     "tauri": "tauri"
   },
   "dependencies": {
