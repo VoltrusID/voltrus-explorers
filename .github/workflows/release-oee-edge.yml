@@ -1,0 +1,82 @@
+# oee-edge: Linux x86_64 and ARM64 builds of apps/oee-edge, published as GitHub Release oee-edge-v<version>
+# (version from apps/oee-edge/Cargo.toml). Manual only:
+#   gh workflow run release-oee-edge.yml -R VoltrusID/voltrus-explorers
+# Each archive holds the binary, the example config, the systemd unit and the README. Needs no secrets.
+name: Release oee-edge
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-oee-edge
+  cancel-in-progress: false
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # serialport (Modbus RTU) links libudev.
+      - name: Install system libraries
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev pkg-config
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-oee-edge-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-oee-edge-${{ matrix.arch }}-
+      - name: Test
+        run: cargo test -p oee-edge
+      - name: Build and package
+        run: |
+          cargo build -p oee-edge --release --locked
+          version=$(cargo pkgid -p oee-edge | sed 's/.*[#@]//')
+          name="oee-edge-${version}-linux-${{ matrix.arch }}"
+          mkdir -p "dist/$name"
+          cp target/release/oee-edge "dist/$name/"
+          cp apps/oee-edge/README.md apps/oee-edge/oee-edge.example.yaml apps/oee-edge/deploy/oee-edge.service "dist/$name/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oee-edge-${{ matrix.arch }}
+          path: dist/*.tar.gz
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # gh release create
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(grep -m1 '^version' apps/oee-edge/Cargo.toml | cut -d'"' -f2)
+          cd dist && sha256sum *.tar.gz > SHA256SUMS.txt && cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+          gh release create "oee-edge-v$version" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "oee-edge $version" \
+            --notes "PLC signals (Modbus TCP/RTU, S7, EtherNet/IP, OPC UA) to Voltrus OEE Line over HTTP or MQTT. Linux x86_64 and ARM64; setup in README.md inside each archive." \
+            *.tar.gz SHA256SUMS.txt

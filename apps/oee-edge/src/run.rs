@@ -1,0 +1,225 @@
+//! Putting it together: one polling task per device (all its machines' tags in one read), one sender that
+//! owns the outbox and delivers in order with backoff.
+
+use crate::config::{Config, Machine};
+use crate::machine::{Event, Sample, Tracker};
+use crate::outbox::Outbox;
+use crate::reader::{DeviceTag, Reader, parse_tag};
+use crate::sink::{SendError, Sink};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::sync::{mpsc, watch};
+
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Where each of a machine's signals sits in the device's tag list.
+struct Slots {
+    run: Option<usize>,
+    shots: Option<usize>,
+    reject: Option<usize>,
+    fault: Option<usize>,
+}
+
+struct DeviceJob {
+    reader: Reader,
+    tags: Vec<DeviceTag>,
+    machines: Vec<(Tracker, Slots)>,
+    poll: Duration,
+}
+
+fn plan(cfg: &Config, boot: u64) -> anyhow::Result<Vec<DeviceJob>> {
+    let heartbeat = cfg.heartbeat_sec * 1000;
+    let mut jobs = Vec::new();
+    for d in &cfg.devices {
+        let mine: Vec<&Machine> = cfg.machines.iter().filter(|m| m.device == d.name).collect();
+        if mine.is_empty() {
+            continue;
+        }
+        let mut tags = Vec::new();
+        let mut machines = Vec::new();
+        let slot = |t: Option<&crate::config::Tag>, tags: &mut Vec<DeviceTag>, code: &str| {
+            t.map(|t| {
+                parse_tag(&d.protocol, t)
+                    .map(|p| {
+                        tags.push(p);
+                        tags.len() - 1
+                    })
+                    .map_err(|e| anyhow::anyhow!("machine {code}: {e}"))
+            })
+            .transpose()
+        };
+        for m in &mine {
+            let slots = Slots {
+                run: slot(m.run.as_ref().map(|r| &r.tag), &mut tags, &m.code)?,
+                shots: slot(m.shots_total.as_ref(), &mut tags, &m.code)?,
+                reject: slot(m.reject_total.as_ref(), &mut tags, &m.code)?,
+                fault: slot(m.fault.as_ref().map(|f| &f.tag), &mut tags, &m.code)?,
+            };
+            machines.push((Tracker::new((*m).clone(), heartbeat, boot), slots));
+        }
+        let poll = Duration::from_millis(mine.iter().map(|m| m.poll_ms).min().unwrap_or(1000));
+        jobs.push(DeviceJob {
+            reader: Reader::new(d.clone()),
+            tags,
+            machines,
+            poll,
+        });
+    }
+    Ok(jobs)
+}
+
+async fn poll_device(mut job: DeviceJob, tx: mpsc::Sender<Event>, mut stop: watch::Receiver<bool>) {
+    let mut tick = tokio::time::interval(job.poll);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut failing = false;
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {}
+            _ = stop.changed() => return,
+        }
+        let values = match job.reader.read(&job.tags).await {
+            Ok(v) => {
+                if failing {
+                    tracing::info!("{}: reading again", job.reader.name());
+                    failing = false;
+                }
+                v
+            }
+            Err(e) => {
+                if !failing {
+                    tracing::warn!("{}: {e:#}", job.reader.name());
+                    failing = true;
+                }
+                // Nothing known: no event (the machines' state stays as last sent).
+                continue;
+            }
+        };
+        let at = |i: Option<usize>| i.and_then(|i| values.get(i).copied().flatten());
+        let now = now_ms();
+        for (tracker, s) in &mut job.machines {
+            let sample = Sample {
+                run: at(s.run),
+                shots: at(s.shots),
+                reject: at(s.reject),
+                fault: at(s.fault),
+            };
+            if let Some(e) = tracker.update(sample, now)
+                && tx.send(e).await.is_err()
+            {
+                return;
+            }
+        }
+    }
+}
+
+async fn deliver(
+    sink: Sink,
+    mut rx: mpsc::Receiver<Event>,
+    max: usize,
+    mut stop: watch::Receiver<bool>,
+) {
+    let mut outbox = Outbox::new(max);
+    let mut wait = Duration::ZERO;
+    let mut reported_drops = 0;
+    loop {
+        // Take everything that is waiting; then deliver, or wait for more (or for the backoff to pass).
+        while let Ok(e) = rx.try_recv() {
+            outbox.push(e);
+        }
+        if outbox.dropped() > reported_drops {
+            tracing::warn!(
+                "outbox full: {} old event(s) dropped so far",
+                outbox.dropped()
+            );
+            reported_drops = outbox.dropped();
+        }
+        if outbox.is_empty() || !wait.is_zero() {
+            let sleep = if outbox.is_empty() {
+                Duration::from_secs(3600)
+            } else {
+                wait
+            };
+            tokio::select! {
+                e = rx.recv() => match e {
+                    Some(e) => outbox.push(e),
+                    None if outbox.is_empty() => return,
+                    None => {}
+                },
+                _ = tokio::time::sleep(sleep) => wait = Duration::ZERO,
+                _ = stop.changed() => return,
+            }
+            continue;
+        }
+        let batch = outbox.peek(sink.batch());
+        match sink.send(&batch).await {
+            Ok(()) => outbox.confirm(batch.len()),
+            Err(SendError::Retry(m)) => {
+                wait = (wait.max(Duration::from_millis(500)) * 2).min(Duration::from_secs(30));
+                tracing::warn!(
+                    "{m}; {} event(s) waiting, next try in {:?}",
+                    outbox.len(),
+                    wait
+                );
+            }
+            Err(SendError::Refused(m)) => {
+                wait = Duration::from_secs(300);
+                tracing::error!(
+                    "{m}; check the ingest key; {} event(s) kept, next try in 5 min",
+                    outbox.len()
+                );
+            }
+        }
+    }
+}
+
+/// Runs until `stop` turns true (or forever). Errors only for a configuration the devices cannot use.
+pub async fn run(cfg: Config, stop: watch::Receiver<bool>) -> anyhow::Result<()> {
+    let jobs = plan(&cfg, now_ms())?;
+    let sink = Sink::new(&cfg.output)?;
+    let (tx, rx) = mpsc::channel(1024);
+    let mut tasks = Vec::new();
+    for job in jobs {
+        tracing::info!(
+            "{}: {} machine(s), every {:?}",
+            job.reader.name(),
+            job.machines.len(),
+            job.poll
+        );
+        tasks.push(tokio::spawn(poll_device(job, tx.clone(), stop.clone())));
+    }
+    drop(tx);
+    let sender = tokio::spawn(deliver(sink, rx, cfg.outbox.max_events, stop));
+    for t in tasks {
+        let _ = t.await;
+    }
+    let _ = sender.await;
+    Ok(())
+}
+
+/// `--check`: connect to every device once, read each machine's tags and print them.
+pub async fn check(cfg: Config) -> anyhow::Result<()> {
+    for mut job in plan(&cfg, now_ms())? {
+        match job.reader.read(&job.tags).await {
+            Err(e) => println!("{}: cannot read: {e:#}", job.reader.name()),
+            Ok(values) => {
+                let at = |i: Option<usize>| i.and_then(|i| values.get(i).copied().flatten());
+                for (tracker, s) in &job.machines {
+                    println!(
+                        "{} on {}: run={:?} shots_total={:?} reject_total={:?} fault={:?}",
+                        tracker.code(),
+                        job.reader.name(),
+                        at(s.run),
+                        at(s.shots),
+                        at(s.reject),
+                        at(s.fault)
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}

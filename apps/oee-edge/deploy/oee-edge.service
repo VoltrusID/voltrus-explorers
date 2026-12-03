@@ -1,0 +1,26 @@
+# systemd unit for oee-edge on a plant PC, Raspberry Pi or gateway (Linux x86_64 / arm64).
+#   sudo install -m 755 oee-edge /usr/local/bin/oee-edge
+#   sudo install -m 600 oee-edge.example.yaml /etc/oee-edge.yaml   (then edit it)
+#   oee-edge --config /etc/oee-edge.yaml --check
+#   sudo cp oee-edge.service /etc/systemd/system/ && sudo systemctl enable --now oee-edge
+#   journalctl -u oee-edge -f
+[Unit]
+Description=Voltrus oee-edge (PLC signals to OEE Line)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/oee-edge --config /etc/oee-edge.yaml
+Environment=RUST_LOG=info
+DynamicUser=yes
+# Modbus RTU needs the serial port: the dialout group owns /dev/ttyUSB* on most systems.
+SupplementaryGroups=dialout
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

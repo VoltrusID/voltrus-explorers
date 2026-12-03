@@ -1,0 +1,67 @@
+# oee-edge example: two injection moulding machines on one Modbus TCP PLC, one press on an S7-1200.
+# Copy to /etc/oee-edge.yaml and change the addresses; `oee-edge --config /etc/oee-edge.yaml --check`
+# reads every machine once and prints the values.
+
+# Cloud: url https://oee.voltrus.id. Self-hosted OEE Line: the address of your server.
+output:
+  kind: http
+  url: https://oee.voltrus.id
+  api_key: vlk_replace_with_your_ingest_key   # Setup, Connect a PLC, ingest keys
+# Or a broker that a self-hosted OEE Line subscribes to (MQTT_URL on the server):
+# output:
+#   kind: mqtt
+#   url: mqtt://oee.plant.local:1883
+#   username: oee-edge
+#   password: change-me
+
+heartbeat_sec: 60            # full report of every machine at least this often
+outbox:
+  max_events: 50000          # kept in memory while OEE Line cannot be reached; oldest dropped first
+
+devices:
+  - name: moulding-plc
+    protocol: modbus_tcp
+    host: 192.168.10.20
+    port: 502
+    unit_id: 1
+    word_order: big          # big (default), little, swapped, reversed
+  - name: press-s7
+    protocol: s7
+    host: 192.168.10.30
+    rack: 0
+    slot: 1                  # 1 for S7-300/400, 0 for S7-1200/1500
+  # - name: packer
+  #   protocol: modbus_rtu
+  #   port: /dev/ttyUSB0
+  #   baud_rate: 19200
+  #   parity: even
+  #   unit_id: 3
+  # - name: line-controller
+  #   protocol: enip
+  #   host: 192.168.10.40
+  #   route_path: "1,0"
+  # - name: opc-server
+  #   protocol: opcua
+  #   endpoint_url: opc.tcp://192.168.10.50:4840
+
+machines:
+  # Codes as in OEE Line, Setup, Machines.
+  - code: IMM-01
+    device: moulding-plc
+    poll_ms: 500
+    run: { address: "coil:0" }                          # machine in automatic cycle
+    shots_total: { address: "hr:100", type: uint32 }    # shot counter, cavities are set in OEE Line
+    reject_total: { address: "hr:102", type: uint32 }   # parts on the reject chute
+    fault:
+      address: "hr:110"                                 # active alarm number, 0 = none
+      reasons: { "12": breakdown, "31": material, "45": quality }
+      other: breakdown                                  # any other alarm number
+  - code: IMM-02
+    device: moulding-plc
+    run: { address: "hr:200", equals: 3 }               # state word: 3 = automatic
+    shots_total: { address: "hr:201", type: uint32 }
+  - code: PRESS-1
+    device: press-s7
+    run: { address: "DB10.DBX0.0" }
+    shots_total: { address: "DB10.DBD2" }
+    reject_total: { address: "DB10.DBD6" }
