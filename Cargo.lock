@@ -5267,6 +5267,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "oee-edge"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "mt-enip",
+ "mt-modbus",
+ "mt-opcua",
+ "mt-protocol",
+ "mt-s7",
+ "reqwest 0.13.3",
+ "rumqttc 0.25.1",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "oid-registry"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
