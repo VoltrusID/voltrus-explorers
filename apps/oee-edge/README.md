@@ -135,7 +135,7 @@ the part area or more counts as several parts, flagged low confidence.
 `cargo build --release -p oee-edge --features rtsp` needs on the build host `libgstreamer1.0-dev`,
 `libgstreamer-plugins-base1.0-dev` and the plugins `gstreamer1.0-plugins-base`, `-good`, `-bad` and
 `gstreamer1.0-libav` (H.264/H.265 decoding); on the target the GStreamer runtime with the same plugins.
-The release workflow builds without it.
+The release has this build as `oee-edge-camera-<version>-linux-<arch>`.
 
 ### What needs a real camera
 
@@ -171,7 +171,15 @@ reads every machine once and prints the values.
 ## Run
 
 Linux builds for x86_64 and ARM64 are on the GitHub Releases page (`oee-edge-v<version>`, made by
-`.github/workflows/release-oee-edge.yml`). Or build it:
+`.github/workflows/release-oee-edge.yml`; glibc 2.35 or newer, so Raspberry Pi OS Bookworm, Debian 12 and
+Ubuntu 22.04 on). Two archives per architecture:
+
+- `oee-edge-<version>-linux-<arch>`: PLC signals, no system libraries.
+- `oee-edge-camera-<version>-linux-<arch>`: also the camera counter (built with `--features rtsp`). It
+  needs the GStreamer runtime on the box:
+  `sudo apt install ca-certificates gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav`.
+
+Or build it:
 
 ```
 cargo build --release -p oee-edge          # target/release/oee-edge

@@ -1,18 +1,26 @@
-# systemd unit for oee-edge on a plant PC, Raspberry Pi or gateway (Linux x86_64 / arm64).
+# systemd unit for oee-edge on a plant PC, Raspberry Pi or gateway (Linux x86_64 / arm64, systemd).
+#   sudo useradd --system --no-create-home --shell /usr/sbin/nologin oee-edge
 #   sudo install -m 755 oee-edge /usr/local/bin/oee-edge
-#   sudo install -m 600 oee-edge.example.yaml /etc/oee-edge.yaml   (then edit it)
-#   oee-edge --config /etc/oee-edge.yaml --check
+#   sudo install -m 640 -g oee-edge oee-edge.example.yaml /etc/oee-edge.yaml   (then edit it)
+#   sudo oee-edge --config /etc/oee-edge.yaml --check
 #   sudo cp oee-edge.service /etc/systemd/system/ && sudo systemctl enable --now oee-edge
 #   journalctl -u oee-edge -f
+# The config holds the ingest key and camera tokens, so only root and the oee-edge group read it.
+# /var/lib/oee-edge is the service's only writable directory (camera totals, snapshots).
 [Unit]
-Description=Voltrus oee-edge (PLC signals to OEE Line)
+Description=Voltrus oee-edge (PLC signals and camera counts to OEE Line)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 ExecStart=/usr/local/bin/oee-edge --config /etc/oee-edge.yaml
+User=oee-edge
+Group=oee-edge
+StateDirectory=oee-edge
+WorkingDirectory=/var/lib/oee-edge
 Environment=RUST_LOG=info
-DynamicUser=yes
+# GStreamer keeps a small cache under $HOME; the system user has no home of its own.
+Environment=HOME=/var/lib/oee-edge
 # Modbus RTU needs the serial port: the dialout group owns /dev/ttyUSB* on most systems.
 SupplementaryGroups=dialout
 NoNewPrivileges=yes
