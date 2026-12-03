@@ -1,6 +1,10 @@
 # oee-edge: Linux x86_64 and ARM64 builds of apps/oee-edge, published as GitHub Release oee-edge-v<version>
 # (version from apps/oee-edge/Cargo.toml). Manual only:
 #   gh workflow run release-oee-edge.yml -R VoltrusID/voltrus-explorers
+# Two builds per architecture: oee-edge-<v>-linux-<arch> (PLC signals, no system libraries) and
+# oee-edge-camera-<v>-linux-<arch> (adds the camera counter with RTSP and video sources; needs the
+# GStreamer runtime on the box). Built on Ubuntu 22.04 so the binaries run on glibc 2.35 and newer
+# (Raspberry Pi OS Bookworm, Debian 12, Ubuntu 22.04+).
 # Each archive holds the binary, the example config, the systemd unit and the README. Needs no secrets.
 name: Release oee-edge
 
@@ -19,34 +23,43 @@ jobs:
     strategy:
       matrix:
         include:
-          - runner: ubuntu-24.04
-            arch: x86_64
-          - runner: ubuntu-24.04-arm
-            arch: aarch64
+          - { runner: ubuntu-22.04, arch: x86_64, flavour: plc }
+          - { runner: ubuntu-22.04-arm, arch: aarch64, flavour: plc }
+          - { runner: ubuntu-22.04, arch: x86_64, flavour: camera }
+          - { runner: ubuntu-22.04-arm, arch: aarch64, flavour: camera }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # serialport (Modbus RTU) links libudev.
+      # serialport (Modbus RTU) links libudev; the camera build links GStreamer, and its video-source
+      # test runs gst-launch-1.0 with the plugins a camera box needs (plus -ugly for x264enc, so it decodes H.264).
       - name: Install system libraries
-        run: sudo apt-get update && sudo apt-get install -y libudev-dev pkg-config
+        run: |
+          sudo apt-get update && sudo apt-get install -y libudev-dev pkg-config
+          if [ "${{ matrix.flavour }}" = camera ]; then
+            sudo apt-get install -y libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-tools \
+              gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav \
+              gstreamer1.0-plugins-ugly
+            echo "FEATURES=--features rtsp" >> "$GITHUB_ENV"
+          fi
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: cargo-oee-edge-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-oee-edge-${{ matrix.arch }}-
+          key: cargo-oee-edge-${{ matrix.flavour }}-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-oee-edge-${{ matrix.flavour }}-${{ matrix.arch }}-
       - name: Test
-        run: cargo test -p oee-edge
+        run: cargo test -p oee-edge $FEATURES
       - name: Build and package
         run: |
-          cargo build -p oee-edge --release --locked
+          cargo build -p oee-edge --release --locked $FEATURES
           version=$(cargo pkgid -p oee-edge | sed 's/.*[#@]//')
-          name="oee-edge-${version}-linux-${{ matrix.arch }}"
+          prefix=oee-edge; [ "${{ matrix.flavour }}" = camera ] && prefix=oee-edge-camera
+          name="${prefix}-${version}-linux-${{ matrix.arch }}"
           mkdir -p "dist/$name"
           cp target/release/oee-edge "dist/$name/"
           cp apps/oee-edge/README.md apps/oee-edge/oee-edge.example.yaml apps/oee-edge/deploy/oee-edge.service "dist/$name/"
@@ -54,7 +67,7 @@ jobs:
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: oee-edge-${{ matrix.arch }}
+          name: oee-edge-${{ matrix.flavour }}-${{ matrix.arch }}
           path: dist/*.tar.gz
 
   publish:
@@ -75,8 +88,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(grep -m1 '^version' apps/oee-edge/Cargo.toml | cut -d'"' -f2)
+          cat > notes.md <<'NOTES'
+          PLC signals (Modbus TCP/RTU, S7, EtherNet/IP, OPC UA) to Voltrus OEE Line over HTTP or MQTT.
+
+          - `oee-edge-<version>-linux-<arch>`: PLC signals only, no system libraries.
+          - `oee-edge-camera-<version>-linux-<arch>`: adds the camera counter (RTSP, video file). Needs the GStreamer runtime on the box:
+            `sudo apt install ca-certificates gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav`
+
+          Linux x86_64 and ARM64, glibc 2.35 or newer (Raspberry Pi OS Bookworm, Debian 12, Ubuntu 22.04+). Setup in README.md inside each archive.
+          NOTES
           cd dist && sha256sum *.tar.gz > SHA256SUMS.txt && cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
           gh release create "oee-edge-v$version" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "oee-edge $version" \
-            --notes "PLC signals (Modbus TCP/RTU, S7, EtherNet/IP, OPC UA) to Voltrus OEE Line over HTTP or MQTT. Linux x86_64 and ARM64; setup in README.md inside each archive." \
+            --notes-file ../notes.md \
             *.tar.gz SHA256SUMS.txt
