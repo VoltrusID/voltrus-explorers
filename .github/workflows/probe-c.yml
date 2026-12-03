@@ -1,0 +1,8 @@
+name: probe-c control
+on: { push: { branches: [cla-probe] } }
+permissions: { contents: read }
+jobs:
+  c:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
