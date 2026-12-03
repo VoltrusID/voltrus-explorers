@@ -211,7 +211,9 @@ jobs:
         timeout-minutes: 30
         run: cargo test -p mt-store -p modbus_poll --features modbus_poll/keys
 
+      # bash, not the Windows default pwsh: pwsh only fails the step on the last command's exit code.
       - name: Frontend tests
+        shell: bash
         run: |
           bun run --cwd packages/mt-export test
           bun run --cwd apps/modbus-poll test
