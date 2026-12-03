@@ -14,6 +14,14 @@ path = "src/lib.rs"
 name = "oee-edge"
 path = "src/main.rs"
 
+[features]
+default = []
+# Camera counter: pure-Rust vision pipeline, fake and PGM-frame sources, JPEG snapshots, OEE Line camera API.
+# No system libraries.
+camera = ["dep:jpeg-encoder"]
+# RTSP and video-file sources through GStreamer (needs libgstreamer1.0-dev on the build host).
+rtsp = ["camera", "dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video"]
+
 [dependencies]
 anyhow = { workspace = true }
 clap = { version = "4", features = ["derive"] }
@@ -30,5 +38,9 @@ serde_yaml = "0.9"
 tokio = { workspace = true }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+jpeg-encoder = { version = "0.7", optional = true }
+gstreamer = { version = "0.25", optional = true }
+gstreamer-app = { version = "0.25", optional = true }
+gstreamer-video = { version = "0.25", optional = true }
 
 [dev-dependencies]

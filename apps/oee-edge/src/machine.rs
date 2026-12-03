@@ -38,6 +38,34 @@ pub struct Event {
     pub state: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Cumulative good parts (the camera counter's total).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub good_total: Option<u64>,
+    /// Count source, `"camera"` for the camera counter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// The OEE Line camera id the count came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<String>,
+}
+
+impl Event {
+    /// An event with only the machine, time and uid set.
+    pub fn new(machine: impl Into<String>, ts: u64, uid: impl Into<String>) -> Self {
+        Self {
+            machine: machine.into(),
+            ts,
+            uid: uid.into(),
+            run: None,
+            shots_total: None,
+            reject_total: None,
+            state: None,
+            reason: None,
+            good_total: None,
+            source: None,
+            camera: None,
+        }
+    }
 }
 
 pub struct Tracker {
@@ -105,16 +133,7 @@ impl Tracker {
         let active_fault = fault.clone().or_else(|| self.last_fault.clone()).flatten();
         let fault_cleared = fault_changed && fault == Some(None);
 
-        let mut e = Event {
-            machine: self.machine.code.clone(),
-            ts: now,
-            uid: String::new(),
-            run: None,
-            shots_total: None,
-            reject_total: None,
-            state: None,
-            reason: None,
-        };
+        let mut e = Event::new(self.machine.code.clone(), now, String::new());
         let mut send = false;
         if let Some(code) = &active_fault {
             if fault_changed || heartbeat {
