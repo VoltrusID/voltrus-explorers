@@ -1,5 +1,6 @@
 import type { DisplayFormat, ReadBlock } from "../types";
 import { blockStep, blockType, isBitArea, valueName, type ReadPlan } from "../helpers";
+import { formatScaled } from "../presets";
 import { displayAddr, extractError, extractRaw, formatValue } from "./format";
 
 // A type alias (not an interface) so rows satisfy DataTable's `Record<string, unknown>` rows.
@@ -58,7 +59,11 @@ export function buildTableRows(blocks: ReadBlock[], plan: ReadPlan, values: unkn
       const value = values[index];
       const raw = extractRaw(value);
       const error = extractError(value);
-      const text = error || isNaN(raw) ? "—" : bit ? (raw !== 0 ? "ON" : "OFF") : formatValue(raw, b.type, options.displayFormat);
+      const meta = bit ? undefined : b.meta?.[i];
+      // A preset's values read in engineering units (raw x scale + unit); hex, binary and the like still show the register bits.
+      const text = error || isNaN(raw) ? "—" : bit ? (raw !== 0 ? "ON" : "OFF")
+        : meta && options.displayFormat === "dec" ? formatScaled(raw, b.type, meta)
+        : formatValue(raw, b.type, options.displayFormat);
       return {
         name: valueName(b, i),
         address: displayAddr(address, b.area, options.useOneBased),

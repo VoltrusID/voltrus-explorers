@@ -17,9 +17,9 @@ export const blockType = (b: Pick<ReadBlock, "type" | "area">) => (isBitArea(b.a
 /** Address distance between consecutive values of a block. */
 export const blockStep = (b: Pick<ReadBlock, "type" | "area">) => typeStep(blockType(b));
 
-/** Name of the `i`-th value of a block, e.g. `Voltage_3001`. */
+/** Name of the `i`-th value of a block, e.g. `Voltage_3001`; a device preset names its registers (`Gen_Voltage_L1_N`). */
 export const valueName = (b: ReadBlock, i: number) =>
-  `${b.name}_${(b.address + i * blockStep(b)).toString().padStart(3, "0")}`;
+  b.meta?.[i]?.name ?? `${b.name}_${(b.address + i * blockStep(b)).toString().padStart(3, "0")}`;
 
 /** One entry of the `read_tags` request: one value, however many registers it spans. */
 export interface ReadTag {

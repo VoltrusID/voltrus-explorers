@@ -7,6 +7,7 @@ import type { ReadBlock } from "../types";
 import { displayAddr } from "../utils/format";
 import { valueCapNotice } from "../limits";
 import { useStore } from "../store";
+import { PresetPicker } from "./PresetPicker";
 import { BUILTIN_PROFILES, loadCustomTemplates, templateBlocks, type DeviceProfile } from "../templates";
 
 const TYPE_OPTIONS = TYPES.map((t) => ({ value: t, label: t, hint: TYPE_HINTS[t] }));
@@ -139,6 +140,7 @@ export function BlocksPanel({ onExportCsv, onImportCsv, onExportScada }: Props) 
           </Callout>
         </div>
       )}
+      <PresetPicker />
       <div style={{ marginBottom: 8 }}>
         <SheetSelect
           sheetTitle="Load device template"
