@@ -62,14 +62,8 @@ mod tests {
 
     fn ev(n: u64) -> Event {
         Event {
-            machine: "M".into(),
-            ts: n,
-            uid: format!("u{n}"),
-            run: None,
             shots_total: Some(n),
-            reject_total: None,
-            state: None,
-            reason: None,
+            ..Event::new("M", n, format!("u{n}"))
         }
     }
 

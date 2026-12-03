@@ -4,6 +4,8 @@
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
+pub use crate::camera_config::{Camera, CameraSource};
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -13,8 +15,20 @@ pub struct Config {
     /// Seconds between full reports of a machine when nothing changed (also after a restart).
     #[serde(default = "default_heartbeat")]
     pub heartbeat_sec: u64,
+    #[serde(default)]
     pub devices: Vec<Device>,
+    #[serde(default)]
     pub machines: Vec<Machine>,
+    /// Holds each camera's state (total, moved-detector reference) and its snapshot queue.
+    #[serde(default = "default_state_dir")]
+    pub state_dir: std::path::PathBuf,
+    /// Camera counters (built with `--features camera`; RTSP and video sources need `--features rtsp`).
+    #[serde(default)]
+    pub cameras: Vec<Camera>,
+}
+
+fn default_state_dir() -> std::path::PathBuf {
+    "oee-edge-state".into()
 }
 
 fn default_heartbeat() -> u64 {
@@ -305,7 +319,68 @@ impl Config {
         if self.heartbeat_sec == 0 {
             bail!("heartbeat_sec must be at least 1");
         }
+        if self.machines.is_empty() && self.cameras.is_empty() {
+            bail!("nothing to do: add at least one machine or one camera");
+        }
+        let mut tokens = std::collections::HashSet::new();
+        for (i, c) in self.cameras.iter().enumerate() {
+            if !c.token.starts_with("vlc_") {
+                bail!(
+                    "camera {}: token must start with vlc_ (Setup, Cameras in OEE Line)",
+                    i + 1
+                );
+            }
+            if !tokens.insert(c.token.as_str()) {
+                bail!("camera {}: the same token is used twice", i + 1);
+            }
+            if c.server.is_none() && matches!(self.output, Output::Mqtt { .. }) {
+                bail!(
+                    "camera {}: set `server` (the OEE Line address) when output is mqtt",
+                    i + 1
+                );
+            }
+            match &c.source {
+                CameraSource::Rtsp { width, fps, .. } => {
+                    if *width < 64 || *fps == 0 {
+                        bail!(
+                            "camera {}: width must be at least 64 and fps at least 1",
+                            i + 1
+                        );
+                    }
+                }
+                CameraSource::Video { width, .. } if *width < 64 => {
+                    bail!("camera {}: width must be at least 64", i + 1);
+                }
+                CameraSource::Frames { fps: 0, .. } => {
+                    bail!("camera {}: fps must be at least 1", i + 1);
+                }
+                CameraSource::Fake {
+                    fps,
+                    width,
+                    height,
+                    period_ms,
+                    ..
+                } if *fps == 0 || *width < 64 || *height < 48 || *period_ms < 100 => {
+                    bail!(
+                        "camera {}: fake source needs fps >= 1, width >= 64, height >= 48, period_ms >= 100",
+                        i + 1
+                    );
+                }
+                _ => {}
+            }
+        }
         Ok(())
+    }
+
+    /// The OEE Line address for a camera's API calls.
+    pub fn camera_server(&self, cam: &Camera) -> Option<String> {
+        cam.server
+            .clone()
+            .or_else(|| match &self.output {
+                Output::Http { url, .. } => Some(url.clone()),
+                Output::Mqtt { .. } => None,
+            })
+            .map(|u| u.trim_end_matches('/').to_string())
     }
 }
 
@@ -335,5 +410,56 @@ mod tests {
         let cfg: Config =
             serde_yaml::from_str(&base.replace("code: IMM-02", "code: IMM-01")).unwrap();
         assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn cameras_alone_are_enough_and_parse_without_the_camera_feature() {
+        let cfg: Config = serde_yaml::from_str(
+            r#"
+output: { kind: http, url: "https://oee.voltrus.id/", api_key: vlk_x }
+state_dir: /var/lib/oee-edge
+cameras:
+  - token: vlc_a
+    source: { kind: rtsp, url: "rtsp://10.0.0.5/stream1", width: 960, fps: 10 }
+  - token: vlc_b
+    server: http://oee.plant.local
+    source: { kind: frames, dir: ./pgm }
+  - token: vlc_c
+    source: { kind: fake, period_ms: 1500 }
+"#,
+        )
+        .unwrap();
+        cfg.validate().unwrap();
+        assert_eq!(cfg.cameras.len(), 3);
+        assert!(cfg.cameras[0].source.needs_gstreamer());
+        assert_eq!(
+            cfg.camera_server(&cfg.cameras[0]).as_deref(),
+            Some("https://oee.voltrus.id")
+        );
+        assert_eq!(
+            cfg.camera_server(&cfg.cameras[1]).as_deref(),
+            Some("http://oee.plant.local")
+        );
+        let CameraSource::Fake { fps, width, .. } = &cfg.cameras[2].source else {
+            panic!()
+        };
+        assert_eq!((*fps, *width), (10, 320));
+    }
+
+    #[test]
+    fn needs_a_machine_or_a_camera_and_a_server_with_mqtt() {
+        let cfg: Config =
+            serde_yaml::from_str("output: { kind: http, url: http://x, api_key: k }").unwrap();
+        assert!(
+            cfg.validate()
+                .unwrap_err()
+                .to_string()
+                .contains("nothing to do")
+        );
+        let cfg: Config = serde_yaml::from_str(
+            "output: { kind: mqtt, url: mqtt://b }\ncameras: [{ token: vlc_a, source: { kind: fake } }]",
+        )
+        .unwrap();
+        assert!(cfg.validate().unwrap_err().to_string().contains("server"));
     }
 }

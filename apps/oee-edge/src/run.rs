@@ -176,9 +176,23 @@ async fn deliver(
     }
 }
 
+/// Refuses a configuration this build cannot run (cameras without the `camera` feature, RTSP or video
+/// sources without `rtsp`).
+pub fn check_features(cfg: &Config) -> anyhow::Result<()> {
+    if !cfg.cameras.is_empty() && !cfg!(feature = "camera") {
+        anyhow::bail!("built without camera support: cargo build --features camera");
+    }
+    if cfg.cameras.iter().any(|c| c.source.needs_gstreamer()) && !cfg!(feature = "rtsp") {
+        anyhow::bail!("built without RTSP support: cargo build --features rtsp");
+    }
+    Ok(())
+}
+
 /// Runs until `stop` turns true (or forever). Errors only for a configuration the devices cannot use.
 pub async fn run(cfg: Config, stop: watch::Receiver<bool>) -> anyhow::Result<()> {
-    let jobs = plan(&cfg, now_ms())?;
+    check_features(&cfg)?;
+    let boot = now_ms();
+    let jobs = plan(&cfg, boot)?;
     let sink = Sink::new(&cfg.output)?;
     let (tx, rx) = mpsc::channel(1024);
     let mut tasks = Vec::new();
@@ -191,10 +205,38 @@ pub async fn run(cfg: Config, stop: watch::Receiver<bool>) -> anyhow::Result<()>
         );
         tasks.push(tokio::spawn(poll_device(job, tx.clone(), stop.clone())));
     }
+    #[cfg(feature = "camera")]
+    let cameras: Vec<_> = cfg
+        .cameras
+        .iter()
+        .map(|cam| {
+            let base = cfg.camera_server(cam).unwrap_or_default();
+            tokio::spawn(crate::camera::runner::run_camera(
+                cam.clone(),
+                base,
+                cfg.state_dir.clone(),
+                boot,
+                tx.clone(),
+                stop.clone(),
+                crate::camera::runner::Options {
+                    heartbeat: Duration::from_secs(cfg.heartbeat_sec),
+                    ..Default::default()
+                },
+            ))
+        })
+        .collect();
     drop(tx);
     let sender = tokio::spawn(deliver(sink, rx, cfg.outbox.max_events, stop));
     for t in tasks {
         let _ = t.await;
+    }
+    #[cfg(feature = "camera")]
+    for t in cameras {
+        match t.await {
+            Ok(Err(e)) => tracing::error!("camera: {e:#}"),
+            Err(e) => tracing::error!("camera task: {e}"),
+            Ok(Ok(())) => {}
+        }
     }
     let _ = sender.await;
     Ok(())
@@ -202,6 +244,13 @@ pub async fn run(cfg: Config, stop: watch::Receiver<bool>) -> anyhow::Result<()>
 
 /// `--check`: connect to every device once, read each machine's tags and print them.
 pub async fn check(cfg: Config) -> anyhow::Result<()> {
+    check_features(&cfg)?;
+    if !cfg.cameras.is_empty() {
+        println!(
+            "{} camera(s): not checked here (run, and watch the camera's health in OEE Line)",
+            cfg.cameras.len()
+        );
+    }
     for mut job in plan(&cfg, now_ms())? {
         match job.reader.read(&job.tags).await {
             Err(e) => println!("{}: cannot read: {e:#}", job.reader.name()),
@@ -222,4 +271,31 @@ pub async fn check(cfg: Config) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cameras_need_the_features_they_use() {
+        let cfg = |kind: &str| -> Config {
+            serde_yaml::from_str(&format!(
+                "output: {{ kind: http, url: http://x, api_key: k }}\ncameras: [{{ token: vlc_a, source: {kind} }}]"
+            ))
+            .unwrap()
+        };
+        let fake = check_features(&cfg("{ kind: fake }"));
+        let rtsp = check_features(&cfg("{ kind: rtsp, url: rtsp://cam }"));
+        if cfg!(feature = "camera") {
+            assert!(fake.is_ok());
+        } else {
+            assert!(fake.unwrap_err().to_string().contains("--features camera"));
+        }
+        if cfg!(feature = "rtsp") {
+            assert!(rtsp.is_ok());
+        } else {
+            assert!(rtsp.unwrap_err().to_string().contains("--features"));
+        }
+    }
 }

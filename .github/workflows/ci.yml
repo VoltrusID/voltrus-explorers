@@ -42,6 +42,10 @@ jobs:
       - name: Crate tests
         run: cargo test -p mt-protocol -p mt-modbus -p mt-bacnet -p mt-dnp3 -p mt-s7 -p mt-ble -p mt-enip -p mt-serial -p mt-nats -p mt-mqtt -p mt-opcua -p mt-mtconnect -p focas-proto -p mt-secsgem -p mt-can -p mt-logic -p mt-melsec -p mt-fins -p mt-ethercat -p mt-store -p mt-update -p mt-connect -p oee-edge
 
+      # oee-edge's camera counter: pure-Rust vision, synthetic scenes, no GStreamer needed.
+      - name: oee-edge camera counter tests
+        run: cargo test -p oee-edge --features camera
+
       # Licence-key activation of the Windows build (the logic is portable; the machine id falls back to /etc/machine-id).
       - name: Licence key tests
         run: cargo test -p mt-store --features keys

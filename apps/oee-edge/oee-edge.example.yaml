@@ -65,3 +65,15 @@ machines:
     run: { address: "DB10.DBX0.0" }
     shots_total: { address: "DB10.DBD2" }
     reject_total: { address: "DB10.DBD6" }
+
+# Camera counter (build with --features camera; rtsp and video sources need --features rtsp).
+# The counting setup (rectangle, line, direction, part size) is drawn in OEE Line, Setup, Cameras (Pro);
+# only the video source is set here. Counts go out through `output` above as the machine's good_total.
+# state_dir: /var/lib/oee-edge         # per-camera total and snapshot queue (default ./oee-edge-state)
+# cameras:
+#   - token: vlc_replace_with_your_camera_token
+#     # server: https://oee.voltrus.id # default: output.url; required when output is mqtt
+#     source: { kind: rtsp, url: "rtsp://user:pass@192.168.10.60:554/stream1", width: 960, fps: 10 }
+#     # source: { kind: video, path: /home/me/clip.mp4, width: 960 }
+#     # source: { kind: frames, dir: ./pgm, fps: 10, repeat: false }   # binary PGM (P5) files in name order
+#     # source: { kind: fake, fps: 10, width: 320, height: 240, period_ms: 2000 }   # synthetic parts, demos
