@@ -365,9 +365,11 @@ try Bluetooth LE on real peripherals from the bundle (`dist/Voltrus Tools.app`),
 not `cargo run`. The sandboxed build needs the `com.apple.security.device.bluetooth`
 entitlement.
 
-Built from source, every tool is unlocked. The Mac App Store build
-(`--features store`) is a free download with a 14-day trial and a one-time
-unlock: how it is licensed, sandboxed, built and uploaded is in
+Built from source, every tool is unlocked. The sold builds (direct download,
+`--features license`, and Mac App Store, `--features store`) are a free
+download with a 14-day trial, then Voltrus Tools Pro, a monthly or yearly
+subscription that comes with a Voltrus account (one-time unlocks bought before
+keep working): how it is licensed, sandboxed, built and uploaded is in
 [docs/release.md](docs/release.md).
 
 Architecture: [docs/architecture.md](docs/architecture.md). Third-party

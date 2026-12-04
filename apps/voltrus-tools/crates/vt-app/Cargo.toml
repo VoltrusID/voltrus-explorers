@@ -13,11 +13,13 @@ name = "voltrus-tools"
 path = "src/main.rs"
 
 [features]
-# Mac App Store build: a 14-day trial, then a one-time unlock, bought through
-# StoreKit (see vt-store and docs/release.md). Without it everything is unlocked.
+# Mac App Store build: a 14-day trial, then the Voltrus Tools Pro subscription,
+# bought through StoreKit (see vt-store and docs/release.md). Without it
+# everything is unlocked.
 store = ["vt-store/store"]
 # Direct download (Developer ID DMG, scripts/build-dmg.sh): the same 14-day
-# trial, kept on this Mac, then a licence key bought in the Voltrus console.
+# trial, kept on this Mac, then Pro from the Voltrus account (legacy licence
+# keys still work).
 # Exclusive with `store`.
 license = ["vt-store/license"]
 

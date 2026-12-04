@@ -1,14 +1,14 @@
-//! The unlock sheet (start the trial, unlock, restore; in licence-key builds
-//! activate, buy or remove a key), the About sheet and the licence item in
-//! the status bar.
+//! The Pro sheet (start the trial, subscribe, sign in with Voltrus, restore;
+//! in licence-key builds also a legacy key), the About sheet and the licence
+//! item in the status bar.
 //!
 //! Before the trial starts the sheet says how long it lasts, what stops when
-//! it ends and what the unlock costs, as App Review guideline 3.1.1 asks; the
-//! direct download says the same.
+//! it ends and what Pro costs, as App Review guideline 3.1.1 asks; the direct
+//! download says the same.
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, FontWeight, MouseButton, SharedString, div, hsla, px};
-use vt_store::{Licence, TRIAL_DAYS};
+use vt_store::{GRACE_DAYS, Licence, PRO_MONTHLY, PRO_YEARLY, TRIAL_DAYS, format_date};
 use vt_ui::Icon;
 use vt_ui::components::{Button, IconButton, brand_mark, field, kbd, pill, section_label};
 use vt_ui::theme::*;
@@ -36,7 +36,8 @@ const PROTOCOLS: [&str; 14] = [
     "SECS/GEM",
 ];
 
-/// The trial or read-only state in the status bar; nothing once unlocked.
+/// The trial, Pro or read-only state in the status bar; nothing for the old
+/// unlock or source builds.
 pub fn status_item(model: &AppModel, cx: &mut Context<AppModel>) -> Option<AnyElement> {
     let theme = theme(cx).clone();
     let (glyph, text, color) = match model.licensing.licence {
@@ -50,7 +51,37 @@ pub fn status_item(model: &AppModel, cx: &mut Context<AppModel>) -> Option<AnyEl
                 theme.accent
             },
         ),
-        Licence::Expired => (Icon::Lock, "Read-only · Unlock".to_owned(), theme.warning),
+        Licence::Expired => (
+            Icon::Lock,
+            "Read-only · Subscribe".to_owned(),
+            theme.warning,
+        ),
+        Licence::Pro {
+            grace: true,
+            expires_at,
+            ..
+        } => (
+            Icon::CircleAlert,
+            match expires_at {
+                Some(ends) => format!("Pro ended {} · checking renewal", format_date(ends)),
+                None => "Pro · checking renewal".to_owned(),
+            },
+            theme.warning,
+        ),
+        Licence::Pro {
+            expires_at: Some(ends),
+            ..
+        } => (
+            Icon::CircleCheck,
+            format!("Pro until {}", format_date(ends)),
+            theme.fg_muted,
+        ),
+        Licence::Pro { .. } => (Icon::CircleCheck, "Pro".to_owned(), theme.fg_muted),
+        Licence::Fallback { cutoff } => (
+            Icon::CircleCheck,
+            format!("Pro (fallback: builds up to {})", format_date(cutoff)),
+            theme.fg_muted,
+        ),
         Licence::Unlocked | Licence::Unrestricted => return None,
     };
     let hover = theme.hover;
@@ -175,6 +206,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                         .px(SPACE_8)
                         .pb(SPACE_8)
                         .children(body.into_iter().map(|part| part.render(&theme, cx)))
+                        .when_some(account_row(model, cx), |this, row| this.child(row))
                         .when_some(key_entry(model, sheet, cx), |this, entry| this.child(entry)),
                 )
                 .when_some(licensing.notice.as_ref(), |this, (message, failed)| {
@@ -214,12 +246,95 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         .into_any_element()
 }
 
-/// Licence-key builds: the key field with Activate (and Move licence here
-/// once the server says the key is in use on another Mac), on the unlock
-/// sheet until the app is unlocked.
+/// Sold builds: the Voltrus account, with Sign in or Sign out.
+fn account_row(model: &AppModel, cx: &mut Context<AppModel>) -> Option<AnyElement> {
+    let licensing = &model.licensing;
+    if !licensing.has_account() || licensing.licence == Licence::Unrestricted {
+        return None;
+    }
+    let theme = theme(cx).clone();
+    let busy = licensing.busy;
+    let (text, button) = match &licensing.user {
+        Some(user) => (
+            if user.email.is_empty() {
+                "Signed in to Voltrus.".to_owned()
+            } else {
+                format!("Signed in as {}", user.email)
+            },
+            Button::new(
+                "licence-sign-out",
+                if busy == Some(Busy::SignOut) {
+                    "Signing out…"
+                } else {
+                    "Sign out"
+                },
+            )
+            .ghost()
+            .disabled(busy.is_some())
+            .on_click(cx.listener(|model, _, _, cx| model.sign_out(cx))),
+        ),
+        None => (
+            "Pro comes with your Voltrus account.".to_owned(),
+            Button::new(
+                "licence-sign-in",
+                if busy == Some(Busy::SignIn) {
+                    "Signing in…"
+                } else {
+                    "Sign in"
+                },
+            )
+            .disabled(busy.is_some())
+            .on_click(cx.listener(|model, _, window, cx| model.sign_in(window, cx))),
+        ),
+    };
+    let check = (licensing.user.is_some() && !licensing.licence.paid()).then(|| {
+        Button::new(
+            "licence-check",
+            if busy == Some(Busy::Check) {
+                "Checking…"
+            } else {
+                "Check again"
+            },
+        )
+        .ghost()
+        .icon(Icon::RefreshCw)
+        .disabled(busy.is_some())
+        .on_click(cx.listener(|model, _, _, cx| model.check_subscription(cx)))
+    });
+    Some(
+        div()
+            .flex()
+            .items_center()
+            .gap(SPACE_4)
+            .p(SPACE_5)
+            .rounded(RADIUS_LG)
+            .border_1()
+            .border_color(theme.border)
+            .child(vt_ui::icon(Icon::Voltrus, ICON_MD, theme.fg_muted))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(FONT_SMALL)
+                    .text_color(theme.fg_muted)
+                    .child(text),
+            )
+            .children(check)
+            .child(button)
+            .into_any_element(),
+    )
+}
+
+/// Licence-key builds: the legacy key field with Activate (and Move licence
+/// here once the server says the key is in use on another Mac), on the Pro
+/// sheet when "Enter licence key" opened it.
 fn key_entry(model: &AppModel, sheet: Sheet, cx: &mut Context<AppModel>) -> Option<AnyElement> {
     let licensing = &model.licensing;
-    if !licensing.uses_keys() || sheet != Sheet::Unlock || licensing.licence == Licence::Unlocked {
+    if !licensing.uses_keys()
+        || !licensing.show_key
+        || sheet != Sheet::Unlock
+        || licensing.licence.paid()
+    {
         return None;
     }
     let busy = licensing.busy;
@@ -262,8 +377,10 @@ fn key_entry(model: &AppModel, sheet: Sheet, cx: &mut Context<AppModel>) -> Opti
 
 /// One block of a sheet's body.
 enum Part {
-    /// Each protocol as a pill: what the trial and the unlock include.
+    /// Each protocol as a pill: what the trial and Pro include.
     Protocols,
+    /// Pro's plans: name and price.
+    Plans(Vec<(&'static str, String)>),
     /// A highlighted note with an icon.
     Note(Icon, SharedString),
     /// A heading and paragraphs.
@@ -284,6 +401,47 @@ impl Part {
                         .flex_wrap()
                         .gap(SPACE_3)
                         .children(PROTOCOLS.iter().map(|name| pill(*name, theme.accent))),
+                )
+                .into_any_element(),
+            Part::Plans(plans) => div()
+                .flex()
+                .flex_col()
+                .gap(SPACE_4)
+                .child(section_label("Voltrus Tools Pro", cx))
+                .child(div().flex().gap(SPACE_4).children(plans.into_iter().map(
+                    |(name, price)| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .gap(SPACE_2)
+                            .p(SPACE_5)
+                            .rounded(RADIUS_LG)
+                            .bg(theme.surface)
+                            .border_1()
+                            .border_color(theme.border)
+                            .child(
+                                div()
+                                    .text_size(FONT_SMALL)
+                                    .text_color(theme.fg_muted)
+                                    .child(name),
+                            )
+                            .child(
+                                div()
+                                    .text_size(FONT_EMPHASIS)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(price),
+                            )
+                    },
+                )))
+                .child(
+                    div()
+                        .text_size(FONT_SMALL)
+                        .text_color(theme.fg_muted)
+                        .child(
+                            "Every tool, plus Voltrus Connect: profile sync, teams, the AI \
+                             assistant and Remote.",
+                        ),
                 )
                 .into_any_element(),
             Part::Note(glyph, text) => div()
@@ -321,19 +479,29 @@ impl Part {
     }
 }
 
-/// "$49.00" from the App Store (or "$49" from the licence configuration), or
-/// nothing while it's unknown (offline).
-fn price(model: &AppModel) -> Option<String> {
-    model.licensing.prices.unlock.clone()
+/// Pro's prices: StoreKit's in store builds ("$12.99", made "$12.99/month"),
+/// `store.json`'s display strings in licence-key builds ("$12/month").
+fn plan_prices(model: &AppModel) -> (Option<String>, Option<String>) {
+    let prices = &model.licensing.prices;
+    let per = |price: &Option<String>, period: &str| {
+        price.as_ref().map(|price| {
+            if price.contains('/') {
+                price.clone()
+            } else {
+                format!("{price}/{period}")
+            }
+        })
+    };
+    (per(&prices.monthly, "month"), per(&prices.yearly, "year"))
 }
 
-/// "with a one-time purchase of $49.00", without the price while it's
-/// unknown (offline).
-fn for_price(model: &AppModel) -> String {
-    match price(model) {
-        Some(price) => format!("with a one-time purchase of {price}"),
-        None => "with a one-time purchase".to_owned(),
-    }
+/// The plans block, without prices while they're unknown (offline).
+fn plans(model: &AppModel) -> Part {
+    let (monthly, yearly) = plan_prices(model);
+    Part::Plans(vec![
+        ("Monthly", monthly.unwrap_or_else(|| "Monthly".to_owned())),
+        ("Yearly", yearly.unwrap_or_else(|| "Yearly".to_owned())),
+    ])
 }
 
 fn unlock_text(model: &AppModel) -> (SharedString, SharedString, Vec<Part>) {
@@ -349,11 +517,11 @@ fn unlock_text(model: &AppModel) -> (SharedString, SharedString, Vec<Part>) {
                     Icon::Clock,
                     format!(
                         "After {TRIAL_DAYS} days, connecting, simulating and writing stop until you \
-                         unlock Voltrus Tools {}. {read_only}",
-                        for_price(model)
+                         subscribe to Voltrus Tools Pro. {read_only}"
                     )
                     .into(),
                 ),
+                plans(model),
             ],
         ),
         Licence::Trial { days_left, .. } => (
@@ -362,13 +530,11 @@ fn unlock_text(model: &AppModel) -> (SharedString, SharedString, Vec<Part>) {
             } else {
                 format!("{} left in your free trial", days(days_left)).into()
             },
-            format!(
-                "Unlock Voltrus Tools {} to keep connecting, simulating and writing after the trial.",
-                for_price(model)
-            )
-            .into(),
+            "Subscribe to Voltrus Tools Pro to keep connecting, simulating and writing after the \
+             trial."
+                .into(),
             vec![
-                Part::Protocols,
+                plans(model),
                 Part::Note(
                     Icon::Info,
                     format!("When the trial ends the app turns read-only. {read_only}").into(),
@@ -376,19 +542,40 @@ fn unlock_text(model: &AppModel) -> (SharedString, SharedString, Vec<Part>) {
             ],
         ),
         Licence::Expired => (
-            "Your free trial has ended".into(),
+            "Voltrus Tools is read-only".into(),
+            "Subscribe to Voltrus Tools Pro to connect, simulate and write again.".into(),
+            vec![
+                Part::Note(Icon::Lock, read_only.into()),
+                plans(model),
+            ],
+        ),
+        Licence::Pro {
+            expires_at,
+            grace,
+            ..
+        } => (
+            "Voltrus Tools Pro".into(),
+            match (expires_at, grace) {
+                (Some(ends), true) => format!(
+                    "Your subscription ended on {}. Voltrus Tools keeps working for up to \
+                     {GRACE_DAYS} days while it checks for a renewal.",
+                    format_date(ends)
+                ),
+                (Some(ends), false) => format!("Pro until {}. Thank you!", format_date(ends)),
+                (None, _) => "Pro, with no end date. Thank you!".to_owned(),
+            }
+            .into(),
+            vec![Part::Protocols],
+        ),
+        Licence::Fallback { cutoff } => (
+            "Your Pro subscription has ended".into(),
             format!(
-                "Unlock Voltrus Tools {} to connect, simulate and write again.",
-                for_price(model)
+                "This version stays yours: builds released up to {} keep working. Subscribe again \
+                 for newer versions.",
+                format_date(cutoff)
             )
             .into(),
-            vec![
-                Part::Note(
-                    Icon::Lock,
-                    format!("Voltrus Tools is read-only now. {read_only}").into(),
-                ),
-                Part::Protocols,
-            ],
+            vec![plans(model)],
         ),
         Licence::Unlocked => (
             "Voltrus Tools is unlocked".into(),
@@ -418,9 +605,18 @@ fn about_text(model: &AppModel) -> (SharedString, SharedString, Vec<Part>) {
         Licence::Trial { days_left, .. } => {
             format!("Free trial: {} left.", days(days_left))
         }
-        Licence::Expired => {
-            "The free trial has ended: Voltrus Tools is read-only until you unlock it.".to_owned()
-        }
+        Licence::Expired => "Read-only until you subscribe to Voltrus Tools Pro.".to_owned(),
+        Licence::Pro {
+            expires_at: Some(ends),
+            grace: false,
+            ..
+        } => format!("Voltrus Tools Pro until {}.", format_date(ends)),
+        Licence::Pro { grace: true, .. } => "Voltrus Tools Pro: checking for a renewal.".to_owned(),
+        Licence::Pro { .. } => "Voltrus Tools Pro.".to_owned(),
+        Licence::Fallback { cutoff } => format!(
+            "Pro fallback licence: builds released up to {} work for good.",
+            format_date(cutoff)
+        ),
         Licence::Unlocked if licensing.uses_keys() => {
             "Unlocked with a licence key. Thank you for buying Voltrus Tools.".to_owned()
         }
@@ -444,7 +640,18 @@ fn about_text(model: &AppModel) -> (SharedString, SharedString, Vec<Part>) {
         "Voltrus Tools".into(),
         format!("Version {} · {edition}", env!("CARGO_PKG_VERSION")).into(),
         vec![
-            Part::Section("Licence", vec![state.into()]),
+            Part::Section(
+                "Licence",
+                std::iter::once(state.into())
+                    .chain(licensing.user.as_ref().map(|user| {
+                        if user.email.is_empty() {
+                            SharedString::from("Signed in to Voltrus.")
+                        } else {
+                            format!("Signed in to Voltrus as {}.", user.email).into()
+                        }
+                    }))
+                    .collect(),
+            ),
             Part::Section("Software licence", software),
             Part::Section(
                 "Trademarks",
@@ -473,18 +680,25 @@ fn footer(model: &AppModel, sheet: Sheet, cx: &mut Context<AppModel>) -> AnyElem
             label
         }
     };
-    let unlock_label = waiting(
-        Busy::Unlock,
-        match price(model) {
-            Some(price) => format!("Unlock · {price}"),
-            None => "Unlock".to_owned(),
-        },
-    );
-    let unlock = |primary: bool| {
-        let button = Button::new("licence-unlock", unlock_label.clone())
-            .icon(Icon::LockOpen)
+    let (monthly_price, yearly_price) = plan_prices(model);
+    let plan = |product: &'static str, primary: bool| {
+        let (id, item, name, price) = if product == PRO_MONTHLY {
+            ("licence-monthly", Busy::Monthly, "Monthly", &monthly_price)
+        } else {
+            ("licence-yearly", Busy::Yearly, "Yearly", &yearly_price)
+        };
+        let label = waiting(
+            item,
+            match price {
+                Some(price) => format!("{name} · {price}"),
+                None => format!("Subscribe {}", name.to_lowercase()),
+            },
+        );
+        let button = Button::new(id, label)
             .disabled(busy.is_some())
-            .on_click(cx.listener(|model, _, _, cx| model.buy(Busy::Unlock, cx)));
+            .on_click(cx.listener(move |model, _, window, cx| {
+                model.subscribe(product, window, cx);
+            }));
         if primary { button.primary() } else { button }
     };
     let restore = Button::new(
@@ -498,8 +712,17 @@ fn footer(model: &AppModel, sheet: Sheet, cx: &mut Context<AppModel>) -> AnyElem
     let done = Button::new("licence-done", "Done")
         .primary()
         .on_click(cx.listener(|model, _, window, cx| model.close_licence_sheet(window, cx)));
+    let open_pro = Button::new("licence-open-unlock", "Voltrus Tools Pro…")
+        .icon(Icon::LockOpen)
+        .on_click(cx.listener(|model, _, _, cx| {
+            model.open_licence_sheet(Sheet::Unlock, cx);
+        }));
     let sells = licensing.sells();
     let licence = licensing.licence;
+    let renews = "Pro renews automatically until you cancel it in your Apple Account settings at \
+                  least 24 hours before the period ends. Terms: \
+                  apple.com/legal/internet-services/itunes/dev/stdeula · Privacy: \
+                  voltrus.id/voltrus-tools/privacy";
 
     let mut buttons: Vec<AnyElement> = Vec::new();
     let mut fine_print = None;
@@ -507,7 +730,7 @@ fn footer(model: &AppModel, sheet: Sheet, cx: &mut Context<AppModel>) -> AnyElem
         (Sheet::Unlock, Licence::NotStarted) => {
             buttons.push(restore.into_any_element());
             buttons.push(div().flex_1().into_any_element());
-            buttons.push(unlock(false).into_any_element());
+            buttons.push(plan(PRO_YEARLY, false).into_any_element());
             buttons.push(
                 Button::new(
                     "licence-trial",
@@ -516,35 +739,34 @@ fn footer(model: &AppModel, sheet: Sheet, cx: &mut Context<AppModel>) -> AnyElem
                 .primary()
                 .icon(Icon::Play)
                 .disabled(busy.is_some())
-                .on_click(cx.listener(|model, _, _, cx| model.buy(Busy::Trial, cx)))
+                .on_click(cx.listener(|model, _, _, cx| model.start_trial(cx)))
                 .into_any_element(),
             );
             fine_print = Some(
-                "The trial is a free in-app purchase. The unlock is a one-time purchase, not a \
-                 subscription.",
+                "The trial is a free in-app purchase. Pro renews automatically until you cancel \
+                 it in your Apple Account settings.",
             );
         }
-        (Sheet::Unlock, Licence::Trial { .. } | Licence::Expired) => {
+        (Sheet::Unlock, Licence::Trial { .. } | Licence::Expired | Licence::Fallback { .. }) => {
             buttons.push(restore.into_any_element());
             buttons.push(div().flex_1().into_any_element());
-            buttons.push(unlock(true).into_any_element());
-            fine_print =
-                Some("A one-time purchase through your Apple Account, not a subscription.");
+            buttons.push(plan(PRO_MONTHLY, false).into_any_element());
+            buttons.push(plan(PRO_YEARLY, true).into_any_element());
+            fine_print = Some(renews);
         }
-        (Sheet::About, Licence::NotStarted | Licence::Trial { .. } | Licence::Expired) => {
+        (
+            Sheet::About,
+            Licence::NotStarted
+            | Licence::Trial { .. }
+            | Licence::Expired
+            | Licence::Fallback { .. },
+        ) => {
             buttons.push(restore.into_any_element());
             buttons.push(div().flex_1().into_any_element());
-            buttons.push(
-                Button::new("licence-open-unlock", "Unlock…")
-                    .icon(Icon::LockOpen)
-                    .on_click(cx.listener(|model, _, _, cx| {
-                        model.open_licence_sheet(Sheet::Unlock, cx);
-                    }))
-                    .into_any_element(),
-            );
+            buttons.push(open_pro.into_any_element());
             buttons.push(done.into_any_element());
         }
-        (Sheet::About, Licence::Unlocked) if sells => {
+        (_, Licence::Unlocked | Licence::Pro { .. }) if sells => {
             buttons.push(restore.into_any_element());
             buttons.push(div().flex_1().into_any_element());
             buttons.push(done.into_any_element());
@@ -557,8 +779,9 @@ fn footer(model: &AppModel, sheet: Sheet, cx: &mut Context<AppModel>) -> AnyElem
     footer_frame(buttons, fine_print, sheet, licence, &theme, cx)
 }
 
-/// Licence-key builds' buttons: start the trial, buy a key in the browser,
-/// remove the key. Activating is next to the key field.
+/// Licence-key builds' buttons: start the trial, subscribe on voltrus.id,
+/// open the legacy key field, remove the key. Activating is next to the key
+/// field; signing in is in the account row.
 fn key_buttons(
     model: &AppModel,
     sheet: Sheet,
@@ -566,17 +789,24 @@ fn key_buttons(
 ) -> (Vec<AnyElement>, Option<&'static str>) {
     let licensing = &model.licensing;
     let busy = licensing.busy;
-    let buy = |primary: bool| {
-        let label = match price(model) {
-            Some(price) => format!("Buy licence · {price}"),
-            None => "Buy licence".to_owned(),
-        };
-        let button = Button::new("licence-buy", label)
-            .icon(Icon::Download)
+    let subscribe = |primary: bool| {
+        let button = Button::new("licence-subscribe", "Subscribe")
+            .icon(Icon::Zap)
             .disabled(busy.is_some())
-            .on_click(cx.listener(|model, _, _, cx| model.open_buy_page(cx)));
+            .on_click(cx.listener(|model, _, _, cx| model.open_subscribe_page(cx)));
         if primary { button.primary() } else { button }
     };
+    let key_toggle = Button::new(
+        "licence-key-toggle",
+        if licensing.show_key {
+            "Hide licence key"
+        } else {
+            "Enter licence key"
+        },
+    )
+    .ghost()
+    .icon(Icon::Keyboard)
+    .on_click(cx.listener(|model, _, window, cx| model.toggle_key_entry(window, cx)));
     let remove = Button::new(
         "licence-remove-key",
         match (busy, licensing.confirm) {
@@ -593,33 +823,42 @@ fn key_buttons(
         .primary()
         .on_click(cx.listener(|model, _, window, cx| model.close_licence_sheet(window, cx)));
     let spacer = || div().flex_1().into_any_element();
-    let once = "A one-time purchase in the Voltrus console, not a subscription. A key unlocks \
-                one Mac at a time; activating needs the internet once.";
+    let how = "Subscribe on voltrus.id, then sign in here with the same Voltrus account. A licence \
+               key bought before subscriptions still works.";
 
     match (sheet, licensing.licence) {
         (Sheet::Unlock, Licence::NotStarted) => (
             vec![
-                buy(false).into_any_element(),
+                key_toggle.into_any_element(),
                 spacer(),
+                subscribe(false).into_any_element(),
                 Button::new("licence-trial", "Start free trial")
                     .primary()
                     .icon(Icon::Play)
                     .disabled(busy.is_some())
-                    .on_click(cx.listener(|model, _, _, cx| model.buy(Busy::Trial, cx)))
+                    .on_click(cx.listener(|model, _, _, cx| model.start_trial(cx)))
                     .into_any_element(),
             ],
-            Some(
-                "The trial needs no account and no payment. The licence is a one-time purchase, \
-                 not a subscription.",
-            ),
+            Some("The trial needs no account and no payment."),
         ),
-        (Sheet::Unlock, Licence::Trial { .. } | Licence::Expired) => {
-            (vec![spacer(), buy(true).into_any_element()], Some(once))
-        }
-        (Sheet::About, Licence::NotStarted | Licence::Trial { .. } | Licence::Expired) => (
+        (Sheet::Unlock, Licence::Trial { .. } | Licence::Expired | Licence::Fallback { .. }) => (
+            vec![
+                key_toggle.into_any_element(),
+                spacer(),
+                subscribe(true).into_any_element(),
+            ],
+            Some(how),
+        ),
+        (
+            Sheet::About,
+            Licence::NotStarted
+            | Licence::Trial { .. }
+            | Licence::Expired
+            | Licence::Fallback { .. },
+        ) => (
             vec![
                 spacer(),
-                Button::new("licence-open-unlock", "Unlock…")
+                Button::new("licence-open-unlock", "Voltrus Tools Pro…")
                     .icon(Icon::LockOpen)
                     .on_click(cx.listener(|model, _, _, cx| {
                         model.open_licence_sheet(Sheet::Unlock, cx);
@@ -676,7 +915,9 @@ fn footer_frame(
 fn primary_hint(sheet: Sheet, licence: Licence) -> &'static str {
     match (sheet, licence) {
         (Sheet::Unlock, Licence::NotStarted) => "start trial",
-        (Sheet::Unlock, Licence::Trial { .. } | Licence::Expired) => "unlock",
+        (Sheet::Unlock, Licence::Trial { .. } | Licence::Expired | Licence::Fallback { .. }) => {
+            "subscribe"
+        }
         _ => "done",
     }
 }

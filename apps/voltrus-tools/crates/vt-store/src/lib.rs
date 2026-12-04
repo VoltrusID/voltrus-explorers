@@ -12,6 +12,15 @@
 //!   same 14-day trial, started by the user on this Mac and kept in the cache
 //!   and the Keychain marks ([`Cache::start_trial`]), then the same read-only
 //!   state, unlocked by a licence key ([`license`]).
+//! - Both sold builds now sell **Voltrus Tools Pro**, a subscription that is
+//!   the Voltrus Connect entitlement of the user's Voltrus account
+//!   ([`account`], `GET /api/connect/me`). The App Store build also sells it
+//!   as auto-renewable subscriptions ([`PRO_MONTHLY`], [`PRO_YEARLY`]) and
+//!   trusts StoreKit's verified entitlement at once. After 12 paid months the
+//!   account earns a perpetual fallback: builds released on or before its
+//!   cutoff ([`BUILD_TIME`]) keep working without the subscription. The old
+//!   one-time unlock (App Store item or `VOLTRUS-TOOLS` key) keeps working for
+//!   good.
 //!
 //! [`Licence::evaluate`] turns the verified entitlements and the time into the
 //! licence; [`Cache`] keeps the last verified entitlements on disk so the app
@@ -33,18 +42,81 @@ compile_error!(
     "the `store` (App Store) and `license` (licence key) features are different ways to sell Voltrus Tools; enable one"
 );
 
+pub mod account;
 pub mod app_store;
 pub mod license;
 
 /// The free "14-day Trial" non-consumable: buying it starts the trial.
 pub const TRIAL_PRODUCT: &str = "com.joyodigitama.voltrustools.trial14";
-/// The one-time unlock, a non-consumable.
+/// The one-time unlock, a non-consumable. No longer offered, honoured for
+/// good.
 pub const UNLOCK_PRODUCT: &str = "com.joyodigitama.voltrustools.unlock";
-pub const PRODUCTS: [&str; 2] = [TRIAL_PRODUCT, UNLOCK_PRODUCT];
+/// Voltrus Tools Pro, monthly: an auto-renewable subscription.
+pub const PRO_MONTHLY: &str = "com.joyodigitama.voltrustools.connect.monthly";
+/// Voltrus Tools Pro, yearly, in the same subscription group.
+pub const PRO_YEARLY: &str = "com.joyodigitama.voltrustools.connect.yearly";
+pub const SUBSCRIPTIONS: [&str; 2] = [PRO_MONTHLY, PRO_YEARLY];
+pub const PRODUCTS: [&str; 4] = [TRIAL_PRODUCT, UNLOCK_PRODUCT, PRO_MONTHLY, PRO_YEARLY];
 
 pub const TRIAL_DAYS: i64 = 14;
 const DAY: i64 = 86_400;
 pub const TRIAL_SECONDS: i64 = TRIAL_DAYS * DAY;
+/// How long Pro keeps working past its last known expiry while the server
+/// (or StoreKit) can't be asked.
+pub const GRACE_DAYS: i64 = 7;
+pub const GRACE_SECONDS: i64 = GRACE_DAYS * DAY;
+
+/// When this build was released (Unix seconds): `VOLTRUS_TOOLS_BUILD_TIME`
+/// from the release scripts, else the git commit time (see `build.rs`).
+/// `None` when neither was known: then no fallback licence applies.
+pub const BUILD_TIME: Option<i64> = parse_seconds(env!("VT_BUILD_TIME"));
+
+const fn parse_seconds(text: &str) -> Option<i64> {
+    let bytes = text.as_bytes();
+    if bytes.is_empty() || bytes.len() > 12 {
+        return None;
+    }
+    let mut value: i64 = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        let digit = bytes[i];
+        if !digit.is_ascii_digit() {
+            return None;
+        }
+        value = value * 10 + (digit - b'0') as i64;
+        i += 1;
+    }
+    Some(value)
+}
+
+/// "1 Jan 2027": the UTC calendar day of `seconds` (Unix), for "Pro until".
+pub fn format_date(seconds: i64) -> String {
+    // Howard Hinnant's days-to-civil algorithm.
+    let days = seconds.div_euclid(DAY);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let name = usize::try_from(month - 1)
+        .ok()
+        .and_then(|index| MONTHS.get(index))
+        .copied()
+        .unwrap_or("?");
+    format!("{day} {name} {year}")
+}
+
+/// Unix milliseconds (the Connect API's unit) to seconds.
+pub const fn ms_to_seconds(ms: i64) -> i64 {
+    ms.div_euclid(1000)
+}
 
 /// Whether this binary sells the app through the App Store.
 pub const fn store_build() -> bool {
@@ -62,12 +134,102 @@ pub const fn sells() -> bool {
     store_build() || license_build()
 }
 
-/// What the App Store verified this Apple ID owns. Times are Unix seconds.
+/// Where an active Pro subscription comes from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProSource {
+    /// Bought in the Voltrus console (or a console licence).
+    Console,
+    /// An App Store subscription linked to the account.
+    AppStore,
+    /// A Sandbox / TestFlight App Store subscription.
+    AppStoreSandbox,
+    /// A seat in a team pack the team's owner bought.
+    TeamSeat,
+    /// StoreKit's own verified entitlement on this Mac, not yet confirmed by
+    /// the account.
+    StoreKit,
+    #[default]
+    #[serde(other)]
+    Other,
+}
+
+impl ProSource {
+    /// `/me`'s `entitlement.source`.
+    pub fn from_api(source: &str) -> Self {
+        match source {
+            "console" => Self::Console,
+            "app_store" => Self::AppStore,
+            "app_store_sandbox" => Self::AppStoreSandbox,
+            "team_seat" => Self::TeamSeat,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// An active Pro subscription as last confirmed. Times are Unix seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pro {
+    /// When the paid period ends; `None` for a licence that never expires.
+    pub expires_at: Option<i64>,
+    pub source: ProSource,
+}
+
+impl Pro {
+    /// The one that lasts longer.
+    fn later(self, other: Self) -> Self {
+        match (self.expires_at, other.expires_at) {
+            (None, _) => self,
+            (_, None) => other,
+            (Some(a), Some(b)) if b > a => other,
+            _ => self,
+        }
+    }
+}
+
+/// What the user's Voltrus account grants, from `GET /api/connect/me`. Kept
+/// with the sign-in (Keychain on macOS), not in `licence.json`, so editing
+/// the cache file can't forge it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountEntitlement {
+    /// `None` when the account has no active subscription.
+    #[serde(default)]
+    pub pro: Option<Pro>,
+    /// The perpetual fallback: builds released on or before this time (Unix
+    /// seconds) work for good.
+    #[serde(default)]
+    pub fallback_cutoff: Option<i64>,
+}
+
+/// What this Mac's user owns. Times are Unix seconds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entitlements {
+    /// The legacy one-time unlock (App Store item or licence key).
     pub unlocked: bool,
     /// Original purchase date of the trial item: the trial's start.
     pub trial_started: Option<i64>,
+    /// Store builds: the expiry of a Pro subscription StoreKit verified on
+    /// this Mac, so a purchase unlocks at once even if the console is
+    /// unreachable.
+    #[serde(default)]
+    pub store_pro: Option<i64>,
+    /// From the Voltrus account; loaded from the sign-in's vault.
+    #[serde(skip)]
+    pub account: AccountEntitlement,
+}
+
+impl Entitlements {
+    /// The longest-lasting Pro known: the account's or StoreKit's.
+    pub fn pro(&self) -> Option<Pro> {
+        let store = self.store_pro.map(|expires| Pro {
+            expires_at: Some(expires),
+            source: ProSource::StoreKit,
+        });
+        match (self.account.pro, store) {
+            (Some(account), Some(store)) => Some(account.later(store)),
+            (account, store) => account.or(store),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,15 +246,64 @@ pub enum Licence {
         days_left: i64,
     },
     Expired,
+    /// The legacy one-time unlock.
     Unlocked,
+    /// Voltrus Tools Pro.
+    Pro {
+        /// Unix seconds; `None` never expires.
+        expires_at: Option<i64>,
+        source: ProSource,
+        /// Past `expires_at` but within [`GRACE_DAYS`]: the renewal hasn't
+        /// been confirmed yet (offline).
+        grace: bool,
+    },
+    /// No subscription, but this build is covered by the account's
+    /// perpetual fallback.
+    Fallback {
+        /// Unix seconds: builds released up to here.
+        cutoff: i64,
+    },
 }
 
 impl Licence {
     /// The licence at `now` (Unix seconds, already clock-checked by
-    /// [`Cache::observe`]).
+    /// [`Cache::observe`]) for this build.
     pub fn evaluate(entitlements: &Entitlements, now: i64) -> Self {
+        Self::evaluate_build(entitlements, now, BUILD_TIME)
+    }
+
+    /// [`Licence::evaluate`] for a build released at `build_time`.
+    ///
+    /// The legacy unlock wins, then Pro (until its expiry plus
+    /// [`GRACE_DAYS`]), then the fallback when `build_time` is on or before
+    /// its cutoff, then the trial.
+    pub fn evaluate_build(entitlements: &Entitlements, now: i64, build_time: Option<i64>) -> Self {
         if entitlements.unlocked {
             return Self::Unlocked;
+        }
+        if let Some(pro) = entitlements.pro() {
+            match pro.expires_at {
+                None => {
+                    return Self::Pro {
+                        expires_at: None,
+                        source: pro.source,
+                        grace: false,
+                    };
+                }
+                Some(expires) if now < expires.saturating_add(GRACE_SECONDS) => {
+                    return Self::Pro {
+                        expires_at: Some(expires),
+                        source: pro.source,
+                        grace: now >= expires,
+                    };
+                }
+                Some(_) => {}
+            }
+        }
+        if let (Some(cutoff), Some(built)) = (entitlements.account.fallback_cutoff, build_time)
+            && built <= cutoff
+        {
+            return Self::Fallback { cutoff };
         }
         let Some(started) = entitlements.trial_started else {
             return Self::NotStarted;
@@ -116,7 +327,20 @@ impl Licence {
     pub fn can_operate(self) -> bool {
         matches!(
             self,
-            Self::Unrestricted | Self::Trial { .. } | Self::Unlocked
+            Self::Unrestricted
+                | Self::Trial { .. }
+                | Self::Unlocked
+                | Self::Pro { .. }
+                | Self::Fallback { .. }
+        )
+    }
+
+    /// Whether the user has paid for this copy (Pro, the fallback or the old
+    /// unlock): no paywall to show.
+    pub fn paid(self) -> bool {
+        matches!(
+            self,
+            Self::Unlocked | Self::Pro { .. } | Self::Fallback { .. }
         )
     }
 }
@@ -235,7 +459,17 @@ impl Cache {
         self.entitlements = Entitlements {
             unlocked: fresh.entitlements.unlocked,
             trial_started,
+            // StoreKit answers subscriptions from its on-device cache too, so
+            // its answer is definitive: an expired or refunded one is gone.
+            store_pro: fresh.entitlements.store_pro,
+            account: self.entitlements.account,
         };
+    }
+
+    /// Take the Voltrus account's entitlement: a fresh `/me` answer, or the
+    /// one saved with the sign-in at launch. Signing out passes the default.
+    pub fn set_account(&mut self, account: AccountEntitlement) {
+        self.entitlements.account = account;
     }
 
     /// Start the trial now, in builds without StoreKit (licence keys): the
@@ -251,9 +485,17 @@ impl Cache {
         true
     }
 
-    /// A purchase StoreKit just verified.
-    pub fn purchased(&mut self, product: &str, original: i64) {
-        if product == UNLOCK_PRODUCT {
+    /// A purchase StoreKit just verified. `expires` is a subscription's end.
+    pub fn purchased(&mut self, product: &str, original: i64, expires: Option<i64>) {
+        if SUBSCRIPTIONS.contains(&product) {
+            if let Some(expires) = expires {
+                self.entitlements.store_pro = Some(
+                    self.entitlements
+                        .store_pro
+                        .map_or(expires, |known| known.max(expires)),
+                );
+            }
+        } else if product == UNLOCK_PRODUCT {
             self.entitlements.unlocked = true;
         } else if product == TRIAL_PRODUCT {
             self.entitlements.trial_started = Some(
@@ -354,6 +596,10 @@ mod keychain {
 pub struct Prices {
     pub trial: Option<String>,
     pub unlock: Option<String>,
+    /// Pro, monthly ("$12/month" in licence builds, StoreKit's "$12.99"
+    /// in store builds).
+    pub monthly: Option<String>,
+    pub yearly: Option<String>,
 }
 
 /// One StoreKit answer.
@@ -363,6 +609,9 @@ pub struct Snapshot {
     pub prices: Prices,
     /// The newest App Store signature time among the entitlements.
     pub signed: Option<i64>,
+    /// The signed transactions (JWS) of the Pro subscriptions, to link to the
+    /// Voltrus account (`POST /api/connect/app-store/transactions`).
+    pub transactions: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -379,6 +628,12 @@ struct BridgeEntitlement {
     product: String,
     original: i64,
     signed: i64,
+    /// A subscription's expiry.
+    #[serde(default)]
+    expires: Option<i64>,
+    /// `VerificationResult.jwsRepresentation`.
+    #[serde(default)]
+    jws: Option<String>,
 }
 
 impl Snapshot {
@@ -395,11 +650,26 @@ impl Snapshot {
             prices: Prices {
                 trial: answer.prices.get(TRIAL_PRODUCT).cloned(),
                 unlock: answer.prices.get(UNLOCK_PRODUCT).cloned(),
+                monthly: answer.prices.get(PRO_MONTHLY).cloned(),
+                yearly: answer.prices.get(PRO_YEARLY).cloned(),
             },
             ..Self::default()
         };
         for owned in answer.entitlements {
-            if owned.product == UNLOCK_PRODUCT {
+            if SUBSCRIPTIONS.contains(&owned.product.as_str()) {
+                let Some(expires) = owned.expires else {
+                    continue;
+                };
+                snapshot.entitlements.store_pro = Some(
+                    snapshot
+                        .entitlements
+                        .store_pro
+                        .map_or(expires, |known| known.max(expires)),
+                );
+                if let Some(jws) = owned.jws {
+                    snapshot.transactions.push(jws);
+                }
+            } else if owned.product == UNLOCK_PRODUCT {
                 snapshot.entitlements.unlocked = true;
             } else if owned.product == TRIAL_PRODUCT {
                 snapshot.entitlements.trial_started = Some(
@@ -422,11 +692,15 @@ impl Snapshot {
 }
 
 /// How a purchase ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     /// Verified; `original` is the item's first purchase date (Unix seconds).
     Purchased {
         original: i64,
+        /// A subscription's expiry.
+        expires: Option<i64>,
+        /// The signed transaction, to link to the Voltrus account.
+        jws: Option<String>,
     },
     /// Waiting for approval (Ask to Buy); it arrives later as an update.
     Pending,
@@ -437,6 +711,10 @@ pub enum Outcome {
 struct BridgePurchase {
     result: String,
     original: Option<i64>,
+    #[serde(default)]
+    expires: Option<i64>,
+    #[serde(default)]
+    jws: Option<String>,
     message: Option<String>,
 }
 
@@ -446,7 +724,11 @@ impl Outcome {
         let answer: BridgePurchase = serde_json::from_str(json)
             .map_err(|error| StoreError::Failed(format!("unreadable App Store answer: {error}")))?;
         match (answer.result.as_str(), answer.original) {
-            ("purchased", Some(original)) => Ok(Self::Purchased { original }),
+            ("purchased", Some(original)) => Ok(Self::Purchased {
+                original,
+                expires: answer.expires,
+                jws: answer.jws,
+            }),
             ("pending", _) => Ok(Self::Pending),
             ("cancelled", _) => Ok(Self::Cancelled),
             _ => Err(StoreError::Failed(answer.message.unwrap_or_else(|| {
@@ -482,8 +764,8 @@ mod tests {
 
     fn trial(started: i64) -> Entitlements {
         Entitlements {
-            unlocked: false,
             trial_started: Some(started),
+            ..Entitlements::default()
         }
     }
 
@@ -556,6 +838,7 @@ mod tests {
         let bought = Entitlements {
             unlocked: true,
             trial_started: Some(T0 - 100 * DAY),
+            ..Entitlements::default()
         };
         assert_eq!(Licence::evaluate(&bought, T0), Licence::Unlocked);
         assert!(Licence::Unlocked.can_operate());
@@ -605,7 +888,7 @@ mod tests {
         let mut cache = Cache {
             entitlements: Entitlements {
                 unlocked: true,
-                trial_started: None,
+                ..Entitlements::default()
             },
             high_water: T0 + 900 * DAY,
         };
@@ -619,6 +902,7 @@ mod tests {
             entitlements: trial(T0),
             prices: Prices::default(),
             signed: Some(T0 + 20 * DAY),
+            transactions: Vec::new(),
         });
         // The local clock says day 2, the App Store signed on day 20.
         assert_eq!(cache.licence(T0 + 2 * DAY), Licence::Expired);
@@ -652,6 +936,7 @@ mod tests {
             entitlements: Entitlements {
                 unlocked: true,
                 trial_started: Some(T0),
+                ..Entitlements::default()
             },
             high_water: T0,
         };
@@ -675,7 +960,7 @@ mod tests {
         assert!(cache.entitlements.trial_started.is_some());
         assert_eq!(cache.licence(T0), Licence::Expired);
         // ... and starting it again there counts from the first start.
-        cache.purchased(TRIAL_PRODUCT, T0 + 20 * DAY);
+        cache.purchased(TRIAL_PRODUCT, T0 + 20 * DAY, None);
         assert_eq!(cache.licence(T0 + 20 * DAY), Licence::Expired);
     }
 
@@ -732,6 +1017,7 @@ mod tests {
             entitlements: trial(T0),
             prices: Prices::default(),
             signed: Some(T0),
+            transactions: Vec::new(),
         });
         assert_eq!(reloaded.licence(T0 + DAY), four_days_left);
 
@@ -749,13 +1035,13 @@ mod tests {
     #[test]
     fn purchases_update_the_cache() {
         let mut cache = Cache::default();
-        cache.purchased(TRIAL_PRODUCT, T0);
+        cache.purchased(TRIAL_PRODUCT, T0, None);
         assert!(cache.licence(T0).can_operate());
-        cache.purchased(UNLOCK_PRODUCT, T0 + DAY);
+        cache.purchased(UNLOCK_PRODUCT, T0 + DAY, None);
         assert_eq!(cache.licence(T0 + 99 * DAY), Licence::Unlocked);
         // Unknown products change nothing.
         let before = cache;
-        cache.purchased("com.example.other", T0);
+        cache.purchased("com.example.other", T0, None);
         assert_eq!(cache, before);
     }
 
@@ -884,13 +1170,288 @@ mod tests {
         let mut fresh = Cache {
             entitlements: Entitlements {
                 unlocked: true,
-                trial_started: None,
+                ..Entitlements::default()
             },
             high_water: T0,
         };
         assert_eq!(fresh.licence(T0), Licence::Unlocked);
         fresh.entitlements.unlocked = false;
         assert_eq!(fresh.licence(T0), Licence::NotStarted);
+    }
+
+    // ── Voltrus Tools Pro ───────────────────────────────────────────────
+
+    /// A build released at T0.
+    const BUILT: Option<i64> = Some(T0);
+
+    fn pro(expires_at: Option<i64>) -> Entitlements {
+        Entitlements {
+            account: AccountEntitlement {
+                pro: Some(Pro {
+                    expires_at,
+                    source: ProSource::Console,
+                }),
+                fallback_cutoff: None,
+            },
+            ..Entitlements::default()
+        }
+    }
+
+    fn fallback(cutoff: i64) -> Entitlements {
+        Entitlements {
+            account: AccountEntitlement {
+                pro: None,
+                fallback_cutoff: Some(cutoff),
+            },
+            ..Entitlements::default()
+        }
+    }
+
+    #[test]
+    fn an_active_subscription_is_pro() {
+        let licence = Licence::evaluate_build(&pro(Some(T0 + 30 * DAY)), T0, BUILT);
+        assert_eq!(
+            licence,
+            Licence::Pro {
+                expires_at: Some(T0 + 30 * DAY),
+                source: ProSource::Console,
+                grace: false
+            }
+        );
+        assert!(licence.can_operate() && licence.paid());
+        // A console licence that never expires.
+        assert!(matches!(
+            Licence::evaluate_build(&pro(None), T0 + 9000 * DAY, BUILT),
+            Licence::Pro {
+                expires_at: None,
+                grace: false,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn an_expired_subscription_runs_seven_days_of_grace_then_stops() {
+        let ends = T0 + 30 * DAY;
+        let within = Licence::evaluate_build(&pro(Some(ends)), ends + 6 * DAY, BUILT);
+        assert_eq!(
+            within,
+            Licence::Pro {
+                expires_at: Some(ends),
+                source: ProSource::Console,
+                grace: true
+            }
+        );
+        assert!(within.can_operate());
+        assert!(
+            Licence::evaluate_build(&pro(Some(ends)), ends + GRACE_SECONDS - 1, BUILT)
+                .can_operate()
+        );
+        // After the grace, without a trial: the trial was never started.
+        assert_eq!(
+            Licence::evaluate_build(&pro(Some(ends)), ends + GRACE_SECONDS, BUILT),
+            Licence::NotStarted
+        );
+        // With a trial used long ago: read-only.
+        let mut lapsed = pro(Some(ends));
+        lapsed.trial_started = Some(T0 - 100 * DAY);
+        assert_eq!(
+            Licence::evaluate_build(&lapsed, ends + 8 * DAY, BUILT),
+            Licence::Expired
+        );
+    }
+
+    #[test]
+    fn turning_the_clock_back_never_extends_pro() {
+        let ends = T0 + 30 * DAY;
+        let mut cache = Cache {
+            entitlements: pro(Some(ends)),
+            high_water: 0,
+        };
+        assert!(cache.licence(ends + 10 * DAY) == Licence::NotStarted);
+        // Back to before the expiry: the Mac has already seen day 40.
+        assert_eq!(cache.licence(ends - 5 * DAY), Licence::NotStarted);
+        assert_eq!(cache.licence(T0), Licence::NotStarted);
+    }
+
+    #[test]
+    fn the_fallback_covers_builds_released_up_to_its_cutoff() {
+        let cutoff = T0 + 365 * DAY;
+        // Released before the cutoff: works, for good.
+        let licence = Licence::evaluate_build(&fallback(cutoff), T0 + 4000 * DAY, Some(T0));
+        assert_eq!(licence, Licence::Fallback { cutoff });
+        assert!(licence.can_operate() && licence.paid());
+        // Released exactly at the cutoff: covered.
+        assert_eq!(
+            Licence::evaluate_build(&fallback(cutoff), T0 + 4000 * DAY, Some(cutoff)),
+            Licence::Fallback { cutoff }
+        );
+        // Released after it: not covered, back to the trial state.
+        assert_eq!(
+            Licence::evaluate_build(&fallback(cutoff), T0 + 4000 * DAY, Some(cutoff + 1)),
+            Licence::NotStarted
+        );
+        // An unknown build time never matches.
+        assert_eq!(
+            Licence::evaluate_build(&fallback(cutoff), T0, None),
+            Licence::NotStarted
+        );
+        // An active subscription wins over the fallback.
+        let mut both = pro(Some(T0 + 30 * DAY));
+        both.account.fallback_cutoff = Some(cutoff);
+        assert!(matches!(
+            Licence::evaluate_build(&both, T0, Some(T0)),
+            Licence::Pro { .. }
+        ));
+        // Once it lapses, the fallback takes over.
+        assert_eq!(
+            Licence::evaluate_build(&both, T0 + 60 * DAY, Some(T0)),
+            Licence::Fallback { cutoff }
+        );
+    }
+
+    #[test]
+    fn the_legacy_unlock_wins_over_pro_and_the_fallback() {
+        let mut all = pro(Some(T0 + 30 * DAY));
+        all.account.fallback_cutoff = Some(T0 + DAY);
+        all.unlocked = true;
+        assert_eq!(Licence::evaluate_build(&all, T0, BUILT), Licence::Unlocked);
+        assert_eq!(
+            Licence::evaluate_build(&all, T0 + 999 * DAY, Some(T0 + 900 * DAY)),
+            Licence::Unlocked
+        );
+    }
+
+    #[test]
+    fn storekit_and_the_account_take_the_longer_subscription() {
+        let mut both = pro(Some(T0 + 30 * DAY));
+        both.store_pro = Some(T0 + 60 * DAY);
+        assert_eq!(
+            both.pro(),
+            Some(Pro {
+                expires_at: Some(T0 + 60 * DAY),
+                source: ProSource::StoreKit
+            })
+        );
+        both.store_pro = Some(T0 + DAY);
+        assert_eq!(both.pro().unwrap().source, ProSource::Console);
+        // Only StoreKit knows yet (the console is unreachable after a purchase).
+        let store_only = Entitlements {
+            store_pro: Some(T0 + 30 * DAY),
+            ..Entitlements::default()
+        };
+        assert!(matches!(
+            Licence::evaluate_build(&store_only, T0, BUILT),
+            Licence::Pro {
+                source: ProSource::StoreKit,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_subscription_purchase_unlocks_at_once_and_storekit_can_take_it_away() {
+        let mut cache = Cache::default();
+        cache.start_trial(T0);
+        cache.purchased(PRO_MONTHLY, T0 + 20 * DAY, Some(T0 + 50 * DAY));
+        assert!(matches!(
+            cache.licence(T0 + 20 * DAY),
+            Licence::Pro { grace: false, .. }
+        ));
+        // A purchase without an expiry is ignored for subscriptions.
+        let before = cache;
+        cache.purchased(PRO_YEARLY, T0, None);
+        assert_eq!(cache, before);
+        // StoreKit's next answer has no subscription (refund): gone.
+        cache.update(&Snapshot {
+            entitlements: trial(T0),
+            ..Snapshot::default()
+        });
+        assert_eq!(cache.licence(T0 + 21 * DAY), Licence::Expired);
+    }
+
+    #[test]
+    fn the_account_is_not_kept_in_the_cache_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("licence.json");
+        let keychain = MemoryMarks::default();
+        let mut cache = Cache::default();
+        cache.set_account(AccountEntitlement {
+            pro: Some(Pro {
+                expires_at: None,
+                source: ProSource::Console,
+            }),
+            fallback_cutoff: Some(T0),
+        });
+        cache.save_with(&path, &keychain).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("fallback_cutoff"), "{text}");
+        // So a cache file edited to claim Pro is ignored.
+        let forged = r#"{"entitlements":{"unlocked":false,"trial_started":null,
+            "account":{"pro":{"expires_at":null,"source":"console"}}},"high_water":0}"#;
+        fs::write(&path, forged).unwrap();
+        let loaded = Cache::load_with(&path, &keychain);
+        assert_eq!(loaded.entitlements.account, AccountEntitlement::default());
+        // Older cache files (no store_pro) still load.
+        fs::write(
+            &path,
+            format!(
+                r#"{{"entitlements":{{"unlocked":true,"trial_started":{T0}}},"high_water":{T0}}}"#
+            ),
+        )
+        .unwrap();
+        assert!(Cache::load_with(&path, &keychain).entitlements.unlocked);
+    }
+
+    #[test]
+    fn subscriptions_in_the_bridge_answer_parse() {
+        let snapshot = Snapshot::from_bridge(&format!(
+            r#"{{"entitlements":[
+                {{"product":"{PRO_YEARLY}","original":{T0},"signed":{},"expires":{},"jws":"eyJ.a.b"}},
+                {{"product":"{PRO_MONTHLY}","original":{T0},"signed":{T0},"expires":{},"jws":"eyJ.c.d"}},
+                {{"product":"{PRO_MONTHLY}","original":{T0},"signed":{T0}}}
+              ],
+              "prices":{{"{PRO_MONTHLY}":"$12.99","{PRO_YEARLY}":"$99.99"}}}}"#,
+            T0 + 3,
+            T0 + 365 * DAY,
+            T0 + 30 * DAY
+        ))
+        .unwrap();
+        assert_eq!(snapshot.entitlements.store_pro, Some(T0 + 365 * DAY));
+        assert_eq!(snapshot.transactions, vec!["eyJ.a.b", "eyJ.c.d"]);
+        assert_eq!(snapshot.signed, Some(T0 + 3));
+        assert_eq!(snapshot.prices.monthly.as_deref(), Some("$12.99"));
+        assert_eq!(snapshot.prices.yearly.as_deref(), Some("$99.99"));
+        assert_eq!(
+            Outcome::from_bridge(r#"{"result":"purchased","original":5,"expires":9,"jws":"j"}"#),
+            Ok(Outcome::Purchased {
+                original: 5,
+                expires: Some(9),
+                jws: Some("j".into())
+            })
+        );
+    }
+
+    #[test]
+    fn api_times_and_sources_convert() {
+        assert_eq!(ms_to_seconds(1_798_761_600_999), 1_798_761_600);
+        assert_eq!(ProSource::from_api("team_seat"), ProSource::TeamSeat);
+        assert_eq!(
+            ProSource::from_api("app_store_sandbox"),
+            ProSource::AppStoreSandbox
+        );
+        assert_eq!(ProSource::from_api("something new"), ProSource::Other);
+        assert_eq!(parse_seconds("1767225600"), Some(1_767_225_600));
+        assert_eq!(format_date(0), "1 Jan 1970");
+        assert_eq!(format_date(1_798_761_600), "1 Jan 2027");
+        assert_eq!(format_date(1_709_164_800), "29 Feb 2024");
+        assert_eq!(format_date(1_798_761_599), "31 Dec 2026");
+        assert_eq!(parse_seconds(""), None);
+        assert_eq!(parse_seconds("12a"), None);
+        // Known in a git checkout or a release build; never nonsense.
+        if let Some(built) = BUILD_TIME {
+            assert!(built > 1_700_000_000, "{built}");
+        }
     }
 
     #[test]
@@ -924,7 +1485,11 @@ mod tests {
 
         assert_eq!(
             Outcome::from_bridge(r#"{"result":"purchased","original":5}"#),
-            Ok(Outcome::Purchased { original: 5 })
+            Ok(Outcome::Purchased {
+                original: 5,
+                expires: None,
+                jws: None
+            })
         );
         assert_eq!(
             Outcome::from_bridge(r#"{"result":"pending"}"#),

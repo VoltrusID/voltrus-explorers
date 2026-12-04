@@ -35,6 +35,9 @@ bundle)
   out="$(cd "$out" && pwd)"
   targets=(aarch64-apple-darwin x86_64-apple-darwin)
   binaries=()
+  # The release time vt-store embeds: Pro's perpetual fallback covers builds
+  # released on or before the account's cutoff. Both architectures get the same.
+  export VOLTRUS_TOOLS_BUILD_TIME="${VOLTRUS_TOOLS_BUILD_TIME:-$(date +%s)}"
   for target in "${targets[@]}"; do
     (cd "$here" && cargo build --locked --release -p vt-app --features store --target "$target")
     binaries+=("$here/target/$target/release/voltrus-tools")

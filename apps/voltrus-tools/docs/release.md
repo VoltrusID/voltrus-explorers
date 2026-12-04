@@ -5,8 +5,8 @@ Voltrus Tools ships in three flavours from the same source:
 | Build | How | Licence |
 | --- | --- | --- |
 | Source, CI (`voltrus-tools.yml`), GitHub | `cargo build -p vt-app` | everything unlocked, nothing sold ([`Licence::Unrestricted`](../crates/vt-store/src/lib.rs)) |
-| Mac App Store | `cargo build -p vt-app --features store` ([`scripts/build-mas.sh`](../scripts/build-mas.sh)) | free download, 14-day trial, then a one-time unlock |
-| Direct download (DMG) | `cargo build -p vt-app --features license` ([`scripts/build-dmg.sh`](../scripts/build-dmg.sh)) | free download, 14-day trial, then a one-time licence key (USD 49) from the Voltrus console; see [Direct download](#direct-download-licence-key) |
+| Mac App Store | `cargo build -p vt-app --features store` ([`scripts/build-mas.sh`](../scripts/build-mas.sh)) | free download, 14-day trial, then [Voltrus Tools Pro](#voltrus-tools-pro) as an auto-renewable subscription (the old one-time unlock is still honoured) |
+| Direct download (DMG) | `cargo build -p vt-app --features license` ([`scripts/build-dmg.sh`](../scripts/build-dmg.sh)) | free download, 14-day trial, then [Voltrus Tools Pro](#voltrus-tools-pro) from the Voltrus account; old one-time licence keys keep working; see [Direct download](#direct-download-licence-key) |
 
 `store` and `license` are exclusive: enabling both is a compile error. App Review rejected the App Store build under
 guideline 4.3, so the direct download is the one on sale; the App Store sections below stay for the record and for a
@@ -14,14 +14,57 @@ later resubmission.
 
 The individual explorer apps stay on sale beside it; their pipeline is [`docs/release.md`](../../../docs/release.md).
 
+## Voltrus Tools Pro
+
+Voltrus Tools is now sold as a subscription, **Voltrus Tools Pro** (monthly or yearly, and team seat packs in
+the console). Pro *is* the Voltrus Connect entitlement of the user's Voltrus account, renamed: one subscription
+unlocks Voltrus Tools and the Connect services (profile sync, teams, the AI assistant, Remote). The server is the
+Voltrus console; its contract is `voltrus-console/docs/connect-api.md` (§1 sign-in, §2 `/me`, §5 App Store).
+
+- **Sign in with Voltrus.** OAuth code + PKCE, client `voltrus-tools`, redirect `voltrus-voltrus-tools://connect`
+  (registered in [`packaging/Info.plist`](../packaging/Info.plist) as the browser fallback). On macOS the console's
+  page opens in `ASWebAuthenticationSession`, elsewhere in the browser and the redirect comes back as a deep link.
+  The client is [`mt-connect-core`](../../../crates/mt-connect-core) (shared with the explorer apps' `mt-connect`);
+  [`vt-store/src/account.rs`](../crates/vt-store/src/account.rs) wraps it. Tokens and the last `/me` answer live in
+  the Keychain (service `com.joyodigitama.voltrus-tools.connect`) on macOS, in `account/` beside `licence.json`
+  elsewhere, behind mt-connect-core's `Vault` trait.
+- **Entitlement.** `GET /api/connect/me` at launch and every 24 h while running: `entitlement.active` and
+  `expires_at` (ms). Offline, Pro lasts until the saved `expires_at` plus 7 days of grace; the cache's clock floor
+  (`high_water`) applies, so turning the clock back never extends it. Only a definitive answer removes Pro (`/me`
+  answering, or the server ending the session); an unreachable server, a 5xx or garbage keeps it. The account's
+  entitlement is kept with the sign-in, not in the editable `licence.json`.
+- **Perpetual fallback** (JetBrains style). `/me` carries `"fallback": { "cutoff": <ms> | null }` (a missing field
+  is `null`). After 12 paid months the account may use every build released on or before `cutoff` for good. The
+  build's release time is compiled in (`vt_store::BUILD_TIME`): `VOLTRUS_TOOLS_BUILD_TIME` (Unix seconds), which
+  `build-dmg.sh` and `build-mas.sh` set to the time of the build, else the git commit time. Release builds must be
+  built by those scripts, or with the variable set.
+- **Order.** `Licence::evaluate`: the legacy unlock (App Store `com.joyodigitama.voltrustools.unlock`, Polar
+  `VOLTRUS-TOOLS` keys) wins for good, then Pro, then the fallback, then the 14-day trial (unchanged).
+- **App Store build.** Auto-renewable subscriptions `com.joyodigitama.voltrustools.connect.monthly` and `.yearly` in
+  one subscription group. Buying needs a sign-in first: the purchase carries `/me.app_account_token` as
+  `appAccountToken`. StoreKit's own verified entitlement unlocks at once (`Entitlements::store_pro`), even with the
+  console unreachable; each subscription's signed transaction is then posted to
+  `POST /api/connect/app-store/transactions` after a purchase, a restore, a StoreKit update and at launch. The
+  unlock item is no longer offered but still honoured.
+- **Direct download.** The Pro sheet shows the plans (display prices from the `pro` section of
+  [`store.json`](../crates/vt-store/store.json)), "Sign in" and "Subscribe", which opens `pro.subscribe_url`
+  (`https://voltrus.id/voltrus-tools/#pricing`); "Check again" asks `/me` after paying. "Enter licence key" opens the
+  legacy key field.
+- **Previews.** `voltrus-tools --licence-preview pro|fallback` shows the Pro sheet of a subscriber and of a lapsed
+  subscriber with a fallback.
+
 ## Licensing
+
+The sections below describe the trial and the legacy one-time unlock; Pro sits on top of them as described above.
 
 ### Products
 
 | Product id | Type | Price | App Store name |
 | --- | --- | --- | --- |
 | `com.joyodigitama.voltrustools.trial14` | non-consumable | USD 0 | 14-day Trial |
-| `com.joyodigitama.voltrustools.unlock` | non-consumable | USD 49 | Voltrus Tools |
+| `com.joyodigitama.voltrustools.unlock` | non-consumable | USD 49 | Voltrus Tools (no longer offered, still honoured) |
+| `com.joyodigitama.voltrustools.connect.monthly` | auto-renewable subscription | not set yet | Voltrus Tools Pro, monthly |
+| `com.joyodigitama.voltrustools.connect.yearly` | auto-renewable subscription | not set yet | Voltrus Tools Pro, yearly |
 
 The trial follows App Review guideline
 [3.1.1](https://developer.apple.com/app-store/review/guidelines/#in-app-purchase) to the letter:
@@ -277,8 +320,14 @@ it, once per launch, and the blocking `Keys` front the app calls from its backgr
 compiled into the app:
 
 ```json
-{ "license": { "server": "https://dl-voltrus-tools.voltrus.id", "buy_url": "https://console.voltrus.id/checkout/p/6d83af93-bc3a-41dc-af90-51a907270790", "price": "$49" } }
+{
+  "license": { "server": "https://dl-voltrus-tools.voltrus.id", "buy_url": "https://console.voltrus.id/checkout/p/6d83af93-bc3a-41dc-af90-51a907270790", "price": "$49" },
+  "pro": { "api_base": "https://console.voltrus.id", "subscribe_url": "https://voltrus.id/voltrus-tools/#pricing", "monthly": "$12/month", "yearly": "$99/year" }
+}
 ```
+
+`license.buy_url` and `license.price` are no longer shown (keys aren't sold any more); `pro.monthly` and
+`pro.yearly` are display strings, placeholders until the prices are confirmed.
 
 The Polar product is `6d83af93-bc3a-41dc-af90-51a907270790` (USD 49, licence-key benefit `VOLTRUS-TOOLS`
 `4f7e744a-77ed-47c2-babc-31b5dde7379b`, one activation, movable); the console's `VoltrusToolsLicence` accepts only that
