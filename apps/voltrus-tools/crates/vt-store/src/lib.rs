@@ -45,6 +45,8 @@ compile_error!(
 pub mod account;
 pub mod app_store;
 pub mod license;
+#[cfg(feature = "connect")]
+pub mod signed;
 
 /// The free "14-day Trial" non-consumable: buying it starts the trial.
 pub const TRIAL_PRODUCT: &str = "com.joyodigitama.voltrustools.trial14";
@@ -199,6 +201,11 @@ pub struct AccountEntitlement {
     /// seconds) work for good.
     #[serde(default)]
     pub fallback_cutoff: Option<i64>,
+    /// The account's Pro counts only before this time (Unix seconds): the
+    /// lease of the signed copy it was loaded from. `None` for a fresh `/me`
+    /// answer.
+    #[serde(default)]
+    pub lease_until: Option<i64>,
 }
 
 /// What this Mac's user owns. Times are Unix seconds.
@@ -219,6 +226,20 @@ pub struct Entitlements {
 }
 
 impl Entitlements {
+    /// The longest-lasting Pro known at `now`: the account's (within its
+    /// lease) or StoreKit's.
+    pub fn pro_at(&self, now: i64) -> Option<Pro> {
+        let leased = self.account.lease_until.is_none_or(|until| now < until);
+        Self {
+            account: AccountEntitlement {
+                pro: self.account.pro.filter(|_| leased),
+                ..self.account
+            },
+            ..*self
+        }
+        .pro()
+    }
+
     /// The longest-lasting Pro known: the account's or StoreKit's.
     pub fn pro(&self) -> Option<Pro> {
         let store = self.store_pro.map(|expires| Pro {
@@ -281,7 +302,7 @@ impl Licence {
         if entitlements.unlocked {
             return Self::Unlocked;
         }
-        if let Some(pro) = entitlements.pro() {
+        if let Some(pro) = entitlements.pro_at(now) {
             match pro.expires_at {
                 None => {
                     return Self::Pro {
@@ -1192,6 +1213,7 @@ mod tests {
                     source: ProSource::Console,
                 }),
                 fallback_cutoff: None,
+                lease_until: None,
             },
             ..Entitlements::default()
         }
@@ -1202,6 +1224,7 @@ mod tests {
             account: AccountEntitlement {
                 pro: None,
                 fallback_cutoff: Some(cutoff),
+                lease_until: None,
             },
             ..Entitlements::default()
         }
@@ -1382,6 +1405,7 @@ mod tests {
                 source: ProSource::Console,
             }),
             fallback_cutoff: Some(T0),
+            lease_until: None,
         });
         cache.save_with(&path, &keychain).unwrap();
         let text = fs::read_to_string(&path).unwrap();
@@ -1503,5 +1527,49 @@ mod tests {
             Outcome::from_bridge(r#"{"result":"error","message":"no"}"#),
             Err(StoreError::Failed("no".into()))
         );
+    }
+}
+
+#[cfg(test)]
+mod lease_tests {
+    use super::*;
+
+    #[test]
+    fn the_account_pro_stops_at_its_lease_but_store_pro_does_not() {
+        let now = 1_800_000_000;
+        let mut e = Entitlements {
+            account: AccountEntitlement {
+                pro: Some(Pro {
+                    expires_at: Some(now + 300 * DAY),
+                    source: ProSource::Console,
+                }),
+                fallback_cutoff: None,
+                lease_until: Some(now + DAY),
+            },
+            ..Default::default()
+        };
+        assert!(matches!(
+            Licence::evaluate_build(&e, now, None),
+            Licence::Pro { .. }
+        ));
+        assert!(!matches!(
+            Licence::evaluate_build(&e, now + 2 * DAY, None),
+            Licence::Pro { .. }
+        ));
+        e.store_pro = Some(now + 30 * DAY);
+        assert!(matches!(
+            Licence::evaluate_build(&e, now + 2 * DAY, None),
+            Licence::Pro {
+                source: ProSource::StoreKit,
+                ..
+            }
+        ));
+        // A fresh /me answer has no lease.
+        e.store_pro = None;
+        e.account.lease_until = None;
+        assert!(matches!(
+            Licence::evaluate_build(&e, now + 2 * DAY, None),
+            Licence::Pro { .. }
+        ));
     }
 }

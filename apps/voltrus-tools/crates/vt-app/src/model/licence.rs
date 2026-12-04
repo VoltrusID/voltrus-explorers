@@ -257,6 +257,11 @@ impl Licensing {
             .ok()
             .map(|path| path.with_file_name("licence.json"));
         let mut cache = cache_path.as_deref().map(Cache::load).unwrap_or_default();
+        if !vt_store::store_build() {
+            // Only StoreKit sets this, and it is in the editable cache file:
+            // builds without StoreKit never take it from there.
+            cache.entitlements.store_pro = None;
+        }
         let config = LicenseConfig::bundled();
         let data_dir = cache_path.as_deref().and_then(|path| path.parent());
         let keys = data_dir

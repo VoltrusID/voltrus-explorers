@@ -93,6 +93,10 @@ pub struct AccountState {
     /// StoreKit's `appAccountToken` for purchases bound to this account.
     #[serde(default)]
     pub app_account_token: Option<String>,
+    /// `/me`'s `signed_entitlement`: the only part of a saved state that is
+    /// trusted ([`AccountState::trusted`]).
+    #[serde(default)]
+    pub signed: Option<String>,
 }
 
 #[cfg(feature = "connect")]
@@ -109,9 +113,47 @@ impl AccountState {
             entitlement: AccountEntitlement {
                 pro,
                 fallback_cutoff: me.fallback_cutoff().map(ms_to_seconds),
+                lease_until: None,
             },
             app_account_token: me.app_account_token.clone(),
+            signed: me.signed_entitlement.clone(),
         }
+    }
+
+    /// The state as saved on disk, with its entitlement taken from the
+    /// signed copy only: an edited file, a missing or bad signature gives no
+    /// Pro and no fallback until `/me` answers again. The account's Pro then
+    /// lasts until the token's lease runs out.
+    pub fn trusted(self) -> Self {
+        self.trusted_with(&crate::signed::PUBLIC_KEY)
+    }
+
+    fn trusted_with(mut self, key: &[u8; 32]) -> Self {
+        self.entitlement = self
+            .signed
+            .as_deref()
+            .and_then(|token| crate::signed::verify_with(key, token))
+            .map_or_else(AccountEntitlement::default, |signed| {
+                entitlement_from(&signed, self.entitlement.pro.map(|pro| pro.source))
+            });
+        self
+    }
+}
+
+/// The entitlement in a verified token. The source is only shown, never
+/// decides anything, so it may come from the unsigned copy.
+#[cfg(feature = "connect")]
+fn entitlement_from(
+    signed: &crate::signed::Payload,
+    source: Option<ProSource>,
+) -> AccountEntitlement {
+    AccountEntitlement {
+        pro: signed.active.then(|| Pro {
+            expires_at: signed.expires_at.map(ms_to_seconds),
+            source: source.unwrap_or(ProSource::Console),
+        }),
+        fallback_cutoff: signed.fallback_cutoff.map(ms_to_seconds),
+        lease_until: Some(ms_to_seconds(signed.until)),
     }
 }
 
@@ -390,12 +432,14 @@ mod client {
             Some(Self { session, vault })
         }
 
+        /// The saved state, trusted only as far as its signature goes.
         fn load_state(&self) -> Option<AccountState> {
             self.vault
                 .get(STATE_ITEM)
                 .ok()
                 .flatten()
-                .and_then(|raw| serde_json::from_str(&raw).ok())
+                .and_then(|raw| serde_json::from_str::<AccountState>(&raw).ok())
+                .map(AccountState::trusted)
         }
 
         fn store_state(&self, state: &AccountState) {
@@ -687,7 +731,11 @@ mod client_tests {
         };
         assert!(state.entitlement.pro.is_some());
         assert_eq!(state.entitlement.fallback_cutoff, None);
-        assert_eq!(account.saved(), Some(state));
+        // Saved for the next launch, but without a signed_entitlement (this
+        // test server has no signing key) the saved copy grants nothing.
+        let saved = account.saved().unwrap();
+        assert_eq!(saved.email, state.email);
+        assert_eq!(saved.entitlement, AccountEntitlement::default());
         let me_request = server.requests.lock()[0].clone();
         assert_eq!(me_request.authorization.as_deref(), Some("Bearer a1"));
     }
@@ -829,5 +877,84 @@ mod client_tests {
         assert_eq!(server.count("POST", LINK), 4);
         let posted = server.requests.lock()[0].json();
         assert_eq!(posted["signed_transaction"], "ok");
+    }
+}
+
+#[cfg(test)]
+#[cfg(feature = "connect")]
+mod trust_tests {
+    use super::*;
+    use crate::signed::testkey::{public, sign};
+    use serde_json::json;
+
+    const EXPIRES_MS: i64 = 1_798_761_600_000;
+    const UNTIL_MS: i64 = 1_768_694_400_000;
+
+    fn token(active: bool, cutoff: Option<i64>) -> String {
+        sign(
+            &json!({ "v": 1, "sub": "u1", "active": active, "expires_at": EXPIRES_MS,
+                      "fallback_cutoff": cutoff, "iat": UNTIL_MS - 45 * 86_400_000, "until": UNTIL_MS }),
+        )
+    }
+
+    fn forged_pro() -> AccountEntitlement {
+        AccountEntitlement {
+            pro: Some(Pro {
+                expires_at: None,
+                source: ProSource::AppStore,
+            }),
+            fallback_cutoff: Some(4_102_444_800),
+            lease_until: None,
+        }
+    }
+
+    #[test]
+    fn a_saved_state_without_a_valid_token_grants_nothing() {
+        let unsigned = AccountState {
+            email: "a@b.co".into(),
+            entitlement: forged_pro(),
+            ..Default::default()
+        };
+        assert_eq!(
+            unsigned.clone().trusted_with(&public()).entitlement,
+            AccountEntitlement::default()
+        );
+        let garbage = AccountState {
+            signed: Some("x.y".into()),
+            ..unsigned
+        };
+        assert_eq!(
+            garbage.trusted_with(&public()).entitlement,
+            AccountEntitlement::default()
+        );
+    }
+
+    #[test]
+    fn the_entitlement_comes_from_the_token_not_the_file() {
+        // The file claims never-expiring Pro and a far fallback; the token says otherwise.
+        let saved = AccountState {
+            entitlement: forged_pro(),
+            signed: Some(token(true, None)),
+            ..Default::default()
+        };
+        let got = saved.trusted_with(&public()).entitlement;
+        assert_eq!(
+            got,
+            AccountEntitlement {
+                pro: Some(Pro {
+                    expires_at: Some(EXPIRES_MS / 1000),
+                    source: ProSource::AppStore
+                }),
+                fallback_cutoff: None,
+                lease_until: Some(UNTIL_MS / 1000),
+            }
+        );
+        let lapsed = AccountState {
+            signed: Some(token(false, Some(1_767_225_600_000))),
+            ..Default::default()
+        };
+        let got = lapsed.trusted_with(&public()).entitlement;
+        assert_eq!(got.pro, None);
+        assert_eq!(got.fallback_cutoff, Some(1_767_225_600));
     }
 }

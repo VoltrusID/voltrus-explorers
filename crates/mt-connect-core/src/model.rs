@@ -47,6 +47,10 @@ pub struct Me {
     /// Voltrus Tools' perpetual fallback licence. A server without the field means none.
     #[serde(default)]
     pub fallback: Option<Fallback>,
+    /// `entitlement` and `fallback`, signed by the console for offline use (Voltrus Tools). `None` from a server
+    /// without a signing key.
+    #[serde(default)]
+    pub signed_entitlement: Option<String>,
 }
 
 /// After at least 12 paid months, every Voltrus Tools build released on or before `cutoff` may be used

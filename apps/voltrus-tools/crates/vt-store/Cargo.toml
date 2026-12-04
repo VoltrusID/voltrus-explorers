@@ -23,7 +23,7 @@ store = ["dep:security-framework", "connect"]
 license = ["dep:security-framework", "dep:reqwest", "dep:tokio", "dep:uuid", "connect"]
 # Sign in with Voltrus and read the account's Pro subscription (src/account.rs),
 # through mt-connect-core. Both sold builds turn it on.
-connect = ["dep:mt-connect-core", "dep:tokio"]
+connect = ["dep:mt-connect-core", "dep:tokio", "dep:ed25519-dalek", "dep:base64"]
 
 [dependencies]
 serde.workspace = true
@@ -31,6 +31,9 @@ serde_json.workspace = true
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"], optional = true }
 tokio = { workspace = true, optional = true }
 uuid = { version = "1", features = ["v4"], optional = true }
+# Verifying the console's signed entitlement (src/signed.rs).
+ed25519-dalek = { version = "2", default-features = false, features = ["std"], optional = true }
+base64 = { version = "0.22", optional = true }
 mt-connect-core = { path = "../../../../crates/mt-connect-core", optional = true }
 # The NSView behind a window, for the macOS sign-in sheet (gpui's Window implements it).
 raw-window-handle = "0.6"
@@ -42,6 +45,8 @@ security-framework = { version = "3", optional = true }
 serde_json.workspace = true
 
 [dev-dependencies]
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+base64 = "0.22"
 tempfile = "3"
 mt-connect-core = { path = "../../../../crates/mt-connect-core", features = ["testutil"] }
 tokio.workspace = true
