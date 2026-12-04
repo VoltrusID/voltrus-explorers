@@ -195,6 +195,9 @@ pub enum EventKind {
     /// `@0x04/100/3+24:REAL`), aligned with the points, after `Points`: the
     /// table shows a short one.
     EnipAddresses(Vec<String>),
+    /// MQTT: the QoS each point's messages arrive at, aligned with the
+    /// points, after `Points` or `PointsAdded`: the table shows the topic.
+    MqttQos(Vec<MqttQos>),
     /// Bytes that crossed a serial port, in order.
     SerialData(Vec<SerialChunk>),
     /// Outcome of a [`Command::SerialSend`]: the bytes written.
@@ -455,7 +458,7 @@ mod tests {
             EventKind::PointsAdded(vec![PointInfo {
                 id: 3,
                 name: "plant/inverter/ac_power".into(),
-                address: "QoS 0".into(),
+                address: "…/ac_power".into(),
                 data_type: "Number".into(),
                 unit: String::new(),
                 writable: true,
@@ -755,6 +758,7 @@ mod tests {
                 "Program:Main.Motor1.Speed".into(),
                 "@0x04/100/3+24:REAL".into(),
             ]),
+            EventKind::MqttQos(vec![MqttQos::AtMostOnce, MqttQos::ExactlyOnce]),
         ];
         for kind in events {
             let event = Event {

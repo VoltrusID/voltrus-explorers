@@ -68,8 +68,11 @@ pub enum Scenario {
     BleScan,
     BleInspector,
     MtconnectPoints,
+    MtconnectEditor,
     FanucPoints,
+    FanucEditor,
     SecsGemPoints,
+    SecsGemEditor,
     CanPoints,
     CanTrend,
     CanTraffic,
@@ -135,8 +138,11 @@ impl Scenario {
         "ble-scan",
         "ble-inspector",
         "mtconnect-points",
+        "mtconnect-editor",
         "fanuc-points",
+        "fanuc-editor",
         "secsgem-points",
+        "secsgem-editor",
         "can-points",
         "can-trend",
         "can-traffic",
@@ -202,8 +208,11 @@ impl Scenario {
             "ble-scan" => Self::BleScan,
             "ble-inspector" => Self::BleInspector,
             "mtconnect-points" => Self::MtconnectPoints,
+            "mtconnect-editor" => Self::MtconnectEditor,
             "fanuc-points" => Self::FanucPoints,
+            "fanuc-editor" => Self::FanucEditor,
             "secsgem-points" => Self::SecsGemPoints,
+            "secsgem-editor" => Self::SecsGemEditor,
             "can-points" => Self::CanPoints,
             "can-trend" => Self::CanTrend,
             "can-traffic" => Self::CanTraffic,
@@ -292,14 +301,24 @@ pub fn apply(
             ble(model, scenario, window, cx)
         }
         // A simulated machine side by side with the client reading it.
-        Scenario::MtconnectPoints => {
-            model.start_mtconnect_demo(cx);
+        Scenario::MtconnectPoints | Scenario::MtconnectEditor => {
+            let demo = model.start_mtconnect_demo(cx);
+            machine(
+                model,
+                demo,
+                scenario,
+                EditorKind::MtconnectClient,
+                window,
+                cx,
+            );
         }
-        Scenario::FanucPoints => {
-            model.start_focas_demo(cx);
+        Scenario::FanucPoints | Scenario::FanucEditor => {
+            let demo = model.start_focas_demo(cx);
+            machine(model, demo, scenario, EditorKind::FocasClient, window, cx);
         }
-        Scenario::SecsGemPoints => {
-            model.start_secsgem_demo(cx);
+        Scenario::SecsGemPoints | Scenario::SecsGemEditor => {
+            let demo = model.start_secsgem_demo(cx);
+            machine(model, demo, scenario, EditorKind::SecsGemClient, window, cx);
         }
         Scenario::CanPoints
         | Scenario::CanTrend
@@ -456,6 +475,28 @@ fn pane_of(model: &AppModel, connection: ConnectionId) -> Option<PaneId> {
         .iter()
         .find(|pane| pane.connection == connection)
         .map(|pane| pane.id)
+}
+
+/// The MTConnect, FANUC and SECS/GEM demos: a simulated machine side by side
+/// with the client reading it, or the client's editor over them.
+fn machine(
+    model: &mut AppModel,
+    demo: Option<(ConnectionId, ConnectionId)>,
+    scenario: Scenario,
+    editor: EditorKind,
+    window: &mut Window,
+    cx: &mut Context<AppModel>,
+) {
+    let Some((client, _simulator)) = demo else {
+        return;
+    };
+    model.workspace.ui.inspector_open = false;
+    if matches!(
+        scenario,
+        Scenario::MtconnectEditor | Scenario::FanucEditor | Scenario::SecsGemEditor
+    ) {
+        model.open_editor(editor, Some(client), window, cx);
+    }
 }
 
 /// The BACnet demo: a simulated air handler and a client subscribed to it.

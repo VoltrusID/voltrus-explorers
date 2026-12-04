@@ -28,6 +28,36 @@ pub(crate) fn qos_name(qos: QoS) -> &'static str {
     }
 }
 
+/// A topic as the points table's address column shows it: whole when short,
+/// else its last levels after `…/`.
+pub(crate) fn short_topic(topic: &str) -> String {
+    const SHOWN: usize = 16;
+    if topic.chars().count() <= SHOWN {
+        return topic.to_owned();
+    }
+    let mut tail = String::new();
+    for level in topic.rsplit('/') {
+        let longer = if tail.is_empty() {
+            level.to_owned()
+        } else {
+            format!("{level}/{tail}")
+        };
+        if tail.is_empty() || longer.chars().count() + 2 <= SHOWN {
+            tail = longer;
+        } else {
+            break;
+        }
+    }
+    let count = tail.chars().count();
+    if count + 2 > SHOWN {
+        // One long level: its end.
+        let end: String = tail.chars().skip(count + 1 - SHOWN).collect();
+        format!("…{end}")
+    } else {
+        format!("…/{tail}")
+    }
+}
+
 /// A value as a payload: up to three decimals, no trailing zeros.
 pub(crate) fn format_number(value: f64) -> String {
     let text = format!("{value:.3}");
@@ -72,6 +102,20 @@ pub(crate) fn listen_ip(bind: &str) -> Option<IpAddr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_topics_keep_their_last_levels() {
+        assert_eq!(short_topic("plant/temp"), "plant/temp");
+        assert_eq!(short_topic("plant/inverter/dc_voltage_a"), "…/dc_voltage_a");
+        assert_eq!(
+            short_topic("spBv1.0/Plant/DDATA/edge1/inverter"),
+            "…/edge1/inverter"
+        );
+        assert_eq!(
+            short_topic("plant/a_very_long_metric_name"),
+            "…ong_metric_name"
+        );
+    }
 
     #[test]
     fn numbers_publish_without_noise() {

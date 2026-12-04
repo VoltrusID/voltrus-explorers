@@ -5,9 +5,7 @@ use gpui::{AnyElement, ClickEvent, Context, ElementId, FontWeight, SharedString,
 use vt_app_core::Connection;
 use vt_protocol::Role;
 use vt_ui::Icon;
-use vt_ui::components::{
-    Button, IconButton, brand_mark, kbd, protocol_badge, section_label, status_dot,
-};
+use vt_ui::components::{IconButton, brand_mark, kbd, protocol_badge, section_label, status_dot};
 use vt_ui::theme::*;
 
 use super::{resize_handle, state_color};
@@ -108,6 +106,8 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
                     cx,
                 ))
                 .children(device_rows)
+                // The welcome screen offers the demo plant; this stays quiet.
+                .when(empty, |this| this.child(hint("No connections yet", cx)))
                 .when(devices.is_empty() && !empty, |this| {
                     this.child(hint("No devices yet. ⌘N adds one.", cx))
                 })
@@ -122,35 +122,6 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
                 .children(simulator_rows)
                 .when(simulators.is_empty() && !empty, |this| {
                     this.child(hint("Simulators serve a device on this computer.", cx))
-                })
-                .when(empty, |this| {
-                    this.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(SPACE_4)
-                            .m(SPACE_6)
-                            .p(SPACE_6)
-                            .rounded(RADIUS_LG)
-                            .border_1()
-                            .border_color(theme.border)
-                            .bg(theme.surface)
-                            .child(
-                                div()
-                                    .text_size(FONT_SMALL)
-                                    .text_color(theme.fg_muted)
-                                    .child("Nothing saved yet. Try a simulated plant first."),
-                            )
-                            .child(
-                                Button::new("sidebar-demo", "Start demo plant")
-                                    .icon(Icon::Zap)
-                                    .primary()
-                                    .compact()
-                                    .on_click(cx.listener(|model, _, _, cx| {
-                                        model.start_demo_plant(cx);
-                                    })),
-                            ),
-                    )
                 }),
         )
         .child(

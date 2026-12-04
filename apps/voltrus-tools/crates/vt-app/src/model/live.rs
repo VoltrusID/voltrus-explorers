@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use vt_protocol::{
-    CipResponse, EventKind, LogEntry, PointInfo, PointText, Quality, Reading, SessionId,
+    CipResponse, EventKind, LogEntry, MqttQos, PointInfo, PointText, Quality, Reading, SessionId,
     SessionState, Stats, TrafficFrame,
 };
 use vt_ui::chart::History;
@@ -67,6 +67,9 @@ pub struct Live {
     pub cip_waiting: bool,
     /// EtherNet/IP: each point's whole address (the table shows a short one).
     pub enip_addresses: Vec<String>,
+    /// MQTT: the QoS each point's messages arrive at (the table shows the
+    /// topic).
+    pub mqtt_qos: Vec<MqttQos>,
     /// Serial sessions: the bytes that crossed the port, sends and logging.
     pub terminal: Terminal,
     /// S7 clients: what the CPU last said about itself.
@@ -106,6 +109,7 @@ impl Default for Live {
             cip_reply: None,
             cip_waiting: false,
             enip_addresses: Vec::new(),
+            mqtt_qos: Vec::new(),
             terminal: Terminal::new(),
             s7_plc: None,
             s7_plc_reading: false,
@@ -133,6 +137,7 @@ impl Live {
         self.cip_reply = None;
         self.cip_waiting = false;
         self.enip_addresses.clear();
+        self.mqtt_qos.clear();
         self.s7_plc = None;
         self.can = super::can::CanLive::default();
         // A connecting S7 client reads its CPU first.
@@ -263,6 +268,7 @@ impl Live {
                 self.cip_reply = Some(result);
             }
             EventKind::EnipAddresses(addresses) => self.enip_addresses = addresses,
+            EventKind::MqttQos(qos) => self.mqtt_qos = qos,
             EventKind::SerialData(chunks) => self.terminal.push(&chunks),
             EventKind::SerialSent(result) => self.terminal.sent = Some(result),
             EventKind::SerialLogging(result) => self.terminal.set_logging(result),
