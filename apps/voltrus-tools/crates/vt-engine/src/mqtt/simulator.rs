@@ -73,7 +73,11 @@ pub(crate) async fn run(
             return;
         }
         Err(error) => {
-            let message = format!("Cannot listen on {address}: {error}");
+            let message = if error.kind() == io::ErrorKind::AddrInUse {
+                format!("TCP port {} is in use by another program", spec.port)
+            } else {
+                format!("Cannot listen on {address}: {error}")
+            };
             out.log(LogLevel::Error, message.clone());
             out.state(SessionState::Closed {
                 error: Some(message),

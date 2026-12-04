@@ -436,3 +436,170 @@ fn a_client_notices_a_broker_that_stops_answering() {
     });
     engine.send(Command::Shutdown);
 }
+
+/// CONNECT as MQTT 3.1.1 with a clean session, a keep-alive and a will.
+fn connect_packet(client: &str, keep_alive_s: u16, will_topic: &str, will: &str) -> Vec<u8> {
+    fn string(out: &mut Vec<u8>, text: &str) {
+        out.extend_from_slice(&u16::try_from(text.len()).expect("short").to_be_bytes());
+        out.extend_from_slice(text.as_bytes());
+    }
+    let mut body = Vec::new();
+    string(&mut body, "MQTT");
+    body.push(4);
+    // Clean session and a will at QoS 0, not retained.
+    body.push(0x02 | 0x04);
+    body.extend_from_slice(&keep_alive_s.to_be_bytes());
+    string(&mut body, client);
+    string(&mut body, will_topic);
+    string(&mut body, will);
+    let mut packet = vec![0x10, u8::try_from(body.len()).expect("under 128 bytes")];
+    packet.extend(body);
+    packet
+}
+
+/// A raw client that has connected to the broker and been accepted.
+fn raw_client(port: u16, client: &str, keep_alive_s: u16) -> TcpStream {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("a connection");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("a timeout");
+    stream
+        .write_all(&connect_packet(
+            client,
+            keep_alive_s,
+            &format!("lost/{client}"),
+            "0",
+        ))
+        .expect("CONNECT sent");
+    let mut connack = [0u8; 4];
+    stream.read_exact(&mut connack).expect("a CONNACK");
+    assert_eq!(connack, [0x20, 0x02, 0x00, 0x00], "accepted");
+    stream
+}
+
+#[test]
+fn the_broker_drops_clients_that_vanish_and_keeps_serving_the_others() {
+    let mut engine = Engine::start();
+    let port = free_port();
+    let spec = MqttBrokerSpec {
+        port,
+        template: Some("sma-inverter".into()),
+        prefix: "plant/inverter".into(),
+        publish_ms: 100,
+        ..MqttBrokerSpec::default()
+    };
+    engine.send(Command::Open {
+        session: BROKER,
+        spec: SessionSpec::MqttBroker(spec.clone()),
+    });
+    engine.until("the broker to listen", |engine| {
+        matches!(engine.broker.state, Some(SessionState::Listening { .. }))
+    });
+    let mut watcher = spec.client();
+    watcher
+        .subscriptions
+        .push(MqttSubscription::new("lost/#".to_owned()));
+    engine.send(Command::Open {
+        session: CLIENT,
+        spec: SessionSpec::MqttClient(watcher),
+    });
+    engine.until("the watcher to read the device", |engine| {
+        engine.client.value("plant/inverter/ac_power").is_some()
+    });
+
+    // A client whose socket closes without DISCONNECT: the broker drops its
+    // session at once and sends its will.
+    let abrupt = raw_client(port, "panel-a", 60);
+    engine.until("the broker to see panel-a", |engine| {
+        engine.broker.log.iter().any(|line| {
+            line == &format!(
+                "panel-a connected from {}",
+                abrupt.local_addr().expect("its address")
+            )
+        })
+    });
+    drop(abrupt);
+    engine.until("the broker to drop panel-a", |engine| {
+        engine
+            .broker
+            .log
+            .iter()
+            .any(|line| line.starts_with("panel-a ") && !line.contains("connected"))
+    });
+    engine.until("panel-a's will", |engine| {
+        engine.client.point("lost/panel-a").is_some()
+    });
+
+    // A client that falls silent with its socket open (power lost, cable
+    // pulled) is dropped once it misses one and a half keep-alives.
+    let silent = raw_client(port, "panel-b", 1);
+    let started = Instant::now();
+    engine.until("the broker to drop panel-b", |engine| {
+        engine
+            .broker
+            .log
+            .iter()
+            .any(|line| line.starts_with("panel-b ") && !line.contains("connected"))
+    });
+    assert!(started.elapsed() < Duration::from_secs(10));
+    engine.until("panel-b's will", |engine| {
+        engine.client.point("lost/panel-b").is_some()
+    });
+
+    // The watcher was served all along, and still is.
+    assert_eq!(engine.client.state, Some(SessionState::Connected));
+    let frames = engine.client.frames.len();
+    engine.until("more values", |engine| {
+        engine.client.frames.len() > frames + 2
+    });
+
+    // Only the watcher is still a client when the broker stops.
+    engine.send(Command::Close { session: BROKER });
+    engine.until("the broker to stop", |engine| {
+        matches!(engine.broker.state, Some(SessionState::Closed { .. }))
+    });
+    assert!(
+        engine
+            .broker
+            .log
+            .iter()
+            .any(|line| line == "Stopped; 1 client disconnected"),
+        "{:?}",
+        engine.broker.log
+    );
+    drop(silent);
+    engine.send(Command::Close { session: CLIENT });
+    engine.until("the watcher to stop", |engine| {
+        engine.client.state == Some(SessionState::Closed { error: None })
+    });
+    engine.send(Command::Shutdown);
+}
+
+#[test]
+fn a_broker_on_a_taken_port_says_so_and_never_listens() {
+    let mut engine = Engine::start();
+    let taken = TcpListener::bind("127.0.0.1:0").expect("a port to hold");
+    let port = taken.local_addr().expect("its address").port();
+    engine.send(Command::Open {
+        session: BROKER,
+        spec: SessionSpec::MqttBroker(MqttBrokerSpec {
+            port,
+            ..MqttBrokerSpec::default()
+        }),
+    });
+    engine.until("the broker to give up", |engine| {
+        assert!(
+            !matches!(engine.broker.state, Some(SessionState::Listening { .. })),
+            "listening on a taken port"
+        );
+        matches!(engine.broker.state, Some(SessionState::Closed { .. }))
+    });
+    assert_eq!(
+        engine.broker.state,
+        Some(SessionState::Closed {
+            error: Some(format!("TCP port {port} is in use by another program")),
+        })
+    );
+    drop(taken);
+    engine.send(Command::Shutdown);
+}
