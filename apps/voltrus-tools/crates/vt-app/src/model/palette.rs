@@ -63,6 +63,9 @@ pub enum Command {
     NewSecsGemClient,
     NewSecsGemSimulator,
     SecsGemDemo,
+    NewCanClient,
+    NewCanSimulator,
+    CanDemo,
     NewNatsClient,
     NewNatsServer,
     NatsDemo,
@@ -469,5 +472,6 @@ fn commands(model: &AppModel) -> Vec<Entry> {
     entries.extend(super::s7::palette_entries(model));
     entries.extend(super::cnc::palette_entries());
     entries.extend(super::secsgem::palette_entries());
+    entries.extend(super::can::palette_entries());
     entries
 }

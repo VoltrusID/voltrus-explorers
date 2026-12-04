@@ -19,7 +19,7 @@ use crate::model::licence::{
 };
 
 /// Everything the trial and the unlock cover.
-const PROTOCOLS: [&str; 13] = [
+const PROTOCOLS: [&str; 14] = [
     "Modbus",
     "MQTT",
     "BACnet",
@@ -29,6 +29,7 @@ const PROTOCOLS: [&str; 13] = [
     "DNP3",
     "NATS",
     "Serial",
+    "CAN",
     "BLE",
     "MTConnect",
     "FANUC CNC",
@@ -682,6 +683,6 @@ mod tests {
     #[test]
     fn the_unlock_sheet_lists_every_protocol() {
         assert_eq!(PROTOCOLS.len(), vt_protocol::Protocol::ALL.len());
-        assert_eq!(vt_protocol::Protocol::ALL.len(), 13);
+        assert_eq!(vt_protocol::Protocol::ALL.len(), 14);
     }
 }

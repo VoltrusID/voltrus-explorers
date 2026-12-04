@@ -5,9 +5,9 @@ use serde::{Deserialize, Serialize};
 use crate::S7PlcReport;
 use crate::{
     BacnetDeviceInfo, BacnetDiscoverSpec, BleCharacteristicInfo, BleRequest, BleScan, BleScanSpec,
-    CipRequest, CipResponse, Dnp3Action, Dnp3Iin, EnipDeviceInfo, EnipDiscoverSpec, MqttQos,
-    NatsEvent, NatsRequest, PointInfo, SerialChunk, SerialPortInfo, SessionSpec, TrafficFrame,
-    ValueFrame,
+    CanAdapters, CanEvent, CanRequest, CipRequest, CipResponse, Dnp3Action, Dnp3Iin,
+    EnipDeviceInfo, EnipDiscoverSpec, MqttQos, NatsEvent, NatsRequest, PointInfo, SerialChunk,
+    SerialPortInfo, SessionSpec, TrafficFrame, ValueFrame,
 };
 
 /// Identifies a running session. Chosen by the app, unique per engine.
@@ -126,6 +126,16 @@ pub enum Command {
         session: SessionId,
         request: crate::OpcuaRequest,
     },
+    /// CAN clients: send a frame or a DBC message; answered by
+    /// [`EventKind::Can`] with [`CanEvent::Sent`].
+    Can {
+        session: SessionId,
+        request: CanRequest,
+    },
+    /// List the serial ports, gs_usb adapters, SocketCAN interfaces and
+    /// virtual buses a CAN client can open; the answer comes back as
+    /// [`EventKind::CanAdapters`] under `session`, which names the request.
+    ListCanAdapters { session: SessionId },
 }
 
 /// Engine → app.
@@ -206,6 +216,10 @@ pub enum EventKind {
     BleGatt(Vec<BleCharacteristicInfo>),
     /// Answers to [`Command::Opcua`].
     Opcua(crate::OpcuaEvent),
+    /// CAN clients: the DBC, sends and the controller's state.
+    Can(CanEvent),
+    /// Answer to [`Command::ListCanAdapters`].
+    CanAdapters(Result<CanAdapters, String>),
 }
 
 /// The text behind one point's latest value.
@@ -317,6 +331,76 @@ mod tests {
         };
         let text = serde_json::to_string(&locked).unwrap();
         assert_eq!(serde_json::from_str::<Event>(&text).unwrap(), locked);
+    }
+
+    #[test]
+    fn can_messages_round_trip_through_json() {
+        use crate::{
+            CanAdapters, CanClientSpec, CanDbcInfo, CanMessageInfo, CanPortInfo, CanSimulatorSpec,
+        };
+        let commands = [
+            Command::Open {
+                session: SessionId(1),
+                spec: SessionSpec::CanClient(CanClientSpec::default()),
+            },
+            Command::Open {
+                session: SessionId(2),
+                spec: SessionSpec::CanSimulator(CanSimulatorSpec::default()),
+            },
+            Command::Can {
+                session: SessionId(1),
+                request: CanRequest::Send {
+                    id: 0x18FE_EE00,
+                    extended: true,
+                    fd: false,
+                    data: vec![1, 2, 3],
+                },
+            },
+            Command::Can {
+                session: SessionId(1),
+                request: CanRequest::SendMessage {
+                    message: "ThrottleCommand".into(),
+                    signals: vec![("Throttle".into(), 42.5)],
+                },
+            },
+            Command::ListCanAdapters {
+                session: SessionId(3),
+            },
+        ];
+        for command in commands {
+            let text = serde_json::to_string(&command).unwrap();
+            assert_eq!(serde_json::from_str::<Command>(&text).unwrap(), command);
+        }
+        let events = [
+            EventKind::Can(CanEvent::Dbc(CanDbcInfo {
+                name: "genset.dbc".into(),
+                messages: vec![CanMessageInfo {
+                    name: "EEC1".into(),
+                    id: 0x0CF0_0400,
+                    extended: true,
+                    transmitter: "ECU".into(),
+                    signals: vec!["EngineSpeed".into()],
+                }],
+            })),
+            EventKind::Can(CanEvent::Sent(Err("Listen only".into()))),
+            EventKind::Can(CanEvent::Bus("Error passive".into())),
+            EventKind::CanAdapters(Ok(CanAdapters {
+                ports: vec![CanPortInfo {
+                    path: "/dev/cu.usbmodem1".into(),
+                    description: "CANable".into(),
+                    likely: true,
+                }],
+                ..CanAdapters::default()
+            })),
+        ];
+        for kind in events {
+            let event = Event {
+                session: SessionId(1),
+                kind,
+            };
+            let text = serde_json::to_string(&event).unwrap();
+            assert_eq!(serde_json::from_str::<Event>(&text).unwrap(), event);
+        }
     }
 
     #[test]

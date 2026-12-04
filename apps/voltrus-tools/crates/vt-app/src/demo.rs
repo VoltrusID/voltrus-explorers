@@ -70,6 +70,11 @@ pub enum Scenario {
     MtconnectPoints,
     FanucPoints,
     SecsGemPoints,
+    CanPoints,
+    CanTrend,
+    CanTraffic,
+    CanInspector,
+    CanEditor,
 }
 
 impl Scenario {
@@ -132,6 +137,11 @@ impl Scenario {
         "mtconnect-points",
         "fanuc-points",
         "secsgem-points",
+        "can-points",
+        "can-trend",
+        "can-traffic",
+        "can-inspector",
+        "can-editor",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -194,6 +204,11 @@ impl Scenario {
             "mtconnect-points" => Self::MtconnectPoints,
             "fanuc-points" => Self::FanucPoints,
             "secsgem-points" => Self::SecsGemPoints,
+            "can-points" => Self::CanPoints,
+            "can-trend" => Self::CanTrend,
+            "can-traffic" => Self::CanTraffic,
+            "can-inspector" => Self::CanInspector,
+            "can-editor" => Self::CanEditor,
             _ => return None,
         })
     }
@@ -286,6 +301,11 @@ pub fn apply(
         Scenario::SecsGemPoints => {
             model.start_secsgem_demo(cx);
         }
+        Scenario::CanPoints
+        | Scenario::CanTrend
+        | Scenario::CanTraffic
+        | Scenario::CanInspector
+        | Scenario::CanEditor => can(model, scenario, window, cx),
         Scenario::Palette => {
             model.start_demo_plant(cx);
             model.workspace.ui.inspector_open = false;
@@ -843,6 +863,88 @@ fn serial(
                             .and_then(|index| u32::try_from(index).ok())
                     })
                     .collect();
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// What the CAN demo trends: engine speed, coolant temperature, generator
+/// power and the battery's state of charge, by their DBC names.
+const CAN_TREND: [&str; 4] = ["EngineSpeed", "CoolantTemp", "ActivePower", "SOC"];
+/// The signal the CAN inspector scenario shows.
+const CAN_SELECTED: &str = "EngineSpeed";
+/// Signals are points once their messages arrive: pick by name then.
+const CAN_SETTLE: Duration = Duration::from_millis(2500);
+
+/// The CAN demo: a simulated genset on a virtual bus and a client decoding
+/// it with the simulator's DBC.
+fn can(model: &mut AppModel, scenario: Scenario, window: &mut Window, cx: &mut Context<AppModel>) {
+    let Some((client, simulator)) = model.start_can_demo(cx) else {
+        return;
+    };
+    if let Some(live) = model.live.get_mut(&client) {
+        live.trend_window_ms = TREND_WINDOW_MS;
+    }
+    let alone = |model: &mut AppModel, cx: &mut Context<AppModel>| {
+        if let Some(pane) = pane_of(model, simulator) {
+            model.workspace.close_pane(pane);
+        }
+        if let Some(pane) = pane_of(model, client) {
+            model.focus_pane(pane, cx);
+        }
+    };
+    match scenario {
+        Scenario::CanPoints => model.workspace.ui.inspector_open = false,
+        Scenario::CanTrend => {
+            model.workspace.ui.inspector_open = false;
+            model.set_view(PaneView::Trend, cx);
+        }
+        Scenario::CanTraffic => {
+            model.workspace.ui.inspector_open = false;
+            model.set_view(PaneView::Traffic, cx);
+            if let Some(pane) = pane_of(model, simulator) {
+                model.workspace.set_view(pane, PaneView::Traffic);
+            }
+        }
+        // One client with a signal in the inspector and a DBC command typed
+        // into the send card.
+        Scenario::CanInspector => {
+            alone(model, cx);
+            model.fill_can_message("ThrottleCommand".into(), "Throttle=60".into(), cx);
+        }
+        // The client's editor: the virtual bus the simulator plays on, the
+        // bit rates and the DBC.
+        Scenario::CanEditor => {
+            model.workspace.ui.inspector_open = false;
+            model.open_editor(EditorKind::CanClient, Some(client), window, cx);
+        }
+        _ => {}
+    }
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(CAN_SETTLE).await;
+        let _ = this.update(cx, |model, cx| {
+            let find = |model: &AppModel, name: &str| {
+                model.live.get(&client).and_then(|live| {
+                    live.points
+                        .iter()
+                        .position(|point| point.name == name)
+                        .and_then(|index| u32::try_from(index).ok())
+                })
+            };
+            let trend: Vec<u32> = CAN_TREND
+                .iter()
+                .filter_map(|name| find(model, name))
+                .collect();
+            let selected = find(model, CAN_SELECTED);
+            if let Some(live) = model.live.get_mut(&client) {
+                live.trend = trend.into_iter().collect();
+            }
+            if scenario == Scenario::CanInspector
+                && let Some(point) = selected
+            {
+                model.select_point(client, point, cx);
             }
             cx.notify();
         });

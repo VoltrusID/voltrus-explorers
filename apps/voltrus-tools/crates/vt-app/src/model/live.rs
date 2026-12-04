@@ -76,6 +76,8 @@ pub struct Live {
     /// BLE sessions: each point's characteristic (service, properties,
     /// notifications, decoder); empty for other protocols.
     pub ble: Vec<vt_protocol::BleCharacteristicInfo>,
+    /// CAN clients: the DBC, the last send and the controller's state.
+    pub can: super::can::CanLive,
 }
 
 impl Default for Live {
@@ -108,6 +110,7 @@ impl Default for Live {
             s7_plc: None,
             s7_plc_reading: false,
             ble: Vec::new(),
+            can: super::can::CanLive::default(),
         }
     }
 }
@@ -131,6 +134,7 @@ impl Live {
         self.cip_waiting = false;
         self.enip_addresses.clear();
         self.s7_plc = None;
+        self.can = super::can::CanLive::default();
         // A connecting S7 client reads its CPU first.
         self.s7_plc_reading = true;
         let capacity = history_capacity(sample_ms);
@@ -274,6 +278,9 @@ impl Live {
             // The BLE scan's answer goes to the editor too.
             EventKind::BleDevices(_) => {}
             EventKind::BleGatt(characteristics) => self.ble = characteristics,
+            EventKind::Can(event) => self.can.apply(event),
+            // The adapter picker's answer: the editor takes it, not a session.
+            EventKind::CanAdapters(_) => {}
         }
     }
 

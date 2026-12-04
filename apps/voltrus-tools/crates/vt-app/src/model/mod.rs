@@ -6,6 +6,7 @@
 
 pub mod bacnet;
 pub mod ble;
+pub mod can;
 pub mod cnc;
 pub mod dnp3;
 pub mod editor;
@@ -157,6 +158,8 @@ pub struct AppModel {
     pub opcua: opcua::OpcuaModel,
     /// The inspector's explicit message form (EtherNet/IP).
     pub cip: enip::CipForm,
+    /// The inspector's CAN send card.
+    pub can_send: can::CanSendForm,
     /// The App Store trial and unlock, and their sheets.
     pub licensing: licence::Licensing,
     /// BLE: the inspector's characteristic tools and the adapter new
@@ -269,6 +272,7 @@ impl AppModel {
             _subscriptions: subscriptions,
             opcua: opcua::OpcuaModel::new(window, cx),
             cip: enip::CipForm::new(window, cx),
+            can_send: can::CanSendForm::new(window, cx),
             licensing,
             ble: ble::BleState::new(window, cx),
             review,
@@ -308,6 +312,14 @@ impl AppModel {
                 kind: vt_protocol::EventKind::SerialPorts(found),
             } => {
                 self.serial_ports_found(session, found);
+                return;
+            }
+            // So does the CAN adapter picker's.
+            Event {
+                session,
+                kind: vt_protocol::EventKind::CanAdapters(found),
+            } => {
+                self.can_adapters_found(session, found);
                 return;
             }
             event => event,
@@ -681,6 +693,9 @@ impl AppModel {
             Protocol::SecsGem => {
                 self.start_secsgem_demo(cx);
             }
+            Protocol::Can => {
+                self.start_can_demo(cx);
+            }
         }
     }
 
@@ -921,6 +936,7 @@ impl AppModel {
         let scan = kind == EditorKind::BleClient && existing.is_none();
         self.overlay = Overlay::Editor(Box::new(Editor::new(kind, existing, window, cx)));
         self.prepare_serial_editor(cx);
+        self.prepare_can_editor(cx);
         // A new BACnet client starts by looking for devices.
         if discover {
             self.discover_bacnet(cx);
@@ -1058,6 +1074,12 @@ impl AppModel {
             && let SessionSpec::SecsGemSimulator(simulator) = &spec
         {
             self.add_secsgem_client(&name, simulator, cx);
+        }
+        if editing.is_none()
+            && add_client
+            && let SessionSpec::CanSimulator(simulator) = &spec
+        {
+            self.add_can_client(&name, simulator, cx);
         }
         if editing.is_none()
             && add_client
@@ -1260,6 +1282,13 @@ impl AppModel {
             }
             Command::SecsGemDemo => {
                 self.start_secsgem_demo(cx);
+            }
+            Command::NewCanClient => self.open_editor(EditorKind::CanClient, None, window, cx),
+            Command::NewCanSimulator => {
+                self.open_editor(EditorKind::CanSimulator, None, window, cx)
+            }
+            Command::CanDemo => {
+                self.start_can_demo(cx);
             }
             Command::SplitRight => self.split(Axis::Horizontal, cx),
             Command::SplitDown => self.split(Axis::Vertical, cx),

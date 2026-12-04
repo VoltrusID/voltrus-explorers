@@ -6,6 +6,7 @@
 
 mod ble;
 pub mod cached;
+mod can;
 mod cip;
 mod cnc;
 mod device;
@@ -358,6 +359,7 @@ pub(crate) fn protocol_icon(protocol: Protocol) -> Icon {
         Protocol::Mtconnect => Icon::Factory,
         Protocol::Focas => Icon::Cog,
         Protocol::SecsGem => Icon::Microchip,
+        Protocol::Can => Icon::Car,
     }
 }
 

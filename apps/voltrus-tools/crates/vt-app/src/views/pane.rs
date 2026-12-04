@@ -75,7 +75,13 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
         .filter(|live| live.state == SessionState::Connected && live.stats.polls > 0)
         .filter(|_| !compact)
         // Serial lines arrive when the device prints them: no round trip.
-        .filter(|_| connection.spec.protocol() != vt_protocol::Protocol::Serial)
+        // Nor do CAN frames: a bus is listened to, not polled.
+        .filter(|_| {
+            !matches!(
+                connection.spec.protocol(),
+                vt_protocol::Protocol::Serial | vt_protocol::Protocol::Can
+            )
+        })
         .map(|live| format!("{:.1} ms", f64::from(live.stats.last_latency_us) / 1000.0));
     let session_label = match (running, simulator) {
         (true, true) => "Stop",
@@ -384,6 +390,12 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
                 }
                 (SessionSpec::SecsGemSimulator(_), _) => {
                     "Start it to play a wafer processing chamber behind a GEM interface on this computer. Any GEM host can connect to it, including this app."
+                }
+                (SessionSpec::CanSimulator(_), _) => {
+                    "Start it to play a diesel genset's ECUs on a virtual CAN bus in this app. CAN clients on the same bus decode it with its DBC."
+                }
+                (SessionSpec::CanClient(_), _) => {
+                    "Connect to watch the bus: decoded signals (or each identifier's frame rate) as points, every frame in the traffic view, frames sent from the inspector."
                 }
                 (SessionSpec::SecsGemClient(_), _) => {
                     "Connect to host the equipment: status variables and equipment constants as points, events and alarms in the log, every message as SML in the traffic view."

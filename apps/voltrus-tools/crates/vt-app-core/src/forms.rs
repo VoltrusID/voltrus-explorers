@@ -51,6 +51,9 @@ pub use secsgem::{SecsGemClientForm, SecsGemSimulatorForm, parse_ids};
 mod ble;
 
 pub use ble::BleClientForm;
+mod can;
+
+pub use can::{CanAdapterKind, CanClientForm, CanSimulatorForm};
 
 /// The first problem found in a form, and the field it belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,6 +138,13 @@ pub enum Field {
     SvIds,
     EcIds,
     Events,
+    /// CAN: the gs_usb channel, the SocketCAN interface, the virtual bus,
+    /// the bit rates and the DBC file.
+    CanChannel,
+    CanInterface,
+    CanBus,
+    CanBitrate,
+    Dbc,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

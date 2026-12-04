@@ -17,6 +17,7 @@ use crate::model::{AppModel, Overlay};
 
 mod bacnet;
 mod ble;
+mod can;
 mod cnc;
 mod dnp3;
 mod enip;
@@ -98,6 +99,10 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         (EditorKind::SecsGemClient, true) => "Edit SECS/GEM connection",
         (EditorKind::SecsGemSimulator, false) => "New SECS/GEM equipment simulator",
         (EditorKind::SecsGemSimulator, true) => "Edit SECS/GEM equipment simulator",
+        (EditorKind::CanClient, false) => "New CAN connection",
+        (EditorKind::CanClient, true) => "Edit CAN connection",
+        (EditorKind::CanSimulator, false) => "New CAN bus simulator",
+        (EditorKind::CanSimulator, true) => "Edit CAN bus simulator",
     };
     let subtitle = match editor.kind {
         EditorKind::Master => "Poll a device over Modbus TCP or RTU.",
@@ -171,6 +176,12 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         EditorKind::SecsGemSimulator => {
             "Play a wafer processing chamber on this computer for any GEM host."
         }
+        EditorKind::CanClient => {
+            "Watch a CAN bus through an SLCAN or gs_usb adapter: every frame in the trace, signals decoded with a DBC, frames sent from the inspector."
+        }
+        EditorKind::CanSimulator => {
+            "Play a diesel genset's ECUs on a virtual CAN bus in this app, for its CAN clients."
+        }
     };
     let body = match editor.kind {
         EditorKind::Master => master(editor, cx),
@@ -198,6 +209,8 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         EditorKind::FocasSimulator => cnc::focas_simulator(editor, cx),
         EditorKind::SecsGemClient => secsgem::client(editor, cx),
         EditorKind::SecsGemSimulator => secsgem::simulator(editor, cx),
+        EditorKind::CanClient => can::client(editor, cx),
+        EditorKind::CanSimulator => can::simulator(editor, cx),
     };
     let save_label = match (editor.kind, editing.is_some()) {
         (_, true) => "Save",
@@ -226,6 +239,8 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         (EditorKind::FocasSimulator, false) => "Start simulator",
         (EditorKind::SecsGemClient, false) => "Save and connect",
         (EditorKind::SecsGemSimulator, false) => "Start simulator",
+        (EditorKind::CanClient, false) => "Save and connect",
+        (EditorKind::CanSimulator, false) => "Start simulator",
     };
     let confirm_delete = editor.confirm_delete;
 
@@ -270,6 +285,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                 .flex()
                                 .flex_col()
                                 .flex_1()
+                                .min_w_0()
                                 .gap(SPACE_2)
                                 .child(
                                     div()

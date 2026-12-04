@@ -7,6 +7,7 @@
 
 mod bacnet;
 mod ble;
+mod can;
 mod dnp3;
 mod enip;
 mod focas;
@@ -27,6 +28,11 @@ pub use ble::{
     BleAdapter, BleCharacteristicInfo, BleClientSpec, BleDecoder, BleDecoderRule, BleDeviceInfo,
     BleFormat, BleManufacturerData, BleProperties, BleRequest, BleScan, BleScanSpec,
     BleServiceData,
+};
+pub use can::{
+    CAN_BITRATES, CAN_DATA_BITRATES, CAN_MAX_EXT_ID, CAN_MAX_STD_ID, CAN_VIRTUAL_BUS, CanAdapter,
+    CanAdapters, CanClientSpec, CanDbc, CanDbcInfo, CanEvent, CanMessageInfo, CanPortInfo,
+    CanRequest, CanSimulatorSpec, CanUsbInfo, can_rate_text, parse_can_id,
 };
 pub use dnp3::{
     DNP3_MAX_ADDRESS, DNP3_MAX_CONTROL_INDEX, DNP3_PORT, Dnp3Action, Dnp3ControlMode, Dnp3Crob,
@@ -144,6 +150,10 @@ pub enum SessionSpec {
     /// Connect to a Bluetooth Low Energy peripheral and read, write and
     /// subscribe to its characteristics.
     BleClient(BleClientSpec),
+    /// Watch a CAN bus through an adapter: frames, decoded signals, sends.
+    CanClient(CanClientSpec),
+    /// Play a genset's ECUs on a virtual CAN bus in this app.
+    CanSimulator(CanSimulatorSpec),
 }
 
 impl SessionSpec {
@@ -162,6 +172,7 @@ impl SessionSpec {
             Self::MtconnectClient(_) | Self::MtconnectAgent(_) => Protocol::Mtconnect,
             Self::FocasClient(_) | Self::FocasSimulator(_) => Protocol::Focas,
             Self::SecsGemClient(_) | Self::SecsGemSimulator(_) => Protocol::SecsGem,
+            Self::CanClient(_) | Self::CanSimulator(_) => Protocol::Can,
         }
     }
 
@@ -188,6 +199,8 @@ impl SessionSpec {
             Self::MtconnectAgent(_) | Self::FocasSimulator(_) | Self::SecsGemSimulator(_) => {
                 Role::Simulator
             }
+            Self::CanClient(_) => Role::Client,
+            Self::CanSimulator(_) => Role::Simulator,
         }
     }
 
@@ -297,6 +310,8 @@ impl SessionSpec {
             }
             Self::SecsGemClient(spec) => host_port(&spec.host, spec.port),
             Self::SecsGemSimulator(spec) => host_port(&spec.bind, spec.port),
+            Self::CanClient(spec) => spec.describe(),
+            Self::CanSimulator(spec) => format!("virtual {} · genset", spec.bus),
         }
     }
 
@@ -330,6 +345,8 @@ impl SessionSpec {
             Self::FocasSimulator(spec) => host_port(&spec.bind, spec.port),
             Self::SecsGemClient(spec) => host_port(&spec.host, spec.port),
             Self::SecsGemSimulator(spec) => host_port(&spec.bind, spec.port),
+            Self::CanClient(spec) => spec.adapter.label(),
+            Self::CanSimulator(spec) => format!("virtual {}", spec.bus),
         }
     }
 }
@@ -363,6 +380,7 @@ pub enum Protocol {
     Dnp3,
     Enip,
     Serial,
+    Can,
     S7,
     Nats,
     Ble,
@@ -380,6 +398,7 @@ impl Protocol {
         Protocol::Dnp3,
         Protocol::Enip,
         Protocol::Serial,
+        Protocol::Can,
         Protocol::S7,
         Protocol::Nats,
         Protocol::Ble,
@@ -397,6 +416,7 @@ impl Protocol {
             Self::Dnp3 => "DNP3",
             Self::Enip => "EtherNet/IP",
             Self::Serial => "Serial",
+            Self::Can => "CAN",
             Self::S7 => "Siemens S7",
             Self::Nats => "NATS",
             Self::Ble => "Bluetooth LE",
@@ -416,6 +436,7 @@ impl Protocol {
             Self::Dnp3 => "DN",
             Self::Enip => "EI",
             Self::Serial => "SE",
+            Self::Can => "CN",
             Self::S7 => "S7",
             Self::Nats => "NA",
             Self::Ble => "BL",
@@ -445,6 +466,9 @@ impl Protocol {
             }
             Self::Serial => {
                 "Port picker, text and hex terminal, macros, logging, lines parsed into trends, and a virtual device"
+            }
+            Self::Can => {
+                "SLCAN and gs_usb adapters, DBC decoding, frame trace, sending frames, and a bus simulator"
             }
             Self::S7 => {
                 "DB, I, Q, M, timer and counter tags, writes, CPU diagnostics, blocks, and a PLC simulator"
@@ -544,7 +568,15 @@ mod tests {
             (Protocol::SecsGem, Role::Simulator)
         );
         assert_eq!(equipment.address(), "127.0.0.1:5600");
-        assert_eq!(Protocol::ALL.len(), 13);
+        let can = SessionSpec::CanClient(CanClientSpec::default());
+        assert_eq!((can.protocol(), can.role()), (Protocol::Can, Role::Client));
+        let bus = SessionSpec::CanSimulator(CanSimulatorSpec::default());
+        assert_eq!(
+            (bus.protocol(), bus.role()),
+            (Protocol::Can, Role::Simulator)
+        );
+        assert_eq!(bus.address(), "virtual vbus0");
+        assert_eq!(Protocol::ALL.len(), 14);
         assert_eq!(
             mtconnect_host_port("https://demo.mtconnect.org/path?x=1"),
             "demo.mtconnect.org"
