@@ -1,8 +1,8 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use vt_protocol::{
-    CipResponse, Dnp3Action, Dnp3Iin, Event, EventKind, LogEntry, LogLevel, PointInfo, PointText,
-    SerialChunk, SessionId, SessionState, Stats, TrafficFrame, ValueFrame,
+    CipResponse, Dnp3Action, Dnp3Iin, Event, EventKind, LogEntry, LogLevel, MqttQos, PointInfo,
+    PointText, SerialChunk, SessionId, SessionState, Stats, TrafficFrame, ValueFrame,
 };
 
 /// Reports one session's events to the app.
@@ -95,6 +95,11 @@ impl Emitter {
     pub(crate) fn enip_addresses(&self, addresses: Vec<String>) {
         self.emit(EventKind::EnipAddresses(addresses));
     }
+
+    pub(crate) fn mqtt_qos(&self, qos: Vec<MqttQos>) {
+        self.emit(EventKind::MqttQos(qos));
+    }
+
     pub(crate) fn serial_data(&self, chunks: Vec<SerialChunk>) {
         if !chunks.is_empty() {
             self.emit(EventKind::SerialData(chunks));

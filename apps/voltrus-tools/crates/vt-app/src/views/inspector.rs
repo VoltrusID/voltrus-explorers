@@ -178,7 +178,22 @@ fn point_detail(
                         .font_family(MONO)
                         .text_size(FONT_SMALL)
                         .text_color(theme.fg_dim)
-                        .child(format!("{} · {}", info.address, info.data_type)),
+                        .child(
+                            match usize::try_from(point)
+                                .ok()
+                                .and_then(|index| live.mqtt_qos.get(index))
+                            {
+                                Some(qos) => {
+                                    format!(
+                                        "{} · {} · {}",
+                                        info.address,
+                                        info.data_type,
+                                        qos.name()
+                                    )
+                                }
+                                None => format!("{} · {}", info.address, info.data_type),
+                            },
+                        ),
                 )
                 .when_some(
                     usize::try_from(point)
