@@ -9,7 +9,7 @@ use vt_engine::templates;
 use vt_protocol::{FlowControl, LineEnding, Parity, SerialFormat, short_port};
 use vt_ui::Icon;
 use vt_ui::components::{
-    Button, IconButton, Segment, checkbox, field, pill, section_label, segmented,
+    Button, IconButton, Segment, checkbox, field, pill, section_label, segmented, truncated,
 };
 use vt_ui::theme::*;
 
@@ -110,10 +110,10 @@ pub(super) fn port_picker(
                                 .when(!port.description.is_empty(), |this| {
                                     this.child(
                                         div()
-                                            .truncate()
+                                            .overflow_hidden()
                                             .text_size(FONT_SMALL)
                                             .text_color(theme.fg_muted)
-                                            .child(port.description.clone()),
+                                            .child(truncated(port.description.clone())),
                                     )
                                 }),
                         )
@@ -160,10 +160,10 @@ pub(super) fn port_picker(
                         .child(section_label("Ports", cx))
                         .child(
                             div()
-                                .truncate()
+                                .overflow_hidden()
                                 .text_size(FONT_SMALL)
                                 .text_color(theme.fg_dim)
-                                .child(status),
+                                .child(truncated(status)),
                         ),
                 )
                 .child(
@@ -557,14 +557,14 @@ pub(super) fn device(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement 
                         )
                         .child(
                             div()
-                                .truncate()
+                                .overflow_hidden()
                                 .text_size(FONT_SMALL)
                                 .text_color(theme.fg_muted)
-                                .child(format!(
+                                .child(truncated(format!(
                                     "{} · {} values",
                                     profile.description,
                                     profile.registers.len()
-                                )),
+                                ))),
                         ),
                 )
         })

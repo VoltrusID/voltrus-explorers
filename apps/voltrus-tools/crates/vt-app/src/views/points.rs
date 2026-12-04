@@ -8,7 +8,7 @@ use vt_app_core::{ConnectionId, PaneId};
 use vt_protocol::{PointInfo, Quality, Reading};
 use vt_ui::Icon;
 use vt_ui::chart::{format_value, sparkline};
-use vt_ui::components::{IconButton, pill};
+use vt_ui::components::{IconButton, pill, truncated, truncated_with_tooltip};
 use vt_ui::theme::*;
 
 use super::clock;
@@ -44,7 +44,7 @@ struct Columns {
     spark: bool,
     data_type: bool,
     actions: bool,
-    /// Width left for the name: text only truncates inside a known width.
+    /// Width left for the name.
     name: f32,
     /// Width of the address column, if it shows.
     address: Option<f32>,
@@ -144,14 +144,14 @@ pub fn render(
             this.child(
                 div()
                     .min_w_0()
-                    .truncate()
+                    .overflow_hidden()
                     .font_family(MONO)
                     .text_color(theme.fg_dim)
-                    .child(if columns.data_type {
+                    .child(truncated(if columns.data_type {
                         format!("updated {} UTC", clock(live.last_frame_ms))
                     } else {
                         clock(live.last_frame_ms)
-                    }),
+                    })),
             )
         });
 
@@ -163,7 +163,7 @@ pub fn render(
                 Some(width) => this.w(px(width)).flex_none(),
                 None => this.flex_1().min_w_0(),
             })
-            .child(text)
+            .child(truncated(text))
     };
     let header = div()
         .flex()
@@ -292,14 +292,12 @@ fn row(
         .on_click(cx.listener(move |model, _, _, cx| model.select_point(connection, point, cx)))
         .when_some(columns.address, |this, address| {
             this.child(
-                div()
+                truncated_with_tooltip("address", info.address.clone())
                     .w(px(address))
                     .flex_none()
-                    .truncate()
                     .font_family(MONO)
                     .text_size(FONT_SMALL)
-                    .text_color(theme.fg_muted)
-                    .child(info.address.clone()),
+                    .text_color(theme.fg_muted),
             )
         })
         .child(
@@ -311,15 +309,13 @@ fn row(
                 .gap(SPACE_3)
                 .overflow_hidden()
                 .child(
-                    div()
-                        .flex_none()
+                    truncated_with_tooltip("name", info.name.clone())
+                        .flex_shrink()
                         .w(px(if locked {
                             columns.name - f32::from(ICON_SM + SPACE_3)
                         } else {
                             columns.name
-                        }))
-                        .truncate()
-                        .child(info.name.clone()),
+                        })),
                 )
                 .when(locked, |this| {
                     this.child(vt_ui::icon(Icon::Lock, ICON_SM, theme.warning))
@@ -353,11 +349,11 @@ fn row(
                 div()
                     .w(px(RAW))
                     .flex_none()
-                    .truncate()
+                    .overflow_hidden()
                     .font_family(MONO)
                     .text_size(FONT_CAPTION)
                     .text_color(theme.fg_dim)
-                    .child(if good { raw } else { String::new() }),
+                    .child(truncated(if good { raw } else { String::new() })),
             )
         })
         .when(columns.spark, |this| {
@@ -431,12 +427,9 @@ fn row(
 fn value(info: &PointInfo, reading: Reading, text: Option<&str>, theme: &Theme) -> AnyElement {
     if let Some(text) = text.filter(|_| reading.quality == Quality::Good && reading.value.is_nan())
     {
-        return div()
-            .min_w_0()
-            .truncate()
+        return truncated_with_tooltip("value", text.lines().next().unwrap_or_default().to_owned())
             .font_family(MONO)
             .text_color(theme.fg_muted)
-            .child(text.lines().next().unwrap_or_default().to_owned())
             .into_any_element();
     }
     if reading.quality == Quality::Bad || !reading.value.is_finite() {
@@ -455,13 +448,7 @@ fn value(info: &PointInfo, reading: Reading, text: Option<&str>, theme: &Theme) 
             .min_w_0()
             .items_baseline()
             .gap(SPACE_2)
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(name.to_owned()),
-            )
+            .child(truncated_with_tooltip("state", name.to_owned()).font_weight(FontWeight::MEDIUM))
             .child(
                 div()
                     .flex_none()

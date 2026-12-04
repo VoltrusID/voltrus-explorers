@@ -5,7 +5,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, ElementId, FontWeight, SharedString, div, px};
 use vt_engine::templates;
 use vt_ui::Icon;
-use vt_ui::components::{Button, checkbox, field, section_label};
+use vt_ui::components::{Button, checkbox, field, section_label, truncated};
 use vt_ui::theme::*;
 
 use super::{on_edit, row};
@@ -112,10 +112,10 @@ fn picker(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                                 .when(!device.vendor.is_empty(), |this| {
                                     this.child(
                                         div()
-                                            .truncate()
+                                            .overflow_hidden()
                                             .text_size(FONT_SMALL)
                                             .text_color(theme.fg_muted)
-                                            .child(device.vendor.clone()),
+                                            .child(truncated(device.vendor.clone())),
                                     )
                                 }),
                         )
@@ -177,10 +177,10 @@ fn picker(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                         .child(section_label("Find devices", cx))
                         .child(
                             div()
-                                .truncate()
+                                .overflow_hidden()
                                 .text_size(FONT_SMALL)
                                 .text_color(theme.fg_dim)
-                                .child(status),
+                                .child(truncated(status)),
                         ),
                 )
                 .child(
@@ -316,14 +316,14 @@ pub fn device(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                         )
                         .child(
                             div()
-                                .truncate()
+                                .overflow_hidden()
                                 .text_size(FONT_SMALL)
                                 .text_color(theme.fg_muted)
-                                .child(format!(
+                                .child(truncated(format!(
                                     "{} · {} objects",
                                     template.description,
                                     template.points.len()
-                                )),
+                                ))),
                         ),
                 )
         })

@@ -4,15 +4,14 @@ use gpui::prelude::*;
 use gpui::{Context, ElementId, FontWeight, SharedString, div, px};
 use vt_app_core::Axis;
 use vt_ui::Icon;
-use vt_ui::components::{IconButton, status_dot};
+use vt_ui::components::{IconButton, status_dot, truncated_with_tooltip};
 use vt_ui::theme::*;
 
 use super::state_color;
 use crate::model::AppModel;
 use crate::model::palette::Mode;
 
-/// Tabs share one title width, like a browser's: text only truncates inside a
-/// known width.
+/// Tabs share one title width, like a browser's.
 const TAB_TITLE: f32 = 150.0;
 
 pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement {
@@ -71,7 +70,11 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
             })
             .on_click(cx.listener(move |model, _, _, cx| model.select_tab(id, cx)))
             .child(status_dot(color))
-            .child(div().flex_none().w(px(TAB_TITLE)).truncate().child(title))
+            .child(
+                truncated_with_tooltip("title", title)
+                    .flex_none()
+                    .w(px(TAB_TITLE)),
+            )
             .when(others > 0, |this| {
                 this.child(
                     div()

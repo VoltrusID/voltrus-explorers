@@ -8,7 +8,7 @@ use vt_app_core::forms::Transport;
 use vt_engine::templates;
 use vt_protocol::{Area, DataType, Parity, WordOrder};
 use vt_ui::Icon;
-use vt_ui::components::{Button, IconButton, Segment, field, section_label, segmented};
+use vt_ui::components::{Button, IconButton, Segment, field, section_label, segmented, truncated};
 use vt_ui::theme::*;
 
 use crate::actions::EDITOR;
@@ -757,10 +757,10 @@ fn slave(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                         .child(div().font_weight(FontWeight::MEDIUM).child(title))
                         .child(
                             div()
-                                .truncate()
+                                .overflow_hidden()
                                 .text_size(FONT_SMALL)
                                 .text_color(theme.fg_muted)
-                                .child(detail),
+                                .child(truncated(detail)),
                         ),
                 )
         });

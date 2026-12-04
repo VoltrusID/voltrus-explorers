@@ -5,7 +5,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, ElementId, SharedString, div};
 use vt_protocol::{CanClientSpec, CanDbc};
 use vt_ui::Icon;
-use vt_ui::components::{Button, checkbox, field, section_label};
+use vt_ui::components::{Button, checkbox, field, section_label, truncated_with_tooltip};
 use vt_ui::theme::*;
 
 use crate::model::AppModel;
@@ -26,7 +26,7 @@ pub fn session_card(
             .gap(SPACE_4)
             .text_size(FONT_SMALL)
             .child(div().flex_none().text_color(theme.fg_muted).child(label))
-            .child(div().min_w_0().truncate().font_family(MONO).child(value))
+            .child(truncated_with_tooltip(label, value).font_family(MONO))
     };
     let dbc = match (&spec.dbc, live.and_then(|live| live.can.dbc.as_ref())) {
         (CanDbc::None, _) => "None".to_owned(),
