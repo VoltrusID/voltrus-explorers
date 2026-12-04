@@ -110,8 +110,9 @@ from the provisioning profile:
 | `app-sandbox` | required on the Mac App Store |
 | `network.client` | every client: Modbus TCP, MQTT, BACnet/IP, OPC UA, S7, EtherNet/IP, DNP3, NATS, MTConnect (HTTP), FANUC FOCAS/Ethernet, SECS/GEM (HSMS) |
 | `network.server` | the simulators: Modbus slave, MQTT broker, BACnet device, OPC UA server, DNP3 outstation, MTConnect agent (and its SHDR adapter), FANUC CNC, SECS/GEM equipment (HSMS); listeners open only when the user starts one. BACnet and EtherNet/IP discovery also receive broadcasts |
-| `files.user-selected.read-write` | importing and exporting through open/save panels (e.g. OPC UA user certificates, serial logs) |
-| `device.serial` | Modbus RTU and the serial terminal |
+| `files.user-selected.read-write` | importing and exporting through open/save panels (e.g. OPC UA user certificates, serial logs, CAN DBC files, read into the connection when chosen) |
+| `device.serial` | Modbus RTU, the serial terminal and SLCAN CAN adapters |
+| `device.usb` | gs_usb (candleLight) CAN adapters, which the app drives over USB itself (`nusb`, IOKit) with no driver |
 | `device.bluetooth` | the BLE inspector; `NSBluetoothAlwaysUsageDescription` is set by `build-mas.sh` |
 
 App Review's automated scan flagged `network.server` on 1.0.0 as "no matching functionality". Keep the explanation of
@@ -123,7 +124,8 @@ is removed in the pinned fork commit; check a new gpui pin with
 
 `NSLocalNetworkUsageDescription` is in [`packaging/Info.plist`](../packaging/Info.plist). The protocol agents' reports
 for this release: OPC UA keeps its PKI under the data folder and needs nothing more; the serial simulator's pty and its
-symlink live in the container's temporary folder.
+symlink live in the container's temporary folder. The CAN simulator's virtual bus lives in the app's process, so it opens
+no port and no file.
 
 Storage stays inside the container: `vt_app_core::store::default_path()` comes from `$HOME`, which the sandbox points
 at `~/Library/Containers/com.joyodigitama.voltrus-tools/Data`, and everything the app keeps (workspace, licence
@@ -188,9 +190,10 @@ Test purchases in TestFlight builds use the sandbox, so nothing is charged.
 - Age rating 4+. App Privacy: "Data Not Collected" (true: no account, analytics, telemetry or crash reporting;
   StoreKit is Apple's).
 - Listing (en-US): subtitle "Modbus, MQTT, OPC UA & BACnet"; promotional text "Poll, simulate and trend Modbus, MQTT,
-  NATS, BACnet, OPC UA, S7, EtherNet/IP, DNP3, serial and BLE devices from one Mac app. Every tool is free to try for
-  14 days."; keywords
-  `plc,scada,s7,dnp3,ethernetip,sparkplug,nats,serial,rs485,ble,simulator,hmi,iot,automation,industrial`; the
+  NATS, BACnet, OPC UA, S7, EtherNet/IP, DNP3, serial, CAN and BLE devices from one Mac app. Every tool is free to try
+  for 14 days." (168 of 170 characters); keywords
+  `plc,scada,s7,dnp3,ethernetip,sparkplug,nats,serial,rs485,ble,simulator,canbus,automation,industrial` (99 of 100:
+  `canbus` replaced `hmi,iot` when CAN shipped); the
   description covers each protocol, the views, the trial and unlock, and privacy. Re-read it against the protocols
   that actually ship before submitting. Marketing, support and privacy URLs: `https://voltrus.id/voltrus-tools/`,
   `…/support`, `…/privacy`.
@@ -284,7 +287,7 @@ benefit and `VLT-` licences of the `voltrus-tools` app.
 ### Sandbox and signing
 
 No App Sandbox: hardened runtime with [`packaging/entitlements.dmg.plist`](../packaging/entitlements.dmg.plist),
-which is empty. Network, serial and Bluetooth need no entitlement outside the sandbox; macOS asks the user through
+which is empty. Network, serial, USB (gs_usb CAN adapters) and Bluetooth need no entitlement outside the sandbox; macOS asks the user through
 `NSLocalNetworkUsageDescription` and `NSBluetoothAlwaysUsageDescription`, both in
 [`packaging/Info.plist`](../packaging/Info.plist) (`build-dmg.sh` checks them). The bundle id is the store's,
 `com.joyodigitama.voltrus-tools`. Data lives in the real home folder (`vt_app_core::store::default_path()` from

@@ -39,6 +39,9 @@ pub use cnc::{
 mod secsgem;
 
 pub use secsgem::{NEW_SECSGEM_CLIENT_NAME, NEW_SECSGEM_SIMULATOR_NAME, SecsGemFields};
+mod can;
+
+pub use can::{CanFields, NEW_CAN_CLIENT_NAME, NEW_CAN_SIMULATOR_NAME, dbc_summary};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditorKind {
@@ -67,6 +70,8 @@ pub enum EditorKind {
     FocasSimulator,
     SecsGemClient,
     SecsGemSimulator,
+    CanClient,
+    CanSimulator,
 }
 
 impl EditorKind {
@@ -101,6 +106,8 @@ impl EditorKind {
             (Protocol::Focas, Role::Simulator) => Self::FocasSimulator,
             (Protocol::SecsGem, Role::Client) => Self::SecsGemClient,
             (Protocol::SecsGem, Role::Simulator) => Self::SecsGemSimulator,
+            (Protocol::Can, Role::Client) => Self::CanClient,
+            (Protocol::Can, Role::Simulator) => Self::CanSimulator,
         })
     }
 
@@ -132,6 +139,8 @@ impl EditorKind {
             SessionSpec::FocasSimulator(_) => Self::FocasSimulator,
             SessionSpec::SecsGemClient(_) => Self::SecsGemClient,
             SessionSpec::SecsGemSimulator(_) => Self::SecsGemSimulator,
+            SessionSpec::CanClient(_) => Self::CanClient,
+            SessionSpec::CanSimulator(_) => Self::CanSimulator,
         }
     }
 }
@@ -182,6 +191,7 @@ pub struct Editor {
     pub ble: BleFields,
     pub cnc: CncFields,
     pub secsgem: SecsGemFields,
+    pub can: CanFields,
 }
 
 fn input(
@@ -226,6 +236,7 @@ impl Editor {
         let ble = BleFields::new(editing.as_ref().map(|(_, _, spec)| spec), cx);
         let cnc = CncFields::new(editing.as_ref().map(|(_, _, spec)| spec), cx);
         let secsgem = SecsGemFields::new(editing.as_ref().map(|(_, _, spec)| spec), cx);
+        let can = CanFields::new(editing.as_ref().map(|(_, _, spec)| spec), cx);
         let mut mqtt_client = MqttClientSpec::default();
         let mut mqtt_broker = MqttBrokerSpec::default();
         let (name, master, slave) = match editing {
@@ -294,7 +305,9 @@ impl Editor {
                 | SessionSpec::FocasClient(_)
                 | SessionSpec::FocasSimulator(_)
                 | SessionSpec::SecsGemClient(_)
-                | SessionSpec::SecsGemSimulator(_),
+                | SessionSpec::SecsGemSimulator(_)
+                | SessionSpec::CanClient(_)
+                | SessionSpec::CanSimulator(_),
             )) => (
                 name,
                 ModbusMasterSpec::default(),
@@ -332,6 +345,8 @@ impl Editor {
                     EditorKind::FocasSimulator => NEW_FOCAS_SIMULATOR_NAME.to_owned(),
                     EditorKind::SecsGemClient => NEW_SECSGEM_CLIENT_NAME.to_owned(),
                     EditorKind::SecsGemSimulator => NEW_SECSGEM_SIMULATOR_NAME.to_owned(),
+                    EditorKind::CanClient => NEW_CAN_CLIENT_NAME.to_owned(),
+                    EditorKind::CanSimulator => NEW_CAN_SIMULATOR_NAME.to_owned(),
                 },
                 ModbusMasterSpec::default(),
                 ModbusSlaveSpec {
@@ -404,6 +419,7 @@ impl Editor {
             ble,
             cnc,
             secsgem,
+            can,
         };
         for block in master.blocks {
             editor.push_block(block, window, cx);
@@ -454,6 +470,9 @@ impl Editor {
             editor.watch(&field, window, cx);
         }
         for field in editor.secsgem.inputs() {
+            editor.watch(&field, window, cx);
+        }
+        for field in editor.can.inputs() {
             editor.watch(&field, window, cx);
         }
         editor.name.update(cx, |name, _| name.focus(window));
@@ -680,6 +699,16 @@ impl Editor {
                 .simulator_form(Self::text(&self.name, cx), cx)
                 .build()
                 .map(|(name, spec)| (name, SessionSpec::SecsGemSimulator(spec))),
+            EditorKind::CanClient => self
+                .can
+                .client_form(Self::text(&self.name, cx), cx)
+                .build()
+                .map(|(name, spec)| (name, SessionSpec::CanClient(spec))),
+            EditorKind::CanSimulator => self
+                .can
+                .simulator_form(Self::text(&self.name, cx), cx)
+                .build()
+                .map(|(name, spec)| (name, SessionSpec::CanSimulator(spec))),
         }
     }
 }

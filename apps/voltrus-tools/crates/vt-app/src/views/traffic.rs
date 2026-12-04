@@ -7,7 +7,7 @@ use gpui::{
 use vt_app_core::ConnectionId;
 use vt_protocol::Direction;
 use vt_ui::Icon;
-use vt_ui::components::{Button, empty_state, pill};
+use vt_ui::components::{Button, empty_state, pill, truncated};
 use vt_ui::theme::*;
 
 use super::{clock, follow_end};
@@ -101,15 +101,15 @@ pub fn render(
                             let frame = live.traffic.get(index)?;
                             let tx = frame.direction == Direction::Tx;
                             let summary = div()
-                                .truncate()
+                                .overflow_hidden()
                                 .text_color(theme.fg)
-                                .child(frame.summary.clone());
+                                .child(truncated(frame.summary.clone()));
                             let detail = div()
                                 .w(px(text_width))
                                 .flex_none()
-                                .truncate()
+                                .overflow_hidden()
                                 .text_color(theme.fg_muted)
-                                .child(frame.detail.clone());
+                                .child(truncated(frame.detail.clone()));
                             Some(
                                 div()
                                     .flex()

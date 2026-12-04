@@ -5,7 +5,9 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, SharedString, div, px};
 use vt_app_core::forms::{hex_rows, interpret_reply};
 use vt_ui::Icon;
-use vt_ui::components::{Button, Segment, field, section_label, segmented};
+use vt_ui::components::{
+    Button, Segment, field, section_label, segmented, truncated, truncated_with_tooltip,
+};
 use vt_ui::text_input::TextInput;
 use vt_ui::theme::*;
 
@@ -125,11 +127,13 @@ pub fn card(live: &Live, form: &CipForm, cx: &Context<AppModel>) -> AnyElement {
                         .text_size(FONT_SMALL)
                         .text_color(theme.success)
                         .child(vt_ui::icon(Icon::CircleCheck, ICON_MD, theme.success))
-                        .child(div().flex_1().min_w_0().truncate().child(format!(
-                            "{name} · {} byte{} · {:.1} ms",
-                            reply.data.len(),
-                            if reply.data.len() == 1 { "" } else { "s" },
-                            f64::from(reply.latency_us) / 1000.0
+                        .child(div().flex_1().min_w_0().overflow_hidden().child(truncated(
+                            format!(
+                                "{name} · {} byte{} · {:.1} ms",
+                                reply.data.len(),
+                                if reply.data.len() == 1 { "" } else { "s" },
+                                f64::from(reply.latency_us) / 1000.0
+                            ),
                         ))),
                 )
                 .when(!reply.data.is_empty(), |this| {
@@ -170,7 +174,7 @@ pub fn card(live: &Live, form: &CipForm, cx: &Context<AppModel>) -> AnyElement {
                                 .gap(SPACE_4)
                                 .text_size(FONT_SMALL)
                                 .child(div().text_color(theme.fg_muted).child(label))
-                                .child(div().min_w_0().truncate().font_family(MONO).child(value))
+                                .child(truncated_with_tooltip(label, value).font_family(MONO))
                         }),
                     ))
                 });

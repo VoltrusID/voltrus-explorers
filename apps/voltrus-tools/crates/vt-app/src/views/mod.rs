@@ -6,6 +6,7 @@
 
 mod ble;
 pub mod cached;
+mod can;
 mod cip;
 mod cnc;
 mod device;
@@ -38,7 +39,7 @@ use gpui::{
     AnyView, Context, CursorStyle, MouseButton, MouseMoveEvent, MouseUpEvent, Window, div, px,
 };
 use vt_app_core::{Axis, PaneView};
-use vt_protocol::Role;
+use vt_protocol::{Protocol, Role};
 use vt_ui::Icon;
 use vt_ui::theme::*;
 
@@ -232,6 +233,7 @@ impl Render for AppModel {
                 Overlay::Palette(_) => this.child(palette::render(self, cx)),
                 Overlay::Editor(_) => this.child(editor::render(self, cx)),
                 Overlay::NewMenu { .. } => this.child(new_menu::render(self, cx)),
+                Overlay::PaneMenu { .. } => this.child(pane::menu(self, cx)),
             })
             // Above every overlay: a refused command can come from any of them.
             .child(licence::render(self, cx))
@@ -339,6 +341,26 @@ pub(crate) fn state_color(state: &vt_protocol::SessionState, theme: &Theme) -> g
         SessionState::Connecting | SessionState::Reconnecting { .. } => theme.warning,
         SessionState::Closed { error: Some(_) } => theme.danger,
         SessionState::Closed { error: None } => theme.fg_dim,
+    }
+}
+
+/// The icon that stands for `protocol` in badges (sidebar, pane header, New menu, welcome).
+pub(crate) fn protocol_icon(protocol: Protocol) -> Icon {
+    match protocol {
+        Protocol::Modbus => Icon::Binary,
+        Protocol::Mqtt => Icon::RadioTower,
+        Protocol::Bacnet => Icon::Building,
+        Protocol::Opcua => Icon::Network,
+        Protocol::Dnp3 => Icon::UtilityPole,
+        Protocol::Enip => Icon::EthernetPort,
+        Protocol::Serial => Icon::Cable,
+        Protocol::S7 => Icon::Cpu,
+        Protocol::Nats => Icon::Send,
+        Protocol::Ble => Icon::Bluetooth,
+        Protocol::Mtconnect => Icon::Factory,
+        Protocol::Focas => Icon::Cog,
+        Protocol::SecsGem => Icon::Microchip,
+        Protocol::Can => Icon::Car,
     }
 }
 

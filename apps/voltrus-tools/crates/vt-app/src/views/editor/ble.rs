@@ -6,7 +6,7 @@ use gpui::{AnyElement, Context, ElementId, FontWeight, Hsla, SharedString, div, 
 use vt_engine::ble::{decode, gatt};
 use vt_protocol::{BleAdapter, BleDeviceInfo};
 use vt_ui::Icon;
-use vt_ui::components::{Button, Segment, checkbox, field, section_label, segmented};
+use vt_ui::components::{Button, Segment, checkbox, field, section_label, segmented, truncated};
 use vt_ui::theme::*;
 
 use super::{on_edit, row};
@@ -199,19 +199,19 @@ fn picker(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                                 )
                                 .child(
                                     div()
-                                        .truncate()
+                                        .overflow_hidden()
                                         .font_family(MONO)
                                         .text_size(FONT_SMALL)
                                         .text_color(theme.fg_dim)
-                                        .child(device.address.clone()),
+                                        .child(truncated(device.address.clone())),
                                 ),
                         )
                         .child(
                             div()
-                                .truncate()
+                                .overflow_hidden()
                                 .text_size(FONT_SMALL)
                                 .text_color(theme.fg_muted)
-                                .child(advertisement(device)),
+                                .child(truncated(advertisement(device))),
                         ),
                 )
                 .child(
@@ -260,10 +260,10 @@ fn picker(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                         .child(section_label("Peripherals", cx))
                         .child(
                             div()
-                                .truncate()
+                                .overflow_hidden()
                                 .text_size(FONT_SMALL)
                                 .text_color(theme.fg_dim)
-                                .child(status),
+                                .child(truncated(status)),
                         ),
                 )
                 .child(

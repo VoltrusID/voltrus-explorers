@@ -19,7 +19,7 @@ use crate::model::licence::{
 };
 
 /// Everything the trial and the unlock cover.
-const PROTOCOLS: [&str; 13] = [
+const PROTOCOLS: [&str; 14] = [
     "Modbus",
     "MQTT",
     "BACnet",
@@ -29,6 +29,7 @@ const PROTOCOLS: [&str; 13] = [
     "DNP3",
     "NATS",
     "Serial",
+    "CAN",
     "BLE",
     "MTConnect",
     "FANUC CNC",
@@ -93,6 +94,9 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
+        // Keeps the sheet off the window's edges; with max_h_full below, a tall
+        // sheet scrolls its body and keeps the title and the buttons in view.
+        .p(SPACE_10)
         .bg(hsla(0.0, 0.0, 0.0, if theme.dark { 0.5 } else { 0.25 }))
         .on_mouse_down(
             MouseButton::Left,
@@ -113,6 +117,8 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                 .flex()
                 .flex_col()
                 .w(px(560.0))
+                .max_w_full()
+                .max_h_full()
                 .rounded(RADIUS_XL)
                 .bg(theme.elevated)
                 .border_1()
@@ -121,15 +127,20 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                 .child(
                     div()
                         .flex()
+                        .flex_none()
                         .items_start()
                         .gap(SPACE_7)
                         .p(SPACE_8)
                         .child(brand_mark(px(48.0)))
                         .child(
+                            // min_w_0 gives the title and the lead a width to wrap at;
+                            // without it they keep their one-line width and run past
+                            // the sheet's edge.
                             div()
                                 .flex()
                                 .flex_col()
                                 .flex_1()
+                                .min_w_0()
                                 .gap(SPACE_3)
                                 .child(
                                     div()
@@ -154,8 +165,12 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                 )
                 .child(
                     div()
+                        .id("licence-body")
                         .flex()
                         .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
                         .gap(SPACE_7)
                         .px(SPACE_8)
                         .pb(SPACE_8)
@@ -167,6 +182,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                     this.child(
                         div()
                             .flex()
+                            .flex_none()
                             .items_start()
                             .gap(SPACE_4)
                             .mx(SPACE_8)
@@ -631,6 +647,7 @@ fn footer_frame(
 ) -> AnyElement {
     div()
         .flex()
+        .flex_none()
         .flex_col()
         .gap(SPACE_4)
         .px(SPACE_8)
@@ -682,6 +699,6 @@ mod tests {
     #[test]
     fn the_unlock_sheet_lists_every_protocol() {
         assert_eq!(PROTOCOLS.len(), vt_protocol::Protocol::ALL.len());
-        assert_eq!(vt_protocol::Protocol::ALL.len(), 13);
+        assert_eq!(vt_protocol::Protocol::ALL.len(), 14);
     }
 }

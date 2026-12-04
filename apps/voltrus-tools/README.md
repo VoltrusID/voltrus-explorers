@@ -121,6 +121,32 @@ standalone Tauri apps in this repository.
   printing its drifting values as `key=value` or CSV lines. It answers
   `HELP`, `READ`, `SET <name> <value>` (held until `RELEASE`) and
   `RATE <ms>`; a value set from the app is held too.
+- **CAN client** (on `mt-can`): watches a CAN or CAN FD bus through an SLCAN
+  adapter on a serial port (CANable, CANUSB, USBtin), a gs_usb/candleLight USB
+  adapter (driven from user space, no driver needed) or, on Linux, a SocketCAN
+  interface; the picker lists what is plugged in and updates as adapters come
+  and go. Bit rate from 10 kbit/s to 1 Mbit/s, a CAN FD data rate of 2 or
+  5 Mbit/s, and listen-only mode (no acknowledging or sending). A missing or
+  unplugged adapter is retried. With a DBC file each signal becomes a point,
+  named and with its unit, as its message first arrives (multiplexed signals
+  as their page does, J1939 messages by parameter group); without one each
+  identifier is a point whose value is how many frames a second it arrives
+  (it falls when the identifier goes quiet), with its last data, DLC and
+  period in the inspector. The traffic view is the frame trace: time,
+  direction, identifier, 11 or 29-bit, FD, DLC, the DBC message and the data
+  bytes. The inspector's **Send** card sends any frame (hex identifier, hex
+  data, 29-bit, CAN FD) or a DBC message from `Signal=value` pairs, with the
+  DBC's commands one click away; writing a signal point encodes its message
+  (the other signals keep their last values) and sends it.
+- **CAN bus simulator** (`mt-can`'s): plays a diesel genset on a virtual bus
+  inside the app: a J1939 engine ECU (EEC1, ET1, oil pressure, engine hours,
+  DM1), a generator controller, a cooling pump drive, a CANopen I/O node with
+  heartbeat and SDO answers, OBD-II answers on 7E8 and a 64-byte CAN FD
+  battery pack frame. Its DBC is bundled, so a client decodes it in one
+  click. Its controls (engine running, throttle, breaker, pump, a coolant
+  fault, message rate, the FD frame) act at once, and `ThrottleCommand` or
+  `PumpCommand` frames from a client move it too; its traffic view shows
+  every frame on the bus.
 - **Siemens S7 client** (on `mt-s7`, ISO-on-TCP): host and port, rack and
   slot (with S7-1200/1500, S7-300 and S7-400 presets) and the PDU size to
   ask for. Tags are addresses as engineers write them (`DB1.DBD0`,
@@ -251,9 +277,9 @@ standalone Tauri apps in this repository.
 - **Command palette** (⌘K) and 492 colour schemes with live preview.
 
 Every protocol in this repository is ported: Modbus, MQTT, BACnet, DNP3,
-EtherNet/IP, serial, S7, NATS, Bluetooth LE, OPC UA, MTConnect, FANUC CNCs and
-SECS/GEM equipment
-(thirteen), each plugged into the same engine and views
+EtherNet/IP, serial, CAN, S7, NATS, Bluetooth LE, OPC UA, MTConnect, FANUC
+CNCs and SECS/GEM equipment
+(fourteen), each plugged into the same engine and views
 ([how](docs/architecture.md#adding-a-protocol)). FANUC and FOCAS are trademarks
 of FANUC CORPORATION, MTConnect is a registered trademark of AMT, and SECS/GEM,
 SECS-II and HSMS are SEMI standards; Voltrus Tools is independent of all three
@@ -290,7 +316,9 @@ cargo run -p vt-app --release -- --demo points   # welcome, points, trend, traff
                                                  # nats-inspector, nats-jetstream,
                                                  # nats-editor, ble-points,
                                                  # ble-trend, ble-scan,
-                                                 # ble-inspector
+                                                 # ble-inspector, can-points,
+                                                 # can-trend, can-traffic,
+                                                 # can-inspector, can-editor
 ```
 
 Demo scenarios use the dark house theme (`light` the light one) whatever the
@@ -330,6 +358,7 @@ scripts/bundle-macos.sh target/release/voltrus-tools dist
 
 Linux needs the usual GPUI libraries (`libxkbcommon`, `libwayland`, `libvulkan`,
 `libfontconfig`), `libudev` for serial ports and `libdbus-1` for Bluetooth.
+A gs_usb CAN adapter needs read-write access to its USB device (a udev rule).
 
 macOS only lets an app with a Bluetooth usage description use the radio:
 try Bluetooth LE on real peripherals from the bundle (`dist/Voltrus Tools.app`),

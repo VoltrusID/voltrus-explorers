@@ -1,31 +1,81 @@
 //! One pane: a connection's header and the view it shows.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, ElementId, FontWeight, MouseButton, canvas, div, px};
+use gpui::{
+    AnyElement, ClickEvent, Context, Corner, ElementId, FontWeight, HighlightStyle, MouseButton,
+    StyledText, anchored, canvas, div, point, px,
+};
 use vt_app_core::{Layout, PaneId, PaneView};
 use vt_protocol::{Role, SessionSpec, SessionState};
 use vt_ui::Icon;
 use vt_ui::components::{
-    Button, ButtonKind, IconButton, Segment, empty_state, monogram, pill, segmented, status_dot,
+    Button, IconButton, Segment, empty_state, protocol_badge, segmented, status_dot,
 };
 use vt_ui::theme::*;
 
 use super::{log, points, state_color, terminal, traffic, trend};
-use crate::model::AppModel;
+use crate::model::{AppModel, Overlay};
 
-/// Below this width the view switcher shows icons only and the latency hides.
-const COMPACT: f32 = 720.0;
-/// Below this width the state moves under the name and the session button
-/// becomes an icon.
-const NARROW: f32 = 520.0;
-/// Width a narrow header spends on everything but the name: padding (32),
-/// monogram (28), four gaps (40), icon-only switcher (116 for four views, 28
-/// more for the Device view), session icon (22), plus a little slack.
-fn narrow_chrome(device_view: bool) -> f32 {
-    if device_view { 274.0 } else { 246.0 }
+/// Header chrome around the name column: padding (16 each side), protocol
+/// badge (28) and the gap after it (10).
+const HEADER_CHROME: f32 = 70.0;
+/// An icon-only view switcher of `views` segments (26 px each, 2 px apart,
+/// in a 6 px frame), the session icon (22) and the gaps before them (10 each).
+fn toolbar_width(views: usize) -> f32 {
+    #[allow(clippy::cast_precision_loss)]
+    let views = views as f32;
+    let switcher = views * 26.0 + (views - 1.0) * 2.0 + 6.0;
+    10.0 + switcher + 10.0 + 22.0
 }
+/// The overflow button that stands in for the toolbar, and its gap.
+const OVERFLOW_WIDTH: f32 = 32.0;
+/// The name keeps at least this much before the toolbar folds into a menu.
+const TITLE_MIN: f32 = 140.0;
 /// Assumed before the first layout measured the pane.
 const UNMEASURED: f32 = 1200.0;
+
+/// How the header shares a pane `width` wide: whether the toolbar folds into
+/// the overflow menu, and the width left for the name and state.
+fn header_layout(width: f32, views: usize) -> (bool, f32) {
+    let full = width - HEADER_CHROME - toolbar_width(views);
+    if full >= TITLE_MIN {
+        (false, full)
+    } else {
+        (true, (width - HEADER_CHROME - OVERFLOW_WIDTH).max(40.0))
+    }
+}
+
+/// The views a connection's pane offers, in switcher order.
+fn views_of(spec: &SessionSpec) -> Vec<PaneView> {
+    PaneView::ALL
+        .into_iter()
+        .chain(super::device::available(spec).then_some(PaneView::Device))
+        .collect()
+}
+
+/// A view's name and icon in this connection's switcher.
+fn view_label(option: PaneView, spec: &SessionSpec) -> (&'static str, Icon) {
+    // Serial sessions show their bytes in a terminal where others show traffic.
+    let serial = spec.protocol() == vt_protocol::Protocol::Serial;
+    match option {
+        PaneView::Points => (option.name(), Icon::Table),
+        PaneView::Trend => (option.name(), Icon::ChartLine),
+        PaneView::Traffic if serial => ("Terminal", Icon::Terminal),
+        PaneView::Traffic => (option.name(), Icon::ArrowUpDown),
+        PaneView::Log => (option.name(), Icon::ScrollText),
+        PaneView::Device => (super::device::label(spec), Icon::Cpu),
+    }
+}
+
+/// What the session button does now, and its icon.
+fn session_action(running: bool, simulator: bool) -> (&'static str, Icon) {
+    match (running, simulator) {
+        (true, true) => ("Stop", Icon::Unplug),
+        (true, false) => ("Disconnect", Icon::Unplug),
+        (false, true) => ("Start", Icon::Play),
+        (false, false) => ("Connect", Icon::Play),
+    }
+}
 
 pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> AnyElement {
     let theme = theme(cx).clone();
@@ -40,8 +90,6 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
         .borrow()
         .get(&pane_id)
         .map_or(UNMEASURED, |width| f32::from(*width));
-    let compact = width < COMPACT;
-    let narrow = width < NARROW;
     let Some(pane) = model.workspace.pane(pane_id) else {
         return div().into_any_element();
     };
@@ -70,84 +118,110 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
         SessionState::Closed { error: Some(error) } => Some(error.clone()),
         _ => None,
     };
+    // Serial lines arrive when the device prints them: no round trip.
+    // Nor do CAN frames: a bus is listened to, not polled.
     let latency = live
         .filter(|live| live.state == SessionState::Connected && live.stats.polls > 0)
-        .filter(|_| !compact)
-        // Serial lines arrive when the device prints them: no round trip.
-        .filter(|_| connection.spec.protocol() != vt_protocol::Protocol::Serial)
+        .filter(|_| {
+            !matches!(
+                connection.spec.protocol(),
+                vt_protocol::Protocol::Serial | vt_protocol::Protocol::Can
+            )
+        })
         .map(|live| format!("{:.1} ms", f64::from(live.stats.last_latency_us) / 1000.0));
-    let session_label = match (running, simulator) {
-        (true, true) => "Stop",
-        (true, false) => "Disconnect",
-        (false, true) => "Start",
-        (false, false) => "Connect",
-    };
-    let session_id = ElementId::NamedInteger("session".into(), pane_id.0);
-    let session_button = if narrow {
-        IconButton::new(session_id, if running { Icon::Unplug } else { Icon::Play })
-            .color(if running {
-                theme.fg_muted
-            } else {
-                theme.accent
-            })
-            .tooltip(session_label)
-            .on_click(cx.listener(move |model, _, _, cx| model.toggle_session(connection_id, cx)))
-            .into_any_element()
-    } else {
-        Button::new(session_id, session_label)
-            .icon(if running { Icon::Unplug } else { Icon::Play })
-            .kind(if running {
-                ButtonKind::Secondary
-            } else {
-                ButtonKind::Primary
-            })
-            .on_click(cx.listener(move |model, _, _, cx| model.toggle_session(connection_id, cx)))
-            .into_any_element()
-    };
-    // Narrow headers hold the name over the state (or the failure) and drop
-    // the address. Text only truncates inside a known width, so give it one:
-    // what the header leaves after padding, monogram, gaps, the icon-only
-    // view switcher and the session icon.
-    let device_view = super::device::available(&connection.spec);
-    let narrow_text = (width - narrow_chrome(device_view)).max(48.0);
-    // Wide headers measure their name column instead: the switcher and the
-    // session button carry labels of no fixed width.
-    let text_widths = model.header_text_widths.clone();
-    let wide_text = text_widths.borrow().get(&pane_id).copied();
-    let narrow_status = detail.clone().unwrap_or_else(|| state.label().to_string());
-    let has_detail = detail.is_some();
-    let subtitle = detail.unwrap_or_else(|| connection.spec.endpoint());
+    let (session_label, session_icon) = session_action(running, simulator);
+    let views = views_of(&connection.spec);
+    let (folded, text_width) = header_layout(width, views.len());
     // Serial sessions show their bytes in a terminal where others show traffic.
     let serial = connection.spec.protocol() == vt_protocol::Protocol::Serial;
 
-    let segments = PaneView::ALL
+    // Under the name: the state (or the failure) in its colour, then quieter
+    // facts that truncate first: the round trip and the endpoint.
+    let (status, quiet) = match detail {
+        Some(detail) => (detail, String::new()),
+        None => {
+            let mut quiet = String::new();
+            for part in latency.into_iter().chain([connection.spec.endpoint()]) {
+                quiet.push_str(" · ");
+                quiet.push_str(&part);
+            }
+            (state.label().to_string(), quiet)
+        }
+    };
+    let status_len = status.len();
+    let quiet_len = quiet.len();
+    let status_line = StyledText::new(format!("{status}{quiet}")).with_highlights(
+        [
+            (0..status_len, color),
+            (status_len..status_len + quiet_len, theme.fg_dim),
+        ]
         .into_iter()
-        .chain(device_view.then_some(PaneView::Device))
-        .map(|option| {
-            Segment::new(
-                if serial && option == PaneView::Traffic {
-                    "Terminal"
-                } else if option == PaneView::Device {
-                    super::device::label(&connection.spec)
-                } else {
-                    option.name()
+        .filter(|(range, _)| !range.is_empty())
+        .map(|(range, color)| {
+            (
+                range,
+                HighlightStyle {
+                    color: Some(color),
+                    ..HighlightStyle::default()
                 },
-                option == view,
-                cx.listener(move |model, _, _, cx| model.set_pane_view(pane_id, option, cx)),
             )
-            .icon(match option {
-                PaneView::Points => Icon::Table,
-                PaneView::Trend => Icon::ChartLine,
-                PaneView::Traffic if serial => Icon::Terminal,
-                PaneView::Traffic => Icon::ArrowUpDown,
-                PaneView::Log => Icon::ScrollText,
-                PaneView::Device => Icon::Cpu,
-            })
-            // A fifth view needs the room of a wide pane to keep its labels.
-            .icon_only(compact || (device_view && width < 1000.0))
-        })
-        .collect();
+        }),
+    );
 
+    let toolbar = if folded {
+        IconButton::new(
+            ElementId::NamedInteger("pane-menu".into(), pane_id.0),
+            Icon::Ellipsis,
+        )
+        .tooltip("Views and session")
+        .on_click(cx.listener(move |model, event: &ClickEvent, _, cx| {
+            model.open_pane_menu(pane_id, event.position(), cx);
+        }))
+        .into_any_element()
+    } else {
+        let segments = views
+            .iter()
+            .map(|&option| {
+                let (label, icon) = view_label(option, &connection.spec);
+                Segment::new(
+                    label,
+                    option == view,
+                    cx.listener(move |model, _, _, cx| model.set_pane_view(pane_id, option, cx)),
+                )
+                .icon(icon)
+                .icon_only(true)
+            })
+            .collect();
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(SPACE_5)
+            .child(segmented(
+                ElementId::NamedInteger("views".into(), pane_id.0),
+                segments,
+                cx,
+            ))
+            .child(
+                IconButton::new(
+                    ElementId::NamedInteger("session".into(), pane_id.0),
+                    session_icon,
+                )
+                .color(if running {
+                    theme.fg_muted
+                } else {
+                    theme.accent
+                })
+                .tooltip(session_label)
+                .on_click(
+                    cx.listener(move |model, _, _, cx| model.toggle_session(connection_id, cx)),
+                ),
+            )
+            .into_any_element()
+    };
+
+    // Text only truncates inside a known width, so the name and the state get
+    // what the header leaves after its chrome and toolbar.
     let header = div()
         .flex()
         .flex_none()
@@ -157,118 +231,41 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
         .px(SPACE_7)
         .border_b_1()
         .border_color(theme.border)
-        .child(monogram(
-            connection.spec.protocol().monogram(),
+        .child(protocol_badge(
+            super::protocol_icon(connection.spec.protocol()),
             theme.series(usize::try_from(connection_id.0).unwrap_or(0)),
             px(28.0),
         ))
-        .map(|this| {
-            if narrow {
-                this.child(
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .w(px(text_width))
+                .child(
                     div()
-                        .flex()
-                        .flex_col()
-                        .flex_none()
-                        .w(px(narrow_text))
-                        .child(
-                            div()
-                                .w(px(narrow_text))
-                                .truncate()
-                                .text_size(FONT_EMPHASIS)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(connection.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(SPACE_3)
-                                .child(status_dot(color))
-                                .child(
-                                    div()
-                                        .w(px((narrow_text - 14.0).max(24.0)))
-                                        .truncate()
-                                        .text_size(FONT_CAPTION)
-                                        .text_color(color)
-                                        .child(narrow_status),
-                                ),
-                        ),
+                        .w(px(text_width))
+                        .truncate()
+                        .text_size(FONT_EMPHASIS)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(connection.name.clone()),
                 )
-                .child(div().flex_1())
-            } else {
-                this.child(
+                .child(
                     div()
-                        .relative()
                         .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        // When the column's width changes, draw once more so
-                        // the address truncates to the new space.
-                        .child(
-                            canvas(
-                                move |area, window, _| {
-                                    let previous =
-                                        text_widths.borrow_mut().insert(pane_id, area.size.width);
-                                    if previous != Some(area.size.width) {
-                                        window.request_animation_frame();
-                                    }
-                                },
-                                |_, (), _, _| {},
-                            )
-                            .absolute()
-                            .inset_0(),
-                        )
+                        .items_center()
+                        .gap(SPACE_3)
+                        .child(status_dot(color))
                         .child(
                             div()
-                                .flex()
-                                .items_center()
-                                .gap(SPACE_4)
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(FONT_EMPHASIS)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(connection.name.clone()),
-                                )
-                                .child(pill(state.label(), color)),
-                        )
-                        .child(
-                            div()
-                                .min_w_0()
-                                .when_some(wide_text, |this, wide_text| this.w(wide_text))
+                                .w(px((text_width - 14.0).max(24.0)))
                                 .truncate()
-                                .font_family(MONO)
                                 .text_size(FONT_CAPTION)
-                                .text_color(if has_detail { color } else { theme.fg_dim })
-                                .child(subtitle),
+                                .child(status_line),
                         ),
-                )
-            }
-        })
-        .when_some(latency, |this, latency| {
-            this.child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(SPACE_2)
-                    .font_family(MONO)
-                    .text_size(FONT_SMALL)
-                    .text_color(theme.fg_muted)
-                    .child(vt_ui::icon(Icon::Clock, ICON_SM, theme.fg_dim))
-                    .child(latency),
-            )
-        })
-        .child(segmented(
-            ElementId::NamedInteger("views".into(), pane_id.0),
-            segments,
-            cx,
-        ))
-        .child(session_button);
+                ),
+        )
+        .child(toolbar);
 
     // Only template simulators hold values; a plain register image has
     // nothing that drifts.
@@ -384,6 +381,12 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
                 (SessionSpec::SecsGemSimulator(_), _) => {
                     "Start it to play a wafer processing chamber behind a GEM interface on this computer. Any GEM host can connect to it, including this app."
                 }
+                (SessionSpec::CanSimulator(_), _) => {
+                    "Start it to play a diesel genset's ECUs on a virtual CAN bus in this app. CAN clients on the same bus decode it with its DBC."
+                }
+                (SessionSpec::CanClient(_), _) => {
+                    "Connect to watch the bus: decoded signals (or each identifier's frame rate) as points, every frame in the traffic view, frames sent from the inspector."
+                }
                 (SessionSpec::SecsGemClient(_), _) => {
                     "Connect to host the equipment: status variables and equipment constants as points, events and alarms in the log, every message as SML in the traffic view."
                 }
@@ -448,24 +451,142 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
         .into_any_element()
 }
 
+/// The menu a narrow pane's overflow button opens: its views and its
+/// session, where the toolbar would be.
+pub fn menu(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
+    let theme = theme(cx).clone();
+    let Overlay::PaneMenu { pane: pane_id, at } = model.overlay else {
+        return div().into_any_element();
+    };
+    let Some(pane) = model.workspace.pane(pane_id) else {
+        return div().into_any_element();
+    };
+    let Some(connection) = model.workspace.connection(pane.connection) else {
+        return div().into_any_element();
+    };
+    let connection_id = connection.id;
+    let running = model
+        .live
+        .get(&connection_id)
+        .is_some_and(|live| live.session.is_some());
+    let simulator = connection.spec.role() == Role::Simulator;
+    let current = pane.view;
+    let hover = theme.hover;
+    let item = |id: &'static str, index: u64, icon: Icon, label: &'static str, selected: bool| {
+        div()
+            .id(ElementId::NamedInteger(id.into(), index))
+            .flex()
+            .items_center()
+            .gap(SPACE_4)
+            .h(px(28.0))
+            .px(SPACE_4)
+            .rounded(RADIUS_MD)
+            .cursor_pointer()
+            .text_size(FONT_BODY)
+            .text_color(if selected { theme.fg } else { theme.fg_muted })
+            .when(selected, |this| this.bg(theme.selected))
+            .when(!selected, |this| this.hover(move |style| style.bg(hover)))
+            .child(vt_ui::icon(
+                icon,
+                ICON_MD,
+                if selected { theme.fg } else { theme.fg_muted },
+            ))
+            .child(div().flex_1().child(label))
+            .when(selected, |this| {
+                this.child(vt_ui::icon(Icon::Check, ICON_SM, theme.accent))
+            })
+    };
+    let views = views_of(&connection.spec)
+        .into_iter()
+        .enumerate()
+        .map(|(index, option)| {
+            let (label, icon) = view_label(option, &connection.spec);
+            item(
+                "pane-menu-view",
+                index as u64,
+                icon,
+                label,
+                option == current,
+            )
+            .on_click(cx.listener(move |model, _, window, cx| {
+                model.set_pane_view(pane_id, option, cx);
+                model.close_overlay(window, cx);
+            }))
+            .into_any_element()
+        })
+        .collect::<Vec<_>>();
+    let (session_label, session_icon) = session_action(running, simulator);
+
+    div()
+        .absolute()
+        .inset_0()
+        .occlude()
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|model, _, window, cx| model.close_overlay(window, cx)),
+        )
+        .child(
+            anchored()
+                .position(at)
+                .anchor(Corner::TopRight)
+                .offset(point(px(0.0), SPACE_5))
+                .snap_to_window_with_margin(SPACE_4)
+                .child(
+                    div()
+                        .id("pane-menu")
+                        .flex()
+                        .flex_col()
+                        .gap(SPACE_1)
+                        .w(px(200.0))
+                        .p(SPACE_3)
+                        .rounded(RADIUS_LG)
+                        .bg(theme.elevated)
+                        .border_1()
+                        .border_color(theme.border_strong)
+                        .shadow(theme.shadow(Elevation::Popover))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .children(views)
+                        .child(div().my(SPACE_2).h(px(1.0)).bg(theme.border))
+                        .child(
+                            item("pane-menu-session", 0, session_icon, session_label, false)
+                                .on_click(cx.listener(move |model, _, window, cx| {
+                                    model.toggle_session(connection_id, cx);
+                                    model.close_overlay(window, cx);
+                                })),
+                        ),
+                ),
+        )
+        .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::narrow_chrome;
+    use super::{TITLE_MIN, header_layout, toolbar_width};
 
-    /// Padding (32), monogram (28), four gaps (40) and the session icon (22)
-    /// around an icon-only switcher of `views` segments: 26 px each, 2 px
-    /// apart, in a 6 px frame.
-    fn chrome_for(views: f32) -> f32 {
-        let switcher = views * 26.0 + (views - 1.0) * 2.0 + 6.0;
-        32.0 + 28.0 + 40.0 + switcher + 22.0
+    #[test]
+    fn a_wide_pane_keeps_its_toolbar() {
+        let (folded, text) = header_layout(776.0, 5);
+        assert!(!folded);
+        assert!(text >= TITLE_MIN);
+        assert!((776.0 - 70.0 - toolbar_width(5) - text).abs() < 0.01);
     }
 
     #[test]
-    fn a_narrow_name_leaves_room_for_every_view_button() {
-        assert!(narrow_chrome(false) >= chrome_for(4.0));
-        assert!(
-            narrow_chrome(true) >= chrome_for(5.0),
-            "an S7 client's Device view adds a fifth button"
-        );
+    fn a_narrow_pane_folds_its_toolbar_before_the_name_truncates() {
+        // A two-pane split beside the sidebar and the inspector.
+        let (folded, text) = header_layout(238.0, 4);
+        assert!(folded);
+        assert!(text >= 130.0, "name kept {text}");
+        // Folding never leaves the name less than the full toolbar would.
+        for width in 150..900 {
+            #[allow(clippy::cast_precision_loss)]
+            let width = width as f32;
+            for views in [4, 5] {
+                let (folded, text) = header_layout(width, views);
+                if !folded {
+                    assert!(text >= TITLE_MIN);
+                }
+            }
+        }
     }
 }

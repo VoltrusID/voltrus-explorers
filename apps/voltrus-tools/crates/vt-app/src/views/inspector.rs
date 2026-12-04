@@ -6,7 +6,7 @@ use gpui::{AnyElement, Context, FontWeight, SharedString, div, px};
 use vt_protocol::{Protocol, Quality, Role, SessionSpec};
 use vt_ui::Icon;
 use vt_ui::chart::format_value;
-use vt_ui::components::{Button, divider, pill, section_label};
+use vt_ui::components::{Button, divider, pill, section_label, truncated, truncated_with_tooltip};
 use vt_ui::theme::*;
 
 use super::ble;
@@ -111,6 +111,11 @@ fn point_detail(
         _ => false,
     };
     let mqtt = matches!(spec, Some(SessionSpec::MqttClient(_)));
+    // A CAN signal write encodes its message and sends it.
+    let can_client = match spec {
+        Some(SessionSpec::CanClient(client)) => Some(client),
+        _ => None,
+    };
     // OPC UA points take typed text writes, in their own section.
     let opcua = spec.is_some_and(|spec| spec.protocol() == Protocol::Opcua);
     // BACnet clients command at a priority, and can give the command up.
@@ -173,7 +178,22 @@ fn point_detail(
                         .font_family(MONO)
                         .text_size(FONT_SMALL)
                         .text_color(theme.fg_dim)
-                        .child(format!("{} · {}", info.address, info.data_type)),
+                        .child(
+                            match usize::try_from(point)
+                                .ok()
+                                .and_then(|index| live.mqtt_qos.get(index))
+                            {
+                                Some(qos) => {
+                                    format!(
+                                        "{} · {} · {}",
+                                        info.address,
+                                        info.data_type,
+                                        qos.name()
+                                    )
+                                }
+                                None => format!("{} · {}", info.address, info.data_type),
+                            },
+                        ),
                 )
                 .when_some(
                     usize::try_from(point)
@@ -210,11 +230,11 @@ fn point_detail(
                                 .font_family(MONO)
                                 .when(text_value.is_none(), |this| this.text_size(FONT_VALUE))
                                 .when(text_value.is_some(), |this| {
-                                    this.text_size(FONT_TITLE).min_w_0().truncate()
+                                    this.text_size(FONT_TITLE).min_w_0().overflow_hidden()
                                 })
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(if good { theme.fg } else { theme.danger })
-                                .child(big_value),
+                                .child(truncated(big_value)),
                         )
                         .when(!info.unit.is_empty(), |this| {
                             this.child(
@@ -311,6 +331,8 @@ fn point_detail(
                 .child(section_label(
                     if dnp3_mode.is_some() || matches!(spec, Some(SessionSpec::Dnp3Outstation(_))) {
                         "Point status"
+                    } else if can_client.is_some() {
+                        "Last frame"
                     } else {
                         "Last message"
                     },
@@ -402,6 +424,7 @@ fn point_detail(
                             dnp3_mode.map_or("", vt_protocol::Dnp3ControlMode::name)
                         ),
                         None if mqtt => "Publish a value to this topic".to_owned(),
+                        None if can_client.is_some() => "Send in its message".to_owned(),
                         None => "Write to device".to_owned(),
                     },
                     cx,
@@ -418,6 +441,8 @@ fn point_detail(
                                     "Set"
                                 } else if mqtt {
                                     "Publish"
+                                } else if can_client.is_some() {
+                                    "Send"
                                 } else {
                                     "Write"
                                 },
@@ -473,6 +498,8 @@ fn point_detail(
                                 "Value set"
                             } else if mqtt {
                                 "Published"
+                            } else if can_client.is_some() {
+                                "Sent: the other signals keep their last values"
                             } else if priority.is_some() {
                                 "The device accepted it"
                             } else {
@@ -540,6 +567,14 @@ fn point_detail(
             .child(divider(cx))
             .child(cip::card(live, &model.cip, cx));
     }
+    if let Some(client) = can_client {
+        content = content.child(divider(cx)).child(super::can::send_card(
+            live,
+            &model.can_send,
+            client.listen_only,
+            cx,
+        ));
+    }
     if spec.is_some_and(|spec| spec.protocol() == Protocol::Nats) {
         let client = matches!(spec, Some(SessionSpec::NatsClient(_)));
         content = content
@@ -563,6 +598,7 @@ fn session_summary(
     let stats = live.map(|live| live.stats).unwrap_or_default();
     let mqtt = saved.spec.protocol() == Protocol::Mqtt;
     let serial = saved.spec.protocol() == Protocol::Serial;
+    let can = saved.spec.protocol() == Protocol::Can;
     let row = |label: &'static str, value: String| {
         div()
             .flex()
@@ -621,6 +657,8 @@ fn session_summary(
                         "Updates"
                     } else if serial {
                         "Lines"
+                    } else if can {
+                        "Frames in"
                     } else {
                         "Polls"
                     },
@@ -632,12 +670,14 @@ fn session_summary(
                         "Messages"
                     } else if serial {
                         "Bytes"
+                    } else if can {
+                        "Frames out"
                     } else {
                         "Frames"
                     },
                     stats.frames.to_string(),
                 ))
-                .when(!serial, |this| {
+                .when(!serial && !can, |this| {
                     this.child(row(
                         if mqtt { "Ping" } else { "Latency" },
                         format!("{:.1} ms", f64::from(stats.last_latency_us) / 1000.0),
@@ -651,6 +691,24 @@ fn session_summary(
         .when(serial, |this| {
             this.child(serial_card(connection, &saved.spec, live, cx))
         })
+        // CAN clients: the adapter and DBC, then the send card.
+        .when_some(
+            match &saved.spec {
+                SessionSpec::CanClient(client) => Some(client),
+                _ => None,
+            },
+            |this, client| {
+                this.child(super::can::session_card(client, live, cx))
+                    .when_some(live, |this, live| {
+                        this.child(divider(cx)).child(super::can::send_card(
+                            live,
+                            &model.can_send,
+                            client.listen_only,
+                            cx,
+                        ))
+                    })
+            },
+        )
         // NATS: the JetStream browser (clients), then publish and request.
         .when(saved.spec.protocol() == Protocol::Nats, |this| {
             let client = matches!(saved.spec, SessionSpec::NatsClient(_));
@@ -697,7 +755,7 @@ fn serial_card(
             .gap(SPACE_4)
             .text_size(FONT_SMALL)
             .child(div().flex_none().text_color(theme.fg_muted).child(label))
-            .child(div().min_w_0().truncate().font_family(MONO).child(value))
+            .child(truncated_with_tooltip(label, value).font_family(MONO))
     };
     let mut card = div()
         .flex()
