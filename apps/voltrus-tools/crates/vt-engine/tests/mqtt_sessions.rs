@@ -293,15 +293,9 @@ fn a_client_watches_and_publishes_to_the_simulated_broker() {
             Some(SessionState::Closed { error: None })
         )
     });
-    // On Windows the client does not report the loss, even after two
-    // minutes (W1 of the Windows port, known issue): only the broker's
-    // restart on its port is checked there.
-    let reconnects = !cfg!(windows);
-    if reconnects {
-        engine.until("the client to lose the broker", |engine| {
-            matches!(engine.client.state, Some(SessionState::Reconnecting { .. }))
-        });
-    }
+    engine.until("the client to lose the broker", |engine| {
+        matches!(engine.client.state, Some(SessionState::Reconnecting { .. }))
+    });
     engine.broker = Seen::default();
     engine.send(Command::Open {
         session: BROKER,
@@ -310,11 +304,9 @@ fn a_client_watches_and_publishes_to_the_simulated_broker() {
     engine.until("the broker to listen again", |engine| {
         matches!(engine.broker.state, Some(SessionState::Listening { .. }))
     });
-    if reconnects {
-        engine.until("the client to reconnect", |engine| {
-            engine.client.state == Some(SessionState::Connected)
-        });
-    }
+    engine.until("the client to reconnect", |engine| {
+        engine.client.state == Some(SessionState::Connected)
+    });
 
     engine.send(Command::Close { session: CLIENT });
     engine.send(Command::Close { session: BROKER });
