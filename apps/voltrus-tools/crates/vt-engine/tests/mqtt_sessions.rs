@@ -101,9 +101,12 @@ impl Engine {
         assert!(self.engine.send(command), "the engine is running");
     }
 
-    /// Take events until `done` holds, or fail after 15 s.
+    /// Take events until `done` holds, or fail after 15 s (45 s on Windows,
+    /// where a refused connection to localhost takes about 2 s and the client
+    /// gives a broker 10 of them before it reports the loss).
     fn until(&mut self, what: &str, mut done: impl FnMut(&Self) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let limit = if cfg!(windows) { 45 } else { 15 };
+        let deadline = Instant::now() + Duration::from_secs(limit);
         while !done(self) {
             assert!(Instant::now() < deadline, "timed out waiting for {what}");
             match self.events.try_recv() {

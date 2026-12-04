@@ -14,5 +14,10 @@ thiserror = { workspace = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 
+# WinUSB lists and opens devices with blocking calls, which nusb hands to
+# tokio's blocking pool; without a runtime feature it panics when awaited.
+[target.'cfg(windows)'.dependencies]
+nusb = { version = "0.2", features = ["tokio"] }
+
 [dev-dependencies]
 serde_json = { workspace = true }

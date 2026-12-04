@@ -319,12 +319,13 @@ pub fn virtual_port_path(alias: &str) -> String {
 }
 
 /// A serial port as shown by a port picker, short where it lives under the
-/// temporary folder: `voltrus-serial-1` rather than its full path.
+/// temporary folder: `voltrus-serial-1` rather than its full path. Windows
+/// ports (`COM3`) have no folder and stay as they are.
 pub fn short_port(port: &str) -> &str {
     if port.starts_with("/dev/") {
         port
     } else {
-        port.rsplit('/').next().unwrap_or(port)
+        port.rsplit(std::path::is_separator).next().unwrap_or(port)
     }
 }
 
