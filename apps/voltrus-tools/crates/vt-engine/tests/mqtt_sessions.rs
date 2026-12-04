@@ -108,7 +108,13 @@ impl Engine {
         let limit = if cfg!(windows) { 45 } else { 15 };
         let deadline = Instant::now() + Duration::from_secs(limit);
         while !done(self) {
-            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for {what}; the client is {:?} and logged {:?}, the broker logged {:?}",
+                self.client.state,
+                self.client.log,
+                self.broker.log
+            );
             match self.events.try_recv() {
                 Ok(event) if event.session == BROKER => self.broker.apply(event.kind),
                 Ok(event) if event.session == CLIENT => self.client.apply(event.kind),
