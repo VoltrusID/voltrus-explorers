@@ -1,5 +1,7 @@
 //! Windows: embed the exe's icon (resource 1, which gpui loads for its
-//! windows) and its application manifest (per-monitor DPI awareness).
+//! windows). gpui embeds the application manifest itself (its default
+//! `windows-manifest` feature: per-monitor DPI awareness v2, common controls
+//! 6), so a second one here would clash.
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
@@ -18,10 +20,7 @@ fn windows_resources() {
         PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets it"));
     let packaging = manifest_dir.join("../../packaging/windows");
     let icon = packaging.join("voltrus-tools.ico");
-    let manifest = packaging.join("voltrus-tools.exe.manifest");
-    for path in [&icon, &manifest] {
-        println!("cargo:rerun-if-changed={}", path.display());
-    }
+    println!("cargo:rerun-if-changed={}", icon.display());
     // The .rc names the icon by absolute path, so rc.exe finds it from any
     // working directory.
     let quoted = |path: &PathBuf| path.display().to_string().replace('\\', "\\\\");
@@ -31,12 +30,5 @@ fn windows_resources() {
     std::fs::write(&rc, source).expect("write voltrus-tools.rc");
     embed_resource::compile_for(&rc, ["voltrus-tools"], embed_resource::NONE)
         .manifest_required()
-        .expect("compile the Windows resources");
-    // The linker embeds a default manifest; merge ours into it rather than
-    // add a second one as a resource.
-    println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
-    println!(
-        "cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}",
-        manifest.display()
-    );
+        .expect("compile the Windows icon");
 }
