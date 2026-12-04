@@ -39,18 +39,18 @@
     "@lezer/generator": "^1.8.0",
     "@lezer/lr": "^1.4.10",
     "@playwright/test": "^1.60.0",
-    "@tailwindcss/vite": "4.2.4",
+    "@tailwindcss/vite": "4.3.5",
     "@tauri-apps/cli": "^2",
     "@testing-library/jest-dom": "^6.9.1",
     "@types/node": "^26.6.2",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/w3c-web-serial": "^1.0.8",
-    "@vitejs/plugin-react": "^4",
+    "@vitejs/plugin-react": "^6.3.1",
     "jsdom": "29.1.1",
-    "tailwindcss": "4.2.4",
+    "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
-    "vite": "6.4.2",
-    "vitest": "3.2.4"
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
   }
 }
