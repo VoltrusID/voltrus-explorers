@@ -645,8 +645,19 @@ impl Segment {
 pub fn segmented(id: impl Into<ElementId>, segments: Vec<Segment>, cx: &App) -> AnyElement {
     let theme = theme(cx);
     let id: ElementId = id.into();
-    let (selected_bg, selected_fg, fg, hover) =
-        (theme.elevated, theme.fg, theme.fg_muted, theme.hover);
+    // The selected segment is a raised thumb on the sunken track: white with
+    // a shadow in light themes, a clearly lighter fill in dark ones (where
+    // `elevated` is too close to `surface` to read as selected). Its icon
+    // takes the accent, as the palette's selected row does.
+    let selected_bg = if theme.dark {
+        theme.fg.alpha(0.14)
+    } else {
+        theme.elevated
+    };
+    let (selected_fg, fg, hover) = (theme.fg, theme.fg_muted, theme.hover);
+    let (selected_icon, icon_color) = (theme.accent, theme.fg_dim);
+    let selected_border = theme.border_strong;
+    let shadow = theme.shadow(Elevation::Raised);
     let border = theme.border;
     let ring = theme.accent;
     div()
@@ -665,6 +676,12 @@ pub fn segmented(id: impl Into<ElementId>, segments: Vec<Segment>, cx: &App) -> 
                 .enumerate()
                 .map(move |(index, segment)| {
                     let color = if segment.selected { selected_fg } else { fg };
+                    let glyph_color = if segment.selected {
+                        selected_icon
+                    } else {
+                        icon_color
+                    };
+                    let shadow = shadow.clone();
                     let handler = segment.on_click;
                     let icon_only = segment.icon_only && segment.icon.is_some();
                     let label = segment.label;
@@ -693,13 +710,15 @@ pub fn segmented(id: impl Into<ElementId>, segments: Vec<Segment>, cx: &App) -> 
                         .border_color(transparent_black())
                         .focus(move |style| style.border_color(ring))
                         .when(segment.selected, |this| {
-                            this.bg(selected_bg).border_color(border)
+                            this.bg(selected_bg)
+                                .border_color(selected_border)
+                                .shadow(shadow)
                         })
                         .when(!segment.selected, |this| {
                             this.hover(move |style| style.bg(hover))
                         })
                         .when_some(segment.icon, |this, glyph| {
-                            this.child(icon(glyph, ICON_SM, color))
+                            this.child(icon(glyph, ICON_SM, glyph_color))
                         })
                         .map(|this| {
                             if icon_only {
