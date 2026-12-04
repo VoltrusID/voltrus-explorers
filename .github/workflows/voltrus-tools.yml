@@ -248,26 +248,13 @@ jobs:
           path: apps/voltrus-tools/target/release/voltrus-tools.exe
           if-no-files-found: error
 
-      - name: Screenshots
-        shell: pwsh
-        run: scripts/screenshots-windows.ps1 target/release/voltrus-tools.exe dist-screenshots
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: voltrus-tools-windows-screenshots
-          path: apps/voltrus-tools/dist-screenshots
-          if-no-files-found: ignore
-
       - name: MSIX
-        if: ${{ !cancelled() }}
         shell: pwsh
         run: scripts/build-msix.ps1 -Exe target/release/voltrus-tools.exe -Out dist-msix -TestSign
 
       # The plain exe, then the installed package: a second launch with a
       # deep link hands it to the running instance and exits.
       - name: Single instance and deep links
-        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -317,3 +304,20 @@ jobs:
             apps/voltrus-tools/dist-msix/Voltrus Tools.msix
             apps/voltrus-tools/dist-msix/sideload
           if-no-files-found: error
+
+      # Screenshots need the demo scenarios, which a licence-key build
+      # keeps behind its trial sheet: build the unlocked flavour last (it
+      # replaces target/release/voltrus-tools.exe, uploaded above).
+      - name: Build release (unlocked, for screenshots)
+        run: cargo build --locked --release -p vt-app
+
+      - name: Screenshots
+        shell: pwsh
+        run: scripts/screenshots-windows.ps1 target/release/voltrus-tools.exe dist-screenshots
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: voltrus-tools-windows-screenshots
+          path: apps/voltrus-tools/dist-screenshots
+          if-no-files-found: ignore

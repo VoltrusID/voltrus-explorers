@@ -1,6 +1,7 @@
 # Launch the app once per demo scenario and capture its window, so the
 # Windows build's fonts, title bar and layout can be reviewed without a
-# Windows machine. Usage: scripts/screenshots-windows.ps1 <exe> <output dir>
+# Windows machine. Run it on a build without `license` or `store` (the
+# demos and licence previews are source-build tools). Usage: scripts/screenshots-windows.ps1 <exe> <output dir>
 param(
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$Out
@@ -66,7 +67,8 @@ $runs = @(
     @('editor', '--demo', 'editor'),
     @('palette', '--demo', 'palette'),
     @('light', '--demo', 'light'),
-    @('mqtt-points', '--demo', 'mqtt-points')
+    @('mqtt-points', '--demo', 'mqtt-points'),
+    @('licence-trial', '--licence-preview', 'trial')
 )
 foreach ($run in $runs) {
     $name = $run[0]
