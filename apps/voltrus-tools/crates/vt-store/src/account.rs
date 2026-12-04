@@ -10,9 +10,9 @@
 //! The rules, as for licence keys ([`crate::license`]):
 //!
 //! - The tokens and the last `/me` answer ([`AccountState`]) live in a
-//!   [`Vault`]: the Keychain on macOS, files in `account/` beside
-//!   `licence.json` elsewhere (a Windows Credential Manager vault can take
-//!   its place later). So a subscriber is Pro at launch, offline included.
+//!   [`Vault`]: the Keychain on macOS, Windows Credential Manager on
+//!   Windows, files in `account/` beside `licence.json` elsewhere. So a
+//!   subscriber is Pro at launch, offline included.
 //! - Only a definitive answer changes Pro: `/me` answering (active or not),
 //!   or the server ending the session (refresh token rejected, a second 401).
 //!   An unreachable server, a 5xx or garbage keeps the saved state.
@@ -37,8 +37,12 @@ pub const CLIENT_ID: &str = "voltrus-tools";
 pub const CALLBACK_SCHEME: &str = "voltrus-voltrus-tools";
 /// The sign-in redirect registered for [`CLIENT_ID`].
 pub const REDIRECT_URI: &str = "voltrus-voltrus-tools://connect";
-/// The Keychain service of the sign-in's items on macOS.
-#[cfg_attr(not(all(feature = "connect", target_os = "macos")), allow(dead_code))]
+/// The Keychain service of the sign-in's items on macOS (and the
+/// Credential Manager service on Windows).
+#[cfg_attr(
+    not(all(feature = "connect", any(target_os = "macos", windows))),
+    allow(dead_code)
+)]
 const SERVICE: &str = "com.joyodigitama.voltrus-tools.connect";
 /// The vault item holding the last [`AccountState`].
 #[cfg_attr(not(feature = "connect"), allow(dead_code))]
@@ -437,14 +441,23 @@ mod client {
     use crate::ms_to_seconds;
     use crate::signed::{Payload, verify_with};
 
-    /// The Keychain on macOS; files in `data_dir/account` elsewhere.
+    /// The Keychain on macOS; Credential Manager on Windows (moving in the
+    /// files an earlier release kept in `data_dir/account`); files in
+    /// `data_dir/account` elsewhere.
     pub fn platform_vault(data_dir: PathBuf) -> Box<dyn Vault> {
         #[cfg(target_os = "macos")]
         {
             let _ = data_dir;
             Box::new(mt_connect_core::vault::KeychainVault::new(super::SERVICE))
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
+        {
+            use crate::credentials::{CredentialStore, WindowsCredentials, migrate_dir};
+            let store = CredentialStore::new(super::SERVICE, WindowsCredentials);
+            migrate_dir(&data_dir.join("account"), &store);
+            Box::new(store)
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
         {
             Box::new(mt_connect_core::vault::FileVault::new(
                 data_dir.join("account"),
