@@ -258,14 +258,14 @@ fn a_client_watches_and_publishes_to_the_simulated_broker() {
         },
     );
     assert_eq!(engine.client.published, [("test/limit".to_owned(), Ok(()))]);
-    assert!(
+    // The broker reports its traffic on its own tick, which may come later.
+    engine.until("the broker to see the publish", |engine| {
         engine
             .broker
             .traffic
             .iter()
-            .any(|line| line.starts_with("PUBLISH test/limit") && line.contains("retained")),
-        "the broker saw the publish"
-    );
+            .any(|line| line.starts_with("PUBLISH test/limit") && line.contains("retained"))
+    });
     // A topic that is not one to publish to is refused before the wire.
     engine.send(Command::Publish {
         session: CLIENT,
