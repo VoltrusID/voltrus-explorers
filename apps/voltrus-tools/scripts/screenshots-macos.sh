@@ -23,7 +23,9 @@ for scenario in welcome points trend traffic simulator editor palette light \
   s7-points s7-trend s7-traffic s7-plc s7-write s7-editor \
   nats-points nats-trend nats-traffic nats-inspector nats-jetstream nats-editor \
   ble-points ble-trend ble-scan ble-inspector \
-  can-points can-trend can-traffic can-inspector can-editor; do
+  can-points can-trend can-traffic can-inspector can-editor \
+  mtconnect-points mtconnect-editor fanuc-points fanuc-editor \
+  secsgem-points secsgem-editor; do
   "$binary" --demo "$scenario" &
   pid=$!
   id=""
