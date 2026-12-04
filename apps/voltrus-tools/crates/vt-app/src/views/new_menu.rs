@@ -3,7 +3,7 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, ElementId, FontWeight, MouseButton, anchored, div, point, px};
 use vt_protocol::{Protocol, Role};
-use vt_ui::components::{monogram, section_label};
+use vt_ui::components::{protocol_badge, section_label};
 use vt_ui::theme::*;
 
 use super::cnc::beta_badge;
@@ -35,7 +35,11 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                 .on_click(cx.listener(move |model, _, window, cx| {
                     model.new_connection(protocol, role, window, cx);
                 }))
-                .child(monogram(protocol.monogram(), theme.accent, px(28.0)))
+                .child(protocol_badge(
+                    super::protocol_icon(protocol),
+                    theme.accent,
+                    px(28.0),
+                ))
                 .child(
                     div()
                         .flex()

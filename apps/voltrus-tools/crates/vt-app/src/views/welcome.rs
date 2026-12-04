@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, ClickEvent, Context, ElementId, FontWeight, SharedString, div, px};
 use vt_protocol::{Protocol, Role};
 use vt_ui::Icon;
-use vt_ui::components::{Button, brand_mark, kbd, monogram};
+use vt_ui::components::{Button, brand_mark, kbd, protocol_badge};
 use vt_ui::theme::*;
 
 use super::cnc::beta_badge;
@@ -161,7 +161,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                     .flex()
                                     .items_center()
                                     .gap(SPACE_4)
-                                    .child(monogram(protocol.monogram(), theme.accent, px(26.0)))
+                                    .child(protocol_badge(super::protocol_icon(protocol), theme.accent, px(26.0)))
                                     .child(
                                         div()
                                             .flex()

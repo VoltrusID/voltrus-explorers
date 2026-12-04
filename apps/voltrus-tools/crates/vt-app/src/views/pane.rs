@@ -6,7 +6,8 @@ use vt_app_core::{Layout, PaneId, PaneView};
 use vt_protocol::{Role, SessionSpec, SessionState};
 use vt_ui::Icon;
 use vt_ui::components::{
-    Button, ButtonKind, IconButton, Segment, empty_state, monogram, pill, segmented, status_dot,
+    Button, ButtonKind, IconButton, Segment, empty_state, pill, protocol_badge, segmented,
+    status_dot,
 };
 use vt_ui::theme::*;
 
@@ -19,7 +20,7 @@ const COMPACT: f32 = 720.0;
 /// becomes an icon.
 const NARROW: f32 = 520.0;
 /// Width a narrow header spends on everything but the name: padding (32),
-/// monogram (28), four gaps (40), icon-only switcher (116 for four views, 28
+/// protocol badge (28), four gaps (40), icon-only switcher (116 for four views, 28
 /// more for the Device view), session icon (22), plus a little slack.
 fn narrow_chrome(device_view: bool) -> f32 {
     if device_view { 274.0 } else { 246.0 }
@@ -106,7 +107,7 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
     };
     // Narrow headers hold the name over the state (or the failure) and drop
     // the address. Text only truncates inside a known width, so give it one:
-    // what the header leaves after padding, monogram, gaps, the icon-only
+    // what the header leaves after padding, protocol badge, gaps, the icon-only
     // view switcher and the session icon.
     let device_view = super::device::available(&connection.spec);
     let narrow_text = (width - narrow_chrome(device_view)).max(48.0);
@@ -157,8 +158,8 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
         .px(SPACE_7)
         .border_b_1()
         .border_color(theme.border)
-        .child(monogram(
-            connection.spec.protocol().monogram(),
+        .child(protocol_badge(
+            super::protocol_icon(connection.spec.protocol()),
             theme.series(usize::try_from(connection_id.0).unwrap_or(0)),
             px(28.0),
         ))
@@ -452,7 +453,7 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
 mod tests {
     use super::narrow_chrome;
 
-    /// Padding (32), monogram (28), four gaps (40) and the session icon (22)
+    /// Padding (32), protocol badge (28), four gaps (40) and the session icon (22)
     /// around an icon-only switcher of `views` segments: 26 px each, 2 px
     /// apart, in a 6 px frame.
     fn chrome_for(views: f32) -> f32 {

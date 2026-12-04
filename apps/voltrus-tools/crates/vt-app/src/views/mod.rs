@@ -38,7 +38,7 @@ use gpui::{
     AnyView, Context, CursorStyle, MouseButton, MouseMoveEvent, MouseUpEvent, Window, div, px,
 };
 use vt_app_core::{Axis, PaneView};
-use vt_protocol::Role;
+use vt_protocol::{Protocol, Role};
 use vt_ui::Icon;
 use vt_ui::theme::*;
 
@@ -356,5 +356,24 @@ mod tests {
         // Scrolled back to read: stay put.
         assert!(!at_end(-100.0, 480.0, 24.0));
         assert!(!at_end(0.0, 480.0, 24.0));
+    }
+}
+
+/// The icon that stands for `protocol` in badges (sidebar, pane header, New menu, welcome).
+pub(crate) fn protocol_icon(protocol: Protocol) -> Icon {
+    match protocol {
+        Protocol::Modbus => Icon::Binary,
+        Protocol::Mqtt => Icon::RadioTower,
+        Protocol::Bacnet => Icon::Building,
+        Protocol::Opcua => Icon::Network,
+        Protocol::Dnp3 => Icon::UtilityPole,
+        Protocol::Enip => Icon::EthernetPort,
+        Protocol::Serial => Icon::Cable,
+        Protocol::S7 => Icon::Cpu,
+        Protocol::Nats => Icon::Send,
+        Protocol::Ble => Icon::Bluetooth,
+        Protocol::Mtconnect => Icon::Factory,
+        Protocol::Focas => Icon::Cog,
+        Protocol::SecsGem => Icon::Microchip,
     }
 }

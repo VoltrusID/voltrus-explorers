@@ -325,8 +325,8 @@ pub fn pill(text: impl Into<SharedString>, color: Hsla) -> impl IntoElement {
         .child(text.into())
 }
 
-/// A coloured square with two letters, identifying a protocol or connection.
-pub fn monogram(letters: impl Into<SharedString>, color: Hsla, size: Pixels) -> impl IntoElement {
+/// A tinted square with a protocol's icon, identifying a protocol or connection.
+pub fn protocol_badge(glyph: Icon, color: Hsla, size: Pixels) -> impl IntoElement {
     div()
         .flex()
         .flex_none()
@@ -337,14 +337,7 @@ pub fn monogram(letters: impl Into<SharedString>, color: Hsla, size: Pixels) -> 
         .bg(color.alpha(0.16))
         .border_1()
         .border_color(color.alpha(0.3))
-        .text_color(color)
-        .text_size(if size > px(24.0) {
-            FONT_BODY
-        } else {
-            FONT_CAPTION
-        })
-        .font_weight(FontWeight::BOLD)
-        .child(letters.into())
+        .child(icon(glyph, size * 0.58, color))
 }
 
 /// Voltrus brand green (the logo's stroke).

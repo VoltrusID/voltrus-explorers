@@ -406,7 +406,7 @@ impl Protocol {
         }
     }
 
-    /// Two-letter monogram for compact badges.
+    /// Two-letter code, used in element ids.
     pub fn monogram(self) -> &'static str {
         match self {
             Self::Modbus => "MB",

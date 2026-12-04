@@ -5,7 +5,9 @@ use gpui::{AnyElement, ClickEvent, Context, ElementId, FontWeight, SharedString,
 use vt_app_core::Connection;
 use vt_protocol::Role;
 use vt_ui::Icon;
-use vt_ui::components::{Button, IconButton, brand_mark, kbd, monogram, section_label, status_dot};
+use vt_ui::components::{
+    Button, IconButton, brand_mark, kbd, protocol_badge, section_label, status_dot,
+};
 use vt_ui::theme::*;
 
 use super::{resize_handle, state_color};
@@ -263,8 +265,8 @@ fn row(model: &AppModel, connection: &Connection, cx: &mut Context<AppModel>) ->
         .when(focused, |this| this.bg(theme.selected))
         .when(!focused, |this| this.hover(|style| style.bg(theme.hover)))
         .on_click(cx.listener(move |model, _, _, cx| model.open_connection(id, cx)))
-        .child(monogram(
-            connection.spec.protocol().monogram(),
+        .child(protocol_badge(
+            super::protocol_icon(connection.spec.protocol()),
             color,
             px(28.0),
         ))
