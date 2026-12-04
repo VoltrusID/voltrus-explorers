@@ -20,6 +20,7 @@ on:
       - crates/mt-s7/**
       - crates/mt-nats/**
       - crates/mt-ble/**
+      - crates/mt-can/**
       - .github/workflows/voltrus-tools.yml
   pull_request:
     paths:
@@ -35,6 +36,7 @@ on:
       - crates/mt-s7/**
       - crates/mt-nats/**
       - crates/mt-ble/**
+      - crates/mt-can/**
       - .github/workflows/voltrus-tools.yml
   workflow_dispatch:
 
@@ -188,4 +190,54 @@ jobs:
         with:
           name: voltrus-tools-mas-unsigned
           path: apps/voltrus-tools/dist-store/*-mas-unsigned.zip
+          if-no-files-found: error
+
+  # Windows (milestone W1 of the port): the direct download's flavour
+  # (`license`), built and tested on windows-latest, the .exe kept as an
+  # artifact. Unsigned and unpackaged: MSIX comes later.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/voltrus-tools
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/voltrus-tools/target
+          key: voltrus-tools-windows-${{ hashFiles('apps/voltrus-tools/Cargo.lock') }}
+          restore-keys: |
+            voltrus-tools-windows-
+
+      - name: Toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Test
+        run: cargo test --locked --no-fail-fast --workspace --features vt-app/license
+
+      - name: Build release
+        run: cargo build --locked --release -p vt-app --features vt-app/license
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: success() && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/voltrus-tools/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: voltrus-tools-windows
+          path: apps/voltrus-tools/target/release/voltrus-tools.exe
           if-no-files-found: error
