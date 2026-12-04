@@ -56,15 +56,26 @@ pub async fn selftest(version: &str) -> Result<String, String> {
 #[cfg(feature = "keys")]
 pub async fn license_check(version: &str) -> Result<String, String> {
     let key: mt_store::key::KeyConfig = serde_json::from_str(include_str!("../keys.json")).map_err(|e| e.to_string())?;
+    let mut upstream_busy = Vec::new();
     for made_up in ["VLT-AAAAA-BBBBB-CCCCC", "VOLTRUS-MODBUS-00000000-0000-4000-8000-000000000000"] {
         let dir = std::env::temp_dir().join(format!("modbus-poll-smoke-license-{}", std::process::id()));
         let outcome = mt_store::key::activate(&key, &dir, made_up, version, false).await;
         let _ = std::fs::remove_dir_all(&dir);
         match outcome {
             Err(e) if e.contains("was not found") => {}
+            // The licence server answered over TLS with its structured "upstream unavailable" reply (Polar rate
+            // limits or is down): the app side (machine id, TLS, answer parsing) worked, the shop did not.
+            Err(e) if e.contains("not available right now") => upstream_busy.push(made_up),
             Err(e) => return Err(format!("{made_up}: {e}")),
             Ok(_) => return Err(format!("the licence server accepted the made-up key {made_up}")),
         }
+    }
+    if !upstream_busy.is_empty() {
+        return Ok(format!(
+            "Modbus Poll {version} licence smoke ok: {} answered; its licence shop was unavailable for {}",
+            key.server,
+            upstream_busy.join(", ")
+        ));
     }
     Ok(format!("Modbus Poll {version} licence smoke ok: {} answered that made-up VLT and VOLTRUS-MODBUS keys are unknown", key.server))
 }
