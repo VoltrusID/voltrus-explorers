@@ -245,7 +245,7 @@ function App() {
   const saveProfile = useCallback((name: string) => {
     const n = name.trim();
     if (!n) return;
-    if (needsPro(profiles, n, pro) && !requirePro("More than one saved connection profile")) return;
+    if (needsPro(profiles, n, pro) && !requirePro("More than one saved connection profile", "profiles")) return;
     const next = [...profiles.filter((p) => p.name !== n), profileOf(form, n)];
     setProfiles(next);
     saveProfiles(next);

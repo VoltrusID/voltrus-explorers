@@ -251,7 +251,7 @@ function App() {
       const ref: OpenDevice = { ip: config.ip, port: config.port, device_id: config.device_id };
       const key = deviceKeyOf(ref);
       const alreadyOpen = devices.some((d) => deviceKeyOf(d) === key);
-      if (!alreadyOpen && devices.length >= FREE_DEVICE_LIMIT && !requirePro("Several devices at once")) return false;
+      if (!alreadyOpen && devices.length >= FREE_DEVICE_LIMIT && !requirePro("Several devices at once", "devices")) return false;
       addLog("info", `Connecting to ${config.ip}:${config.port} (device ${config.device_id})…`);
       const ok = await protocol.connect(config);
       if (ok) {

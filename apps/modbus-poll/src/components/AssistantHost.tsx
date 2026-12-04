@@ -32,7 +32,7 @@ export function AssistantHost({ error }: { error: string | null }) {
     if (blocks.length === 0) return `Nothing was added. ${skipped.join("; ")}`;
     const next = [...s.blocks, ...blocks];
     const values = next.reduce((n, b) => n + b.quantity, 0);
-    if (!pro && values > FREE_VALUES && !requirePro(`More than ${FREE_VALUES} polled values`)) return "Not added: the free version polls up to 20 values.";
+    if (!pro && values > FREE_VALUES && !requirePro(`More than ${FREE_VALUES} polled values`, "values")) return "Not added: the free version polls up to 20 values.";
     s.setBlocks(next);
     return addedMessage(blocks, skipped, commonWordOrder(proposals), s.endianness);
   };

@@ -247,7 +247,7 @@ function App() {
   const [connKey, setConnKey] = useState(0);
   const [discovered, setDiscovered] = useState<Record<string, string | number>>({});
 
-  const { requirePro, pro, status: proStatus } = useProStatus();
+  const { requirePro, noteLimit, pro, status: proStatus } = useProStatus();
 
   const addLog = useCallback((direction: LogEntry["direction"], message: string) => {
     setLog((prev) => [...prev, { timestamp: Date.now(), direction, message }]);
@@ -636,7 +636,7 @@ function App() {
   // ── Sessions and CSV export ──
 
   const addSession = () => {
-    if (sessions.length > 0 && !requirePro("Several sessions")) return;
+    if (sessions.length > 0 && !requirePro("Several sessions", "sessions")) return;
     setAdding(true);
     setPhoneTab("connect");
   };
@@ -937,6 +937,7 @@ function App() {
     const nodes: OpcUaNode[] = [...s.values.map((v) => ({ node_id: v.node_id, name: v.name, data_type: v.data_type ?? "" })), { node_id: n.nodeId, name: n.name, data_type: n.dataType }];
     updateSession(s.id, (x) => ({ ...x, values: [...x.values, { node_id: n.nodeId, name: n.name, data_type: n.dataType, value: n.value ?? null, timestamp: Date.now() }] }));
     const runtime = runtimeRef.current.get(s.id);
+    if (!pro && s.values.length >= FREE_MONITORED_ITEMS) noteLimit("items");
     if (runtime?.subId != null && (pro || s.values.length < FREE_MONITORED_ITEMS)) {
       const item = { node_id: n.nodeId, attribute_id: 13, sampling_interval_ms: 1000, queue_size: 10, discard_oldest: true, monitoring_mode: "Reporting", trigger: "StatusValue", deadband_type: 0, deadband_value: 0 };
       try {

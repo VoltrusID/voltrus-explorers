@@ -27,7 +27,7 @@ export function PresetPicker() {
     const next = mode === "replace" ? load.blocks : [...blocks, ...load.blocks];
     const values = next.reduce((n, b) => n + b.quantity, 0);
     close();
-    if (!pro && values > FREE_VALUES && !requirePro(`More than ${FREE_VALUES} polled values`)) return;
+    if (!pro && values > FREE_VALUES && !requirePro(`More than ${FREE_VALUES} polled values`, "values")) return;
     setEditingBlock(null);
     setBlocks(next);
     if (load.endianness) setEndianness(load.endianness);

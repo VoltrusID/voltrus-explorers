@@ -8,5 +8,6 @@
     "server": "https://dl-ble-inspector.voltrus.id",
     "buy_url": "https://console.voltrus.id/checkout/p/14bfde73-ab3b-428f-ab49-ba7ad5de0396",
     "price": "$4.99"
-  }
+  },
+  "ping": "https://dl-ble-inspector.voltrus.id/ping"
 }

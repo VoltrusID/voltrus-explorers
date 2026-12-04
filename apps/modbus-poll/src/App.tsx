@@ -537,7 +537,7 @@ function App() {
       csvLog={{ path: rt.csvLogPath, rows: rt.csvLogRows }} onStartCsvLog={handleStartCsvLog} onStopCsvLog={handleStopCsvLog}
       saveProfileAs={(name) => {
         const isNew = !connProfiles.some((p) => p.name === name.trim());
-        if (isNew && connProfiles.length >= FREE_PROFILE_LIMIT && !requirePro("More than one saved connection profile")) return;
+        if (isNew && connProfiles.length >= FREE_PROFILE_LIMIT && !requirePro("More than one saved connection profile", "profiles")) return;
         saveProfileAs(name);
       }}
       saveProfileChanges={saveProfileChanges}

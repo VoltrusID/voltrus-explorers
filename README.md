@@ -276,6 +276,14 @@ Version 1.2.0 is the first release, and it is free.
 | Free | Connect (anonymous or username/password, security policies and modes), endpoint and server discovery, browse the address space, node attributes and references, namespaces, read values on demand, live updates for up to 10 monitored items, one server session, communication log with CSV export, start and stop the built-in server |
 | Pro | Unlimited live monitored items and the subscriptions panel (sampling, deadband, queue), several server sessions at once, CSV export of monitored values (current values and recorded changes), live trend charts, writing values (client and server), certificate management (trust, reject, regenerate), device templates for the built-in server |
 
+## Usage ping
+
+Builds that sell Pro (App Store, licence-key DMGs, the Windows installer) send one anonymous request a day when the app
+opens: app version, platform, a random install id, free or Pro, and how often a free limit was hit since the last
+one. No IP is stored, and no key, email, device name or file contents are sent. Turn it off in About ("Send an
+anonymous daily usage ping") or start the app with `VOLTRUS_NO_PING=1`. Builds from source never send it. Details:
+[docs/usage-ping.md](docs/usage-ping.md).
+
 ## Build from source
 
 Requirements: macOS 13+, Xcode command line tools, [Rust](https://rustup.rs), [Bun](https://bun.sh).

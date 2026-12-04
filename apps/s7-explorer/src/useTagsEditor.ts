@@ -22,7 +22,7 @@ export function useTagsEditor(device: Device) {
   /** Resolves true when the tag was added (false: the form is incomplete or the free tag limit asked for Pro). */
   const addTag = (): boolean => {
     if (!newName.trim() || !newAddr.trim()) return false;
-    if (tags.length >= FREE_TAG_LIMIT && !requirePro("More than 10 live tags")) return false;
+    if (tags.length >= FREE_TAG_LIMIT && !requirePro("More than 10 live tags", "tags")) return false;
     setDeviceTags(device.id, (prev) => [
       ...prev,
       { id: uid(), name: newName.trim(), address: newAddr.trim(), data_type: effectiveDataType(newAddr, newType) },

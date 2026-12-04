@@ -20,7 +20,7 @@ export function ProfilesSection({ profiles, setProfiles, current, onApply, disab
     const trimmed = name.trim();
     if (!trimmed) return;
     const replacing = profiles.some((p) => p.name === trimmed);
-    if (!replacing && profiles.length >= FREE_PROFILE_LIMIT && !requirePro("More than one saved port profile")) return;
+    if (!replacing && profiles.length >= FREE_PROFILE_LIMIT && !requirePro("More than one saved port profile", "profiles")) return;
     setProfiles(upsertByName(profiles, { name: trimmed, ...current }));
     setSelected(trimmed);
     setName("");

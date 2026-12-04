@@ -619,6 +619,7 @@ pub fn run() {
             sim_start, sim_stop, sim_set_value, sim_set_bool, sim_status, open_device_panel,
             open_url,
             mt_store::request_review, mt_store::store_status, mt_store::store_purchase, mt_store::store_restore,
+            mt_store::usage_ping_state, mt_store::usage_ping_set, mt_store::usage_limit_hit,
         ])
         .setup(|app| {
             // Default the window to 1280 logical wide × full screen height, centered.

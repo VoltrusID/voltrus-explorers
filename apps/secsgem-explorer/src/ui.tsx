@@ -4,7 +4,7 @@ import type { AckView } from "./types";
 import { ackText } from "./gem";
 
 export type AddLog = (direction: "tx" | "rx" | "info" | "error", message: string) => void;
-export type RequirePro = (feature: string) => boolean;
+export type RequirePro = (feature: string, limit?: string) => boolean;
 
 export const mono = (v: unknown) => <span className="mono">{String(v ?? "")}</span>;
 

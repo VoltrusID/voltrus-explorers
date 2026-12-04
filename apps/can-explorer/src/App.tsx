@@ -453,7 +453,7 @@ function App() {
   const saveProfile = useCallback((name: string) => {
     const n = name.trim();
     if (!n) return;
-    if (needsPro(profiles, n, pro) && !requirePro("More than one saved interface profile")) return;
+    if (needsPro(profiles, n, pro) && !requirePro("More than one saved interface profile", "profiles")) return;
     const next = [...profiles.filter((p) => p.name !== n), { ...form, name: n }];
     setProfiles(next);
     saveProfiles(next);

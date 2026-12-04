@@ -8,5 +8,6 @@
     "server": "https://dl-opcua-explorer.voltrus.id",
     "buy_url": "https://console.voltrus.id/checkout/p/857662be-6d8b-401b-90f6-7e14aaa19b4c",
     "price": "$29.99"
-  }
+  },
+  "ping": "https://dl-opcua-explorer.voltrus.id/ping"
 }

@@ -339,7 +339,7 @@ function App() {
     if (!name.trim()) return;
     const profile = { ...buildCurrentProfile(), name: name.trim() };
     const isNew = !connProfiles.some((p) => p.name === profile.name);
-    if (isNew && connProfiles.length >= FREE_PROFILE_LIMIT && !requirePro("More than one saved connection profile")) return;
+    if (isNew && connProfiles.length >= FREE_PROFILE_LIMIT && !requirePro("More than one saved connection profile", "profiles")) return;
     setConnProfiles((prev) => {
       const next = [...prev.filter((p) => p.name !== profile.name), profile];
       saveConnProfiles(next);
@@ -389,7 +389,7 @@ function App() {
     const name = newPoint.name.trim();
     const index = Number(newPoint.index);
     if (!name || !Number.isInteger(index) || index < 0) return;
-    if (points.length >= FREE_POINT_LIMIT && !requirePro("More than 10 points in the poll list")) return;
+    if (points.length >= FREE_POINT_LIMIT && !requirePro("More than 10 points in the poll list", "points")) return;
     const [group, variation] = newPoint.type.split(":").map(Number);
     setPoints((prev) => [...prev, { name, group, variation, index }]);
     setNewPoint((n) => ({ ...n, name: "", index: String(index + 1) }));

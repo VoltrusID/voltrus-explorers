@@ -7,7 +7,7 @@ import {
   LogPanel,
   Segmented,
   ProBadge,
-  useProStatus,
+  useLimitNotice, useProStatus,
   pickSavePath,
 } from "@mactools/ui";
 import type { LogEntry } from "@mactools/ui";
@@ -60,6 +60,7 @@ function App() {
 
   // Data display
   const [log, setLog] = useState<LogEntry[]>([]);
+  useLimitNotice("log-lines", log.length >= FREE_LOG_LINES);
 
   // UI state
   const [showInfo, setShowInfo] = useState(false);
@@ -303,7 +304,7 @@ function App() {
 
   const addSession = useCallback(() => {
     const list = sessionsRef.current;
-    if (list.length >= FREE_SESSION_LIMIT && !requirePro("Several ports side by side")) return;
+    if (list.length >= FREE_SESSION_LIMIT && !requirePro("Several ports side by side", "sessions")) return;
     const id = `s${nextSessionId.current++}`;
     const base = list.find((s) => s.id === activeId)?.config ?? defaultConfig();
     setSessions((prev) => [...prev, newSession(id, { ...base, port_name: pickFreePort(ports, prev) })]);

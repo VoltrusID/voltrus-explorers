@@ -311,7 +311,7 @@ export default function DevicePanel({ device, active, onLog, phoneChips, onRemov
         {mainTab === "tags" && !pro && allTags.length > 0 && (
           <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 14px", fontSize: "var(--fs-xs)", color: "var(--text-muted)", borderBottom: "1px solid var(--border)" }}>
             <span>{Math.min(allTags.length, FREE_TAG_LIMIT)} of {FREE_TAG_LIMIT} live tags{lockedCount > 0 ? `, ${lockedCount} not polled` : ""}</span>
-            <button type="button" style={{ background: "none", border: 0, padding: 0, color: "var(--accent)", cursor: "pointer", font: "inherit" }} onClick={() => requirePro("More than 10 live tags")}>Pro for more</button>
+            <button type="button" style={{ background: "none", border: 0, padding: 0, color: "var(--accent)", cursor: "pointer", font: "inherit" }} onClick={() => requirePro("More than 10 live tags", "tags")}>Pro for more</button>
           </div>
         )}
         {mainTab === "tags" && logBar}
@@ -405,7 +405,7 @@ export default function DevicePanel({ device, active, onLog, phoneChips, onRemov
             onToggleTrend={(name) => { if (trendSeries.has(name) || requirePro("Live trends")) toggleTrend(name); }}
             onEditTags={() => setTagsOpen(true)}
             onConnect={() => setPhoneTab("connect")}
-            onPro={() => requirePro("More than 10 live tags")}
+            onPro={() => requirePro("More than 10 live tags", "tags")}
           />
         )}
         {phoneTab === "blocks" && <PhoneBlocks deviceId={device.id} connected={s7.connected} onConnect={() => setPhoneTab("connect")} />}

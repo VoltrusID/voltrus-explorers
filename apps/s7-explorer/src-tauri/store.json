@@ -8,5 +8,6 @@
     "server": "https://dl-s7-explorer.voltrus.id",
     "buy_url": "https://console.voltrus.id/checkout/p/2d0fb063-5268-4a94-a22c-d0e0e5e5f193",
     "price": "$29.99"
-  }
+  },
+  "ping": "https://dl-s7-explorer.voltrus.id/ping"
 }

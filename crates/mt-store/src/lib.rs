@@ -14,6 +14,8 @@
 //!
 //! Apps register [`setup`] on their builder and the commands; the frontend only calls `store_status`,
 //! `store_purchase`, `store_restore`, `request_review` (App Store builds only do anything) and, in `keys` and `license` builds, `store_activate` and `store_deactivate`.
+//! Builds that sell Pro also send the anonymous daily ping (see [`ping`]); its commands `usage_ping_state`,
+//! `usage_ping_set` and `usage_limit_hit` are registered in every build.
 
 #[cfg(any(
     all(feature = "store", feature = "keys"),
@@ -26,6 +28,8 @@ compile_error!("the `store`, `keys` and `license` features are different ways to
 pub mod key;
 #[cfg(feature = "license")]
 pub mod license;
+#[cfg(feature = "ping")]
+pub mod ping;
 #[cfg_attr(not(feature = "store"), allow(dead_code))]
 mod app_transaction;
 mod receipt;
@@ -60,6 +64,9 @@ pub struct StoreConfig {
     /// Licence-key sales; read by `license` builds only.
     #[serde(default)]
     pub license: Option<LicenseConfig>,
+    /// Daily "app opened" ping URL, e.g. `https://dl-can-explorer.voltrus.id/ping` (see `ping`). Unset: no ping.
+    #[serde(default)]
+    pub ping: Option<String>,
 }
 
 /// First release that was free to download. Buyers whose original download predates it keep Pro.
@@ -337,7 +344,9 @@ mod commands {
                 });
             }
         }
-        status(&app, &cfg)
+        let s = status(&app, &cfg)?;
+        crate::ping::on_status(&app, s.pro);
+        Ok(s)
     }
 
     /// Pro is bought on the web, not in the app: the frontend opens `buy_url` and asks for the key.
@@ -425,7 +434,9 @@ mod commands {
 
     #[tauri::command]
     pub async fn store_status(app: AppHandle, config: State<'_, StoreConfig>) -> Result<StoreStatus, String> {
-        status(&app, &config).await
+        let s = status(&app, &config).await?;
+        crate::ping::on_status(&app, s.pro);
+        Ok(s)
     }
 
     #[tauri::command]
@@ -491,6 +502,7 @@ mod commands {
                 let _ = handle.emit(super::STATUS_EVENT, status_of(&slot, e));
             }
         });
+        crate::ping::on_status(&app, e.pro);
         Ok(status_of(&slot, e))
     }
 
@@ -527,6 +539,56 @@ mod commands {
 }
 
 pub use commands::{store_activate, store_deactivate, store_purchase, store_restore, store_status};
+
+/// The daily ping's About checkbox and the frontend's limit reports. Registered in every build; in source builds
+/// (no `ping` feature) they report `available: false` and do nothing.
+#[cfg(feature = "ping")]
+mod ping_commands {
+    use tauri::AppHandle;
+
+    #[tauri::command]
+    pub fn usage_ping_state(app: AppHandle) -> crate::ping::PingSetting {
+        crate::ping::setting(&app)
+    }
+
+    #[tauri::command]
+    pub fn usage_ping_set(app: AppHandle, enabled: bool) -> crate::ping::PingSetting {
+        crate::ping::set_enabled(&app, enabled);
+        crate::ping::setting(&app)
+    }
+
+    /// A free user hit a limit or a Pro-only feature; `limit` is a short name such as `values`.
+    #[tauri::command]
+    pub fn usage_limit_hit(app: AppHandle, limit: String) {
+        crate::ping::limit_hit(&app, &limit);
+    }
+}
+
+#[cfg(not(feature = "ping"))]
+mod ping_commands {
+    use serde::Serialize;
+
+    #[derive(Serialize)]
+    pub struct PingSetting {
+        available: bool,
+        enabled: bool,
+    }
+
+    #[tauri::command]
+    pub fn usage_ping_state() -> PingSetting {
+        PingSetting { available: false, enabled: false }
+    }
+
+    #[tauri::command]
+    pub fn usage_ping_set(_enabled: bool) -> PingSetting {
+        PingSetting { available: false, enabled: false }
+    }
+
+    #[tauri::command]
+    pub fn usage_limit_hit(_limit: String) {}
+}
+
+pub use ping_commands::{usage_limit_hit, usage_ping_set, usage_ping_state};
 
 #[cfg(test)]
 mod tests {

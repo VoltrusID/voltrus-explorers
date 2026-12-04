@@ -40,7 +40,7 @@ export function BlocksPanel({ onExportCsv, onImportCsv, onExportScada }: Props) 
   const options = templateOptions();
   const capNotice = valueCapNotice(blocks, pro);
   const totalValues = (list: ReadBlock[]) => list.reduce((n, b) => n + b.quantity, 0);
-  const overFreeCap = (list: ReadBlock[]) => !pro && totalValues(list) > FREE_VALUES && !requirePro(`More than ${FREE_VALUES} polled values`);
+  const overFreeCap = (list: ReadBlock[]) => !pro && totalValues(list) > FREE_VALUES && !requirePro(`More than ${FREE_VALUES} polled values`, "values");
 
   /** The block described by the form, or null (with the reason logged) if it can not be polled. */
   const blockFromForm = (): ReadBlock | null => {
@@ -136,7 +136,7 @@ export function BlocksPanel({ onExportCsv, onImportCsv, onExportScada }: Props) 
         <div style={{ marginBottom: 8 }}>
           <Callout tone="warn">
             {capNotice}{" "}
-            <button type="button" className="vt-btn vt-btn--sm vt-btn--ghost" onClick={() => openUpsell(`More than ${FREE_VALUES} polled values`)}>Unlock Pro</button>
+            <button type="button" className="vt-btn vt-btn--sm vt-btn--ghost" onClick={() => openUpsell(`More than ${FREE_VALUES} polled values`, "values")}>Unlock Pro</button>
           </Callout>
         </div>
       )}

@@ -3,5 +3,6 @@
   "free_since": {
     "macos_version": null,
     "ios_build": null
-  }
+  },
+  "ping": "https://dl-modbus-poll.voltrus.id/ping"
 }

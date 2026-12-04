@@ -8,5 +8,6 @@
     "server": "https://dl-serial-monitor.voltrus.id",
     "buy_url": "https://console.voltrus.id/checkout/p/a747039d-cac3-465a-9057-652366b04eac",
     "price": "$4.99"
-  }
+  },
+  "ping": "https://dl-serial-monitor.voltrus.id/ping"
 }
