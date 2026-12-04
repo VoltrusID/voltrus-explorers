@@ -73,6 +73,12 @@ pub enum Overlay {
         role: Role,
         at: Point<Pixels>,
     },
+    /// A narrow pane's overflow menu (its views and session), shown where
+    /// its button was clicked.
+    PaneMenu {
+        pane: PaneId,
+        at: Point<Pixels>,
+    },
 }
 
 pub enum Drag {
@@ -140,9 +146,6 @@ pub struct AppModel {
     pub drag: Option<Drag>,
     pub split_bounds: SplitBounds,
     pub pane_widths: PaneWidths,
-    /// Each wide pane header's name column at the last layout: its address
-    /// line only truncates inside a known width.
-    pub header_text_widths: PaneWidths,
     pane_scrolls: RefCell<HashMap<PaneId, PaneScroll>>,
     pub chrome: Chrome,
     pub write_input: Entity<TextInput>,
@@ -243,7 +246,6 @@ impl AppModel {
             drag: None,
             split_bounds: Rc::default(),
             pane_widths: Rc::default(),
-            header_text_widths: Rc::default(),
             pane_scrolls: RefCell::default(),
             chrome: Chrome {
                 sidebar: CachedView::new(
@@ -464,9 +466,6 @@ impl AppModel {
         self.pane_widths
             .borrow_mut()
             .retain(|pane, _| open.contains(pane));
-        self.header_text_widths
-            .borrow_mut()
-            .retain(|pane, _| open.contains(pane));
         for pane in open {
             self.chrome.panes.entry(pane).or_insert_with(|| {
                 CachedView::new(move |model, _, cx| views::pane::render(model, pane, cx), cx)
@@ -477,6 +476,13 @@ impl AppModel {
     pub fn open_connection(&mut self, connection: ConnectionId, cx: &mut Context<Self>) {
         self.workspace.open(connection);
         self.save(cx);
+        cx.notify();
+    }
+
+    /// Show a narrow pane's overflow menu at `at`.
+    pub fn open_pane_menu(&mut self, pane: PaneId, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.restore_previewed_theme(cx);
+        self.overlay = Overlay::PaneMenu { pane, at };
         cx.notify();
     }
 
