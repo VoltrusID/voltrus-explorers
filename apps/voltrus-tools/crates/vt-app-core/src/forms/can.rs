@@ -267,4 +267,17 @@ mod tests {
             cfg!(target_os = "linux")
         );
     }
+
+    #[test]
+    fn slcan_comes_first_and_is_the_default() {
+        // SLCAN needs no driver on any OS (gs_usb needs WinUSB on Windows).
+        assert_eq!(
+            CanAdapterKind::available().first(),
+            Some(&CanAdapterKind::Slcan)
+        );
+        assert!(matches!(
+            vt_protocol::CanClientSpec::default().adapter,
+            vt_protocol::CanAdapter::Slcan { .. }
+        ));
+    }
 }
