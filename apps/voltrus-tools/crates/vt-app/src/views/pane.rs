@@ -282,7 +282,15 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
         SessionSpec::NatsServer(spec) => spec.template.is_some(),
         _ => false,
     };
+    let (protocol, role) = (connection.spec.protocol(), connection.spec.role());
     let body: AnyElement = match live {
+        // Community: a saved connection of a Pro protocol (or a simulator)
+        // shows what Pro adds instead of the tool.
+        _ if !running && model.licensing.locked(protocol, role) => super::licence::upsell_panel(
+            model,
+            crate::model::licence::Upsell::Protocol(protocol, role),
+            cx,
+        ),
         Some(live) if !live.points.is_empty() || running || !live.terminal.rows().is_empty() => {
             match view {
                 // OPC UA clients browse the address space beside their points.

@@ -12,9 +12,15 @@ pub fn snapshot() -> Result<Snapshot, StoreError> {
     Snapshot::from_bridge(&bridge::snapshot(&products_json()))
 }
 
-/// Buy `product` (one of [`PRODUCTS`]).
-pub fn purchase(product: &str) -> Result<Outcome, StoreError> {
-    Outcome::from_bridge(&bridge::purchase(product))
+/// Buy `product` (one of [`PRODUCTS`]). A Pro subscription passes the Voltrus
+/// account's `app_account_token`, which StoreKit records as the
+/// transaction's `appAccountToken` so the console links it to that account.
+pub fn purchase(product: &str, account_token: Option<&str>) -> Result<Outcome, StoreError> {
+    Outcome::from_bridge(&bridge::purchase(&purchase_json(product, account_token)))
+}
+
+fn purchase_json(product: &str, account_token: Option<&str>) -> String {
+    serde_json::json!({ "product": product, "account_token": account_token }).to_string()
 }
 
 /// Restore purchases: sync with the App Store (it may ask the user to sign
@@ -49,7 +55,7 @@ mod bridge {
     unsafe extern "C" {
         fn vt_sk_request_review();
         fn vt_sk_snapshot(ids_json: *const c_char) -> *mut c_char;
-        fn vt_sk_purchase(id: *const c_char) -> *mut c_char;
+        fn vt_sk_purchase(request_json: *const c_char) -> *mut c_char;
         fn vt_sk_restore(ids_json: *const c_char) -> *mut c_char;
         fn vt_sk_listen(callback: extern "C" fn());
         fn vt_sk_free(pointer: *mut c_char);
@@ -79,8 +85,8 @@ mod bridge {
         call(vt_sk_snapshot, ids_json)
     }
 
-    pub fn purchase(product: &str) -> String {
-        call(vt_sk_purchase, product)
+    pub fn purchase(request_json: &str) -> String {
+        call(vt_sk_purchase, request_json)
     }
 
     pub fn restore(ids_json: &str) -> String {
@@ -132,7 +138,7 @@ mod tests {
         assert!(matches!(snapshot(), Err(StoreError::Failed(_))));
         assert!(matches!(restore(), Err(StoreError::Failed(_))));
         assert!(matches!(
-            purchase(crate::UNLOCK_PRODUCT),
+            purchase(crate::UNLOCK_PRODUCT, None),
             Err(StoreError::Failed(_))
         ));
     }
@@ -141,7 +147,24 @@ mod tests {
     fn product_ids_go_to_the_bridge_as_json() {
         assert_eq!(
             products_json(),
-            r#"["com.joyodigitama.voltrustools.trial14","com.joyodigitama.voltrustools.unlock"]"#
+            r#"["com.joyodigitama.voltrustools.trial14","com.joyodigitama.voltrustools.unlock","com.joyodigitama.voltrustools.connect.monthly","com.joyodigitama.voltrustools.connect.yearly"]"#
         );
+    }
+
+    #[test]
+    fn a_purchase_carries_the_account_token() {
+        let request: serde_json::Value = serde_json::from_str(&purchase_json(
+            crate::PRO_YEARLY,
+            Some("6f1c2b9e-0000-4000-8000-000000000001"),
+        ))
+        .unwrap();
+        assert_eq!(request["product"], crate::PRO_YEARLY);
+        assert_eq!(
+            request["account_token"],
+            "6f1c2b9e-0000-4000-8000-000000000001"
+        );
+        let request: serde_json::Value =
+            serde_json::from_str(&purchase_json(crate::TRIAL_PRODUCT, None)).unwrap();
+        assert!(request["account_token"].is_null());
     }
 }

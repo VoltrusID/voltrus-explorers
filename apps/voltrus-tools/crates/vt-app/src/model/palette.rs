@@ -77,6 +77,67 @@ pub enum Command {
     BleDemo,
 }
 
+/// What a command needs from the licence, for its Pro badge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Needs {
+    /// A new connection of this protocol in this role.
+    Session(vt_protocol::Protocol, Role),
+    /// A demo plant.
+    Demo,
+}
+
+impl Command {
+    /// What running this command needs, when that can be Pro.
+    pub fn needs(&self) -> Option<Needs> {
+        use vt_protocol::Protocol as P;
+        use vt_protocol::Role::{Client, Simulator};
+        Some(match self {
+            Self::NewMaster => Needs::Session(P::Modbus, Client),
+            Self::NewSlave => Needs::Session(P::Modbus, Simulator),
+            Self::NewMqttClient => Needs::Session(P::Mqtt, Client),
+            Self::NewMqttBroker => Needs::Session(P::Mqtt, Simulator),
+            Self::NewBacnetClient => Needs::Session(P::Bacnet, Client),
+            Self::NewBacnetDevice => Needs::Session(P::Bacnet, Simulator),
+            Self::NewOpcuaClient => Needs::Session(P::Opcua, Client),
+            Self::NewOpcuaServer => Needs::Session(P::Opcua, Simulator),
+            Self::NewDnp3Master => Needs::Session(P::Dnp3, Client),
+            Self::NewDnp3Outstation => Needs::Session(P::Dnp3, Simulator),
+            Self::NewEnipClient => Needs::Session(P::Enip, Client),
+            Self::NewEnipAdapter => Needs::Session(P::Enip, Simulator),
+            Self::NewSerialMonitor => Needs::Session(P::Serial, Client),
+            Self::NewSerialDevice => Needs::Session(P::Serial, Simulator),
+            Self::NewS7Client => Needs::Session(P::S7, Client),
+            Self::NewS7Server => Needs::Session(P::S7, Simulator),
+            Self::NewMtconnectClient => Needs::Session(P::Mtconnect, Client),
+            Self::NewMtconnectAgent => Needs::Session(P::Mtconnect, Simulator),
+            Self::NewFocasClient => Needs::Session(P::Focas, Client),
+            Self::NewFocasSimulator => Needs::Session(P::Focas, Simulator),
+            Self::NewSecsGemClient => Needs::Session(P::SecsGem, Client),
+            Self::NewSecsGemSimulator => Needs::Session(P::SecsGem, Simulator),
+            Self::NewCanClient => Needs::Session(P::Can, Client),
+            Self::NewCanSimulator => Needs::Session(P::Can, Simulator),
+            Self::NewNatsClient => Needs::Session(P::Nats, Client),
+            Self::NewNatsServer => Needs::Session(P::Nats, Simulator),
+            Self::NewBleClient => Needs::Session(P::Ble, Client),
+            Self::QuickStart
+            | Self::MqttDemo
+            | Self::BacnetDemo
+            | Self::OpcuaDemo
+            | Self::Dnp3Demo
+            | Self::EnipDemo
+            | Self::SerialDemo
+            | Self::S7Demo
+            | Self::MtconnectDemo
+            | Self::FocasDemo
+            | Self::SecsGemDemo
+            | Self::CanDemo
+            | Self::NatsDemo
+            | Self::BleDemo => Needs::Demo,
+            _ => return None,
+        })
+    }
+}
+
 pub struct Entry {
     pub title: SharedString,
     pub detail: SharedString,

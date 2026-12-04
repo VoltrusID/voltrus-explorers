@@ -470,7 +470,7 @@ impl AppModel {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<(ConnectionId, ConnectionId)> {
-        if !self.licence_allows(cx) {
+        if !self.pro_allows(super::licence::Upsell::Demo, cx) {
             return None;
         }
         let Some(profile) = templates::find_modbus("sma-inverter") else {

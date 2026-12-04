@@ -1,3 +1,8 @@
+//! Every build: embed the release time as `VT_BUILD_TIME` (Unix seconds) for
+//! the perpetual fallback licence: `VOLTRUS_TOOLS_BUILD_TIME` when the release
+//! scripts set it, else the time of the git commit being built, else empty
+//! (no fallback applies).
+//!
 //! Store builds for macOS: compile the StoreKit 2 bridge
 //! (`swift/StoreKitBridge.swift`) into a static library for the target
 //! architecture and link it against the Swift runtime in macOS
@@ -14,9 +19,13 @@ use std::process::Command;
 const MACOS_MIN: &str = "13.0";
 const BRIDGE: &str = "swift/StoreKitBridge.swift";
 
+/// Set by `scripts/build-dmg.sh` and `scripts/build-mas.sh`.
+const BUILD_TIME_ENV: &str = "VOLTRUS_TOOLS_BUILD_TIME";
+
 fn main() -> io::Result<()> {
     let mut out = io::stdout();
     writeln!(out, "cargo:rerun-if-changed={BRIDGE}")?;
+    build_time(&mut out)?;
     if env::var_os("CARGO_FEATURE_STORE").is_none()
         || env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos")
     {
@@ -99,6 +108,40 @@ fn main() -> io::Result<()> {
     writeln!(out, "cargo:rustc-link-lib=static=vtstorekit")?;
     writeln!(out, "cargo:rustc-link-lib=framework=StoreKit")?;
     writeln!(out, "cargo:rustc-link-lib=framework=Foundation")
+}
+
+/// `cargo:rustc-env=VT_BUILD_TIME=<unix seconds or empty>`.
+fn build_time(out: &mut impl Write) -> io::Result<()> {
+    writeln!(out, "cargo:rerun-if-env-changed={BUILD_TIME_ENV}")?;
+    let from_env = env::var(BUILD_TIME_ENV)
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    let seconds = match from_env {
+        Some(value) if value.bytes().all(|b| b.is_ascii_digit()) && value.len() <= 12 => value,
+        Some(value) => {
+            return Err(io::Error::other(format!(
+                "{BUILD_TIME_ENV} must be Unix seconds, got {value:?}"
+            )));
+        }
+        None => {
+            // A new commit or checkout moves HEAD and its log: build again.
+            if let Ok(dir) = run(Command::new("git").args(["rev-parse", "--absolute-git-dir"])) {
+                let dir = PathBuf::from(dir.trim());
+                for file in [dir.join("HEAD"), dir.join("logs").join("HEAD")] {
+                    if file.exists() {
+                        writeln!(out, "cargo:rerun-if-changed={}", file.display())?;
+                    }
+                }
+            }
+            run(Command::new("git").args(["log", "-1", "--format=%ct"]))
+                .map(|text| text.trim().to_owned())
+                .ok()
+                .filter(|text| text.bytes().all(|b| b.is_ascii_digit()))
+                .unwrap_or_default()
+        }
+    };
+    writeln!(out, "cargo:rustc-env=VT_BUILD_TIME={seconds}")
 }
 
 /// Run a tool and return its standard output; a failure fails the build.

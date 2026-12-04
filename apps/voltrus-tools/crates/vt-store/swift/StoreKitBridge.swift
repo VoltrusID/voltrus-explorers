@@ -42,19 +42,30 @@ private func productIDs(_ json: UnsafePointer<CChar>) -> [String] {
     return (try? JSONSerialization.jsonObject(with: data)) as? [String] ?? []
 }
 
-/// The verified, unrevoked non-consumables this Apple ID owns. StoreKit answers from its on-device
-/// cache, so this also works offline.
+/// One verified transaction as JSON: product, first purchase, signature time, a subscription's expiry and
+/// the signed transaction (JWS) the Voltrus console verifies to link a subscription to the account.
+private func describe(_ transaction: Transaction, jws: String) -> [String: Any] {
+    var item: [String: Any] = [
+        "product": transaction.productID,
+        // The first purchase of this product on this Apple ID: a re-download or restore keeps it.
+        "original": seconds(transaction.originalPurchaseDate),
+        // When the App Store signed this record: a time the local clock cannot move back past.
+        "signed": seconds(transaction.signedDate),
+        "jws": jws,
+    ]
+    if let expires = transaction.expirationDate {
+        item["expires"] = seconds(expires)
+    }
+    return item
+}
+
+/// The verified, unrevoked non-consumables and current auto-renewable subscriptions this Apple ID owns.
+/// StoreKit answers from its on-device cache, so this also works offline.
 private func entitlements() async -> [[String: Any]] {
     var owned: [[String: Any]] = []
     for await result in Transaction.currentEntitlements {
         guard case .verified(let transaction) = result, transaction.revocationDate == nil else { continue }
-        owned.append([
-            "product": transaction.productID,
-            // The first purchase of this product on this Apple ID: a re-download or restore keeps it.
-            "original": seconds(transaction.originalPurchaseDate),
-            // When the App Store signed this record: a time the local clock cannot move back past.
-            "signed": seconds(transaction.signedDate),
-        ])
+        owned.append(describe(transaction, jws: result.jwsRepresentation))
     }
     return owned
 }
@@ -83,7 +94,7 @@ private func snapshot(_ ids: [String]) async -> [String: Any] {
     return answer
 }
 
-/// `{"entitlements":[{"product","original","signed"}],"prices":{id: "$49.99"}}` for the product ids
+/// `{"entitlements":[{"product","original","signed","jws","expires"?}],"prices":{id: displayPrice}}` for the product ids
 /// in `ids_json` (a JSON array of strings).
 @_cdecl("vt_sk_snapshot")
 public func vt_sk_snapshot(_ ids_json: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar> {
@@ -91,22 +102,38 @@ public func vt_sk_snapshot(_ ids_json: UnsafePointer<CChar>) -> UnsafeMutablePoi
     return blocking { await snapshot(ids) }
 }
 
-/// Buys one product. `{"result":"purchased","original":<unix>}`, `{"result":"pending"}` (Ask to Buy),
-/// `{"result":"cancelled"}` or `{"result":"error","message":...}`.
+/// Buys one product. `request_json` is `{"product": id, "account_token": uuid?}`; the account token (the
+/// Voltrus account's `app_account_token`) becomes the transaction's `appAccountToken`, binding a subscription
+/// to that account. Answers `{"result":"purchased","original":<unix>,"expires"?:<unix>,"jws":...}`,
+/// `{"result":"pending"}` (Ask to Buy), `{"result":"cancelled"}` or `{"result":"error","message":...}`.
 @_cdecl("vt_sk_purchase")
-public func vt_sk_purchase(_ id: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar> {
-    let productID = String(cString: id)
+public func vt_sk_purchase(_ request_json: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar> {
+    let data = Data(String(cString: request_json).utf8)
+    let request = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    let productID = request["product"] as? String ?? ""
+    let accountToken = (request["account_token"] as? String).flatMap { UUID(uuidString: $0) }
     return blocking {
         do {
             guard let product = try await Product.products(for: [productID]).first else {
                 return ["result": "error", "message": "The App Store doesn't offer this item right now. Try again later."]
             }
-            switch try await product.purchase() {
-            case .success(.verified(let transaction)):
+            var options: Set<Product.PurchaseOption> = []
+            if let accountToken {
+                options.insert(.appAccountToken(accountToken))
+            }
+            let result = try await product.purchase(options: options)
+            switch result {
+            case .success(let verification):
+                guard case .verified(let transaction) = verification else {
+                    if case .unverified(_, let error) = verification {
+                        return ["result": "error", "message": "The App Store could not verify the purchase: \(error.localizedDescription)"]
+                    }
+                    return ["result": "error", "message": "The App Store could not verify the purchase."]
+                }
                 await transaction.finish()
-                return ["result": "purchased", "original": seconds(transaction.originalPurchaseDate)]
-            case .success(.unverified(_, let error)):
-                return ["result": "error", "message": "The App Store could not verify the purchase: \(error.localizedDescription)"]
+                var answer = describe(transaction, jws: verification.jwsRepresentation)
+                answer["result"] = "purchased"
+                return answer
             case .pending:
                 return ["result": "pending"]
             case .userCancelled:

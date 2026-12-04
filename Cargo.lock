@@ -4493,6 +4493,24 @@ dependencies = [
 name = "mt-connect"
 version = "2.0.0"
 dependencies = [
+ "getrandom 0.3.4",
+ "mt-connect-core",
+ "parking_lot",
+ "reqwest 0.13.3",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin-deep-link",
+ "tauri-plugin-iap",
+ "tauri-plugin-opener",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "mt-connect-core"
+version = "2.0.0"
+dependencies = [
  "base64 0.22.1",
  "block2 0.6.2",
  "dispatch2",
@@ -4506,10 +4524,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "tauri",
- "tauri-plugin-deep-link",
- "tauri-plugin-iap",
- "tauri-plugin-opener",
  "thiserror 2.0.18",
  "tokio",
  "url",

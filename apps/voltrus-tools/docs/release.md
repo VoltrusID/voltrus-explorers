@@ -5,8 +5,8 @@ Voltrus Tools ships in three flavours from the same source:
 | Build | How | Licence |
 | --- | --- | --- |
 | Source, CI (`voltrus-tools.yml`), GitHub | `cargo build -p vt-app` | everything unlocked, nothing sold ([`Licence::Unrestricted`](../crates/vt-store/src/lib.rs)) |
-| Mac App Store | `cargo build -p vt-app --features store` ([`scripts/build-mas.sh`](../scripts/build-mas.sh)) | free download, 14-day trial, then a one-time unlock |
-| Direct download (DMG) | `cargo build -p vt-app --features license` ([`scripts/build-dmg.sh`](../scripts/build-dmg.sh)) | free download, 14-day trial, then a one-time licence key (USD 49) from the Voltrus console; see [Direct download](#direct-download-licence-key) |
+| Mac App Store | `cargo build -p vt-app --features store` ([`scripts/build-mas.sh`](../scripts/build-mas.sh)) | free download: [Community](#tiers) for good, a 14-day Pro trial, [Voltrus Tools Pro](#voltrus-tools-pro) as an auto-renewable subscription (old one-time unlocks are still honoured) |
+| Direct download (DMG) | `cargo build -p vt-app --features license` ([`scripts/build-dmg.sh`](../scripts/build-dmg.sh)) | free download: Community for good, a 14-day Pro trial, Voltrus Tools Pro from the Voltrus account; old licence keys keep working; see [Direct download](#direct-download-licence-key) |
 
 `store` and `license` are exclusive: enabling both is a compile error. App Review rejected the App Store build under
 guideline 4.3, so the direct download is the one on sale; the App Store sections below stay for the record and for a
@@ -14,14 +14,116 @@ later resubmission.
 
 The individual explorer apps stay on sale beside it; their pipeline is [`docs/release.md`](../../../docs/release.md).
 
+## Tiers
+
+Decided by the owner on 2026-12-04; replaces "read-only after the trial".
+
+| Tier | Who | What works |
+| --- | --- | --- |
+| **Community** | everyone, always free, no sign-in, commercial use allowed | Modbus client (TCP and RTU), MQTT client, OPC UA client. Clients only |
+| **Trial** | 14 days, once per Mac (store: the free "14-day Trial" item) | everything Pro has locally |
+| **Pro / Team** | monthly or yearly subscription, or a Team seat | every simulator (Modbus, MQTT and OPC UA ones included), every other protocol (S7, FANUC, MTConnect, SECS/GEM, BLE, CAN, BACnet, DNP3, EtherNet/IP, serial, NATS), "Start demo plant" and the protocols' demos, and the cloud services |
+| **Fallback licence** | a lapsed subscriber after 12 paid months | every local Pro feature of builds released on or before `fallback.cutoff`, offline, for good |
+
+- When the trial (or Pro) ends the app drops to Community: Pro sessions stop, the free clients keep running, and the
+  Pro sheet shows the trial-ended screen ("You're on Community: …", one line, ellipsised if the window is narrow).
+- **Order** (`Licence::evaluate_build`, `vt_store::Feature`): the fallback licence (or the old unlock), an active
+  Pro/Team subscription (signed entitlement within its 45-day lease, or StoreKit's) or the trial turn every local Pro
+  feature on; otherwise Community. The fallback and Pro unlock the same local features; while both hold, the licence
+  shows Pro.
+- **Cloud services** (sync, team sharing, AI register mapping; 1.1.1/1.1.2) are never covered by the fallback licence,
+  the old unlock, the trial or Community: `Entitlements::cloud_services(now)` is true only with an active subscription
+  or Team seat (up to its expiry plus the 7-day offline grace). The console checks again on every call.
+- **Locked, not hidden.** Pro protocols stay in the sidebar, the New menu, the command palette and the welcome screen
+  with a small "Pro" badge (`views::licence::pro_badge`); "Start demo plant" has one too. Opening one in Community
+  shows a short upsell instead of the tool (a sheet for new connections and demos, the pane itself for saved ones):
+  the price, "Start free trial" (before the trial) or "Upgrade", and "See plans" (`https://voltrus.id/pricing/`; store
+  builds open the in-app Pro sheet instead, App Review 3.1.1).
+- **The gate** ([`model/licence.rs`](../crates/vt-app/src/model/licence.rs), `Gate`): in Community only opening a
+  free client passes, and every later command of a session opened that way; stopping, `Shutdown`, and the editors'
+  local lookups (serial ports, CAN adapters, an OPC UA server's endpoints) always pass. Sessions of free clients opened
+  during the trial keep running after it.
+
+## Prices
+
+Never built into the app.
+
+- **Mac App Store:** StoreKit's `Product.displayPrice` of `com.joyodigitama.voltrustools.connect.monthly` and `.yearly`
+  (subscription group 22661323), in the App Store's local currency.
+- **Direct download:** `GET https://console.voltrus.id/api/public/products` (public, read-only;
+  [`vt-store/src/pricing.rs`](../crates/vt-store/src/pricing.rs)) at launch: `voltrusConnectMonthly`,
+  `voltrusConnectYearly` and the `voltrusConnectTeam…` product (a seat pack, or a per-seat price with `minSeats`; the
+  per-seat one wins when both are listed), each with `price` (USD), `idrPrice` and `recurring`. Shown as "<USD>/month · Rp
+  <IDR>" with the console's numbers. The last good answer is cached as `pricing.json` beside `licence.json`; offline
+  with no cache the plans show without a number and a "See plans" link. A price change in the console (the rupiah
+  rise) shows with no app update.
+- **Previews/screenshots:** `--licence-preview` reads the console's answer from the file in `VOLTRUS_TOOLS_PRICES`;
+  `scripts/screenshots-macos.sh` fetches it first.
+
+## Voltrus Tools Pro
+
+Voltrus Tools Pro is a subscription (monthly or yearly, and Team seats in the console). Pro *is* the Voltrus Connect entitlement of the user's Voltrus account, renamed: one subscription
+unlocks Voltrus Tools and the Connect services (profile sync, teams, the AI assistant, Remote). The server is the
+Voltrus console; its contract is `voltrus-console/docs/connect-api.md` (§1 sign-in, §2 `/me`, §5 App Store).
+
+- **Sign in with Voltrus.** OAuth code + PKCE, client `voltrus-tools`, redirect `voltrus-voltrus-tools://connect`
+  (registered in [`packaging/Info.plist`](../packaging/Info.plist) as the browser fallback). On macOS the console's
+  page opens in `ASWebAuthenticationSession`, elsewhere in the browser and the redirect comes back as a deep link.
+  The client is [`mt-connect-core`](../../../crates/mt-connect-core) (shared with the explorer apps' `mt-connect`);
+  [`vt-store/src/account.rs`](../crates/vt-store/src/account.rs) wraps it. Tokens and the last `/me` answer live in
+  the Keychain (service `com.joyodigitama.voltrus-tools.connect`) on macOS, in `account/` beside `licence.json`
+  elsewhere, behind mt-connect-core's `Vault` trait.
+- **Entitlement.** `GET /api/connect/me` at launch and every 24 h while running: `entitlement.active` and
+  `expires_at` (ms). Offline, Pro lasts until the saved `expires_at` plus 7 days of grace; the cache's clock floor
+  (`high_water`) applies, so turning the clock back never extends it. Only a definitive answer removes Pro (`/me`
+  answering, or the server ending the session); an unreachable server, a 5xx or garbage keeps it. The account's
+  entitlement is kept with the sign-in, not in the editable `licence.json`.
+- **Perpetual fallback** (JetBrains style). `/me` carries `"fallback": { "cutoff": <ms> | null }` (a missing field
+  is `null`). After 12 paid months the account may use every build released on or before `cutoff` for good. The
+  build's release time is compiled in (`vt_store::BUILD_TIME`): `VOLTRUS_TOOLS_BUILD_TIME` (Unix seconds), which
+  `build-dmg.sh` and `build-mas.sh` set to the time of the build, else the git commit time. Release builds must be
+  built by those scripts, or with the variable set.
+- **The fallback offline.** The cutoff comes only from `/me`'s `signed_entitlement` (Ed25519, `signed.rs`), saved with
+  the sign-in (Keychain on macOS). The token's 45-day lease (`until`) limits the account's *Pro*, never the fallback:
+  a lapsed subscriber who never goes online again keeps the fallback for good. The last signed token that carried a
+  cutoff is also kept as its own vault item (`fallback`), which outlives the session: a sign-out, or the console
+  refusing a refresh token after a long time offline, doesn't take the fallback away. A fresh `/me` for the same user
+  without a cutoff (a refund) drops it; another account's answer leaves it. Tests:
+  `a_lapsed_subscriber_offline_for_a_year_keeps_the_fallback` (lib.rs),
+  `the_fallback_outlives_a_session_the_server_ended` and `a_kept_fallback_follows_its_own_account_only` (account.rs).
+- **Order.** See [Tiers](#tiers). The old unlock (App Store `com.joyodigitama.voltrustools.unlock`, Polar
+  `VOLTRUS-TOOLS` keys) keeps every local feature of this version for good, like a fallback; it includes no cloud
+  services.
+- **App Store build.** Auto-renewable subscriptions `com.joyodigitama.voltrustools.connect.monthly` and `.yearly` in
+  one subscription group. Buying needs a sign-in first: the purchase carries `/me.app_account_token` as
+  `appAccountToken`. StoreKit's own verified entitlement unlocks at once (`Entitlements::store_pro`), even with the
+  console unreachable; each subscription's signed transaction is then posted to
+  `POST /api/connect/app-store/transactions` after a purchase, a StoreKit update and at launch. The unlock item is no
+  longer offered but still honoured.
+- **Restore Purchases**, signed in: `AppStore.sync()`, then each current subscription's signed transaction (it names
+  the original transaction) is posted for the signed-in account, then `/me` is asked, and the sheet says what came of
+  it ("Restored: Voltrus Tools Pro is active on b@…"). Per connect-api §5 the console re-attaches a subscription
+  bought under another Voltrus account to the poster (no flag needed; the previous account loses Pro); a second move
+  within 24 hours is `409 moved_recently`, which the sheet explains. Not signed in, Restore only takes StoreKit's
+  answer.
+- **Direct download.** The Pro sheet shows the plans with the console's prices ([Prices](#prices)), "Sign in" and
+  "Subscribe", which opens `pro.subscribe_url` (`https://voltrus.id/pricing/`); "Check again" asks `/me` after paying.
+  "Enter licence key" opens the legacy key field.
+- **Previews.** `voltrus-tools --licence-preview pro|fallback` shows the Pro sheet of a subscriber and of a lapsed
+  subscriber with a fallback.
+
 ## Licensing
+
+The sections below describe the trial and the legacy unlock; Community and Pro sit on top of them as described above.
 
 ### Products
 
 | Product id | Type | Price | App Store name |
 | --- | --- | --- | --- |
 | `com.joyodigitama.voltrustools.trial14` | non-consumable | USD 0 | 14-day Trial |
-| `com.joyodigitama.voltrustools.unlock` | non-consumable | USD 49 | Voltrus Tools |
+| `com.joyodigitama.voltrustools.unlock` | non-consumable | (removed from sale) | Voltrus Tools (no longer offered, still honoured) |
+| `com.joyodigitama.voltrustools.connect.monthly` | auto-renewable subscription, group 22661323 | set in App Store Connect | Voltrus Tools Pro, monthly |
+| `com.joyodigitama.voltrustools.connect.yearly` | auto-renewable subscription, group 22661323 | set in App Store Connect | Voltrus Tools Pro, yearly |
 
 The trial follows App Review guideline
 [3.1.1](https://developer.apple.com/app-store/review/guidelines/#in-app-purchase) to the letter:
@@ -34,33 +136,34 @@ The trial follows App Review guideline
 So the trial starts when the user buys the free "14-day Trial" item, and its start is that item's
 `originalPurchaseDate` (the first purchase on the Apple Account; a restore or re-download keeps it). The download date
 (`AppTransaction.originalPurchaseDate`) is not used: the guideline has the user start the trial after the app has
-shown its terms, which a download can't do. The unlock sheet shown before the trial states the 14 days, that
-connecting, simulating and writing stop afterwards (saved data stays readable), and the unlock's price from the App
-Store.
+shown its terms, which a download can't do. The Pro sheet shown before the trial states the 14 days, that the app
+returns to Community afterwards (the Modbus, MQTT and OPC UA clients keep working; simulators, the other protocols and
+the demos stop), and Pro's prices from the App Store.
 
 ### States
 
 | State | When | The app |
 | --- | --- | --- |
-| Not started | no trial item, no unlock | everything opens; connecting, simulators, writes and demos open the unlock sheet; status bar: "Start free trial" |
+| Not started | no trial item, no subscription | Community; Pro protocols, simulators and demos show the upsell with "Start free trial"; status bar: "Community · Try Pro free" |
 | Trial | trial item bought less than 14 days ago | everything works; status bar: "Trial · N days left" (rounded up, amber from 3) |
-| Expired | 14 × 24 h after the trial's start | read-only: saved connections, layouts, points, trends and logs open; connecting, simulating and writing are refused with the unlock sheet; running sessions stop at the moment it expires; status bar: "Read-only · Unlock" |
-| Unlocked | unlock bought | everything, for good |
+| Expired | 14 × 24 h after the trial's start | Community: the free clients work; Pro sessions stop at the moment it expires and the trial-ended screen opens; Pro features show the upsell with "Upgrade"; status bar: "Community · Upgrade" |
+| Pro / Fallback | subscription, Team seat, or a fallback covering this build | everything (cloud services with an active subscription only) |
+| Unlocked | old unlock bought | every local feature, for good |
 
 The logic is pure Rust in [`vt-store`](../crates/vt-store/src/lib.rs) (`Licence::evaluate`, `Cache`) with unit tests for
 day rounding, the expiry boundary, clock rollback, restore, refunds and Apple Account switches.
 
 - **The gate.** The model talks to the engine only through `GatedEngine`
-  ([`model/licence.rs`](../crates/vt-app/src/model/licence.rs)). Unless the licence allows work, it passes only `Close`,
-  `Shutdown` and `ListSerialPorts` (a local read for the editor, since read-only mode still edits saved connections);
-  every other command (open a session, write, hold a value, publish, relinquish, discover, serial send or log, and any
-  protocol command added later) is dropped and the unlock sheet opens. `connect`, every demo and BACnet and
-  EtherNet/IP discovery check first, so nothing is half started. Tests:
-  `an_expired_trial_refuses_connecting_and_asks_to_unlock`, `the_gated_engine_drops_refused_commands`,
-  `protocol_commands_are_refused_once_the_trial_ends` and `every_protocol_and_role_is_refused_once_the_trial_ends`,
-  which opens a session of every `Protocol::ALL` entry as client and simulator (its `spec_for` match has no wildcard,
-  so a new protocol doesn't compile until it is covered); the `licence-gate` screenshot shows it in the app. When a
-  protocol lands, start its demo and discovery with `if !self.licence_allows(cx) { return …; }` like the others.
+  ([`model/licence.rs`](../crates/vt-app/src/model/licence.rs)); see [Tiers](#tiers) for what passes in Community.
+  `connect`, every demo, new-connection editors and the Pro protocols' own actions (BACnet and EtherNet/IP discovery,
+  S7 reads, NATS requests, BLE scans, …) check first, so nothing is half started. Tests:
+  `community_runs_the_free_clients_and_their_commands`, `community_refuses_pro_protocols_and_asks_to_upgrade`,
+  `free_sessions_opened_during_the_trial_keep_running_after_it`, `protocol_commands_are_refused_in_community` and
+  `community_has_the_free_clients_and_pro_has_everything`, which opens a session of every `Protocol::ALL` entry as
+  client and simulator (its `spec_for` match has no wildcard, so a new protocol doesn't compile until it is covered);
+  the matrix per state is `each_state_unlocks_what_it_should` (vt-store) and `the_matrix_holds_in_the_app`. The
+  `licence-gate` screenshot shows the trial ending under the demo plant. When a Pro protocol lands, start its demo with
+  `if !self.pro_allows(Upsell::Demo, cx) { return …; }` and its own actions with `licence_allows` like the others.
 - **Verified, cached, offline.** StoreKit 2 checks each transaction's App Store signature on the device; only verified,
   unrevoked transactions count. The last answer is saved as `licence.json` beside `workspace.json` (inside the
   container), so a buyer is unlocked at launch, offline included. When StoreKit can't answer, the cache stays.
@@ -91,13 +194,18 @@ Swift is built and every store call fails. Calls block, so the app makes them on
 
 ### Screens
 
-- Unlock sheet: opens from the status bar, the menu (Voltrus Tools › Unlock Voltrus Tools…) or a refused command.
-  Enter runs the main button (start trial before the trial, unlock after), Esc closes.
+- Pro sheet: opens from the status bar, the menu (Voltrus Tools › Unlock Voltrus Tools…), "Upgrade", or when the trial
+  ends. Enter runs the main button (start trial before the trial, subscribe after), Esc closes. It compares Community
+  and Pro, lists the plans with their prices and says how they work: monthly or yearly, the 14-day trial, Community
+  after it, the permanent fallback licence once 12 months are paid.
+- Upsell sheet: in front of a Pro protocol, simulator or demo in Community: what it is, the price, "Start free trial"
+  or "Upgrade", "See plans".
 - About sheet (Voltrus Tools › About Voltrus Tools): version, flavour, licence state, Restore purchases, the GPL notice
   and where the third-party licences are. Store builds show no link to the GitHub builds (guideline 3.1.1: no other
   way to buy or get the unlock); source builds do.
 - Source builds preview every state without buying anything: `voltrus-tools --licence-preview
-  not-started|trial|expired|unlocked|gate`. Store builds ignore the flag. CI captures each as
+  not-started|trial|expired|upsell|unlocked|gate|pro|fallback` (`expired` is the Community trial-ended screen,
+  `upsell` the upsell in front of an S7 client). Sold builds ignore the flag. CI captures each as
   `licence-<state>.png` in the `voltrus-tools-screenshots` artifact.
 
 ## Sandbox
@@ -181,7 +289,8 @@ Test purchases in TestFlight builds use the sandbox, so nothing is charged.
 | App "Voltrus Tools" (macOS, SKU `voltrus-tools`) | `6827042077` |
 | Bundle id `com.joyodigitama.voltrus-tools` | `R2K54Y3BL6` |
 | Version 1.0.0 (Prepare for Submission) | `2d83afe3-a5db-4217-ac85-7d485056752e` |
-| IAP Unlock, USD 49.00, all territories | `6827042132` |
+| IAP Unlock (removed from sale, still honoured) | `6827042132` |
+| Subscription group "Voltrus Tools Pro" (monthly, yearly) | `22661323` |
 | IAP 14-day Trial, USD 0.00, all territories | `6827042266` |
 
 - Price: free. Category: Developer Tools, secondary Utilities, like BACnet Explorer and EtherNet/IP Explorer. The
@@ -189,22 +298,49 @@ Test purchases in TestFlight builds use the sandbox, so nothing is charged.
   App Store lists protocol analysers there.
 - Age rating 4+. App Privacy: "Data Not Collected" (true: no account, analytics, telemetry or crash reporting;
   StoreKit is Apple's).
-- Listing (en-US): subtitle "Modbus, MQTT, OPC UA & BACnet"; promotional text "Poll, simulate and trend Modbus, MQTT,
-  NATS, BACnet, OPC UA, S7, EtherNet/IP, DNP3, serial, CAN and BLE devices from one Mac app. Every tool is free to try
-  for 14 days." (168 of 170 characters); keywords
-  `plc,scada,s7,dnp3,ethernetip,sparkplug,nats,serial,rs485,ble,simulator,canbus,automation,industrial` (99 of 100:
-  `canbus` replaced `hmi,iot` when CAN shipped); the
-  description covers each protocol, the views, the trial and unlock, and privacy. Re-read it against the protocols
-  that actually ship before submitting. Marketing, support and privacy URLs: `https://voltrus.id/voltrus-tools/`,
-  `…/support`, `…/privacy`.
+- Listing (en-US). Nothing may promise more than Community gives free: the Modbus, MQTT and OPC UA clients are free;
+  simulators, the other protocols and the demos are Pro.
+  - Subtitle: "Modbus, MQTT, OPC UA & BACnet" (30).
+  - Promotional text (170 max): "Free Modbus, MQTT and OPC UA clients. Pro adds simulators and S7, BACnet, DNP3,
+    EtherNet/IP, CAN, BLE, MTConnect, FANUC and SECS/GEM. Try Pro free for 14 days." (163)
+  - Keywords (100 max): `plc,scada,s7,dnp3,ethernetip,sparkplug,nats,serial,rs485,ble,simulator,canbus,automation,industrial`
+    (99; unchanged, they name protocols, not prices).
+  - Description:
+
+    > Voltrus Tools talks to the devices on your plant floor from one Mac app: poll them, watch live points and
+    > trends, read the raw traffic and log it.
+    >
+    > FREE (COMMUNITY): Modbus TCP and RTU, MQTT and OPC UA clients, with live points, trends, traffic and logs. No
+    > account and no time limit, commercial use included.
+    >
+    > VOLTRUS TOOLS PRO adds a simulator for every protocol (Modbus slave, MQTT broker with Sparkplug B, OPC UA server,
+    > BACnet device, DNP3 outstation, S7 PLC, EtherNet/IP adapter, MTConnect agent, FANUC CNC, SECS/GEM equipment, CAN
+    > bus, serial device), the clients for Siemens S7, BACnet/IP, DNP3, EtherNet/IP, NATS, serial, CAN, BLE,
+    > MTConnect, FANUC FOCAS and SECS/GEM, and one-click demo plants. Cloud services (profile sync, team sharing, AI
+    > register mapping) come to Pro as they ship.
+    >
+    > Try every Pro tool free for 14 days; when the trial ends the app stays on Community. Pro is a monthly or yearly
+    > auto-renewable subscription. After 12 paid months, the version you have stays yours as a permanent fallback
+    > licence, also if you stop paying (cloud services need an active subscription).
+    >
+    > Privacy: no analytics, no tracking. Signing in with a Voltrus account is needed only to subscribe.
+
+    Re-read it against the protocols that ship before submitting. Marketing, support and privacy URLs:
+    `https://voltrus.id/voltrus-tools/`, `…/support`, `…/privacy`.
+  - App Review notes (top of App Review Information): "Community (free): the Modbus, MQTT and OPC UA clients work
+    without an account. To test Pro, click 'Community · Try Pro free' in the status bar and choose 'Start free trial'
+    (the free '14-day Trial' in-app purchase); every simulator and protocol unlocks, including 'Start demo plant' on
+    the welcome screen, which starts a Modbus simulator on 127.0.0.1:5020 and a client polling it (this is why the app
+    has the network.server entitlement). Subscribing needs a Voltrus account (Sign in with Voltrus, created on the
+    sign-in page); demo account: <fill in>. Restore Purchases is on the Pro sheet and the About sheet."
 
 ### Before the first submission
 
 1. Publish `https://voltrus.id/voltrus-tools/`, `/support` and `/privacy` (404 on 2026-10-26).
-2. Review screenshots for both in-app purchases (the unlock sheet, `licence-not-started.png` and
+2. Review screenshots for the in-app purchases (the Pro sheet, `licence-not-started.png`, and the trial-ended screen,
    `licence-expired.png`, at 1280×800 or larger) and the app screenshots (1280×800, 1440×900, 2560×1600 or 2880×1800).
-3. App Review information: untick "Sign-in required", add contact details, note that the trial starts from the status
-   bar or by connecting anything.
+3. App Review information: untick "Sign-in required" (Community and the trial need none), add contact details and a
+   demo Voltrus account for the subscription purchase, paste the notes above.
 4. Content Rights declaration; publish the App Privacy answer.
 
 ## Direct download (licence key)
@@ -215,28 +351,28 @@ the same app as the store build with the `license` feature instead of `store`: n
 
 ### States
 
-The same four states, the same gate and the same screens as the [store build](#states); only where the trial and the
-unlock come from differs.
+The same states, the same gate and the same screens as the [store build](#states); only where the trial, Pro and the
+prices come from differs.
 
 | State | When | Comes from |
 | --- | --- | --- |
-| Not started | no trial start known on this Mac, no key | the unlock sheet offers "Start free trial", "Buy licence · $49" and the key field |
-| Trial | started less than 14 days ago | "Start free trial" in the unlock sheet (which the status bar, the menu, the first connect or demo open) |
-| Expired | 14 × 24 h after the start | read-only, exactly like the store build |
-| Unlocked | a licence key is activated on this Mac | the key field's Activate |
+| Not started | no trial start known on this Mac, no key | Community; the Pro sheet offers "Start free trial", "Subscribe" and the key field |
+| Trial | started less than 14 days ago | "Start free trial" in the Pro sheet or an upsell |
+| Expired | 14 × 24 h after the start | Community, exactly like the store build |
+| Unlocked | an old licence key is activated on this Mac | the key field's Activate |
 
 - **The trial without StoreKit.** Starting it writes its start (`Cache::start_trial`) to `licence.json` and to the
   Keychain marks (`SystemMarks`, item `com.joyodigitama.voltrus-tools.licence` / `marks`, now kept in `license`
   builds too). The earlier start and the later clock floor win, so deleting `licence.json`, rewriting it or turning
   the clock back neither restarts nor extends the trial; asking for a new trial keeps the first start. Tests in
-  [`vt-store`](../crates/vt-store/src/lib.rs): `a_trial_started_on_this_mac_runs_fourteen_days_then_turns_read_only`,
+  [`vt-store`](../crates/vt-store/src/lib.rs): `a_trial_started_on_this_mac_runs_fourteen_days_then_drops_to_community`,
   `starting_the_trial_again_never_restarts_it`, `the_keychain_marks_outlive_a_deleted_cache_without_storekit`,
   `a_clock_turned_back_before_starting_counts_from_the_latest_time_seen`.
 - **The unlock is the key in the Keychain**, not the cache file: at launch a saved key unlocks at once (offline
   included), then it is validated once in the background.
-- **Unlock sheet**: a "Licence key" field with Activate (Enter in the field activates; Enter on the sheet activates a
-  typed key, otherwise starts the trial or opens the buy page), "Buy licence · $49" (opens `buy_url` in the browser),
-  and, when the server answers `code: "seat_limit"`, "Move licence here" (asks once more, then calls `/license/move`).
+- **Pro sheet**: "Enter licence key" opens a "Licence key" field with Activate (Enter in the field activates; Enter on
+  the sheet activates a typed key, otherwise starts the trial or opens the pricing page), and, when the server answers
+  `code: "seat_limit"`, "Move licence here" (asks once more, then calls `/license/move`). Keys are no longer sold.
   Once unlocked, the unlock sheet and About show "Remove key" (asks once more), which releases this Mac's seat and
   forgets the key; the app goes back to the trial state it had (expired, as a rule). No "Restore purchases".
 - **About** says "direct download" and, unlike the store build, links to the source on GitHub.
@@ -277,10 +413,15 @@ it, once per launch, and the blocking `Keys` front the app calls from its backgr
 compiled into the app:
 
 ```json
-{ "license": { "server": "https://dl-voltrus-tools.voltrus.id", "buy_url": "https://console.voltrus.id/checkout/p/6d83af93-bc3a-41dc-af90-51a907270790", "price": "$49" } }
+{
+  "license": { "server": "https://dl-voltrus-tools.voltrus.id" },
+  "pro": { "api_base": "https://console.voltrus.id", "subscribe_url": "https://voltrus.id/pricing/" }
+}
 ```
 
-The Polar product is `6d83af93-bc3a-41dc-af90-51a907270790` (USD 49, licence-key benefit `VOLTRUS-TOOLS`
+No prices: they come from the console ([Prices](#prices)).
+
+The old Polar product is `6d83af93-bc3a-41dc-af90-51a907270790` (licence-key benefit `VOLTRUS-TOOLS`
 `4f7e744a-77ed-47c2-babc-31b5dde7379b`, one activation, movable); the console's `VoltrusToolsLicence` accepts only that
 benefit and `VLT-` licences of the `voltrus-tools` app.
 

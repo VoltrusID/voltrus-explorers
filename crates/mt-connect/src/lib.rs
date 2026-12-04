@@ -9,21 +9,18 @@
 
 mod account;
 mod ai;
-mod api;
 mod commands;
-mod error;
-mod model;
-mod pkce;
 mod profiles;
-mod session;
 mod store;
 mod sync;
-mod vault;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-mod web_auth;
 
+// The framework-free half lives in `mt-connect-core` (shared with Voltrus Tools); these aliases keep the
+// `crate::session::...` paths of the modules above.
+use mt_connect_core::{api, error, model, session};
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use mt_connect_core::web_auth;
 #[cfg(test)]
-mod testutil;
+use mt_connect_core::{testutil, vault};
 
 use std::sync::Arc;
 
@@ -40,7 +37,7 @@ pub use profiles::{Profile, ProfileDraft, SaveOutcome};
 pub use session::Session;
 pub use sync::{SyncRequest, SyncResult};
 
-const DEFAULT_API_BASE: &str = "https://console.voltrus.id";
+use mt_connect_core::DEFAULT_API_BASE;
 /// Event the frontend listens to for the end of a sign-in started by [`connect_sign_in`].
 pub const AUTH_EVENT: &str = "connect://auth";
 
@@ -62,7 +59,7 @@ fn default_api_base() -> String {
 
 impl ConnectConfig {
     pub fn redirect_uri(&self) -> String {
-        format!("voltrus-{}://connect", self.app_slug)
+        mt_connect_core::redirect_uri(&self.app_slug)
     }
 }
 
@@ -93,7 +90,7 @@ struct AuthEvent {
 
 fn build_session(config: &ConnectConfig) -> Result<Session, ConnectError> {
     let api = api::Api::new(&config.api_base)?;
-    let vault = vault::platform_vault(&format!("id.voltrus.connect.{}", config.app_slug));
+    let vault = mt_connect_core::vault::platform_vault(&format!("id.voltrus.connect.{}", config.app_slug));
     let device = format!("{} on {}", config.app_slug, std::env::consts::OS);
     Ok(Session::new(api, vault, &config.app_slug, &config.redirect_uri(), &device))
 }

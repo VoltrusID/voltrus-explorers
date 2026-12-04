@@ -31,11 +31,6 @@ use serde::Deserialize;
 pub struct LicenseConfig {
     /// The download worker that activates and validates keys.
     pub server: String,
-    /// The console page that sells the key; the Buy button opens it.
-    pub buy_url: String,
-    /// The display price, e.g. `$49`.
-    #[serde(default)]
-    pub price: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -48,8 +43,6 @@ impl LicenseConfig {
     pub fn bundled() -> Self {
         Self::parse(include_str!("../store.json")).unwrap_or_else(|_| Self {
             server: "https://dl-voltrus-tools.voltrus.id".to_owned(),
-            buy_url: "https://console.voltrus.id/app/catalog".to_owned(),
-            price: None,
         })
     }
 
@@ -581,11 +574,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_bundled_config_names_the_worker_and_the_price() {
+    fn the_bundled_config_names_the_worker() {
         let config = LicenseConfig::bundled();
         assert_eq!(config.server, "https://dl-voltrus-tools.voltrus.id");
-        assert!(config.buy_url.starts_with("https://console.voltrus.id/"));
-        assert_eq!(config.price.as_deref(), Some("$49"));
         assert_eq!(
             LicenseConfig::parse(include_str!("../store.json")).ok(),
             Some(config)

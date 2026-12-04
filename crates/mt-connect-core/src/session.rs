@@ -218,8 +218,8 @@ impl Session {
     }
 
     /// Puts tokens in the vault, as a finished sign-in would (tests of other modules).
-    #[cfg(test)]
-    pub(crate) fn seed_tokens_for_test(&self, access: &str, refresh: &str, expires_at: u64) {
+    #[cfg(any(test, feature = "testutil"))]
+    pub fn seed_tokens_for_test(&self, access: &str, refresh: &str, expires_at: u64) {
         let t = TokenSet { access_token: access.into(), refresh_token: refresh.into(), expires_at };
         self.vault.set(TOKENS_KEY, &serde_json::to_string(&t).unwrap()).unwrap();
     }

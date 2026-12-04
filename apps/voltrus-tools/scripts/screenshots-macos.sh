@@ -47,9 +47,21 @@ for scenario in welcome points trend traffic simulator editor palette light \
   wait "$pid" 2>/dev/null || true
 done
 
-# The App Store licence sheets and the trial gate, previewed in this source
-# build (`--licence-preview`; store builds ignore the flag).
-for preview in not-started trial expired unlocked gate; do
+# The licence sheets, previewed in this source build (`--licence-preview`;
+# sold builds ignore the flag): the trial offer, a running trial, the
+# Community trial-ended screen (`expired`), the upsell in front of a Pro
+# protocol (`upsell`), the old unlock, the demo plant when the trial ends
+# (`gate`: the simulator's restart is refused), a subscriber and a lapsed
+# subscriber's fallback. Prices are never built in: the previews show the
+# console's live price list, fetched here (offline: the plans without a
+# number).
+prices="$(mktemp -d)/pricing.json"
+if curl -fsS --max-time 20 https://console.voltrus.id/api/public/products -o "$prices"; then
+  export VOLTRUS_TOOLS_PRICES="$prices"
+else
+  echo "::warning::the console's price list could not be fetched; previews show no prices"
+fi
+for preview in not-started trial expired upsell unlocked gate pro fallback; do
   "$binary" --licence-preview "$preview" &
   pid=$!
   id=""

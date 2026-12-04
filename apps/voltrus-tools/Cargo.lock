@@ -1968,6 +1968,7 @@ dependencies = [
  "fiat-crypto",
  "rustc_version",
  "subtle",
+ "zeroize",
 ]
 
 [[package]]
@@ -2208,6 +2209,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e0e367e4e7da84520dedcac1901e4da967309406d1e51017ae1abfb97adbd38"
 dependencies = [
  "bitflags 2.13.2",
+ "block2 0.6.2",
+ "libc",
  "objc2 0.6.5",
 ]
 
@@ -2291,6 +2294,7 @@ version = "2.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "115531babc129696a58c64a4fef0a8bf9e9698629fb97e9e40767d235cfbcd53"
 dependencies = [
+ "pkcs8",
  "signature",
 ]
 
@@ -2302,9 +2306,11 @@ checksum = "70e796c081cee67dc755e1a36a0a172b897fab85fc3f6bc48307991f64e4eca9"
 dependencies = [
  "curve25519-dalek",
  "ed25519",
+ "serde",
  "sha2 0.10.9",
  "signature",
  "subtle",
+ "zeroize",
 ]
 
 [[package]]
@@ -4638,6 +4644,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "mt-connect-core"
+version = "2.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "block2 0.6.2",
+ "dispatch2",
+ "getrandom 0.3.4",
+ "objc2 0.6.5",
+ "objc2-authentication-services",
+ "objc2-foundation 0.3.2",
+ "parking_lot",
+ "reqwest",
+ "security-framework",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "mt-dnp3"
 version = "2.0.0"
 dependencies = [
@@ -5176,6 +5204,18 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
  "objc2-quartz-core",
+]
+
+[[package]]
+name = "objc2-authentication-services"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee6d6f7dab884a28adaec1012eb3889257a49cc145724e35f93ece2d209f8b25"
+dependencies = [
+ "block2 0.6.2",
+ "objc2 0.6.5",
+ "objc2-app-kit",
+ "objc2-foundation 0.3.2",
 ]
 
 [[package]]
@@ -8699,6 +8739,10 @@ dependencies = [
 name = "vt-store"
 version = "1.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "ed25519-dalek",
+ "mt-connect-core",
+ "raw-window-handle",
  "reqwest",
  "security-framework",
  "serde",
