@@ -43,20 +43,21 @@ const SERVICE: &str = "com.joyodigitama.voltrus-tools.connect";
 /// The vault item holding the last [`AccountState`].
 #[cfg_attr(not(feature = "connect"), allow(dead_code))]
 const STATE_ITEM: &str = "account";
+/// The vault item holding the last signed entitlement that carried a
+/// fallback cutoff. It outlives the session (a sign-out, or the server
+/// ending it after a long time offline): the fallback is permanent.
+#[cfg_attr(not(feature = "connect"), allow(dead_code))]
+const FALLBACK_ITEM: &str = "fallback";
 
-/// The `pro` section of `store.json`: where to sign in, where to subscribe,
-/// and the prices shown in the direct download.
+/// The `pro` section of `store.json`: where to sign in and where to
+/// subscribe. Prices are never built in: see [`crate::pricing`].
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ProConfig {
     #[serde(default = "default_api_base")]
     pub api_base: String,
-    /// The pricing page "Subscribe" opens in licence-key builds.
+    /// The pricing page "Subscribe" and "See plans" open in licence-key
+    /// builds.
     pub subscribe_url: String,
-    /// Display prices, e.g. `$12/month` and `$99/year`.
-    #[serde(default)]
-    pub monthly: Option<String>,
-    #[serde(default)]
-    pub yearly: Option<String>,
 }
 
 fn default_api_base() -> String {
@@ -73,9 +74,7 @@ impl ProConfig {
     pub fn bundled() -> Self {
         Self::parse(include_str!("../store.json")).unwrap_or_else(|_| Self {
             api_base: default_api_base(),
-            subscribe_url: "https://voltrus.id/voltrus-tools/#pricing".to_owned(),
-            monthly: None,
-            yearly: None,
+            subscribe_url: crate::pricing::PLANS_URL.to_owned(),
         })
     }
 
@@ -155,6 +154,18 @@ fn entitlement_from(
         fallback_cutoff: signed.fallback_cutoff.map(ms_to_seconds),
         lease_until: Some(ms_to_seconds(signed.until)),
     }
+}
+
+/// What [`Account::link_transactions`] did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Linked {
+    /// Transactions the account took (now attached to it, also when they
+    /// were bought under another Voltrus account).
+    pub linked: usize,
+    /// The first refusal worth telling the user.
+    pub refusal: Option<String>,
+    /// Some transaction couldn't be posted (offline, 5xx): try later.
+    pub unreachable: bool,
 }
 
 /// The answer to [`Account::refresh`].
@@ -264,13 +275,24 @@ impl Account {
 
     #[cfg(feature = "connect")]
     fn with(api_base: &str, vault: Box<dyn mt_connect_core::vault::Vault>) -> Option<Self> {
+        Self::with_key(api_base, vault, crate::signed::PUBLIC_KEY)
+    }
+
+    /// With the key that verifies signed entitlements (tests sign with
+    /// their own).
+    #[cfg(feature = "connect")]
+    fn with_key(
+        api_base: &str,
+        vault: Box<dyn mt_connect_core::vault::Vault>,
+        key: [u8; 32],
+    ) -> Option<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
             .thread_name("voltrus-account")
             .enable_all()
             .build()
             .ok()?;
-        let inner = client::Client::new(api_base, vault)?;
+        let inner = client::Client::new(api_base, vault, key)?;
         Some(Self { runtime, inner })
     }
 
@@ -345,11 +367,15 @@ impl Account {
         }
     }
 
-    /// App Store builds: link each signed subscription transaction to the
-    /// account. Returns the first refusal worth telling the user (another
-    /// account owns the subscription, ...); failures to reach the server are
-    /// silent, the next launch posts again.
-    pub fn link_transactions(&self, signed: &[String]) -> Option<String> {
+    /// App Store builds: post each signed subscription transaction (its
+    /// original transaction) to the signed-in account,
+    /// `POST /api/connect/app-store/transactions`. The subscription belongs
+    /// to the Apple ID, so the console attaches it to this account even when
+    /// it was bought under another Voltrus account (Restore Purchases after
+    /// signing in with a different account); that account loses Pro.
+    /// Failures to reach the server are reported, not retried: the next
+    /// launch posts again.
+    pub fn link_transactions(&self, signed: &[String]) -> Linked {
         #[cfg(feature = "connect")]
         {
             self.runtime.block_on(self.inner.link_transactions(signed))
@@ -357,6 +383,20 @@ impl Account {
         #[cfg(not(feature = "connect"))]
         {
             let _ = signed;
+            Linked::default()
+        }
+    }
+
+    /// The fallback cutoff (Unix seconds) kept on this Mac from the last
+    /// signed entitlement that had one, signed in or not. Verified against
+    /// the console's key on every read.
+    pub fn kept_fallback(&self) -> Option<i64> {
+        #[cfg(feature = "connect")]
+        {
+            self.inner.kept_fallback()
+        }
+        #[cfg(not(feature = "connect"))]
+        {
             None
         }
     }
@@ -365,6 +405,17 @@ impl Account {
     pub fn sign_out(&self) {
         #[cfg(feature = "connect")]
         self.runtime.block_on(self.inner.sign_out());
+    }
+}
+
+#[cfg(all(test, feature = "connect"))]
+impl Account {
+    /// An account over `other`'s vault that verifies with the console's key.
+    fn open_for_test(other: &Self) -> Self {
+        Self {
+            runtime: tokio::runtime::Runtime::new().expect("a runtime"),
+            inner: other.inner.real_key_for_test().expect("a client"),
+        }
     }
 }
 
@@ -379,7 +430,12 @@ mod client {
     use serde::Deserialize;
     use serde_json::json;
 
-    use super::{AccountState, CLIENT_ID, REDIRECT_URI, Refresh, STATE_ITEM, SignInError};
+    use super::{
+        AccountState, CLIENT_ID, FALLBACK_ITEM, Linked, REDIRECT_URI, Refresh, STATE_ITEM,
+        SignInError,
+    };
+    use crate::ms_to_seconds;
+    use crate::signed::{Payload, verify_with};
 
     /// The Keychain on macOS; files in `data_dir/account` elsewhere.
     pub fn platform_vault(data_dir: PathBuf) -> Box<dyn Vault> {
@@ -415,10 +471,12 @@ mod client {
     pub struct Client {
         session: Session,
         vault: Shared,
+        /// Verifies signed entitlements.
+        key: [u8; 32],
     }
 
     impl Client {
-        pub fn new(api_base: &str, vault: Box<dyn Vault>) -> Option<Self> {
+        pub fn new(api_base: &str, vault: Box<dyn Vault>, key: [u8; 32]) -> Option<Self> {
             let vault = Shared(Arc::from(vault));
             let api = Api::new(api_base).ok()?;
             let device = format!("Voltrus Tools on {}", std::env::consts::OS);
@@ -429,7 +487,11 @@ mod client {
                 REDIRECT_URI,
                 &device,
             );
-            Some(Self { session, vault })
+            Some(Self {
+                session,
+                vault,
+                key,
+            })
         }
 
         /// The saved state, trusted only as far as its signature goes.
@@ -439,10 +501,48 @@ mod client {
                 .ok()
                 .flatten()
                 .and_then(|raw| serde_json::from_str::<AccountState>(&raw).ok())
-                .map(AccountState::trusted)
+                .map(|state| state.trusted_with(&self.key))
+        }
+
+        fn kept_token(&self) -> Option<Payload> {
+            self.vault
+                .get(FALLBACK_ITEM)
+                .ok()
+                .flatten()
+                .and_then(|token| verify_with(&self.key, &token))
+        }
+
+        pub fn kept_fallback(&self) -> Option<i64> {
+            self.kept_token()
+                .and_then(|payload| payload.fallback_cutoff)
+                .map(ms_to_seconds)
+        }
+
+        /// Keep a fresh signed entitlement's fallback beyond the session. A
+        /// fresh answer for the same user without one (a refund) drops it;
+        /// another account's answer leaves the kept one alone.
+        fn keep_fallback(&self, state: &AccountState) {
+            let Some((token, fresh)) = state
+                .signed
+                .as_deref()
+                .and_then(|token| verify_with(&self.key, token).map(|p| (token, p)))
+            else {
+                return;
+            };
+            let result = if fresh.fallback_cutoff.is_some() {
+                self.vault.set(FALLBACK_ITEM, token)
+            } else if self.kept_token().is_some_and(|kept| kept.sub == fresh.sub) {
+                self.vault.delete(FALLBACK_ITEM)
+            } else {
+                Ok(())
+            };
+            if let Err(e) = result {
+                eprintln!("account: {e}");
+            }
         }
 
         fn store_state(&self, state: &AccountState) {
+            self.keep_fallback(state);
             match serde_json::to_string(state) {
                 Ok(raw) => {
                     if let Err(e) = self.vault.set(STATE_ITEM, &raw) {
@@ -524,13 +624,13 @@ mod client {
             }
         }
 
-        pub async fn link_transactions(&self, signed: &[String]) -> Option<String> {
+        pub async fn link_transactions(&self, signed: &[String]) -> Linked {
             #[derive(Deserialize)]
             struct Refusal {
                 #[serde(default)]
                 error: Option<String>,
             }
-            let mut refusal = None;
+            let mut report = Linked::default();
             for jws in signed {
                 let body = json!({ "signed_transaction": jws });
                 let res = match self
@@ -545,36 +645,42 @@ mod client {
                     Ok(res) => res,
                     Err(e) => {
                         eprintln!("account: linking a subscription: {e}");
+                        report.unreachable = true;
                         continue;
                     }
                 };
                 if res.ok() {
+                    report.linked += 1;
                     continue;
                 }
                 let code = serde_json::from_str::<Refusal>(&res.body)
                     .ok()
                     .and_then(|r| r.error);
                 let message = match code.as_deref() {
+                    Some("moved_recently") => Some(
+                        "This App Store subscription moved to another Voltrus account in the \
+                         last 24 hours, so it can't move again yet. Try again tomorrow, or write \
+                         to support@voltrus.id."
+                            .to_owned(),
+                    ),
                     Some("already_linked") => Some(
                         "This App Store subscription belongs to another Voltrus account. Sign in \
                          with that account to use it."
                             .to_owned(),
                     ),
-                    Some("account_mismatch") => Some(
-                        "This App Store subscription was bought for another Voltrus account. Sign \
-                         in with that account to use it."
-                            .to_owned(),
-                    ),
                     _ => {
                         eprintln!("account: linking a subscription: {}", res.error());
+                        if res.status >= 500 {
+                            report.unreachable = true;
+                        }
                         None
                     }
                 };
-                if refusal.is_none() {
-                    refusal = message;
+                if report.refusal.is_none() {
+                    report.refusal = message;
                 }
             }
-            refusal
+            report
         }
 
         pub async fn sign_out(&self) {
@@ -587,6 +693,23 @@ mod client {
 
     #[cfg(test)]
     impl Client {
+        /// A client over the same vault, verifying with the console's key.
+        pub fn real_key_for_test(&self) -> Option<Self> {
+            let api = Api::new("http://127.0.0.1:1").ok()?;
+            let session = Session::new(
+                api,
+                Box::new(self.vault.clone()),
+                CLIENT_ID,
+                REDIRECT_URI,
+                "test",
+            );
+            Some(Self {
+                session,
+                vault: self.vault.clone(),
+                key: crate::signed::PUBLIC_KEY,
+            })
+        }
+
         pub fn session_for_test(&self) -> &Session {
             &self.session
         }
@@ -612,11 +735,7 @@ mod tests {
     fn the_bundled_config_names_the_console_and_the_pricing_page() {
         let config = ProConfig::bundled();
         assert_eq!(config.api_base, "https://console.voltrus.id");
-        assert_eq!(
-            config.subscribe_url,
-            "https://voltrus.id/voltrus-tools/#pricing"
-        );
-        assert!(config.monthly.is_some() && config.yearly.is_some());
+        assert_eq!(config.subscribe_url, crate::pricing::PLANS_URL);
         assert_eq!(
             ProConfig::parse(include_str!("../store.json")).ok(),
             Some(config)
@@ -869,14 +988,208 @@ mod client_tests {
             }
         });
         let account = signed_in(&server.base);
-        assert_eq!(account.link_transactions(&["ok".to_owned()]), None);
-        let refusal = account
-            .link_transactions(&["bad".to_owned(), "theirs".to_owned(), "ok".to_owned()])
-            .unwrap();
+        assert_eq!(
+            account.link_transactions(&["ok".to_owned()]),
+            Linked {
+                linked: 1,
+                ..Linked::default()
+            }
+        );
+        let report =
+            account.link_transactions(&["bad".to_owned(), "theirs".to_owned(), "ok".to_owned()]);
+        let refusal = report.refusal.unwrap();
         assert!(refusal.contains("another Voltrus account"), "{refusal}");
+        assert_eq!(report.linked, 1);
+        assert!(!report.unreachable);
         assert_eq!(server.count("POST", LINK), 4);
         let posted = server.requests.lock()[0].json();
         assert_eq!(posted["signed_transaction"], "ok");
+    }
+}
+
+/// Items C and D against a mock console: the fallback outlives the session,
+/// and Restore Purchases re-attaches a subscription bought under another
+/// account.
+#[cfg(test)]
+#[cfg(feature = "connect")]
+mod restore_and_fallback_tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use mt_connect_core::testutil::{MockServer, json};
+    use mt_connect_core::vault::{MemoryVault, Vault as _};
+    use serde_json::json;
+
+    use super::*;
+    use crate::signed::testkey::{public, sign};
+
+    const CUTOFF_MS: i64 = 1_767_225_600_000;
+
+    fn token(sub: &str, active: bool, cutoff: Option<i64>) -> String {
+        sign(
+            &json!({ "v": 1, "sub": sub, "active": active, "expires_at": null,
+                      "fallback_cutoff": cutoff, "iat": 1_764_806_400_000_i64,
+                      "until": 1_768_694_400_000_i64 }),
+        )
+    }
+
+    fn me(sub: &str, cutoff: Option<i64>) -> serde_json::Value {
+        json!({
+            "user": { "id": sub, "email": "ops@plant.example", "email_verified": true },
+            "entitlement": { "active": false, "source": "none", "expires_at": null },
+            "teams": [],
+            "fallback": { "cutoff": cutoff },
+            "signed_entitlement": token(sub, false, cutoff),
+        })
+    }
+
+    fn signed_in(base: &str, vault: MemoryVault) -> Account {
+        let account = Account::with_key(base, Box::new(vault), public()).unwrap();
+        let far = mt_connect_core::session::system_now() + 3600;
+        account
+            .inner
+            .session_for_test()
+            .seed_tokens_for_test("a1", "r1", far);
+        account
+    }
+
+    #[test]
+    fn the_fallback_outlives_a_session_the_server_ended() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let revoked = Arc::new(AtomicBool::new(false));
+        let flag = revoked.clone();
+        let server = rt.block_on(MockServer::start(move |r| {
+            if flag.load(Ordering::SeqCst) {
+                return match r.path.as_str() {
+                    "/api/connect/token" => json(400, json!({ "error": "invalid_grant" })),
+                    _ => json(401, json!({ "error": "invalid_token" })),
+                };
+            }
+            json(200, me("u1", Some(CUTOFF_MS)))
+        }));
+        let vault = MemoryVault::default();
+        let account = signed_in(&server.base, vault);
+        assert!(matches!(account.refresh(), Refresh::Fresh(_)));
+        assert_eq!(account.kept_fallback(), Some(CUTOFF_MS / 1000));
+        // Saved and trusted through its signature: the fallback, no Pro.
+        let saved = account.saved().unwrap();
+        assert_eq!(saved.entitlement.fallback_cutoff, Some(CUTOFF_MS / 1000));
+        assert_eq!(saved.entitlement.pro, None);
+
+        // A year offline, then the refresh token is refused: signed out, the
+        // saved state is gone, the fallback isn't.
+        revoked.store(true, Ordering::SeqCst);
+        assert_eq!(account.refresh(), Refresh::SignedOut);
+        assert_eq!(account.saved(), None);
+        assert_eq!(account.kept_fallback(), Some(CUTOFF_MS / 1000));
+        assert_eq!(
+            AccountEntitlement::default()
+                .keep_fallback(account.kept_fallback())
+                .fallback_cutoff,
+            Some(CUTOFF_MS / 1000)
+        );
+        // Signing out keeps it too.
+        account.sign_out();
+        assert_eq!(account.kept_fallback(), Some(CUTOFF_MS / 1000));
+    }
+
+    #[test]
+    fn a_kept_fallback_follows_its_own_account_only() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let answer = Arc::new(std::sync::Mutex::new(me("u1", Some(CUTOFF_MS))));
+        let shared = answer.clone();
+        let server = rt.block_on(MockServer::start(move |_| {
+            json(200, shared.lock().unwrap().clone())
+        }));
+        let account = signed_in(&server.base, MemoryVault::default());
+        account.refresh();
+        assert_eq!(account.kept_fallback(), Some(CUTOFF_MS / 1000));
+        // Another account without a fallback signs in here: kept.
+        *answer.lock().unwrap() = me("u2", None);
+        account.refresh();
+        assert_eq!(account.kept_fallback(), Some(CUTOFF_MS / 1000));
+        // The same account, now without one (refunded): dropped.
+        *answer.lock().unwrap() = me("u1", None);
+        account.refresh();
+        assert_eq!(account.kept_fallback(), None);
+    }
+
+    #[test]
+    fn a_forged_kept_fallback_is_ignored() {
+        let vault = MemoryVault::default();
+        let account = Account::with_key("http://127.0.0.1:1", Box::new(vault), public()).unwrap();
+        account
+            .inner
+            .vault_for_test()
+            .set(FALLBACK_ITEM, "eyJ2IjoxfQ.AAAA")
+            .unwrap();
+        assert_eq!(account.kept_fallback(), None);
+        // The real console key doesn't accept the test key's token either.
+        let real = Account::open_for_test(&account);
+        real.inner
+            .vault_for_test()
+            .set(FALLBACK_ITEM, &token("u1", false, Some(CUTOFF_MS)))
+            .unwrap();
+        assert_eq!(real.kept_fallback(), None);
+    }
+
+    /// Restore Purchases while signed in to account B, the subscription
+    /// bought under account A: the app posts the original transaction to B,
+    /// which the console re-attaches. A second move within a day is refused
+    /// and explained.
+    #[test]
+    fn restore_posts_the_transactions_for_the_signed_in_account() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let moved = Arc::new(AtomicBool::new(false));
+        let flag = moved.clone();
+        let server = rt.block_on(MockServer::start(move |r| {
+            assert_eq!(r.authorization.as_deref(), Some("Bearer a1"));
+            if flag.swap(true, Ordering::SeqCst) {
+                json(409, json!({ "error": "moved_recently", "message": "moved" }))
+            } else {
+                json(200, json!({
+                    "entitlement": { "active": true, "source": "app_store", "expires_at": 1_798_761_600_000_i64 },
+                    "linked": { "original_transaction_id": "2000000123", "product_id": crate::PRO_YEARLY,
+                                "environment": "Production", "expires_at": 1_798_761_600_000_i64, "auto_renew": true }
+                }))
+            }
+        }));
+        let account = signed_in(&server.base, MemoryVault::default());
+        let first = account.link_transactions(&["jws-of-the-subscription".to_owned()]);
+        assert_eq!(first.linked, 1);
+        assert_eq!(first.refusal, None);
+        let body = server.requests.lock()[0].json();
+        assert_eq!(
+            body,
+            json!({ "signed_transaction": "jws-of-the-subscription" })
+        );
+        assert_eq!(
+            server.requests.lock()[0].path,
+            "/api/connect/app-store/transactions"
+        );
+
+        let again = account.link_transactions(&["jws-of-the-subscription".to_owned()]);
+        assert_eq!(again.linked, 0);
+        assert!(again.refusal.unwrap().contains("24 hours"));
+    }
+
+    #[test]
+    fn an_unreachable_console_is_reported_not_refused() {
+        let account = Account::with_key(
+            "http://127.0.0.1:1",
+            Box::new(MemoryVault::default()),
+            public(),
+        )
+        .unwrap();
+        let far = mt_connect_core::session::system_now() + 3600;
+        account
+            .inner
+            .session_for_test()
+            .seed_tokens_for_test("a1", "r1", far);
+        let report = account.link_transactions(&["jws".to_owned()]);
+        assert!(report.unreachable);
+        assert_eq!(report.linked, 0);
+        assert_eq!(report.refusal, None);
     }
 }
 

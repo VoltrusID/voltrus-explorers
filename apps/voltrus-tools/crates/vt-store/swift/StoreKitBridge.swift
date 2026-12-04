@@ -94,7 +94,7 @@ private func snapshot(_ ids: [String]) async -> [String: Any] {
     return answer
 }
 
-/// `{"entitlements":[{"product","original","signed","jws","expires"?}],"prices":{id: "$49.99"}}` for the product ids
+/// `{"entitlements":[{"product","original","signed","jws","expires"?}],"prices":{id: displayPrice}}` for the product ids
 /// in `ids_json` (a JSON array of strings).
 @_cdecl("vt_sk_snapshot")
 public func vt_sk_snapshot(_ ids_json: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar> {

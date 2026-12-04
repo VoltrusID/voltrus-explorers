@@ -367,10 +367,11 @@ entitlement.
 
 Built from source, every tool is unlocked. The sold builds (direct download,
 `--features license`, and Mac App Store, `--features store`) are a free
-download with a 14-day trial, then Voltrus Tools Pro, a monthly or yearly
-subscription that comes with a Voltrus account (one-time unlocks bought before
-keep working): how it is licensed, sandboxed, built and uploaded is in
-[docs/release.md](docs/release.md).
+download: Community (the Modbus, MQTT and OPC UA clients) is free for good,
+and Voltrus Tools Pro, a monthly or yearly subscription that comes with a
+Voltrus account, adds every simulator and protocol, with a 14-day free trial.
+Unlocks bought before keep working. How it is licensed, sandboxed, built and
+uploaded is in [docs/release.md](docs/release.md).
 
 Architecture: [docs/architecture.md](docs/architecture.md). Third-party
 notices: [NOTICE.md](NOTICE.md).

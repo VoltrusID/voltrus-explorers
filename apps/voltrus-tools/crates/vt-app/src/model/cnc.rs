@@ -124,7 +124,7 @@ impl AppModel {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<(ConnectionId, ConnectionId)> {
-        if !self.licence_allows(cx) {
+        if !self.pro_allows(super::licence::Upsell::Demo, cx) {
             return None;
         }
         let Some(port) = self.free_cnc_port(MTCONNECT_DEMO_PORTS, |spec| match spec {
@@ -160,7 +160,7 @@ impl AppModel {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<(ConnectionId, ConnectionId)> {
-        if !self.licence_allows(cx) {
+        if !self.pro_allows(super::licence::Upsell::Demo, cx) {
             return None;
         }
         let Some(port) = self.free_cnc_port(FOCAS_DEMO_PORTS, |spec| match spec {

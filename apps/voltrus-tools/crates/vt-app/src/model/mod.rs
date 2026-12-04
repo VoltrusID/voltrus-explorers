@@ -396,7 +396,7 @@ impl AppModel {
         else {
             return;
         };
-        if !self.licence_allows(cx) {
+        if !self.session_allowed(spec.protocol(), spec.role(), cx) {
             return;
         }
         self.stop(connection);
@@ -583,7 +583,7 @@ impl AppModel {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<(ConnectionId, ConnectionId)> {
-        if !self.licence_allows(cx) {
+        if !self.pro_allows(licence::Upsell::Demo, cx) {
             return None;
         }
         let Some(profile) = templates::find_modbus("sma-inverter") else {
@@ -621,7 +621,7 @@ impl AppModel {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<(ConnectionId, ConnectionId)> {
-        if !self.licence_allows(cx) {
+        if !self.pro_allows(licence::Upsell::Demo, cx) {
             return None;
         }
         let Some(profile) = templates::find_modbus("sma-inverter") else {
@@ -656,7 +656,7 @@ impl AppModel {
 
     /// Start a protocol's demo plant.
     pub fn start_demo(&mut self, protocol: Protocol, cx: &mut Context<Self>) {
-        if !self.licence_allows(cx) {
+        if !self.pro_allows(licence::Upsell::Demo, cx) {
             return;
         }
         match protocol {
@@ -929,6 +929,19 @@ impl AppModel {
         cx: &mut Context<Self>,
     ) {
         self.restore_previewed_theme(cx);
+        // A new connection Community lacks: the upsell instead of the editor.
+        // Saved ones still open, to read and edit.
+        if editing.is_none()
+            && let Some((protocol, role)) = kind.subject()
+            && self.licensing.locked(protocol, role)
+        {
+            self.overlay = Overlay::None;
+            self.open_licence_sheet(
+                licence::Sheet::Upsell(licence::Upsell::Protocol(protocol, role)),
+                cx,
+            );
+            return;
+        }
         let existing = editing.and_then(|id| {
             self.workspace
                 .connection(id)

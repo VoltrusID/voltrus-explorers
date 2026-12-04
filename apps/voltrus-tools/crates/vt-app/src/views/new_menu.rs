@@ -56,7 +56,16 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                 }))
                                 .when(role == Role::Client && is_beta(protocol), |this| {
                                     this.child(beta_badge(("new-menu-beta", index), protocol, cx))
-                                }),
+                                })
+                                .when(
+                                    super::licence::badge_protocol(model, protocol, role),
+                                    |this| {
+                                        this.child(super::licence::pro_badge(
+                                            ("new-menu-pro", index),
+                                            cx,
+                                        ))
+                                    },
+                                ),
                         )
                         .child(
                             div()

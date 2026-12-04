@@ -2,25 +2,28 @@
 //!
 //! - Source and GitHub builds (no feature): everything is unlocked, nothing is
 //!   sold ([`Licence::Unrestricted`]).
-//! - Mac App Store builds (`store` feature): a free download with a 14-day
-//!   trial, then a one-time unlock. Both are non-consumable in-app purchases,
-//!   as App Review guideline 3.1.1 asks of time-based trials in non-subscription
-//!   apps: the trial is a free item named "14-day Trial", and its purchase date
-//!   starts the trial. After it the app is read-only: saved data and views open,
-//!   connecting, simulating and writing don't.
-//! - Direct-download builds (`license` feature, the Developer ID DMG): the
-//!   same 14-day trial, started by the user on this Mac and kept in the cache
-//!   and the Keychain marks ([`Cache::start_trial`]), then the same read-only
-//!   state, unlocked by a licence key ([`license`]).
-//! - Both sold builds now sell **Voltrus Tools Pro**, a subscription that is
-//!   the Voltrus Connect entitlement of the user's Voltrus account
-//!   ([`account`], `GET /api/connect/me`). The App Store build also sells it
-//!   as auto-renewable subscriptions ([`PRO_MONTHLY`], [`PRO_YEARLY`]) and
-//!   trusts StoreKit's verified entitlement at once. After 12 paid months the
-//!   account earns a perpetual fallback: builds released on or before its
-//!   cutoff ([`BUILD_TIME`]) keep working without the subscription. The old
-//!   one-time unlock (App Store item or `VOLTRUS-TOOLS` key) keeps working for
-//!   good.
+//! - Sold builds (Mac App Store, `store`; direct download, `license`) have
+//!   three tiers:
+//!   - **Community**, always free, no sign-in, commercial use allowed: the
+//!     Modbus (TCP and RTU), MQTT and OPC UA clients ([`Feature::FreeClient`]).
+//!   - **Pro** (and Team seats), a monthly or yearly subscription: every
+//!     simulator, every other protocol, the demo plants and the Pro services.
+//!     It is the Voltrus Connect entitlement of the user's Voltrus account
+//!     ([`account`], `GET /api/connect/me`); the App Store build also sells
+//!     it as auto-renewable subscriptions ([`PRO_MONTHLY`], [`PRO_YEARLY`])
+//!     and trusts StoreKit's verified entitlement at once.
+//!   - A **14-day trial** of Pro: the free "14-day Trial" in-app item in store
+//!     builds (its purchase date starts it), started on this Mac in licence
+//!     builds ([`Cache::start_trial`]). When it ends the app drops to
+//!     Community; nothing turns read-only.
+//! - After 12 paid months the account earns a permanent fallback licence:
+//!   builds released on or before its cutoff ([`BUILD_TIME`]) keep every
+//!   local Pro feature after the subscription lapses, offline and for good.
+//!   Cloud services (sync, team sharing, AI register mapping) are never
+//!   covered by the fallback or Community: they need an active subscription
+//!   or Team seat ([`Entitlements::cloud_services`]).
+//! - The old one-time unlock (App Store item or `VOLTRUS-TOOLS` key) is no
+//!   longer sold; owned ones keep every local feature for good.
 //!
 //! [`Licence::evaluate`] turns the verified entitlements and the time into the
 //! licence; [`Cache`] keeps the last verified entitlements on disk so the app
@@ -29,7 +32,8 @@
 //! clock floor and the trial's start are also kept in a [`MarkStore`] (the
 //! Keychain in store and licence builds), so deleting the cache file doesn't
 //! reset them. [`app_store`] talks to StoreKit 2 in store builds; elsewhere it
-//! sells nothing.
+//! sells nothing. [`pricing`] reads the plans' prices from the console for
+//! the direct download.
 
 use std::fs;
 use std::io::{self, Write as _};
@@ -45,6 +49,7 @@ compile_error!(
 pub mod account;
 pub mod app_store;
 pub mod license;
+pub mod pricing;
 #[cfg(feature = "connect")]
 pub mod signed;
 
@@ -208,6 +213,21 @@ pub struct AccountEntitlement {
     pub lease_until: Option<i64>,
 }
 
+impl AccountEntitlement {
+    /// With the fallback cutoff `kept` on this Mac from an earlier sign-in
+    /// ([`account::Account::kept_fallback`]): the later of the two wins, so
+    /// a session the server ended (or a sign-out) never takes the permanent
+    /// fallback away.
+    #[must_use]
+    pub fn keep_fallback(mut self, kept: Option<i64>) -> Self {
+        self.fallback_cutoff = match (self.fallback_cutoff, kept) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
+        self
+    }
+}
+
 /// What this Mac's user owns. Times are Unix seconds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entitlements {
@@ -240,6 +260,19 @@ impl Entitlements {
         .pro()
     }
 
+    /// Whether cloud services (profile sync, team sharing, AI register
+    /// mapping) may be used at `now`: only with an active subscription or
+    /// Team seat (the account's, within its lease, or StoreKit's), up to its
+    /// expiry plus [`GRACE_DAYS`] while the renewal can't be confirmed.
+    /// Never from the fallback licence, the legacy unlock, the trial or
+    /// Community. The server checks again on every call.
+    pub fn cloud_services(&self, now: i64) -> bool {
+        self.pro_at(now).is_some_and(|pro| {
+            pro.expires_at
+                .is_none_or(|expires| now < expires.saturating_add(GRACE_SECONDS))
+        })
+    }
+
     /// The longest-lasting Pro known: the account's or StoreKit's.
     pub fn pro(&self) -> Option<Pro> {
         let store = self.store_pro.map(|expires| Pro {
@@ -253,11 +286,33 @@ impl Entitlements {
     }
 }
 
+/// What a part of the app needs, for [`Licence::allows`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Feature {
+    /// A Modbus (TCP or RTU), MQTT or OPC UA client: Community, free for
+    /// everyone, commercial use included.
+    FreeClient,
+    /// A client of any other protocol (S7, FANUC, MTConnect, SECS/GEM, BLE,
+    /// CAN, BACnet, DNP3, EtherNet/IP, serial, NATS ...).
+    ProClient,
+    /// Any simulator, the Modbus, MQTT and OPC UA ones included.
+    Simulator,
+    /// "Start demo plant" and the protocols' demos (they run simulators).
+    DemoPlant,
+}
+
+impl Feature {
+    /// Whether Community (no subscription) includes it.
+    pub const fn free(self) -> bool {
+        matches!(self, Self::FreeClient)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Licence {
     /// A source or GitHub build: everything works, nothing is sold.
     Unrestricted,
-    /// A store install whose trial hasn't been started.
+    /// Community, and the trial hasn't been started: it can be.
     NotStarted,
     Trial {
         /// Unix seconds.
@@ -266,6 +321,7 @@ pub enum Licence {
         /// last day.
         days_left: i64,
     },
+    /// Community after the trial: the free clients keep working.
     Expired,
     /// The legacy one-time unlock.
     Unlocked,
@@ -295,9 +351,13 @@ impl Licence {
 
     /// [`Licence::evaluate`] for a build released at `build_time`.
     ///
-    /// The legacy unlock wins, then Pro (until its expiry plus
-    /// [`GRACE_DAYS`]), then the fallback when `build_time` is on or before
-    /// its cutoff, then the trial.
+    /// Every local Pro feature is on with the legacy unlock, the fallback
+    /// licence (when `build_time` is on or before its cutoff: a lapsed
+    /// subscriber keeps this build for good), an active Pro or Team
+    /// subscription (until its expiry plus [`GRACE_DAYS`]) or the trial;
+    /// otherwise the app is Community. The fallback and Pro unlock the same
+    /// local features, so while both hold the licence shows Pro, whose
+    /// cloud services the fallback doesn't cover.
     pub fn evaluate_build(entitlements: &Entitlements, now: i64, build_time: Option<i64>) -> Self {
         if entitlements.unlocked {
             return Self::Unlocked;
@@ -343,9 +403,9 @@ impl Licence {
         }
     }
 
-    /// Whether sessions may connect, simulate and write. Without it the app
-    /// is read-only.
-    pub fn can_operate(self) -> bool {
+    /// Whether every local Pro feature is on: all protocols, simulators and
+    /// demos. Without it the app is Community.
+    pub fn pro_features(self) -> bool {
         matches!(
             self,
             Self::Unrestricted
@@ -354,6 +414,16 @@ impl Licence {
                 | Self::Pro { .. }
                 | Self::Fallback { .. }
         )
+    }
+
+    /// Community: only the free clients work.
+    pub fn community(self) -> bool {
+        matches!(self, Self::NotStarted | Self::Expired)
+    }
+
+    /// Whether `feature` may be used.
+    pub fn allows(self, feature: Feature) -> bool {
+        feature.free() || self.pro_features()
     }
 
     /// Whether the user has paid for this copy (Pro, the fallback or the old
@@ -611,16 +681,21 @@ mod keychain {
     }
 }
 
-/// Prices in the App Store's local currency, formatted ("$49.00"). `None`
-/// while unknown (offline).
+/// Pro's prices, formatted for display, never built into the app: StoreKit's
+/// `displayPrice` in the App Store's local currency in store builds, the
+/// console's `GET /api/public/products` ([`pricing`]) in licence builds.
+/// `None` while unknown (offline with nothing cached): the plan is then shown
+/// without a number.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Prices {
+    /// The free trial item ("Free"), store builds.
     pub trial: Option<String>,
-    pub unlock: Option<String>,
-    /// Pro, monthly ("$12/month" in licence builds, StoreKit's "$12.99"
-    /// in store builds).
+    /// Pro, monthly: StoreKit's display price (shown per month) or the
+    /// console's, per month and in rupiah too.
     pub monthly: Option<String>,
     pub yearly: Option<String>,
+    /// Team seats, licence builds only (bought in the console).
+    pub team: Option<String>,
 }
 
 /// One StoreKit answer.
@@ -670,9 +745,9 @@ impl Snapshot {
         let mut snapshot = Self {
             prices: Prices {
                 trial: answer.prices.get(TRIAL_PRODUCT).cloned(),
-                unlock: answer.prices.get(UNLOCK_PRODUCT).cloned(),
                 monthly: answer.prices.get(PRO_MONTHLY).cloned(),
                 yearly: answer.prices.get(PRO_YEARLY).cloned(),
+                team: None,
             },
             ..Self::default()
         };
@@ -811,7 +886,7 @@ mod tests {
             Licence::evaluate(&Entitlements::default(), T0),
             Licence::NotStarted
         );
-        assert!(!Licence::NotStarted.can_operate());
+        assert!(!Licence::NotStarted.pro_features());
     }
 
     #[test]
@@ -824,7 +899,7 @@ mod tests {
                 days_left: 14
             }
         );
-        assert!(licence.can_operate());
+        assert!(licence.pro_features());
     }
 
     #[test]
@@ -842,12 +917,12 @@ mod tests {
 
     #[test]
     fn the_trial_expires_exactly_at_fourteen_days() {
-        assert!(Licence::evaluate(&trial(T0), T0 + TRIAL_SECONDS - 1).can_operate());
+        assert!(Licence::evaluate(&trial(T0), T0 + TRIAL_SECONDS - 1).pro_features());
         assert_eq!(
             Licence::evaluate(&trial(T0), T0 + TRIAL_SECONDS),
             Licence::Expired
         );
-        assert!(!Licence::Expired.can_operate());
+        assert!(!Licence::Expired.pro_features());
         assert_eq!(
             Licence::evaluate(&trial(T0), T0 + 400 * DAY),
             Licence::Expired
@@ -862,8 +937,8 @@ mod tests {
             ..Entitlements::default()
         };
         assert_eq!(Licence::evaluate(&bought, T0), Licence::Unlocked);
-        assert!(Licence::Unlocked.can_operate());
-        assert!(Licence::Unrestricted.can_operate());
+        assert!(Licence::Unlocked.pro_features());
+        assert!(Licence::Unrestricted.pro_features());
     }
 
     #[test]
@@ -1057,7 +1132,7 @@ mod tests {
     fn purchases_update_the_cache() {
         let mut cache = Cache::default();
         cache.purchased(TRIAL_PRODUCT, T0, None);
-        assert!(cache.licence(T0).can_operate());
+        assert!(cache.licence(T0).pro_features());
         cache.purchased(UNLOCK_PRODUCT, T0 + DAY, None);
         assert_eq!(cache.licence(T0 + 99 * DAY), Licence::Unlocked);
         // Unknown products change nothing.
@@ -1091,7 +1166,7 @@ mod tests {
     // ── Licence-key builds: the trial without StoreKit ──────────────────
 
     #[test]
-    fn a_trial_started_on_this_mac_runs_fourteen_days_then_turns_read_only() {
+    fn a_trial_started_on_this_mac_runs_fourteen_days_then_drops_to_community() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("licence.json");
         let keychain = MemoryMarks::default();
@@ -1118,7 +1193,7 @@ mod tests {
             }
         );
         assert_eq!(cache.licence(T0 + TRIAL_SECONDS), Licence::Expired);
-        assert!(!cache.licence(T0 + TRIAL_SECONDS).can_operate());
+        assert!(!cache.licence(T0 + TRIAL_SECONDS).pro_features());
     }
 
     #[test]
@@ -1241,7 +1316,7 @@ mod tests {
                 grace: false
             }
         );
-        assert!(licence.can_operate() && licence.paid());
+        assert!(licence.pro_features() && licence.paid());
         // A console licence that never expires.
         assert!(matches!(
             Licence::evaluate_build(&pro(None), T0 + 9000 * DAY, BUILT),
@@ -1265,10 +1340,10 @@ mod tests {
                 grace: true
             }
         );
-        assert!(within.can_operate());
+        assert!(within.pro_features());
         assert!(
             Licence::evaluate_build(&pro(Some(ends)), ends + GRACE_SECONDS - 1, BUILT)
-                .can_operate()
+                .pro_features()
         );
         // After the grace, without a trial: the trial was never started.
         assert_eq!(
@@ -1303,7 +1378,7 @@ mod tests {
         // Released before the cutoff: works, for good.
         let licence = Licence::evaluate_build(&fallback(cutoff), T0 + 4000 * DAY, Some(T0));
         assert_eq!(licence, Licence::Fallback { cutoff });
-        assert!(licence.can_operate() && licence.paid());
+        assert!(licence.pro_features() && licence.paid());
         // Released exactly at the cutoff: covered.
         assert_eq!(
             Licence::evaluate_build(&fallback(cutoff), T0 + 4000 * DAY, Some(cutoff)),
@@ -1435,7 +1510,7 @@ mod tests {
                 {{"product":"{PRO_MONTHLY}","original":{T0},"signed":{T0},"expires":{},"jws":"eyJ.c.d"}},
                 {{"product":"{PRO_MONTHLY}","original":{T0},"signed":{T0}}}
               ],
-              "prices":{{"{PRO_MONTHLY}":"$12.99","{PRO_YEARLY}":"$99.99"}}}}"#,
+              "prices":{{"{PRO_MONTHLY}":"$14.99","{PRO_YEARLY}":"$119.99"}}}}"#,
             T0 + 3,
             T0 + 365 * DAY,
             T0 + 30 * DAY
@@ -1444,8 +1519,9 @@ mod tests {
         assert_eq!(snapshot.entitlements.store_pro, Some(T0 + 365 * DAY));
         assert_eq!(snapshot.transactions, vec!["eyJ.a.b", "eyJ.c.d"]);
         assert_eq!(snapshot.signed, Some(T0 + 3));
-        assert_eq!(snapshot.prices.monthly.as_deref(), Some("$12.99"));
-        assert_eq!(snapshot.prices.yearly.as_deref(), Some("$99.99"));
+        // StoreKit's own display prices, whatever App Store Connect says.
+        assert_eq!(snapshot.prices.monthly.as_deref(), Some("$14.99"));
+        assert_eq!(snapshot.prices.yearly.as_deref(), Some("$119.99"));
         assert_eq!(
             Outcome::from_bridge(r#"{"result":"purchased","original":5,"expires":9,"jws":"j"}"#),
             Ok(Outcome::Purchased {
@@ -1489,14 +1565,14 @@ mod tests {
         let snapshot = Snapshot::from_bridge(&format!(
             r#"{{"entitlements":[{{"product":"{TRIAL_PRODUCT}","original":{T0},"signed":{}}},
                 {{"product":"com.example.other","original":1,"signed":{}}}],
-              "prices":{{"{UNLOCK_PRODUCT}":"$49.00","{TRIAL_PRODUCT}":"Free"}}}}"#,
+              "prices":{{"{PRO_MONTHLY}":"€13,99","{TRIAL_PRODUCT}":"Free"}}}}"#,
             T0 + 5,
             T0 + 99
         ))
         .unwrap();
         assert_eq!(snapshot.entitlements, trial(T0));
         assert_eq!(snapshot.signed, Some(T0 + 5));
-        assert_eq!(snapshot.prices.unlock.as_deref(), Some("$49.00"));
+        assert_eq!(snapshot.prices.monthly.as_deref(), Some("€13,99"));
         assert_eq!(snapshot.prices.trial.as_deref(), Some("Free"));
         assert_eq!(
             Snapshot::from_bridge(r#"{"error":"cancelled"}"#),
@@ -1571,5 +1647,237 @@ mod lease_tests {
             Licence::evaluate_build(&e, now + 2 * DAY, None),
             Licence::Pro { .. }
         ));
+    }
+}
+
+/// Community, the trial, Pro and the fallback against each kind of feature.
+#[cfg(test)]
+mod tier_tests {
+    use super::*;
+
+    const T0: i64 = 1_790_000_000;
+    /// This build was released at T0.
+    const BUILT: Option<i64> = Some(T0);
+
+    /// The features of the matrix, named as the app maps them: a Modbus
+    /// client, an S7 client, any simulator and the demo plant.
+    const MODBUS_CLIENT: Feature = Feature::FreeClient;
+    const S7_CLIENT: Feature = Feature::ProClient;
+    const SIMULATOR: Feature = Feature::Simulator;
+    const DEMO: Feature = Feature::DemoPlant;
+
+    fn account(pro: Option<Option<i64>>, fallback: Option<i64>) -> Entitlements {
+        Entitlements {
+            trial_started: Some(T0 - 400 * DAY),
+            account: AccountEntitlement {
+                pro: pro.map(|expires_at| Pro {
+                    expires_at,
+                    source: ProSource::Console,
+                }),
+                fallback_cutoff: fallback,
+                lease_until: None,
+            },
+            ..Entitlements::default()
+        }
+    }
+
+    /// (state, entitlements, Modbus client, S7 client, simulator, demo, cloud)
+    fn matrix() -> Vec<(&'static str, Entitlements, [bool; 5])> {
+        vec![
+            (
+                "community, trial never started",
+                Entitlements::default(),
+                [true, false, false, false, false],
+            ),
+            (
+                "community after the trial",
+                Entitlements {
+                    trial_started: Some(T0 - 20 * DAY),
+                    ..Entitlements::default()
+                },
+                [true, false, false, false, false],
+            ),
+            (
+                "trial",
+                Entitlements {
+                    trial_started: Some(T0 - 2 * DAY),
+                    ..Entitlements::default()
+                },
+                [true, true, true, true, false],
+            ),
+            (
+                "pro",
+                account(Some(Some(T0 + 30 * DAY)), None),
+                [true, true, true, true, true],
+            ),
+            (
+                "team seat, no expiry",
+                Entitlements {
+                    account: AccountEntitlement {
+                        pro: Some(Pro {
+                            expires_at: None,
+                            source: ProSource::TeamSeat,
+                        }),
+                        ..AccountEntitlement::default()
+                    },
+                    ..Entitlements::default()
+                },
+                [true, true, true, true, true],
+            ),
+            (
+                "lapsed with a fallback covering this build",
+                account(None, Some(T0 + DAY)),
+                [true, true, true, true, false],
+            ),
+            (
+                "lapsed with a fallback older than this build",
+                account(None, Some(T0 - DAY)),
+                [true, false, false, false, false],
+            ),
+            (
+                "lapsed without a fallback",
+                account(Some(Some(T0 - 30 * DAY)), None),
+                [true, false, false, false, false],
+            ),
+            (
+                "legacy one-time unlock",
+                Entitlements {
+                    unlocked: true,
+                    ..Entitlements::default()
+                },
+                [true, true, true, true, false],
+            ),
+        ]
+    }
+
+    #[test]
+    fn each_state_unlocks_what_it_should() {
+        for (state, entitlements, [modbus, s7, simulator, demo, cloud]) in matrix() {
+            let licence = Licence::evaluate_build(&entitlements, T0, BUILT);
+            assert_eq!(
+                licence.allows(MODBUS_CLIENT),
+                modbus,
+                "{state}: Modbus client"
+            );
+            assert_eq!(licence.allows(S7_CLIENT), s7, "{state}: S7 client");
+            assert_eq!(licence.allows(SIMULATOR), simulator, "{state}: simulator");
+            assert_eq!(licence.allows(DEMO), demo, "{state}: demo plant");
+            assert_eq!(licence.community(), !s7, "{state}: community");
+            assert_eq!(entitlements.cloud_services(T0), cloud, "{state}: cloud");
+        }
+    }
+
+    #[test]
+    fn the_trial_ends_in_community_not_read_only() {
+        let ended = Licence::evaluate_build(
+            &Entitlements {
+                trial_started: Some(T0 - TRIAL_SECONDS),
+                ..Entitlements::default()
+            },
+            T0,
+            BUILT,
+        );
+        assert_eq!(ended, Licence::Expired);
+        assert!(ended.community() && ended.allows(Feature::FreeClient));
+        assert!(!ended.allows(Feature::Simulator));
+    }
+
+    #[test]
+    fn source_builds_allow_everything_but_have_no_cloud_services() {
+        for feature in [MODBUS_CLIENT, S7_CLIENT, SIMULATOR, DEMO] {
+            assert!(Licence::Unrestricted.allows(feature));
+        }
+        assert!(!Entitlements::default().cloud_services(T0));
+    }
+
+    #[test]
+    fn cloud_services_follow_the_subscription_not_the_fallback() {
+        // Active, with a fallback too: Pro, cloud on.
+        let both = account(Some(Some(T0 + 30 * DAY)), Some(T0 + DAY));
+        assert!(matches!(
+            Licence::evaluate_build(&both, T0, BUILT),
+            Licence::Pro { .. }
+        ));
+        assert!(both.cloud_services(T0));
+        // Lapsed past the grace: the fallback keeps the tools, not the cloud.
+        let later = T0 + 30 * DAY + GRACE_SECONDS;
+        assert_eq!(
+            Licence::evaluate_build(&both, later, BUILT),
+            Licence::Fallback { cutoff: T0 + DAY }
+        );
+        assert!(!both.cloud_services(later));
+        // Within the grace both still hold.
+        assert!(both.cloud_services(later - 1));
+        // StoreKit's verified subscription counts.
+        let store = Entitlements {
+            store_pro: Some(T0 + DAY),
+            ..Entitlements::default()
+        };
+        assert!(store.cloud_services(T0));
+        // An account Pro past its signed lease doesn't.
+        let mut leased = account(Some(Some(T0 + 300 * DAY)), None);
+        leased.account.lease_until = Some(T0 - 1);
+        assert!(!leased.cloud_services(T0));
+    }
+
+    /// Item C: the fallback is stored with the signed `/me` and honoured with
+    /// no network ever again. The 45-day lease ends the account's Pro, never
+    /// the fallback.
+    #[test]
+    fn a_lapsed_subscriber_offline_for_a_year_keeps_the_fallback() {
+        let expires = T0 + 30 * DAY;
+        let cutoff = T0 + 10 * DAY;
+        // As loaded from the saved, signed `/me` of the last online launch.
+        let saved = Entitlements {
+            account: AccountEntitlement {
+                pro: Some(Pro {
+                    expires_at: Some(expires),
+                    source: ProSource::Console,
+                }),
+                fallback_cutoff: Some(cutoff),
+                lease_until: Some(T0 + 45 * DAY),
+            },
+            ..Entitlements::default()
+        };
+        let a_year_on = expires + 365 * DAY;
+        let mut cache = Cache {
+            entitlements: saved,
+            high_water: T0,
+        };
+        // Released before the cutoff (this build): every local feature.
+        let licence = Licence::evaluate_build(&cache.entitlements, a_year_on, Some(cutoff));
+        assert_eq!(licence, Licence::Fallback { cutoff });
+        assert!(licence.allows(Feature::Simulator) && licence.allows(Feature::ProClient));
+        assert!(!cache.entitlements.cloud_services(a_year_on));
+        // A build released after the cutoff: Community.
+        let newer = Licence::evaluate_build(&cache.entitlements, a_year_on, Some(cutoff + 1));
+        assert!(newer.community());
+        assert!(newer.allows(Feature::FreeClient) && !newer.allows(Feature::Simulator));
+        // Ten years on, still the same.
+        assert_eq!(
+            Licence::evaluate_build(&cache.entitlements, a_year_on + 3650 * DAY, Some(T0)),
+            Licence::Fallback { cutoff }
+        );
+        // The clock floor doesn't change it either.
+        cache.observe(a_year_on + 99 * DAY);
+        assert_eq!(
+            Licence::evaluate_build(&cache.entitlements, cache.high_water, Some(T0)),
+            Licence::Fallback { cutoff }
+        );
+    }
+
+    #[test]
+    fn a_kept_fallback_survives_the_account_going_away() {
+        let gone = AccountEntitlement::default().keep_fallback(Some(T0));
+        assert_eq!(gone.fallback_cutoff, Some(T0));
+        let later = AccountEntitlement {
+            fallback_cutoff: Some(T0 + DAY),
+            ..AccountEntitlement::default()
+        };
+        assert_eq!(
+            later.keep_fallback(Some(T0)).fallback_cutoff,
+            Some(T0 + DAY)
+        );
+        assert_eq!(later.keep_fallback(None).fallback_cutoff, Some(T0 + DAY));
     }
 }

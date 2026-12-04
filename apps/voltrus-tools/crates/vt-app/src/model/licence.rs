@@ -14,7 +14,8 @@
 //! path tries to connect, simulate or write is refused and the Pro sheet
 //! opens.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
@@ -26,12 +27,15 @@ use gpui::{
 };
 use vt_app_core::{Appearance, ConnectionId, store};
 use vt_engine::EngineHandle;
-use vt_protocol::Command as EngineCommand;
-use vt_store::account::{Account, AccountState, ProConfig, Refresh, SignInError, WebOutcome};
+use vt_protocol::{Command as EngineCommand, Protocol, Role, SessionId};
+use vt_store::account::{
+    Account, AccountState, Linked, ProConfig, Refresh, SignInError, WebOutcome,
+};
 use vt_store::license::{ActivateError, Keys, LicenseConfig};
+use vt_store::pricing::Plans;
 use vt_store::{
-    AccountEntitlement, Cache, Licence, Outcome, PRO_MONTHLY, PRO_YEARLY, Prices, Pro, ProSource,
-    Snapshot, StoreError, TRIAL_PRODUCT, app_store,
+    AccountEntitlement, Cache, Feature, Licence, Outcome, PRO_MONTHLY, PRO_YEARLY, Prices, Pro,
+    ProSource, Snapshot, StoreError, TRIAL_PRODUCT, app_store,
 };
 use vt_ui::text_input::{InputEvent, TextInput};
 
@@ -60,52 +64,139 @@ pub fn key_bindings() -> Vec<KeyBinding> {
 
 // ── The gate ─────────────────────────────────────────────────────────────
 
-/// Whether sessions may run, shared by the model and its [`GatedEngine`].
+/// Community's free clients: Modbus (TCP and RTU), MQTT and OPC UA. Every
+/// simulator and every other protocol is Pro.
+pub fn is_free(protocol: Protocol, role: Role) -> bool {
+    role == Role::Client
+        && matches!(
+            protocol,
+            Protocol::Modbus | Protocol::Mqtt | Protocol::Opcua
+        )
+}
+
+/// What a session of `protocol` in `role` needs.
+pub fn feature_of(protocol: Protocol, role: Role) -> Feature {
+    match role {
+        _ if is_free(protocol, role) => Feature::FreeClient,
+        Role::Client => Feature::ProClient,
+        Role::Simulator => Feature::Simulator,
+    }
+}
+
+/// What a refused action wanted, for the upsell sheet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Upsell {
+    /// A client or simulator of a Pro protocol (or any simulator).
+    Protocol(Protocol, Role),
+    /// "Start demo plant" or a protocol's demo.
+    Demo,
+    /// Another Pro action.
+    Pro,
+}
+
+/// The session a command acts on; `None` for the engine-wide ones. No
+/// wildcard: a new command doesn't compile here until the gate knows it.
+fn session_of(command: &EngineCommand) -> Option<SessionId> {
+    match command {
+        EngineCommand::Shutdown => None,
+        EngineCommand::Open { session, .. }
+        | EngineCommand::Close { session }
+        | EngineCommand::Write { session, .. }
+        | EngineCommand::Lock { session, .. }
+        | EngineCommand::Publish { session, .. }
+        | EngineCommand::Relinquish { session, .. }
+        | EngineCommand::DiscoverBacnet { session, .. }
+        | EngineCommand::Dnp3 { session, .. }
+        | EngineCommand::DiscoverEnip { session, .. }
+        | EngineCommand::CipRequest { session, .. }
+        | EngineCommand::SerialSend { session, .. }
+        | EngineCommand::SerialLog { session, .. }
+        | EngineCommand::ListSerialPorts { session }
+        | EngineCommand::ReadS7Plc { session }
+        | EngineCommand::Nats { session, .. }
+        | EngineCommand::ScanBle { session, .. }
+        | EngineCommand::Ble { session, .. }
+        | EngineCommand::Opcua { session, .. }
+        | EngineCommand::Can { session, .. }
+        | EngineCommand::ListCanAdapters { session } => Some(*session),
+    }
+}
+
+/// What the licence lets reach the engine, shared by the model and its
+/// [`GatedEngine`].
+///
+/// With Pro (or the trial, the fallback, the old unlock, a source build)
+/// everything passes. In Community only the free clients do: opening a
+/// Modbus, MQTT or OPC UA client, and every later command of a session
+/// opened that way. Stopping, shutting down and the editors' local lookups
+/// (serial ports, CAN adapters, an OPC UA server's endpoints) always pass.
 #[derive(Debug, Default)]
 pub struct Gate {
-    open: Cell<bool>,
-    refused: Cell<bool>,
+    pro: Cell<bool>,
+    /// Sessions of free clients, open or opening: they keep running when
+    /// the trial ends.
+    free: RefCell<HashSet<SessionId>>,
+    refused: Cell<Option<Upsell>>,
 }
 
 impl Gate {
-    pub fn new(open: bool) -> Self {
+    /// A gate that lets everything through with `pro`, else Community.
+    pub fn new(pro: bool) -> Self {
         Self {
-            open: Cell::new(open),
-            refused: Cell::new(false),
+            pro: Cell::new(pro),
+            ..Self::default()
         }
     }
 
     pub fn is_open(&self) -> bool {
-        self.open.get()
+        self.pro.get()
     }
 
-    fn set_open(&self, open: bool) {
-        self.open.set(open);
+    fn set_open(&self, pro: bool) {
+        self.pro.set(pro);
     }
 
-    /// Whether `command` may reach the engine. Stopping, and listing this
-    /// Mac's serial ports for the editor (read-only mode still edits saved
-    /// connections), are always allowed; anything else needs an open gate. A
-    /// refusal is remembered until [`Gate::take_refused`], which opens the
-    /// unlock sheet.
+    /// Whether `command` may reach the engine. A refusal is remembered until
+    /// [`Gate::take_refused`], which opens the upsell sheet.
     pub fn admit(&self, command: &EngineCommand) -> bool {
-        if self.open.get()
-            || matches!(
-                command,
-                EngineCommand::Close { .. }
-                    | EngineCommand::Shutdown
-                    | EngineCommand::ListSerialPorts { .. }
-                    | EngineCommand::ListCanAdapters { .. }
-            )
-        {
-            return true;
+        let pro = self.pro.get();
+        let refuse = |upsell: Upsell| {
+            self.refused.set(Some(upsell));
+            false
+        };
+        match command {
+            EngineCommand::Close { session } => {
+                self.free.borrow_mut().remove(session);
+                true
+            }
+            EngineCommand::Shutdown
+            | EngineCommand::ListSerialPorts { .. }
+            | EngineCommand::ListCanAdapters { .. }
+            | EngineCommand::Opcua {
+                request: vt_protocol::OpcuaRequest::Endpoints { .. },
+                ..
+            } => true,
+            EngineCommand::Open { session, spec } => {
+                let (protocol, role) = (spec.protocol(), spec.role());
+                let free = is_free(protocol, role);
+                if free {
+                    self.free.borrow_mut().insert(*session);
+                } else {
+                    self.free.borrow_mut().remove(session);
+                }
+                free || pro || refuse(Upsell::Protocol(protocol, role))
+            }
+            other => {
+                pro || session_of(other)
+                    .is_some_and(|session| self.free.borrow().contains(&session))
+                    || refuse(Upsell::Pro)
+            }
         }
-        self.refused.set(true);
-        false
     }
 
-    pub fn take_refused(&self) -> bool {
-        self.refused.replace(false)
+    /// What was refused since the last call, if anything.
+    pub fn take_refused(&self) -> Option<Upsell> {
+        self.refused.take()
     }
 }
 
@@ -131,8 +222,11 @@ impl GatedEngine {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sheet {
-    /// Start the trial, unlock, restore.
+    /// Voltrus Tools Pro: start the trial, the plans, sign in, restore.
     Unlock,
+    /// A short note in front of a Pro feature Community doesn't include:
+    /// the price, "Start trial" or "Upgrade", and "See plans".
+    Upsell(Upsell),
     /// Version, licence state and the software licence.
     About,
 }
@@ -170,12 +264,15 @@ pub enum Preview {
     NotStarted,
     /// The demo plant running with 9 trial days left in the status bar.
     Trial,
-    /// The unlock sheet after the trial.
+    /// Community after the trial: the trial-ended sheet.
     Expired,
+    /// Community: an S7 client opened, the upsell sheet in front of it.
+    Upsell,
     /// The About sheet of an unlocked copy.
     Unlocked,
-    /// The demo plant running when the trial ends: its sessions stop, and
-    /// connecting again is refused with the unlock sheet.
+    /// The demo plant running when the trial ends: the simulator stops, the
+    /// Modbus client keeps going, and starting the simulator again is
+    /// refused with the upsell sheet.
     Gate,
     /// The Pro sheet of a signed-in subscriber.
     Pro,
@@ -188,6 +285,7 @@ impl Preview {
         "not-started",
         "trial",
         "expired",
+        "upsell",
         "unlocked",
         "gate",
         "pro",
@@ -199,6 +297,7 @@ impl Preview {
             "not-started" => Self::NotStarted,
             "trial" => Self::Trial,
             "expired" => Self::Expired,
+            "upsell" => Self::Upsell,
             "unlocked" => Self::Unlocked,
             "gate" => Self::Gate,
             "pro" => Self::Pro,
@@ -210,6 +309,10 @@ impl Preview {
 
 pub struct Licensing {
     pub licence: Licence,
+    /// Whether cloud services (sync, team sharing, AI register mapping) may
+    /// be used: an active subscription or Team seat only
+    /// ([`vt_store::Entitlements::cloud_services`]).
+    pub cloud: bool,
     pub prices: Prices,
     pub sheet: Option<Sheet>,
     pub busy: Option<Busy>,
@@ -276,25 +379,32 @@ impl Licensing {
         // editable cache file: Pro at once, offline included. `/me` is asked
         // after launch.
         let user = account.as_ref().and_then(|account| account.saved());
+        // The fallback kept from an earlier sign-in counts signed out too.
+        let kept = account.as_ref().and_then(|account| account.kept_fallback());
         cache.set_account(
             user.as_ref()
                 .map(|user| user.entitlement)
-                .unwrap_or_default(),
+                .unwrap_or_default()
+                .keep_fallback(kept),
         );
         let mut prices = Prices::default();
         if vt_store::license_build() {
             // The key in the Keychain is the unlock, not the editable cache
             // file; the server validates it after launch.
             cache.entitlements.unlocked = keys.as_ref().is_some_and(|keys| keys.saved());
-            prices.unlock = config.price.clone();
-            prices.monthly = pro_config.monthly.clone();
-            prices.yearly = pro_config.yearly.clone();
+            // The last prices the console gave; asked again after launch.
+            // Nothing cached: the plans show without a number.
+            if let Some(plans) = data_dir.and_then(Plans::load) {
+                prices = plans.prices();
+            }
         }
+        let now = unix_now();
         let licence = if vt_store::sells() {
-            cache.licence(unix_now())
+            cache.licence(now)
         } else {
             Licence::Unrestricted
         };
+        let cloud = vt_store::sells() && cache.entitlements.cloud_services(cache.high_water);
         let key_input = cx.new(|cx| {
             TextInput::new(cx)
                 .placeholder("Paste your licence key")
@@ -316,6 +426,7 @@ impl Licensing {
         );
         Self {
             licence,
+            cloud,
             prices,
             sheet: None,
             busy: None,
@@ -323,7 +434,7 @@ impl Licensing {
             focus: cx.focus_handle(),
             focus_sheet: false,
             focus_main: false,
-            gate: Rc::new(Gate::new(licence.can_operate())),
+            gate: Rc::new(Gate::new(licence.pro_features())),
             cache,
             cache_path,
             preview: false,
@@ -360,6 +471,26 @@ impl Licensing {
     /// Whether the licence is really judged and saved (not a preview).
     fn live(&self) -> bool {
         vt_store::sells() && !self.preview
+    }
+
+    /// The account's entitlement with the fallback kept on this Mac.
+    fn with_kept_fallback(&self, entitlement: AccountEntitlement) -> AccountEntitlement {
+        entitlement.keep_fallback(
+            self.account
+                .as_ref()
+                .and_then(|account| account.kept_fallback()),
+        )
+    }
+
+    /// Whether Community lacks `protocol` in `role` here (a Pro badge, the
+    /// upsell instead of the tool).
+    pub fn locked(&self, protocol: Protocol, role: Role) -> bool {
+        !self.licence.allows(feature_of(protocol, role))
+    }
+
+    /// Whether the demo plants are locked.
+    pub fn demo_locked(&self) -> bool {
+        !self.licence.allows(Feature::DemoPlant)
     }
 }
 
@@ -420,6 +551,36 @@ extern "C" fn store_updated() {
     }
 }
 
+/// What Restore Purchases says, and whether it is a failure.
+fn restore_message(
+    licence: Licence,
+    found_subscription: bool,
+    email: Option<&str>,
+    refusal: Option<String>,
+) -> (String, bool) {
+    if let Some(refusal) = refusal {
+        return (refusal, true);
+    }
+    let message = match licence {
+        Licence::Pro { .. } if found_subscription => match email {
+            Some(email) => format!("Restored: Voltrus Tools Pro is active on {email}."),
+            None => "Restored: Voltrus Tools Pro is active.".to_owned(),
+        },
+        Licence::Pro { .. } => "Voltrus Tools Pro is active.".to_owned(),
+        Licence::Unlocked => "Restored: Voltrus Tools is unlocked.".to_owned(),
+        Licence::Trial { days_left, .. } => {
+            format!("Restored your trial: {} left.", plural_days(days_left))
+        }
+        _ if found_subscription => {
+            "The App Store subscription was restored, but Voltrus could not confirm it yet. Try \
+             Check again in a moment."
+                .to_owned()
+        }
+        _ => "No active subscription was found for this Apple ID.".to_owned(),
+    };
+    (message, false)
+}
+
 /// "1 day", "9 days".
 pub(crate) fn plural_days(days: i64) -> String {
     if days == 1 {
@@ -455,6 +616,7 @@ impl AppModel {
             self.every_minute(cx);
             self.validate_key(cx);
             self.sync_account(Vec::new(), cx);
+            self.refresh_prices(cx);
             return;
         }
         let (updates, updated) = async_channel::bounded(1);
@@ -510,14 +672,41 @@ impl AppModel {
         .detach();
     }
 
-    /// Whether sessions may run now. If not, the unlock sheet opens and the
-    /// caller should stop.
+    /// Whether Pro features may be used now. If not, the upsell sheet opens
+    /// and the caller should stop.
     pub fn licence_allows(&mut self, cx: &mut Context<Self>) -> bool {
+        self.pro_allows(Upsell::Pro, cx)
+    }
+
+    /// [`AppModel::licence_allows`], with the upsell sheet about `upsell`.
+    pub fn pro_allows(&mut self, upsell: Upsell, cx: &mut Context<Self>) -> bool {
         if self.licensing.gate.is_open() {
             return true;
         }
-        self.open_licence_sheet(Sheet::Unlock, cx);
+        self.open_licence_sheet(Sheet::Upsell(upsell), cx);
         false
+    }
+
+    /// Whether a session of `protocol` in `role` may run: Community's free
+    /// clients always may. If not, the upsell sheet opens.
+    pub fn session_allowed(
+        &mut self,
+        protocol: Protocol,
+        role: Role,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        is_free(protocol, role) || self.pro_allows(Upsell::Protocol(protocol, role), cx)
+    }
+
+    /// The pricing page in the browser (licence-key and source builds), or
+    /// the Pro sheet with the App Store's plans (store builds point nowhere
+    /// else, App Review 3.1.1).
+    pub fn see_plans(&mut self, cx: &mut Context<Self>) {
+        if vt_store::store_build() {
+            self.open_licence_sheet(Sheet::Unlock, cx);
+        } else {
+            cx.open_url(&self.licensing.pro_config.subscribe_url);
+        }
     }
 
     pub fn open_licence_sheet(&mut self, sheet: Sheet, cx: &mut Context<Self>) {
@@ -543,8 +732,10 @@ impl AppModel {
     /// reach the right place.
     pub fn sync_licence_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let licensing = &mut self.licensing;
-        if licensing.gate.take_refused() && licensing.sheet.is_none() {
-            licensing.sheet = Some(Sheet::Unlock);
+        if let Some(upsell) = licensing.gate.take_refused()
+            && licensing.sheet.is_none()
+        {
+            licensing.sheet = Some(Sheet::Upsell(upsell));
             licensing.notice = None;
             licensing.focus_sheet = true;
         }
@@ -582,7 +773,8 @@ impl AppModel {
             return;
         }
         match (self.licensing.sheet, self.licensing.licence) {
-            (Some(Sheet::Unlock), Licence::NotStarted) => self.start_trial(cx),
+            (Some(Sheet::Unlock | Sheet::Upsell(_)), Licence::NotStarted) => self.start_trial(cx),
+            (Some(Sheet::Upsell(_)), _) => self.open_licence_sheet(Sheet::Unlock, cx),
             (
                 Some(Sheet::Unlock),
                 Licence::Trial { .. } | Licence::Expired | Licence::Fallback { .. },
@@ -675,7 +867,7 @@ impl AppModel {
                     }) => {
                         model.licensing.cache.purchased(product, original, expires);
                         model.recheck_licence(cx);
-                        if model.licensing.licence.can_operate() {
+                        if model.licensing.licence.pro_features() {
                             model.licensing.sheet = None;
                             model.licensing.focus_main = true;
                             model.show_toast("Welcome to Voltrus Tools Pro. Thank you!", false, cx);
@@ -894,10 +1086,10 @@ impl AppModel {
             |model, (), cx| {
                 model.licensing.busy = None;
                 model.licensing.user = None;
-                model
+                let kept = model
                     .licensing
-                    .cache
-                    .set_account(AccountEntitlement::default());
+                    .with_kept_fallback(AccountEntitlement::default());
+                model.licensing.cache.set_account(kept);
                 model.recheck_licence(cx);
                 model.licensing.notice = Some(("Signed out of Voltrus.".into(), false));
                 cx.notify();
@@ -969,7 +1161,7 @@ impl AppModel {
                 let refusal = if transactions.is_empty() {
                     None
                 } else {
-                    account.link_transactions(&transactions)
+                    account.link_transactions(&transactions).refusal
                 };
                 (account.refresh(), refusal)
             },
@@ -988,15 +1180,17 @@ impl AppModel {
     fn take_refresh(&mut self, refresh: Refresh, cx: &mut Context<Self>) {
         match refresh {
             Refresh::Fresh(state) => {
-                self.licensing.cache.set_account(state.entitlement);
+                let entitlement = self.licensing.with_kept_fallback(state.entitlement);
+                self.licensing.cache.set_account(entitlement);
                 self.licensing.user = Some(state);
                 self.recheck_licence(cx);
             }
             Refresh::SignedOut => {
                 if self.licensing.user.take().is_some() {
-                    self.licensing
-                        .cache
-                        .set_account(AccountEntitlement::default());
+                    let kept = self
+                        .licensing
+                        .with_kept_fallback(AccountEntitlement::default());
+                    self.licensing.cache.set_account(kept);
                     self.recheck_licence(cx);
                     self.show_toast(
                         "You were signed out of Voltrus. Sign in again to use Voltrus Tools Pro.",
@@ -1052,7 +1246,7 @@ impl AppModel {
                             // A trial started long ago on this Mac.
                             _ => "Your free trial on this Mac has already ended.".to_owned(),
                         };
-                        if model.licensing.licence.can_operate() {
+                        if model.licensing.licence.pro_features() {
                             model.licensing.sheet = None;
                             model.licensing.focus_main = true;
                             model.show_toast(message, false, cx);
@@ -1077,6 +1271,11 @@ impl AppModel {
         );
     }
 
+    /// Restore Purchases: StoreKit syncs with the App Store, then, signed
+    /// in, the subscriptions' signed (original) transactions go to this
+    /// Voltrus account, which takes them over even when they were bought
+    /// under another account, and `/me` is asked again. The message says
+    /// what came of it.
     pub fn restore_purchases(&mut self, cx: &mut Context<Self>) {
         if self.licensing.busy.is_some() || self.licensing.uses_keys() {
             return;
@@ -1089,31 +1288,63 @@ impl AppModel {
         self.licensing.busy = Some(Busy::Restore);
         self.licensing.notice = None;
         cx.notify();
-        off_thread(cx, app_store::restore, |model, result, cx| {
-            model.licensing.busy = None;
-            match result {
-                Ok(snapshot) => {
-                    model.take_snapshot(snapshot, cx);
-                    let message = match model.licensing.licence {
-                        Licence::Unlocked => "Restored: Voltrus Tools is unlocked.".to_owned(),
-                        Licence::Pro { .. } => "Restored: Voltrus Tools Pro is active.".to_owned(),
-                        Licence::Trial { days_left, .. } => {
-                            format!("Restored your trial: {} left.", plural_days(days_left))
+        let account = self
+            .licensing
+            .account
+            .clone()
+            .filter(|_| self.licensing.user.is_some());
+        off_thread(
+            cx,
+            move || {
+                let restored = app_store::restore();
+                let linked = match (&restored, &account) {
+                    (Ok(snapshot), Some(account)) if !snapshot.transactions.is_empty() => {
+                        let linked = account.link_transactions(&snapshot.transactions);
+                        Some((linked, account.refresh()))
+                    }
+                    (Ok(_), Some(account)) => Some((Linked::default(), account.refresh())),
+                    _ => None,
+                };
+                (restored, linked)
+            },
+            |model, (restored, linked), cx| {
+                model.licensing.busy = None;
+                match restored {
+                    Ok(snapshot) => {
+                        let found = !snapshot.transactions.is_empty();
+                        model.licensing.cache.update(&snapshot);
+                        if snapshot.prices != Prices::default() {
+                            model.licensing.prices = snapshot.prices;
                         }
-                        Licence::Expired | Licence::Fallback { .. } => {
-                            "No active subscription was found for this Apple ID.".to_owned()
+                        let mut refusal = None;
+                        if let Some((report, refresh)) = linked {
+                            refusal = report.refusal;
+                            model.licensing.last_sync = Some(Instant::now());
+                            model.take_refresh(refresh, cx);
                         }
-                        _ => "No purchases were found for this Apple ID.".to_owned(),
-                    };
-                    model.licensing.notice = Some((message.into(), false));
+                        model.recheck_licence(cx);
+                        let email = model
+                            .licensing
+                            .user
+                            .as_ref()
+                            .map(|user| user.email.clone())
+                            .filter(|email| !email.is_empty());
+                        let (message, failed) = restore_message(
+                            model.licensing.licence,
+                            found,
+                            email.as_deref(),
+                            refusal,
+                        );
+                        model.licensing.notice = Some((message.into(), failed));
+                    }
+                    Err(StoreError::Cancelled) => {}
+                    Err(StoreError::Failed(message)) => {
+                        model.licensing.notice = Some((message.into(), true));
+                    }
                 }
-                Err(StoreError::Cancelled) => {}
-                Err(StoreError::Failed(message)) => {
-                    model.licensing.notice = Some((message.into(), true));
-                }
-            }
-            cx.notify();
-        });
+                cx.notify();
+            },
+        );
     }
 
     // ── Licence keys ────────────────────────────────────────────────────
@@ -1137,7 +1368,7 @@ impl AppModel {
             Licence::Unlocked => "Voltrus Tools is unlocked.".to_owned(),
             _ => "Your free trial on this Mac has already ended.".to_owned(),
         };
-        if self.licensing.licence.can_operate() {
+        if self.licensing.licence.pro_features() {
             self.licensing.sheet = None;
             self.licensing.focus_main = true;
             self.show_toast(message, false, cx);
@@ -1287,12 +1518,49 @@ impl AppModel {
         self.sync_account(snapshot.transactions, cx);
     }
 
+    /// Licence-key builds: read Pro's prices from the console and cache
+    /// them. Offline the cached ones (or none) stay.
+    fn refresh_prices(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = self
+            .licensing
+            .cache_path
+            .as_deref()
+            .and_then(|path| path.parent())
+            .map(PathBuf::from)
+        else {
+            return;
+        };
+        off_thread(
+            cx,
+            move || {
+                let json = vt_store::pricing::fetch()?;
+                let plans = Plans::parse(&json)?;
+                if let Err(error) = Plans::save(&dir, &json) {
+                    eprintln!("prices: {error}");
+                }
+                Ok::<_, String>(plans)
+            },
+            |model, result, cx| match result {
+                Ok(plans) => {
+                    model.licensing.prices = plans.prices();
+                    cx.notify();
+                }
+                Err(error) => eprintln!("prices: {error}"),
+            },
+        );
+    }
+
     /// Judge the cached entitlements at the current time, and save them.
     fn recheck_licence(&mut self, cx: &mut Context<Self>) {
         if !self.licensing.live() {
             return;
         }
         let licence = self.licensing.cache.licence(unix_now());
+        self.licensing.cloud = self
+            .licensing
+            .cache
+            .entitlements
+            .cloud_services(self.licensing.cache.high_water);
         if let Some(path) = &self.licensing.cache_path {
             // Unsaved, the licence is still right this session; the next
             // check tries again.
@@ -1301,23 +1569,29 @@ impl AppModel {
         self.apply_licence(licence, cx);
     }
 
-    /// Adopt `licence`. When it stops allowing work, running sessions stop
-    /// and the unlock sheet opens.
+    /// Adopt `licence`. When it drops to Community (the trial or Pro
+    /// ended), running sessions Community lacks stop, the free clients keep
+    /// running, and the Pro sheet says so.
     fn apply_licence(&mut self, licence: Licence, cx: &mut Context<Self>) {
         if self.licensing.licence == licence {
             return;
         }
-        let could = self.licensing.licence.can_operate();
+        let had_pro = self.licensing.licence.pro_features();
         self.licensing.licence = licence;
-        self.licensing.gate.set_open(licence.can_operate());
-        if could && !licence.can_operate() {
-            let running: Vec<ConnectionId> = self
+        self.licensing.gate.set_open(licence.pro_features());
+        if had_pro && !licence.pro_features() {
+            let locked: Vec<ConnectionId> = self
                 .live
                 .iter()
                 .filter(|(_, live)| live.session.is_some())
                 .map(|(connection, _)| *connection)
+                .filter(|connection| {
+                    self.workspace
+                        .connection(*connection)
+                        .is_none_or(|saved| !is_free(saved.spec.protocol(), saved.spec.role()))
+                })
                 .collect();
-            for connection in running {
+            for connection in locked {
                 self.stop(connection);
             }
             self.open_licence_sheet(Sheet::Unlock, cx);
@@ -1339,12 +1613,14 @@ impl AppModel {
         self.apply_theme(window, cx);
         let licensing = &mut self.licensing;
         licensing.preview = true;
-        licensing.prices = Prices {
-            trial: Some("Free".to_owned()),
-            unlock: Some("$49.00".to_owned()),
-            monthly: licensing.pro_config.monthly.clone(),
-            yearly: licensing.pro_config.yearly.clone(),
-        };
+        // Prices are never built in: a preview shows the console's answer
+        // saved at `VOLTRUS_TOOLS_PRICES` (the screenshot script fetches it),
+        // else the plans without a number, as offline.
+        licensing.prices = std::env::var_os("VOLTRUS_TOOLS_PRICES")
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .and_then(|json| Plans::parse(&json).ok())
+            .map(|plans| plans.prices())
+            .unwrap_or_default();
         let trial = Licence::Trial {
             ends: unix_now() + 9 * DAY - 3600,
             days_left: 9,
@@ -1362,6 +1638,14 @@ impl AppModel {
                 self.apply_licence(Licence::Expired, cx);
                 self.open_licence_sheet(Sheet::Unlock, cx);
             }
+            Preview::Upsell => {
+                self.apply_licence(Licence::Expired, cx);
+                self.close_licence_sheet(window, cx);
+                self.open_licence_sheet(
+                    Sheet::Upsell(Upsell::Protocol(Protocol::S7, Role::Client)),
+                    cx,
+                );
+            }
             Preview::Unlocked => {
                 self.apply_licence(Licence::Unlocked, cx);
                 self.open_licence_sheet(Sheet::About, cx);
@@ -1370,8 +1654,10 @@ impl AppModel {
                 self.apply_licence(trial, cx);
                 let started = self.start_demo_plant(cx);
                 self.apply_licence(Licence::Expired, cx);
-                if let Some((client, _)) = started {
-                    self.connect(client, cx);
+                self.close_licence_sheet(window, cx);
+                // The client keeps polling; the simulator, Pro, is refused.
+                if let Some((_, simulator)) = started {
+                    self.connect(simulator, cx);
                 }
             }
             Preview::Pro | Preview::Fallback => {
@@ -1417,23 +1703,69 @@ mod tests {
         }
     }
 
+    fn open_s7(session: u64) -> EngineCommand {
+        EngineCommand::Open {
+            session: SessionId(session),
+            spec: SessionSpec::S7Client(Default::default()),
+        }
+    }
+
     #[test]
     fn an_open_gate_admits_everything() {
         let gate = Gate::new(true);
         assert!(gate.admit(&open()));
-        assert!(!gate.take_refused());
+        assert!(gate.admit(&open_s7(2)));
+        assert_eq!(gate.take_refused(), None);
     }
 
     #[test]
-    fn an_expired_trial_refuses_connecting_and_asks_to_unlock() {
-        let gate = Gate::new(Licence::Expired.can_operate());
-        assert!(!gate.admit(&open()));
-        // The root view takes the refusal and opens the unlock sheet, once.
-        assert!(gate.take_refused());
-        assert!(!gate.take_refused());
-        // Stopping is never refused, and doesn't ask to unlock.
+    fn community_runs_the_free_clients_and_their_commands() {
+        let gate = Gate::new(Licence::Expired.pro_features());
+        // A Modbus client opens, writes and closes.
+        assert!(gate.admit(&open()));
+        assert!(gate.admit(&EngineCommand::Write {
+            session: SessionId(1),
+            point: 0,
+            value: 1.0,
+        }));
         assert!(gate.admit(&EngineCommand::Close {
             session: SessionId(1)
+        }));
+        assert_eq!(gate.take_refused(), None);
+        // Once closed, the session id grants nothing.
+        assert!(!gate.admit(&EngineCommand::Write {
+            session: SessionId(1),
+            point: 0,
+            value: 1.0,
+        }));
+        assert_eq!(gate.take_refused(), Some(Upsell::Pro));
+        // An OPC UA server's endpoints, for the free client's editor.
+        assert!(gate.admit(&EngineCommand::Opcua {
+            session: SessionId(9),
+            request: vt_protocol::OpcuaRequest::Endpoints {
+                url: "opc.tcp://localhost:4840".into(),
+            },
+        }));
+    }
+
+    #[test]
+    fn community_refuses_pro_protocols_and_asks_to_upgrade() {
+        let gate = Gate::new(Licence::Expired.pro_features());
+        assert!(!gate.admit(&open_s7(3)));
+        // The root view takes the refusal and opens the upsell, once.
+        assert_eq!(
+            gate.take_refused(),
+            Some(Upsell::Protocol(Protocol::S7, Role::Client))
+        );
+        assert_eq!(gate.take_refused(), None);
+        // Its later commands are refused too.
+        assert!(!gate.admit(&EngineCommand::ReadS7Plc {
+            session: SessionId(3)
+        }));
+        assert!(gate.take_refused().is_some());
+        // Stopping is never refused, and doesn't ask to upgrade.
+        assert!(gate.admit(&EngineCommand::Close {
+            session: SessionId(3)
         }));
         assert!(gate.admit(&EngineCommand::Shutdown));
         // Neither is listing serial ports or CAN adapters for the editor.
@@ -1443,18 +1775,23 @@ mod tests {
         assert!(gate.admit(&EngineCommand::ListCanAdapters {
             session: SessionId(3)
         }));
-        assert!(!gate.take_refused());
+        assert_eq!(gate.take_refused(), None);
     }
 
     #[test]
-    fn an_unstarted_trial_refuses_writes_and_simulators() {
-        let gate = Gate::new(Licence::NotStarted.can_operate());
-        assert!(!gate.admit(&EngineCommand::Write {
+    fn free_sessions_opened_during_the_trial_keep_running_after_it() {
+        let gate = Gate::new(true);
+        assert!(gate.admit(&open()));
+        assert!(gate.admit(&open_s7(2)));
+        gate.set_open(Licence::Expired.pro_features());
+        assert!(gate.admit(&EngineCommand::Write {
             session: SessionId(1),
             point: 0,
-            value: 1.0,
+            value: 2.0,
         }));
-        assert!(gate.take_refused());
+        assert!(!gate.admit(&EngineCommand::ReadS7Plc {
+            session: SessionId(2)
+        }));
     }
 
     #[test]
@@ -1462,14 +1799,14 @@ mod tests {
         let (engine, _events) = vt_engine::start().unwrap();
         let gate = Rc::new(Gate::new(false));
         let gated = GatedEngine::new(engine, gate.clone());
-        assert!(!gated.send(open()));
-        assert!(gate.take_refused());
+        assert!(!gated.send(open_s7(1)));
+        assert!(gate.take_refused().is_some());
         assert!(gated.send(EngineCommand::Close {
             session: SessionId(1)
         }));
-        // Unlocking opens the gate for the same engine.
-        gate.set_open(Licence::Unlocked.can_operate());
-        assert!(gated.send(open()));
+        // Upgrading opens the gate for the same engine.
+        gate.set_open(Licence::Unlocked.pro_features());
+        assert!(gated.send(open_s7(1)));
         assert!(gated.send(EngineCommand::Shutdown));
     }
 
@@ -1515,27 +1852,45 @@ mod tests {
         })
     }
 
+    /// Community keeps exactly the Modbus, MQTT and OPC UA clients; every
+    /// simulator and every other protocol needs Pro (the trial, the
+    /// fallback, the old unlock).
     #[test]
-    fn every_protocol_and_role_is_refused_once_the_trial_ends() {
-        let expired = Gate::new(Licence::Expired.can_operate());
-        let unlocked = Gate::new(Licence::Unlocked.can_operate());
+    fn community_has_the_free_clients_and_pro_has_everything() {
+        let community = Gate::new(Licence::Expired.pro_features());
+        let unlocked = Gate::new(Licence::Unlocked.pro_features());
         for &protocol in Protocol::ALL {
             for role in [Role::Client, Role::Simulator] {
                 let Some(spec) = spec_for(protocol, role) else {
                     continue;
                 };
                 assert_eq!((spec.protocol(), spec.role()), (protocol, role));
+                let free = matches!(
+                    (protocol, role),
+                    (
+                        Protocol::Modbus | Protocol::Mqtt | Protocol::Opcua,
+                        Role::Client
+                    )
+                );
+                assert_eq!(is_free(protocol, role), free, "{protocol:?} {role:?}");
+                assert_eq!(
+                    feature_of(protocol, role) == Feature::FreeClient,
+                    free,
+                    "{protocol:?} {role:?}"
+                );
                 let open = EngineCommand::Open {
                     session: SessionId(1),
                     spec,
                 };
-                assert!(
-                    !expired.admit(&open),
-                    "{protocol:?} {role:?} ran after the trial"
+                assert_eq!(
+                    community.admit(&open),
+                    free,
+                    "{protocol:?} {role:?} in Community"
                 );
-                assert!(
-                    expired.take_refused(),
-                    "{protocol:?} {role:?} didn't ask to unlock"
+                assert_eq!(
+                    community.take_refused(),
+                    (!free).then_some(Upsell::Protocol(protocol, role)),
+                    "{protocol:?} {role:?} didn't ask to upgrade"
                 );
                 assert!(
                     unlocked.admit(&open),
@@ -1545,9 +1900,79 @@ mod tests {
         }
     }
 
+    /// Modbus client, S7 client and a simulator in each licence state.
     #[test]
-    fn protocol_commands_are_refused_once_the_trial_ends() {
-        let gate = Gate::new(Licence::Expired.can_operate());
+    fn the_matrix_holds_in_the_app() {
+        let cutoff = 1_800_000_000;
+        for (licence, pro) in [
+            (Licence::NotStarted, false),
+            (Licence::Expired, false),
+            (
+                Licence::Trial {
+                    ends: cutoff,
+                    days_left: 3,
+                },
+                true,
+            ),
+            (
+                Licence::Pro {
+                    expires_at: None,
+                    source: ProSource::Console,
+                    grace: false,
+                },
+                true,
+            ),
+            (Licence::Fallback { cutoff }, true),
+            (Licence::Unlocked, true),
+            (Licence::Unrestricted, true),
+        ] {
+            assert!(
+                licence.allows(feature_of(Protocol::Modbus, Role::Client)),
+                "{licence:?}"
+            );
+            assert_eq!(
+                licence.allows(feature_of(Protocol::S7, Role::Client)),
+                pro,
+                "{licence:?}"
+            );
+            assert_eq!(
+                licence.allows(feature_of(Protocol::Modbus, Role::Simulator)),
+                pro,
+                "{licence:?}"
+            );
+            assert_eq!(licence.allows(Feature::DemoPlant), pro, "{licence:?}");
+        }
+    }
+
+    #[test]
+    fn restore_explains_what_it_found() {
+        let pro = Licence::Pro {
+            expires_at: None,
+            source: ProSource::AppStore,
+            grace: false,
+        };
+        assert_eq!(
+            restore_message(pro, true, Some("b@plant.example"), None),
+            (
+                "Restored: Voltrus Tools Pro is active on b@plant.example.".to_owned(),
+                false
+            )
+        );
+        let (refused, failed) =
+            restore_message(Licence::Expired, true, None, Some("moved".to_owned()));
+        assert!(failed && refused == "moved");
+        assert!(
+            restore_message(Licence::Expired, false, None, None)
+                .0
+                .starts_with("No active subscription")
+        );
+    }
+
+    /// Commands of sessions Community didn't open (Pro protocols) are
+    /// refused.
+    #[test]
+    fn protocol_commands_are_refused_in_community() {
+        let gate = Gate::new(Licence::Expired.pro_features());
         let session = SessionId(1);
         for command in [
             EngineCommand::Dnp3 {
@@ -1593,12 +2018,6 @@ mod tests {
                     node_id: "Objects".into(),
                 },
             },
-            EngineCommand::Opcua {
-                session,
-                request: vt_protocol::OpcuaRequest::Endpoints {
-                    url: "opc.tcp://localhost:4840".into(),
-                },
-            },
             EngineCommand::Can {
                 session,
                 request: vt_protocol::CanRequest::Send {
@@ -1609,8 +2028,8 @@ mod tests {
                 },
             },
         ] {
-            assert!(!gate.admit(&command), "{command:?} passed after the trial");
-            assert!(gate.take_refused());
+            assert!(!gate.admit(&command), "{command:?} passed in Community");
+            assert!(gate.take_refused().is_some());
         }
     }
 
@@ -1620,6 +2039,7 @@ mod tests {
             assert!(Preview::parse(name).is_some(), "{name}");
         }
         assert_eq!(Preview::parse("free"), None);
-        assert!(!Licence::NotStarted.can_operate());
+        assert!(!Licence::NotStarted.pro_features());
+        assert!(Licence::NotStarted.allows(Feature::FreeClient));
     }
 }

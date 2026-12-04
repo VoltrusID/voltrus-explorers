@@ -1,24 +1,34 @@
 //! The Pro sheet (start the trial, subscribe, sign in with Voltrus, restore;
-//! in licence-key builds also a legacy key), the About sheet and the licence
-//! item in the status bar.
+//! in licence-key builds also a legacy key), the upsell in front of a Pro
+//! feature, the About sheet, the Pro badge and the licence item in the
+//! status bar.
 //!
-//! Before the trial starts the sheet says how long it lasts, what stops when
-//! it ends and what Pro costs, as App Review guideline 3.1.1 asks; the direct
-//! download says the same.
+//! Community (free: the Modbus, MQTT and OPC UA clients) and Pro (every
+//! simulator and protocol, the demo plants) are told apart wherever a
+//! protocol is offered. Before the trial starts the sheet says how long it
+//! lasts, what Community keeps when it ends and what Pro costs, as App
+//! Review guideline 3.1.1 asks; the direct download says the same. Prices
+//! come from StoreKit or the console, never from the app.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, FontWeight, MouseButton, SharedString, div, hsla, px};
+use gpui::{
+    AnyElement, App, Context, ElementId, FontWeight, MouseButton, SharedString, div, hsla, px,
+};
+use vt_protocol::{Protocol, Role};
 use vt_store::{GRACE_DAYS, Licence, PRO_MONTHLY, PRO_YEARLY, TRIAL_DAYS, format_date};
 use vt_ui::Icon;
-use vt_ui::components::{Button, IconButton, brand_mark, field, kbd, pill, section_label};
+use vt_ui::components::{
+    Button, IconButton, Tooltip, brand_mark, empty_state, field, kbd, pill, section_label,
+    truncated_with_tooltip,
+};
 use vt_ui::theme::*;
 
 use crate::model::AppModel;
 use crate::model::licence::{
-    Busy, LICENCE, LicenceConfirm, LicenceDismiss, Sheet, plural_days as days,
+    Busy, LICENCE, LicenceConfirm, LicenceDismiss, Sheet, Upsell, is_free, plural_days as days,
 };
 
-/// Everything the trial and the unlock cover.
+/// Everything Pro and the trial cover.
 const PROTOCOLS: [&str; 14] = [
     "Modbus",
     "MQTT",
@@ -36,12 +46,57 @@ const PROTOCOLS: [&str; 14] = [
     "SECS/GEM",
 ];
 
-/// The trial, Pro or read-only state in the status bar; nothing for the old
+/// What Community keeps, in one line.
+pub const COMMUNITY: &str = "Modbus, MQTT and OPC UA clients stay free";
+
+/// The trial-ended screen's one line.
+pub const TRIAL_ENDED: &str = "You're on Community: Modbus, MQTT and OPC UA clients stay free. \
+                               Upgrade for simulators and all protocols.";
+
+/// A small "Pro" pill beside a protocol (or the demo) Community lacks, with
+/// what it means on hover.
+pub fn pro_badge(id: impl Into<ElementId>, cx: &App) -> impl IntoElement {
+    let color = theme(cx).warning;
+    div()
+        .id(id)
+        .flex_none()
+        .child(pill("Pro", color))
+        .tooltip(|_, cx| {
+            Tooltip::view(
+                "Part of Voltrus Tools Pro. Community includes the Modbus, MQTT and OPC UA \
+                 clients."
+                    .into(),
+                cx,
+            )
+        })
+}
+
+/// Whether to badge `protocol` in `role` as Pro here.
+pub fn badge_protocol(model: &AppModel, protocol: Protocol, role: Role) -> bool {
+    model.licensing.sells() && model.licensing.locked(protocol, role)
+}
+
+/// Whether to badge a protocol offered for both roles (welcome, palette):
+/// only when even its client is Pro.
+pub fn badge_any_role(model: &AppModel, protocol: Protocol) -> bool {
+    badge_protocol(model, protocol, Role::Client)
+}
+
+/// Whether to badge the demo plants as Pro.
+pub fn badge_demo(model: &AppModel) -> bool {
+    model.licensing.sells() && model.licensing.demo_locked()
+}
+
+/// The Community, trial or Pro state in the status bar; nothing for the old
 /// unlock or source builds.
 pub fn status_item(model: &AppModel, cx: &mut Context<AppModel>) -> Option<AnyElement> {
     let theme = theme(cx).clone();
     let (glyph, text, color) = match model.licensing.licence {
-        Licence::NotStarted => (Icon::Play, "Start free trial".to_owned(), theme.accent),
+        Licence::NotStarted => (
+            Icon::Play,
+            "Community · Try Pro free".to_owned(),
+            theme.accent,
+        ),
         Licence::Trial { days_left, .. } => (
             Icon::Clock,
             format!("Trial · {} left", days(days_left)),
@@ -51,11 +106,7 @@ pub fn status_item(model: &AppModel, cx: &mut Context<AppModel>) -> Option<AnyEl
                 theme.accent
             },
         ),
-        Licence::Expired => (
-            Icon::Lock,
-            "Read-only · Subscribe".to_owned(),
-            theme.warning,
-        ),
+        Licence::Expired => (Icon::Zap, "Community · Upgrade".to_owned(), theme.accent),
         Licence::Pro {
             grace: true,
             expires_at,
@@ -115,8 +166,11 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
     let licensing = &model.licensing;
     let (title, lead, body) = match sheet {
         Sheet::Unlock => unlock_text(model),
+        Sheet::Upsell(upsell) => upsell_text(model, upsell),
         Sheet::About => about_text(model),
     };
+    // The trial-ended screen keeps its lead to one line.
+    let one_line = sheet == Sheet::Unlock && licensing.licence == Licence::Expired;
 
     div()
         .absolute()
@@ -147,7 +201,11 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .flex()
                 .flex_col()
-                .w(px(560.0))
+                .w(px(if matches!(sheet, Sheet::Upsell(_)) {
+                    480.0
+                } else {
+                    560.0
+                }))
                 .max_w_full()
                 .max_h_full()
                 .rounded(RADIUS_XL)
@@ -181,9 +239,19 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                 )
                                 .child(
                                     div()
+                                        .min_w_0()
                                         .text_size(FONT_EMPHASIS)
                                         .text_color(theme.fg_muted)
-                                        .child(lead),
+                                        .map(|this| {
+                                            if one_line {
+                                                this.child(truncated_with_tooltip(
+                                                    "licence-lead",
+                                                    lead,
+                                                ))
+                                            } else {
+                                                this.child(lead)
+                                            }
+                                        }),
                                 ),
                         )
                         .child(
@@ -205,7 +273,11 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                         .gap(SPACE_7)
                         .px(SPACE_8)
                         .pb(SPACE_8)
-                        .children(body.into_iter().map(|part| part.render(&theme, cx)))
+                        .children(
+                            body.into_iter()
+                                .map(|part| part.render(model, &theme, cx))
+                                .collect::<Vec<_>>(),
+                        )
                         .when_some(account_row(model, cx), |this, row| this.child(row))
                         .when_some(key_entry(model, sheet, cx), |this, entry| this.child(entry)),
                 )
@@ -249,7 +321,10 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
 /// Sold builds: the Voltrus account, with Sign in or Sign out.
 fn account_row(model: &AppModel, cx: &mut Context<AppModel>) -> Option<AnyElement> {
     let licensing = &model.licensing;
-    if !licensing.has_account() || licensing.licence == Licence::Unrestricted {
+    if !licensing.has_account()
+        || licensing.licence == Licence::Unrestricted
+        || matches!(licensing.sheet, Some(Sheet::Upsell(_)))
+    {
         return None;
     }
     let theme = theme(cx).clone();
@@ -274,7 +349,7 @@ fn account_row(model: &AppModel, cx: &mut Context<AppModel>) -> Option<AnyElemen
             .on_click(cx.listener(|model, _, _, cx| model.sign_out(cx))),
         ),
         None => (
-            "Pro comes with your Voltrus account.".to_owned(),
+            "Pro and Team come with your Voltrus account.".to_owned(),
             Button::new(
                 "licence-sign-in",
                 if busy == Some(Busy::SignIn) {
@@ -377,19 +452,89 @@ fn key_entry(model: &AppModel, sheet: Sheet, cx: &mut Context<AppModel>) -> Opti
 
 /// One block of a sheet's body.
 enum Part {
+    /// Community and Pro side by side: what stays free, what Pro adds.
+    Tiers,
     /// Each protocol as a pill: what the trial and Pro include.
     Protocols,
-    /// Pro's plans: name and price.
-    Plans(Vec<(&'static str, String)>),
+    /// Pro's plans with their prices, the Team line and how the plans work.
+    Plans,
+    /// One line: the price, or "See plans" when it isn't known.
+    Price,
     /// A highlighted note with an icon.
     Note(Icon, SharedString),
     /// A heading and paragraphs.
     Section(&'static str, Vec<SharedString>),
 }
 
+/// How the plans work, under them.
+fn plan_terms() -> String {
+    format!(
+        "Monthly or yearly, with a {TRIAL_DAYS}-day free trial. When the trial or a subscription \
+         ends, the app stays on Community. Once 12 months are paid, the version you have stays \
+         yours as a permanent fallback licence. Cloud services (sync, team sharing, AI register \
+         mapping) need an active subscription."
+    )
+}
+
 impl Part {
-    fn render(self, theme: &Theme, cx: &App) -> AnyElement {
+    fn render(self, model: &AppModel, theme: &Theme, cx: &mut Context<AppModel>) -> AnyElement {
+        let caption = |text: SharedString| {
+            div()
+                .text_size(FONT_SMALL)
+                .text_color(theme.fg_muted)
+                .child(text)
+        };
         match self {
+            Part::Tiers => {
+                let tier = |name: &'static str, accent: bool, lines: [&'static str; 2]| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(SPACE_2)
+                        .p(SPACE_5)
+                        .rounded(RADIUS_LG)
+                        .bg(theme.surface)
+                        .border_1()
+                        .border_color(if accent { theme.accent } else { theme.border })
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(SPACE_3)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(name)
+                                .when(accent, |this| this.child(pill("Pro", theme.warning))),
+                        )
+                        .children(lines.map(|line| {
+                            div()
+                                .text_size(FONT_SMALL)
+                                .text_color(theme.fg_muted)
+                                .child(line)
+                        }))
+                };
+                div()
+                    .flex()
+                    .gap(SPACE_4)
+                    .child(tier(
+                        "Community · free",
+                        false,
+                        [
+                            "Modbus (TCP and RTU), MQTT and OPC UA clients.",
+                            "No sign-in. Commercial use allowed.",
+                        ],
+                    ))
+                    .child(tier(
+                        "Pro",
+                        true,
+                        [
+                            "Every simulator and all 14 protocols, the demo plants.",
+                            "Cloud services as they arrive: sync, teams, AI mapping.",
+                        ],
+                    ))
+                    .into_any_element()
+            }
             Part::Protocols => div()
                 .flex()
                 .flex_col()
@@ -403,47 +548,104 @@ impl Part {
                         .children(PROTOCOLS.iter().map(|name| pill(*name, theme.accent))),
                 )
                 .into_any_element(),
-            Part::Plans(plans) => div()
-                .flex()
-                .flex_col()
-                .gap(SPACE_4)
-                .child(section_label("Voltrus Tools Pro", cx))
-                .child(div().flex().gap(SPACE_4).children(plans.into_iter().map(
-                    |(name, price)| {
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .gap(SPACE_2)
-                            .p(SPACE_5)
-                            .rounded(RADIUS_LG)
-                            .bg(theme.surface)
-                            .border_1()
-                            .border_color(theme.border)
-                            .child(
-                                div()
-                                    .text_size(FONT_SMALL)
-                                    .text_color(theme.fg_muted)
-                                    .child(name),
-                            )
-                            .child(
+            Part::Plans => {
+                let (monthly, yearly) = plan_prices(model);
+                let known = monthly.is_some() || yearly.is_some();
+                let card = |name: &'static str, price: Option<String>| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(SPACE_2)
+                        .p(SPACE_5)
+                        .rounded(RADIUS_LG)
+                        .bg(theme.surface)
+                        .border_1()
+                        .border_color(theme.border)
+                        .child(
+                            div()
+                                .text_size(FONT_SMALL)
+                                .text_color(theme.fg_muted)
+                                .child(name),
+                        )
+                        .when_some(price, |this, price| {
+                            this.child(
                                 div()
                                     .text_size(FONT_EMPHASIS)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(price),
                             )
-                    },
-                )))
-                .child(
-                    div()
-                        .text_size(FONT_SMALL)
-                        .text_color(theme.fg_muted)
+                        })
+                };
+                let team = model
+                    .licensing
+                    .prices
+                    .team
+                    .clone()
+                    .filter(|_| !vt_store::store_build());
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(SPACE_4)
+                    .child(section_label("Voltrus Tools Pro", cx))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(SPACE_4)
+                            .child(card("Monthly", monthly))
+                            .child(card("Yearly", yearly)),
+                    )
+                    .when_some(team, |this, team| {
+                        this.child(caption(
+                            format!("Team: {team}, in the Voltrus console.").into(),
+                        ))
+                    })
+                    .when(!known, |this| this.child(see_plans_line(model, cx)))
+                    .child(caption(plan_terms().into()))
+                    .into_any_element()
+            }
+            Part::Price => {
+                let (monthly, yearly) = plan_prices(model);
+                let line = match (monthly, yearly) {
+                    (Some(monthly), Some(yearly)) => Some(format!(
+                        "{monthly} or {yearly}, {TRIAL_DAYS}-day free trial"
+                    )),
+                    (Some(price), None) | (None, Some(price)) => {
+                        Some(format!("{price}, {TRIAL_DAYS}-day free trial"))
+                    }
+                    (None, None) => None,
+                };
+                match line {
+                    Some(line) => div()
+                        .flex()
+                        .items_center()
+                        .gap(SPACE_4)
+                        .p(SPACE_5)
+                        .rounded(RADIUS_LG)
+                        .bg(theme.surface)
+                        .border_1()
+                        .border_color(theme.border)
+                        .child(vt_ui::icon(Icon::Zap, ICON_MD, theme.accent))
                         .child(
-                            "Every tool, plus Voltrus Connect: profile sync, teams, the AI \
-                             assistant and Remote.",
-                        ),
-                )
-                .into_any_element(),
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(line),
+                        )
+                        .into_any_element(),
+                    None => div()
+                        .flex()
+                        .flex_col()
+                        .gap(SPACE_2)
+                        .child(caption(
+                            format!("Monthly or yearly, {TRIAL_DAYS}-day free trial.").into(),
+                        ))
+                        .child(see_plans_line(model, cx))
+                        .into_any_element(),
+                }
+            }
             Part::Note(glyph, text) => div()
                 .flex()
                 .items_start()
@@ -468,19 +670,37 @@ impl Part {
                 .flex_col()
                 .gap(SPACE_3)
                 .child(section_label(heading, cx))
-                .children(paragraphs.into_iter().map(|text| {
-                    div()
-                        .text_size(FONT_SMALL)
-                        .text_color(theme.fg_muted)
-                        .child(text)
-                }))
+                .children(paragraphs.into_iter().map(caption))
                 .into_any_element(),
         }
     }
 }
 
-/// Pro's prices: StoreKit's in store builds ("$12.99", made "$12.99/month"),
-/// `store.json`'s display strings in licence-key builds ("$12/month").
+/// "Prices: see plans" as a link, while the prices aren't known (offline
+/// with nothing cached). Store builds open the Pro sheet instead.
+fn see_plans_line(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
+    let theme = theme(cx).clone();
+    let label = if vt_store::store_build() || !model.licensing.sells() {
+        "Prices appear when the App Store answers."
+    } else {
+        "Prices: see plans at voltrus.id/pricing"
+    };
+    let link = !vt_store::store_build();
+    div()
+        .id("licence-see-plans-link")
+        .text_size(FONT_SMALL)
+        .text_color(if link { theme.accent } else { theme.fg_muted })
+        .when(link, |this| {
+            this.cursor_pointer()
+                .on_click(cx.listener(|model, _, _, cx| model.see_plans(cx)))
+        })
+        .child(label)
+        .into_any_element()
+}
+
+/// Pro's prices per period: StoreKit's display price in store builds (made
+/// "<price>/month"), the console's in licence-key builds (already per
+/// period, with rupiah). `None` while unknown.
 fn plan_prices(model: &AppModel) -> (Option<String>, Option<String>) {
     let prices = &model.licensing.prices;
     let per = |price: &Option<String>, period: &str| {
@@ -495,33 +715,23 @@ fn plan_prices(model: &AppModel) -> (Option<String>, Option<String>) {
     (per(&prices.monthly, "month"), per(&prices.yearly, "year"))
 }
 
-/// The plans block, without prices while they're unknown (offline).
-fn plans(model: &AppModel) -> Part {
-    let (monthly, yearly) = plan_prices(model);
-    Part::Plans(vec![
-        ("Monthly", monthly.unwrap_or_else(|| "Monthly".to_owned())),
-        ("Yearly", yearly.unwrap_or_else(|| "Yearly".to_owned())),
-    ])
-}
-
 fn unlock_text(model: &AppModel) -> (SharedString, SharedString, Vec<Part>) {
-    let read_only = "Your saved connections, layouts and the data you recorded stay open to read.";
     match model.licensing.licence {
         Licence::NotStarted => (
-            format!("Try Voltrus Tools free for {TRIAL_DAYS} days").into(),
-            "Connect, simulate and write with every tool. Starting the trial costs nothing."
+            format!("Try Voltrus Tools Pro free for {TRIAL_DAYS} days").into(),
+            "Every simulator and protocol, and the demo plants. Starting the trial costs nothing."
                 .into(),
             vec![
-                Part::Protocols,
+                Part::Tiers,
                 Part::Note(
                     Icon::Clock,
                     format!(
-                        "After {TRIAL_DAYS} days, connecting, simulating and writing stop until you \
-                         subscribe to Voltrus Tools Pro. {read_only}"
+                        "After {TRIAL_DAYS} days the app stays on Community: the Modbus, MQTT and \
+                         OPC UA clients keep working, for free. Everything you saved stays."
                     )
                     .into(),
                 ),
-                plans(model),
+                Part::Plans,
             ],
         ),
         Licence::Trial { days_left, .. } => (
@@ -530,35 +740,33 @@ fn unlock_text(model: &AppModel) -> (SharedString, SharedString, Vec<Part>) {
             } else {
                 format!("{} left in your free trial", days(days_left)).into()
             },
-            "Subscribe to Voltrus Tools Pro to keep connecting, simulating and writing after the \
-             trial."
+            "Subscribe to Voltrus Tools Pro to keep every simulator and protocol after the trial."
                 .into(),
             vec![
-                plans(model),
+                Part::Plans,
                 Part::Note(
                     Icon::Info,
-                    format!("When the trial ends the app turns read-only. {read_only}").into(),
+                    format!(
+                        "When the trial ends you're on Community: {COMMUNITY}. Everything you \
+                         saved stays."
+                    )
+                    .into(),
                 ),
             ],
         ),
         Licence::Expired => (
-            "Voltrus Tools is read-only".into(),
-            "Subscribe to Voltrus Tools Pro to connect, simulate and write again.".into(),
-            vec![
-                Part::Note(Icon::Lock, read_only.into()),
-                plans(model),
-            ],
+            "Your free trial has ended".into(),
+            TRIAL_ENDED.into(),
+            vec![Part::Tiers, Part::Plans],
         ),
         Licence::Pro {
-            expires_at,
-            grace,
-            ..
+            expires_at, grace, ..
         } => (
             "Voltrus Tools Pro".into(),
             match (expires_at, grace) {
                 (Some(ends), true) => format!(
-                    "Your subscription ended on {}. Voltrus Tools keeps working for up to \
-                     {GRACE_DAYS} days while it checks for a renewal.",
+                    "Your subscription ended on {}. Pro keeps working for up to {GRACE_DAYS} days \
+                     while Voltrus Tools checks for a renewal.",
                     format_date(ends)
                 ),
                 (Some(ends), false) => format!("Pro until {}. Thank you!", format_date(ends)),
@@ -570,16 +778,18 @@ fn unlock_text(model: &AppModel) -> (SharedString, SharedString, Vec<Part>) {
         Licence::Fallback { cutoff } => (
             "Your Pro subscription has ended".into(),
             format!(
-                "This version stays yours: builds released up to {} keep working. Subscribe again \
-                 for newer versions.",
+                "This version stays yours: builds released up to {} keep every Pro tool, offline \
+                 and for good. Subscribe again for newer versions and cloud services.",
                 format_date(cutoff)
             )
             .into(),
-            vec![plans(model)],
+            vec![Part::Plans],
         ),
         Licence::Unlocked => (
             "Voltrus Tools is unlocked".into(),
-            "Every tool, for good. Thank you for buying Voltrus Tools.".into(),
+            "Every tool, for good. Thank you for buying Voltrus Tools. Cloud services need a Pro \
+             subscription."
+                .into(),
             vec![Part::Protocols],
         ),
         Licence::Unrestricted => (
@@ -588,6 +798,104 @@ fn unlock_text(model: &AppModel) -> (SharedString, SharedString, Vec<Part>) {
             vec![Part::Protocols],
         ),
     }
+}
+
+/// The short upsell in front of a Pro feature.
+fn upsell_text(model: &AppModel, upsell: Upsell) -> (SharedString, SharedString, Vec<Part>) {
+    let _ = model;
+    (
+        upsell_title(upsell).into(),
+        "Community keeps the Modbus, MQTT and OPC UA clients free. Pro adds every simulator and \
+         protocol."
+            .into(),
+        vec![Part::Price],
+    )
+}
+
+fn upsell_title(upsell: Upsell) -> String {
+    match upsell {
+        Upsell::Protocol(protocol, Role::Simulator) if !is_free(protocol, Role::Client) => {
+            format!("{} is part of Voltrus Tools Pro", protocol.name())
+        }
+        Upsell::Protocol(protocol, Role::Simulator) => {
+            format!(
+                "The {} simulator is part of Voltrus Tools Pro",
+                protocol.name()
+            )
+        }
+        Upsell::Protocol(protocol, Role::Client) => {
+            format!("{} is part of Voltrus Tools Pro", protocol.name())
+        }
+        Upsell::Demo => "The demo plants are part of Voltrus Tools Pro".to_owned(),
+        Upsell::Pro => "This is part of Voltrus Tools Pro".to_owned(),
+    }
+}
+
+/// The upsell inside a pane, in place of a tool Community lacks: what it
+/// is, the price, and the same buttons as the upsell sheet.
+pub fn upsell_panel(model: &AppModel, upsell: Upsell, cx: &mut Context<AppModel>) -> AnyElement {
+    let (monthly, yearly) = plan_prices(model);
+    let price = match (monthly, yearly) {
+        (Some(monthly), Some(yearly)) => format!("{monthly} or {yearly}. "),
+        (Some(price), None) | (None, Some(price)) => format!("{price}. "),
+        (None, None) => String::new(),
+    };
+    let body = format!(
+        "{price}Try it free for {TRIAL_DAYS} days. Community keeps the Modbus, MQTT and OPC UA \
+         clients free."
+    );
+    empty_state(
+        Icon::Lock,
+        upsell_title(upsell),
+        body,
+        upsell_buttons(model, "pane-upsell", cx),
+        cx,
+    )
+    .into_any_element()
+}
+
+/// "See plans" and "Start free trial" or "Upgrade".
+fn upsell_buttons(model: &AppModel, prefix: &str, cx: &mut Context<AppModel>) -> Vec<AnyElement> {
+    let licensing = &model.licensing;
+    let busy = licensing.busy;
+    let trial = licensing.licence == Licence::NotStarted;
+    let mut buttons = Vec::new();
+    // Store builds' "See plans" is the Pro sheet, the same as Upgrade.
+    if !vt_store::store_build() || trial {
+        buttons.push(
+            Button::new(
+                SharedString::from(format!("{prefix}-see-plans")),
+                "See plans",
+            )
+            .ghost()
+            .on_click(cx.listener(|model, _, _, cx| model.see_plans(cx)))
+            .into_any_element(),
+        );
+    }
+    buttons.push(if trial {
+        Button::new(
+            SharedString::from(format!("{prefix}-trial")),
+            if busy == Some(Busy::Trial) {
+                "Starting…"
+            } else {
+                "Start free trial"
+            },
+        )
+        .primary()
+        .icon(Icon::Play)
+        .disabled(busy.is_some())
+        .on_click(cx.listener(|model, _, _, cx| model.start_trial(cx)))
+        .into_any_element()
+    } else {
+        Button::new(SharedString::from(format!("{prefix}-upgrade")), "Upgrade")
+            .primary()
+            .icon(Icon::Zap)
+            .on_click(cx.listener(|model, _, _, cx| {
+                model.open_licence_sheet(Sheet::Unlock, cx);
+            }))
+            .into_any_element()
+    });
+    buttons
 }
 
 fn about_text(model: &AppModel) -> (SharedString, SharedString, Vec<Part>) {
@@ -601,11 +909,16 @@ fn about_text(model: &AppModel) -> (SharedString, SharedString, Vec<Part>) {
     };
     let state = match licensing.licence {
         Licence::Unrestricted => "Every tool is unlocked in this build.".to_owned(),
-        Licence::NotStarted => format!("The {TRIAL_DAYS}-day free trial hasn't started."),
+        Licence::NotStarted => {
+            format!("Community: {COMMUNITY}. The {TRIAL_DAYS}-day Pro trial hasn't started.")
+        }
         Licence::Trial { days_left, .. } => {
             format!("Free trial: {} left.", days(days_left))
         }
-        Licence::Expired => "Read-only until you subscribe to Voltrus Tools Pro.".to_owned(),
+        Licence::Expired => format!(
+            "Community: {COMMUNITY}. Upgrade to Voltrus Tools Pro for simulators and all \
+             protocols."
+        ),
         Licence::Pro {
             expires_at: Some(ends),
             grace: false,
@@ -614,7 +927,8 @@ fn about_text(model: &AppModel) -> (SharedString, SharedString, Vec<Part>) {
         Licence::Pro { grace: true, .. } => "Voltrus Tools Pro: checking for a renewal.".to_owned(),
         Licence::Pro { .. } => "Voltrus Tools Pro.".to_owned(),
         Licence::Fallback { cutoff } => format!(
-            "Pro fallback licence: builds released up to {} work for good.",
+            "Pro fallback licence: builds released up to {} keep every Pro tool for good. Cloud \
+             services need an active subscription.",
             format_date(cutoff)
         ),
         Licence::Unlocked if licensing.uses_keys() => {
@@ -667,6 +981,12 @@ fn about_text(model: &AppModel) -> (SharedString, SharedString, Vec<Part>) {
 fn footer(model: &AppModel, sheet: Sheet, cx: &mut Context<AppModel>) -> AnyElement {
     let theme = theme(cx).clone();
     let licensing = &model.licensing;
+    if matches!(sheet, Sheet::Upsell(_)) {
+        let mut buttons = vec![div().flex_1().into_any_element()];
+        buttons.extend(upsell_buttons(model, "licence-upsell", cx));
+        let licence = licensing.licence;
+        return footer_frame(buttons, None, sheet, licence, &theme, cx);
+    }
     if licensing.uses_keys() {
         let licence = licensing.licence;
         let (buttons, fine_print) = key_buttons(model, sheet, cx);
@@ -914,7 +1234,8 @@ fn footer_frame(
 /// What Enter does on this sheet.
 fn primary_hint(sheet: Sheet, licence: Licence) -> &'static str {
     match (sheet, licence) {
-        (Sheet::Unlock, Licence::NotStarted) => "start trial",
+        (Sheet::Unlock | Sheet::Upsell(_), Licence::NotStarted) => "start trial",
+        (Sheet::Upsell(_), _) => "upgrade",
         (Sheet::Unlock, Licence::Trial { .. } | Licence::Expired | Licence::Fallback { .. }) => {
             "subscribe"
         }
@@ -939,7 +1260,41 @@ mod tests {
 
     #[test]
     fn the_unlock_sheet_lists_every_protocol() {
-        assert_eq!(PROTOCOLS.len(), vt_protocol::Protocol::ALL.len());
-        assert_eq!(vt_protocol::Protocol::ALL.len(), 14);
+        assert_eq!(PROTOCOLS.len(), Protocol::ALL.len());
+        assert_eq!(Protocol::ALL.len(), 14);
+    }
+
+    #[test]
+    fn upsells_name_what_was_refused() {
+        assert_eq!(
+            upsell_title(Upsell::Protocol(Protocol::S7, Role::Client)),
+            "Siemens S7 is part of Voltrus Tools Pro"
+        );
+        assert_eq!(
+            upsell_title(Upsell::Protocol(Protocol::Modbus, Role::Simulator)),
+            "The Modbus simulator is part of Voltrus Tools Pro"
+        );
+        assert_eq!(
+            upsell_title(Upsell::Demo),
+            "The demo plants are part of Voltrus Tools Pro"
+        );
+    }
+
+    /// No price is built into the copy: they come from StoreKit or the
+    /// console.
+    #[test]
+    fn the_copy_has_no_prices_or_one_time_purchase() {
+        let source = include_str!("licence.rs");
+        let copy = &source[..source.find("#[cfg(test)]").unwrap()];
+        for banned in [
+            "$",
+            "Rp ",
+            "one-time purchase",
+            "not a subscription",
+            "read-only",
+        ] {
+            assert!(!copy.contains(banned), "{banned:?} in the licence views");
+        }
+        assert!(plan_terms().contains("permanent fallback"));
     }
 }

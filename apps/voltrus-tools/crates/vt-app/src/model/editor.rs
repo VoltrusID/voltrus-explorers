@@ -77,6 +77,16 @@ pub enum EditorKind {
 impl EditorKind {
     /// The editor that makes a new connection of `protocol` in `role`, if
     /// the suite has one (not every protocol has a simulator).
+    /// The protocol and role this editor makes a connection of.
+    pub fn subject(self) -> Option<(Protocol, Role)> {
+        Protocol::ALL.iter().copied().find_map(|protocol| {
+            [Role::Client, Role::Simulator]
+                .into_iter()
+                .find(|role| Self::for_protocol(protocol, *role) == Some(self))
+                .map(|role| (protocol, role))
+        })
+    }
+
     pub fn for_protocol(protocol: Protocol, role: Role) -> Option<Self> {
         Some(match (protocol, role) {
             (Protocol::Modbus, Role::Client) => Self::Master,
