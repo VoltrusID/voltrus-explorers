@@ -88,6 +88,20 @@ pub use opcua::{
 
 use serde::{Deserialize, Serialize};
 
+/// How messages name the computer the app runs on: "this Mac" on macOS,
+/// "this computer" elsewhere.
+pub const THIS_COMPUTER: &str = if cfg!(target_os = "macos") {
+    "this Mac"
+} else {
+    "this computer"
+};
+/// [`THIS_COMPUTER`] at the start of a sentence.
+pub const THIS_COMPUTER_TITLE: &str = if cfg!(target_os = "macos") {
+    "This Mac"
+} else {
+    "This computer"
+};
+
 /// What a session does. One variant per protocol role the engine can run.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

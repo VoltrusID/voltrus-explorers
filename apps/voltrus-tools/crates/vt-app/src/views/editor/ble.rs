@@ -129,6 +129,10 @@ fn picker(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                 .text_size(FONT_SMALL)
                 .text_color(theme.fg_muted)
                 .child(match editor.ble.adapter {
+                    BleAdapter::System if cfg!(windows) => {
+                        "Nothing is advertising. Check that Bluetooth is on (Settings › Bluetooth & devices) \
+                         and that the peripheral is awake and not connected to another device."
+                    }
                     BleAdapter::System => {
                         "Nothing is advertising. Check that Bluetooth is on, that Voltrus Tools may use it \
                          (System Settings › Privacy & Security › Bluetooth), and that the peripheral is \
@@ -311,7 +315,13 @@ pub fn client(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                         .map(|option| {
                             Segment::new(
                                 match option {
-                                    BleAdapter::System => "This Mac's Bluetooth",
+                                    BleAdapter::System => {
+                                        if cfg!(target_os = "macos") {
+                                            "This Mac's Bluetooth"
+                                        } else {
+                                            "This computer's Bluetooth"
+                                        }
+                                    }
                                     BleAdapter::Simulated => "Simulated peripherals",
                                 },
                                 adapter == option,

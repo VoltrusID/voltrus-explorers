@@ -276,8 +276,8 @@ mod tests {
             Some(&CanAdapterKind::Slcan)
         );
         assert!(matches!(
-            vt_protocol::CanClientSpec::default().adapter,
-            vt_protocol::CanAdapter::Slcan { .. }
+            CanClientSpec::default().adapter,
+            CanAdapter::Slcan { .. }
         ));
     }
 }

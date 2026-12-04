@@ -8,11 +8,13 @@ mod assets;
 pub mod chart;
 pub mod components;
 pub mod icon;
+pub mod keys;
 pub mod text_input;
 pub mod theme;
 
 pub use assets::Assets;
 pub use icon::{Icon, icon};
+pub use keys::shortcut;
 
 use std::borrow::Cow;
 

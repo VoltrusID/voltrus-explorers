@@ -155,14 +155,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
                         .child(vt_ui::icon(Icon::Search, ICON_MD, theme.fg_dim))
                         .child("Search and commands"),
                 )
-                .child(kbd(
-                    if cfg!(target_os = "macos") {
-                        "⌘K"
-                    } else {
-                        "Ctrl K"
-                    },
-                    cx,
-                )),
+                .child(kbd("⌘K", cx)),
         )
         .child(
             resize_handle(
@@ -209,7 +202,7 @@ fn hint(text: &'static str, cx: &Context<AppModel>) -> impl IntoElement {
         .py(SPACE_2)
         .text_size(FONT_SMALL)
         .text_color(theme(cx).fg_dim)
-        .child(text)
+        .child(vt_ui::shortcut(text))
 }
 
 fn row(model: &AppModel, connection: &Connection, cx: &mut Context<AppModel>) -> AnyElement {

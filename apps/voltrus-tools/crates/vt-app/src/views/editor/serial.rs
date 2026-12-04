@@ -474,7 +474,9 @@ pub(super) fn monitor(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement
                 )
                 .children(macros)
                 .child(hint(
-                    "Text macros end with the line ending; ⌃1 to ⌃9 send the first nine from the send bar.",
+                    vt_ui::shortcut(
+                        "Text macros end with the line ending; ⌃1 to ⌃9 send the first nine from the send bar.",
+                    ),
                     cx,
                 )),
         )

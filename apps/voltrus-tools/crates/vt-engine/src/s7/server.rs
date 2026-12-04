@@ -278,7 +278,8 @@ fn bind_error(bind: IpAddr, port: u16, error: &std::io::Error) -> String {
             "TCP port {port} is in use by another program. Stop it, or give the simulator another port"
         ),
         ErrorKind::PermissionDenied => format!(
-            "This Mac does not let the app listen on TCP port {port}. Use a port above 1023, e.g. 1102"
+            "{} does not let the app listen on TCP port {port}. Use a port above 1023, e.g. 1102",
+            vt_protocol::THIS_COMPUTER_TITLE
         ),
         ErrorKind::AddrNotAvailable => format!("{bind} is not an address of this computer"),
         _ => format!(

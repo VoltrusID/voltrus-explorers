@@ -597,7 +597,7 @@ mod port {
         }
     }
 
-    fn stop_on_error(log: &mut Option<LogFile>, error: &std::io::Error, out: &Emitter) {
+    fn stop_on_error(log: &mut Option<LogFile>, error: &io::Error, out: &Emitter) {
         if let Some(file) = log.take() {
             let message = format!("Logging to {} stopped: {error}", file.path);
             out.log(LogLevel::Error, message.clone());
@@ -609,7 +609,7 @@ mod port {
     /// run (but never a file that is not a link). An in-app port is its own
     /// stable name: no link.
     #[cfg(unix)]
-    fn make_link(target: &str, link: &str) -> std::io::Result<()> {
+    fn make_link(target: &str, link: &str) -> io::Result<()> {
         use std::path::Path;
 
         if target == link {
@@ -620,8 +620,8 @@ mod port {
             if meta.file_type().is_symlink() {
                 std::fs::remove_file(path)?;
             } else {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::AlreadyExists,
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
                     "a file that is not a link is in the way",
                 ));
             }
@@ -630,12 +630,12 @@ mod port {
     }
 
     #[cfg(not(unix))]
-    fn make_link(target: &str, link: &str) -> std::io::Result<()> {
+    fn make_link(target: &str, link: &str) -> io::Result<()> {
         if target == link {
             Ok(())
         } else {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
                 "links to ports need macOS or Linux",
             ))
         }
@@ -803,7 +803,7 @@ mod tests {
         let mut listening = None;
         let mut monitor_rx_text = String::new();
         let mut held = false;
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         let mut asked = false;
         while !(held && monitor_rx_text.contains("OK Temperature=30\r\n")) {
             let event = tokio::time::timeout_at(deadline, events.recv())

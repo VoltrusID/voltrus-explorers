@@ -21,9 +21,13 @@ impl SystemCentral {
         let (events, mut raw) = mpsc::channel::<BleEvent>(NOTIFY_QUEUE);
         let manager = BleManager::new(events);
         manager.init().await.map_err(|error| {
-            format!(
-                "{error}. Turn Bluetooth on and allow Voltrus Tools to use it in System Settings › Privacy & Security › Bluetooth."
-            )
+            if cfg!(windows) {
+                format!("{error}. Turn Bluetooth on in Settings › Bluetooth & devices.")
+            } else {
+                format!(
+                    "{error}. Turn Bluetooth on and allow Voltrus Tools to use it in System Settings › Privacy & Security › Bluetooth."
+                )
+            }
         })?;
         let (notify, notifications) = mpsc::channel(NOTIFY_QUEUE);
         tokio::spawn(async move {

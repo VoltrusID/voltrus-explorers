@@ -193,7 +193,10 @@ panes. Sends, macros and logging are `Command::SerialSend` and
 `Command::SerialLog`; the app encodes text or hex into bytes, so the engine
 writes exactly what it is given. The serial device simulator prints on a
 pseudo-terminal from `mt-serial` (`pty::VirtualPort`) and links it into the
-temporary folder under a stable name, which is what its monitors open.
+temporary folder under a stable name, which is what its monitors open. Windows
+has no pseudo-terminals: there it listens on an in-app port
+(`vt-engine/src/serial/in_app.rs`, named `virtual:<alias>`), which monitors in
+the app open through the same `SerialMonitor` session.
 CAN sessions (`vt-engine/src/can`) run on `mt-can`. A client opens an SLCAN,
 gs_usb or (Linux only, behind `cfg` in `mt-can`) SocketCAN adapter, or a
 virtual bus, and retries while it is missing. Its points appear over time with

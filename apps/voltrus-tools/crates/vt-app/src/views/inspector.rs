@@ -809,7 +809,9 @@ fn serial_card(
             div()
                 .text_size(FONT_SMALL)
                 .text_color(theme.fg_dim)
-                .child("⌘L types in the send bar; ↑↓ walk what was sent."),
+                .child(vt_ui::shortcut(
+                    "⌘L types in the send bar; ↑↓ walk what was sent.",
+                )),
         )
         .into_any_element()
 }
