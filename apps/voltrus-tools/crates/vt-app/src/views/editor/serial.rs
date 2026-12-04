@@ -64,7 +64,7 @@ pub(super) fn port_picker(
                 let glyph = match port.kind.as_str() {
                     "USB" => Icon::Cable,
                     "Bluetooth" => Icon::Bluetooth,
-                    "Simulator" => Icon::Server,
+                    "Simulator" | "Virtual port" => Icon::Server,
                     _ => Icon::Cpu,
                 };
                 list = list.child(
@@ -604,7 +604,21 @@ pub(super) fn device(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement 
                 .child(div().flex_1().child(field("Port name", fields.alias.clone(), cx))),
         )
         .child(hint(
-            format!("Monitors open it at {link}; the pane shows the system's own /dev/ttys path once it runs."),
+            if vt_protocol::is_in_app_port(&link) {
+                format!(
+                    "Monitors in this app open it as {link}. For another program, name it after \
+                     one end of a com0com pair (e.g. COM10) and open the other end there."
+                )
+            } else if vt_protocol::is_com_port(&link) {
+                format!(
+                    "It plays on {link}: open the other end of its com0com pair in the monitor or \
+                     another program."
+                )
+            } else {
+                format!(
+                    "Monitors open it at {link}; the pane shows the system's own /dev/ttys path once it runs."
+                )
+            },
             cx,
         ))
         .when(new && editor.kind == EditorKind::SerialDevice, |this| {

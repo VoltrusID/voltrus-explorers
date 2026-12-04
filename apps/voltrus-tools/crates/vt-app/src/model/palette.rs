@@ -574,11 +574,6 @@ fn commands(model: &AppModel) -> Vec<Entry> {
     entries.extend(
         fixed
             .into_iter()
-            // The serial device simulator plays on a pseudo-terminal, which
-            // Windows does not have.
-            .filter(|(_, _, _, command)| {
-                cfg!(unix) || !matches!(command, Command::NewSerialDevice | Command::SerialDemo)
-            })
             .map(|(title, detail, icon, command)| Entry {
                 title: title.into(),
                 detail: detail.into(),

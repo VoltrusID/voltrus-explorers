@@ -73,9 +73,9 @@ pub use secsgem::{
     SecsGemSimulatorSpec,
 };
 pub use serial::{
-    FlowControl, LineEnding, LineParser, SerialChunk, SerialDeviceSpec, SerialFormat, SerialMacro,
-    SerialMonitorSpec, SerialPortInfo, encode_send, parse_hex, short_port, unescape,
-    virtual_port_path,
+    FlowControl, IN_APP_PORT_PREFIX, LineEnding, LineParser, SerialChunk, SerialDeviceSpec,
+    SerialFormat, SerialMacro, SerialMonitorSpec, SerialPortInfo, encode_send, in_app_port,
+    is_com_port, is_in_app_port, parse_hex, short_port, unescape, virtual_port_path,
 };
 pub use value::{Direction, PointInfo, Quality, Reading, TrafficFrame, ValueFrame};
 mod opcua;

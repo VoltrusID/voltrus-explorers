@@ -1,8 +1,10 @@
 //! Serial: a monitor on `mt-serial`'s async port (terminal bytes, sends,
 //! logging, lines parsed into points) and a device simulator that prints a
-//! template's values on a virtual port (a pseudo-terminal).
+//! template's values on a virtual port (a pseudo-terminal on macOS and
+//! Linux, an in-app port on Windows).
 
 pub(crate) mod device;
+pub mod in_app;
 pub(crate) mod monitor;
 mod parser;
 

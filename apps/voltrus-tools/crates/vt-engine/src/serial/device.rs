@@ -1,14 +1,17 @@
-//! A serial instrument on a virtual port (a pseudo-terminal): prints a
-//! device template's drifting values (the Modbus templates' simulation) as
-//! `key=value` or CSV lines, and answers commands typed at it:
+//! A serial instrument on a virtual port: prints a device template's
+//! drifting values (the Modbus templates' simulation) as `key=value` or CSV
+//! lines, and answers commands typed at it:
 //!
 //! - `HELP` or `?` lists the commands
 //! - `READ` prints the values now
 //! - `SET <name> <value>` holds a value, `RELEASE <name|ALL>` lets it drift
 //! - `RATE <ms>` changes how often it prints
 //!
-//! A stable link in the temporary folder (`SerialDeviceSpec::path`) points
-//! at the port, so a monitor finds the device again after a restart.
+//! On macOS and Linux the port is a pseudo-terminal, and a stable link in
+//! the temporary folder (`SerialDeviceSpec::path`) points at it, so a
+//! monitor (or another program) finds the device again after a restart.
+//! Windows has no pseudo-terminals: there the device plays on an in-app port
+//! ([`super::in_app`]), `virtual:<alias>`, which monitors in this app open.
 
 use std::time::Duration;
 
@@ -260,7 +263,6 @@ impl Instrument {
     }
 }
 
-#[cfg(unix)]
 pub(crate) async fn run(
     spec: SerialDeviceSpec,
     control: mpsc::UnboundedReceiver<Control>,
@@ -275,7 +277,7 @@ pub(crate) async fn run(
         return;
     };
     let instrument = Instrument::new(profile.clone(), &spec);
-    let port = match mt_serial::pty::VirtualPort::open() {
+    let port = match port::DevicePort::open(&spec) {
         Ok(port) => port,
         Err(error) => {
             let message = format!("Could not create a virtual serial port: {error}");
@@ -286,29 +288,13 @@ pub(crate) async fn run(
             return;
         }
     };
-    unix::serve(spec, instrument, port, control, out).await;
+    port::serve(spec, instrument, port, control, out).await;
 }
 
-#[cfg(not(unix))]
-pub(crate) async fn run(
-    _spec: SerialDeviceSpec,
-    _control: mpsc::UnboundedReceiver<Control>,
-    out: &Emitter,
-) {
-    let message = "Virtual serial ports need macOS or Linux".to_owned();
-    out.log(LogLevel::Error, message.clone());
-    out.state(SessionState::Closed {
-        error: Some(message),
-    });
-}
-
-#[cfg(unix)]
-mod unix {
-    use std::path::Path;
+mod port {
+    use std::io;
     use std::time::Duration;
 
-    use mt_serial::pty::VirtualPort;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::sync::mpsc;
     use tokio::time::{Instant, MissedTickBehavior};
     use vt_protocol::{Direction, LogLevel, SerialChunk, SerialDeviceSpec, SessionState, Stats};
@@ -316,7 +302,94 @@ mod unix {
     use super::{Instrument, REPORT_TICK, Reply};
     use crate::Control;
     use crate::emit::{Emitter, now_ms};
+    use crate::serial::in_app::Listener;
     use crate::serial::{Lines, LogFile};
+
+    /// Where the device plays: a pseudo-terminal on macOS and Linux, which
+    /// other programs can open as well, or an in-app port on Windows, which
+    /// has no pseudo-terminals.
+    pub(crate) enum DevicePort {
+        #[cfg(unix)]
+        Pty(mt_serial::pty::VirtualPort),
+        InApp(Listener),
+        /// Windows: a real port, one end of a com0com pair, so another
+        /// program can open the pair's other end.
+        #[cfg(not(unix))]
+        Com {
+            stream: mt_serial::SerialStream,
+            name: String,
+        },
+    }
+
+    impl DevicePort {
+        /// The port for `spec`: in-app when its path names one.
+        pub(crate) fn open(spec: &SerialDeviceSpec) -> io::Result<Self> {
+            let path = spec.path();
+            if vt_protocol::is_in_app_port(&path) {
+                return Listener::bind(&path).map(Self::InApp);
+            }
+            #[cfg(unix)]
+            {
+                mt_serial::pty::VirtualPort::open().map(Self::Pty)
+            }
+            #[cfg(not(unix))]
+            {
+                let config = mt_serial::SerialConfig {
+                    port_name: path.clone(),
+                    baud_rate: 115_200,
+                    data_bits: 8,
+                    stop_bits: 1,
+                    parity: mt_serial::Parity::None,
+                    flow_control: mt_serial::FlowControl::None,
+                    timeout_ms: 1000,
+                };
+                mt_serial::open_stream(&config).map(|stream| Self::Com { stream, name: path })
+            }
+        }
+
+        /// The port's own name: the pty's `/dev/…` path, or `virtual:…`.
+        pub(crate) fn path(&self) -> &str {
+            match self {
+                #[cfg(unix)]
+                Self::Pty(port) => &port.path,
+                Self::InApp(listener) => listener.name(),
+                #[cfg(not(unix))]
+                Self::Com { name, .. } => name,
+            }
+        }
+
+        async fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            match self {
+                #[cfg(unix)]
+                Self::Pty(port) => {
+                    use tokio::io::AsyncReadExt as _;
+                    port.stream.read(buffer).await
+                }
+                Self::InApp(listener) => listener.read(buffer).await,
+                #[cfg(not(unix))]
+                Self::Com { stream, .. } => {
+                    use tokio::io::AsyncReadExt as _;
+                    stream.read(buffer).await
+                }
+            }
+        }
+
+        async fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+            match self {
+                #[cfg(unix)]
+                Self::Pty(port) => {
+                    use tokio::io::AsyncWriteExt as _;
+                    port.stream.write_all(bytes).await
+                }
+                Self::InApp(listener) => listener.write_all(bytes).await,
+                #[cfg(not(unix))]
+                Self::Com { stream, .. } => {
+                    use tokio::io::AsyncWriteExt as _;
+                    stream.write_all(bytes).await
+                }
+            }
+        }
+    }
 
     /// A write the port cannot take this long (nobody reads it and its
     /// buffer is full) is dropped, as a real line would be.
@@ -325,33 +398,45 @@ mod unix {
     pub(super) async fn serve(
         spec: SerialDeviceSpec,
         mut instrument: Instrument,
-        mut port: VirtualPort,
+        mut port: DevicePort,
         mut control: mpsc::UnboundedReceiver<Control>,
         out: &Emitter,
     ) {
         let link = spec.path();
-        let linked = make_link(&port.path, &link);
+        let linked = make_link(port.path(), &link);
         if let Err(error) = &linked {
             out.log(
                 LogLevel::Warn,
                 format!(
                     "No link at {link} ({error}); monitors must open {}",
-                    port.path
+                    port.path()
                 ),
             );
         }
         out.state(SessionState::Listening {
-            address: port.path.clone(),
+            address: port.path().to_owned(),
         });
+        let device = format!(
+            "{} {}",
+            instrument.simulation.profile.manufacturer, instrument.simulation.profile.model
+        );
         out.log(
             LogLevel::Info,
-            format!(
-                "{} {} printing on virtual port {} (link {})",
-                instrument.simulation.profile.manufacturer,
-                instrument.simulation.profile.model,
-                port.path,
-                spec.alias
-            ),
+            match &port {
+                #[cfg(unix)]
+                DevicePort::Pty(pty) => format!(
+                    "{device} printing on virtual port {} (link {})",
+                    pty.path, spec.alias
+                ),
+                DevicePort::InApp(listener) => format!(
+                    "{device} printing on in-app virtual port {}: monitors in this app open it",
+                    listener.name()
+                ),
+                #[cfg(not(unix))]
+                DevicePort::Com { name, .. } => {
+                    format!("{device} printing on {name}: open the other end of its com0com pair")
+                }
+            },
         );
         out.points(instrument.points());
         out.values(instrument.frame());
@@ -374,7 +459,7 @@ mod unix {
                     stats.polls += 1;
                     next_print = Instant::now() + Duration::from_millis(instrument.interval_ms);
                 }
-                read = port.stream.read(&mut buffer) => match read {
+                read = port.read(&mut buffer) => match read {
                     Ok(count) if count > 0 => {
                         let bytes = buffer[..count].to_vec();
                         let chunk = SerialChunk { at_ms: now_ms(), direction: Direction::Rx, bytes };
@@ -450,7 +535,7 @@ mod unix {
                         }
                         match path {
                             None => out.serial_logging(Ok(None)),
-                            Some(path) => match LogFile::create(&path, &port.path) {
+                            Some(path) => match LogFile::create(&path, port.path()) {
                                 Ok(file) => {
                                     out.log(LogLevel::Info, format!("Logging every byte to {path}"));
                                     log = Some(file);
@@ -471,7 +556,7 @@ mod unix {
             let _ = file.flush();
         }
         if linked.is_ok() {
-            remove_link(&port.path, &link);
+            remove_link(port.path(), &link);
         }
         out.serial_data(pending);
         out.stats(stats);
@@ -482,14 +567,14 @@ mod unix {
     /// Write `bytes` to the port and the terminal; `false` when the port
     /// could not take them in time.
     async fn write(
-        port: &mut VirtualPort,
+        port: &mut DevicePort,
         bytes: Vec<u8>,
         pending: &mut Vec<SerialChunk>,
         log: &mut Option<LogFile>,
         out: &Emitter,
     ) -> bool {
         let written = matches!(
-            tokio::time::timeout(WRITE_WAIT, port.stream.write_all(&bytes)).await,
+            tokio::time::timeout(WRITE_WAIT, port.write_all(&bytes)).await,
             Ok(Ok(()))
         );
         if written {
@@ -521,8 +606,15 @@ mod unix {
     }
 
     /// Point `link` at the port, replacing a stale link left by an earlier
-    /// run (but never a file that is not a link).
+    /// run (but never a file that is not a link). An in-app port is its own
+    /// stable name: no link.
+    #[cfg(unix)]
     fn make_link(target: &str, link: &str) -> std::io::Result<()> {
+        use std::path::Path;
+
+        if target == link {
+            return Ok(());
+        }
         let path = Path::new(link);
         if let Ok(meta) = std::fs::symlink_metadata(path) {
             if meta.file_type().is_symlink() {
@@ -537,12 +629,32 @@ mod unix {
         std::os::unix::fs::symlink(target, path)
     }
 
+    #[cfg(not(unix))]
+    fn make_link(target: &str, link: &str) -> std::io::Result<()> {
+        if target == link {
+            Ok(())
+        } else {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "links to ports need macOS or Linux",
+            ))
+        }
+    }
+
     /// Remove `link` if it still points at this run's port.
+    #[cfg(unix)]
     fn remove_link(target: &str, link: &str) {
-        if std::fs::read_link(link).is_ok_and(|current| current == Path::new(target)) {
+        use std::path::Path;
+
+        if target != link
+            && std::fs::read_link(link).is_ok_and(|current| current == Path::new(target))
+        {
             let _ = std::fs::remove_file(link);
         }
     }
+
+    #[cfg(not(unix))]
+    fn remove_link(_target: &str, _link: &str) {}
 }
 
 #[cfg(test)]
@@ -648,6 +760,99 @@ mod tests {
         );
         assert!(
             matches!(device.command("FOO"), Some(Reply::Text(text)) if text.contains("unknown command FOO"))
+        );
+    }
+
+    /// The Windows path on every OS: the device on an in-app port, a
+    /// monitor opening it by name, a command typed at the device.
+    #[tokio::test]
+    async fn a_monitor_reads_the_device_on_an_in_app_port() {
+        use vt_protocol::{Event, EventKind, SessionId};
+
+        let alias = format!("voltrus-unit-{}", std::process::id());
+        let spec = SerialDeviceSpec {
+            alias: alias.clone(),
+            interval_ms: 100,
+            ..SerialDeviceSpec::default()
+        };
+        let name = vt_protocol::in_app_port(&alias);
+        let mut monitor = spec.monitor();
+        monitor.link.port = name.clone();
+
+        let (events_tx, events) = async_channel::unbounded::<Event>();
+        let (device_control, device_rx) = mpsc::unbounded_channel();
+        let (monitor_control, monitor_rx) = mpsc::unbounded_channel();
+        let device_out = Emitter::new(SessionId(1), events_tx.clone());
+        let monitor_out = Emitter::new(SessionId(2), events_tx);
+        let instrument = instrument(SerialFormat::KeyValue);
+        let listener = super::super::in_app::Listener::bind(&name).expect("the port");
+        let device = tokio::spawn(async move {
+            port::serve(
+                spec,
+                instrument,
+                port::DevicePort::InApp(listener),
+                device_rx,
+                &device_out,
+            )
+            .await;
+        });
+        let reader = tokio::spawn(async move {
+            crate::serial::monitor::run(monitor, monitor_rx, &monitor_out).await;
+        });
+
+        let mut listening = None;
+        let mut monitor_rx_text = String::new();
+        let mut held = false;
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut asked = false;
+        while !(held && monitor_rx_text.contains("OK Temperature=30\r\n")) {
+            let event = tokio::time::timeout_at(deadline, events.recv())
+                .await
+                .unwrap_or_else(|_| panic!("in time; the monitor saw {monitor_rx_text:?}"))
+                .expect("events");
+            match (event.session, event.kind) {
+                (SessionId(1), EventKind::State(SessionState::Listening { address })) => {
+                    listening = Some(address);
+                }
+                (
+                    SessionId(1),
+                    EventKind::Locked {
+                        point: 6,
+                        locked: true,
+                    },
+                ) => held = true,
+                (SessionId(2), EventKind::SerialData(chunks)) => {
+                    for chunk in chunks {
+                        if chunk.direction == vt_protocol::Direction::Rx {
+                            monitor_rx_text.push_str(&String::from_utf8_lossy(&chunk.bytes));
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if !asked && monitor_rx_text.contains("pH=") {
+                asked = true;
+                monitor_control
+                    .send(Control::SerialSend {
+                        bytes: b"SET Temperature 30\r\n".to_vec(),
+                    })
+                    .expect("the monitor runs");
+            }
+        }
+        assert_eq!(listening.as_deref(), Some(name.as_str()));
+        assert!(monitor_rx_text.contains("ORP="), "{monitor_rx_text}");
+
+        device_control
+            .send(Control::Close)
+            .expect("the device runs");
+        monitor_control
+            .send(Control::Close)
+            .expect("the monitor runs");
+        device.await.expect("the device stops");
+        reader.await.expect("the monitor stops");
+        assert!(
+            !super::super::in_app::list().contains(&name),
+            "the port is gone"
         );
     }
 
