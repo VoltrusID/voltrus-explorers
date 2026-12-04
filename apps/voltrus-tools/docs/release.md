@@ -325,3 +325,11 @@ API key, staples it and checks it with `spctl`.
 
    That script's `voltrus-tools` entry and the `dl-voltrus-tools` worker (bucket, `/latest`, the `/license/*`
    routes against the Polar product) are set up separately, outside this app.
+
+## Microsoft Store (Windows)
+
+CI's `windows` job builds the MSIX (`scripts/build-msix.ps1`, artifact
+`voltrus-tools-msix`): unsigned for Partner Center, plus a test-signed copy
+for sideloading. The Partner Center identity values, the submission dry run
+and the deep link registration of the unpackaged exe are in
+[`packaging/windows/README.md`](../packaging/windows/README.md).

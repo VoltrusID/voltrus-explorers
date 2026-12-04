@@ -253,7 +253,7 @@ impl AppModel {
                     cx,
                 ),
                 tabs: CachedView::new(
-                    |model, _, cx| views::tabs::render(model, cx).into_any_element(),
+                    |model, window, cx| views::tabs::render(model, window, cx).into_any_element(),
                     cx,
                 ),
                 inspector: CachedView::new(

@@ -10,7 +10,7 @@ use vt_ui::components::{
 };
 use vt_ui::theme::*;
 
-use super::{resize_handle, state_color};
+use super::{caption, resize_handle, state_color};
 use crate::model::editor::EditorKind;
 use crate::model::palette::Mode;
 use crate::model::{AppModel, Drag};
@@ -59,6 +59,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
                 .h(TITLE_BAR_HEIGHT)
                 .pl(top_pad)
                 .pr(SPACE_4)
+                .when(caption::DRAWN, |this| this.child(caption::drag_area()))
                 .child(
                     IconButton::new("hide-sidebar", Icon::PanelLeft)
                         .tooltip("Hide sidebar  ⌘B")
