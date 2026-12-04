@@ -101,12 +101,13 @@ impl Engine {
         assert!(self.engine.send(command), "the engine is running");
     }
 
-    /// Take events until `done` holds, or fail after 15 s (45 s on Windows,
-    /// where a refused connection to localhost takes about 2 s and the client
-    /// gives a broker 10 of them before it reports the loss).
-    fn until(&mut self, what: &str, mut done: impl FnMut(&Self) -> bool) {
-        let limit = if cfg!(windows) { 45 } else { 15 };
-        let deadline = Instant::now() + Duration::from_secs(limit);
+    /// Take events until `done` holds, or fail after 15 s.
+    fn until(&mut self, what: &str, done: impl FnMut(&Self) -> bool) {
+        self.until_within(Duration::from_secs(15), what, done);
+    }
+
+    fn until_within(&mut self, limit: Duration, what: &str, mut done: impl FnMut(&Self) -> bool) {
+        let deadline = Instant::now() + limit;
         while !done(self) {
             assert!(
                 Instant::now() < deadline,
@@ -292,7 +293,11 @@ fn a_client_watches_and_publishes_to_the_simulated_broker() {
             Some(SessionState::Closed { error: None })
         )
     });
-    engine.until("the client to lose the broker", |engine| {
+    // On Windows a refused connection to localhost takes about 2 s, so the
+    // client's reconnects (10 errors or 30 s before it reports the loss) take
+    // well over the usual limit.
+    let lost = Duration::from_secs(if cfg!(windows) { 120 } else { 15 });
+    engine.until_within(lost, "the client to lose the broker", |engine| {
         matches!(engine.client.state, Some(SessionState::Reconnecting { .. }))
     });
     engine.broker = Seen::default();
