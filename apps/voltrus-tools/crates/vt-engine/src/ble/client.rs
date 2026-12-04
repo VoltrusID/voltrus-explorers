@@ -189,11 +189,8 @@ pub(crate) async fn run_with<C: Central>(
                 }
                 command = control.recv() => match command {
                     None | Some(Control::Close) => {
-                        for point in 0..state.characteristics.len() {
-                            if state.characteristics[point].notifying {
-                                let uuid = state.characteristics[point].uuid.clone();
-                                let _ = central.unsubscribe(&id, &uuid).await;
-                            }
+                        for characteristic in state.characteristics.iter().filter(|c| c.notifying) {
+                            let _ = central.unsubscribe(&id, &characteristic.uuid).await;
                         }
                         let _ = central.disconnect(&id).await;
                         state.traffic.push(frame(Direction::Tx, format!("DISCONNECT {label}"), id.clone(), 0));

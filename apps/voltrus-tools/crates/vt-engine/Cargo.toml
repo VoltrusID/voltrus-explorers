@@ -37,11 +37,11 @@ tokio.workspace = true
 mt-nats = { path = "../../../../crates/mt-nats" }
 # The client mt-nats wraps (same version): raw subscriptions, request
 # headers and connection state for the NATS session.
-async-nats = "0.50"
+async-nats = "0.53"
 futures-util = "0.3"
 tracing.workspace = true
 # Where the OPC UA certificates live: under the app's data directory.
-dirs = "6"
+dirs = "7"
 
 [dev-dependencies]
 # The OPC UA session test prints the stack's trace when a step times out.
