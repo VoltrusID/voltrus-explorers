@@ -77,6 +77,9 @@ pub fn read_sr(r: impl Read + Seek) -> Result<(Capture, Vec<String>)> {
     let mut parts: Vec<(u64, String)> = zip
         .file_names()
         .filter_map(|n| {
+            // zip 9 yields names as `Result<Cow<str>>`; a name that fails to decode is not ours.
+            let n = n.ok()?;
+            let n: &str = n.as_ref();
             if n == base {
                 Some((0, n.to_string()))
             } else {
