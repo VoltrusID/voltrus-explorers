@@ -251,6 +251,9 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
+        // Keeps the sheet off the window's edges; with max_h_full below, a tall
+        // form scrolls its body and keeps the title and the buttons in view.
+        .p(SPACE_10)
         .bg(hsla(0.0, 0.0, 0.0, if theme.dark { 0.5 } else { 0.25 }))
         .on_mouse_down(
             MouseButton::Left,
@@ -264,7 +267,8 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                 .flex()
                 .flex_col()
                 .w(px(680.0))
-                .max_h(px(720.0))
+                .max_w_full()
+                .max_h_full()
                 .rounded(RADIUS_XL)
                 .bg(theme.elevated)
                 .border_1()
@@ -335,7 +339,9 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                             .text_size(FONT_SMALL)
                             .text_color(theme.danger)
                             .child(vt_ui::icon(Icon::CircleAlert, ICON_MD, theme.danger))
-                            .child(error.message.clone()),
+                            // A bare text child has no width to wrap at; this lets a long
+                            // error wrap inside the sheet.
+                            .child(div().flex_1().min_w_0().child(error.message.clone())),
                     )
                 })
                 .child(
