@@ -1010,7 +1010,11 @@ fn footer(model: &AppModel, sheet: Sheet, cx: &mut Context<AppModel>) -> AnyElem
         let label = waiting(
             item,
             match price {
-                Some(price) => format!("{name} · {price}"),
+                // The first currency only: the cards show the rest.
+                Some(price) => format!(
+                    "{name} · {}",
+                    price.split(" · ").next().unwrap_or(price.as_str())
+                ),
                 None => format!("Subscribe {}", name.to_lowercase()),
             },
         );
