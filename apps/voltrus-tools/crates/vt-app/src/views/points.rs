@@ -21,15 +21,23 @@ const ADDRESS: f32 = 64.0;
 const ADDRESS_MAX: f32 = 112.0;
 /// Advance of one character of the small mono face.
 const MONO_SMALL_CHAR: f32 = 7.0;
+/// The name's width before any optional column is claimed, the width it keeps
+/// before the type, sparkline and raw words come in, and the least it shrinks
+/// to in the narrowest panes.
 const NAME_MIN: f32 = 120.0;
+const NAME_COMFORT: f32 = 180.0;
+const NAME_FLOOR: f32 = 48.0;
 const TYPE: f32 = 64.0;
 const VALUE: f32 = 120.0;
+/// The value column of a pane too narrow for the address beside a full one.
+const VALUE_NARROW: f32 = 88.0;
 const RAW: f32 = 112.0;
 const SPARK: f32 = 96.0;
 const ACTIONS: f32 = 52.0;
 
 /// Which optional columns fit the pane. They drop in order: raw words, the
-/// sparkline, the type, then the row actions (the inspector has them too).
+/// sparkline, the type, the row actions (the inspector has them too), then
+/// the address. The name and the value always show.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Columns {
     raw: bool,
@@ -38,34 +46,51 @@ struct Columns {
     actions: bool,
     /// Width left for the name: text only truncates inside a known width.
     name: f32,
-    /// Width of the address column.
-    address: f32,
+    /// Width of the address column, if it shows.
+    address: Option<f32>,
+    /// Width of the value column.
+    value: f32,
 }
 
 impl Columns {
     fn fitting(pane_width: f32, address: f32) -> Self {
         let gap = f32::from(SPACE_5);
-        let mut room =
-            pane_width - 2.0 * f32::from(SPACE_7) - address - NAME_MIN - VALUE - 2.0 * gap;
-        let mut take = |width: f32| {
-            let fits = room >= width + gap;
+        let inner = pane_width - 2.0 * f32::from(SPACE_7);
+        let mut value = VALUE;
+        let mut room = inner - NAME_MIN - gap - value;
+        // A narrow pane trims the value column before giving up the address.
+        if room < address + gap {
+            value = VALUE_NARROW;
+            room += VALUE - VALUE_NARROW;
+        }
+        let take = |room: &mut f32, width: f32| {
+            let fits = *room >= width + gap;
             if fits {
-                room -= width + gap;
+                *room -= width + gap;
             }
             fits
         };
         // Claimed in the reverse of the drop order.
-        let actions = take(ACTIONS);
-        let data_type = actions && take(TYPE);
-        let spark = data_type && take(SPARK);
-        let raw = spark && take(RAW);
+        let show_address = take(&mut room, address);
+        let actions = show_address && take(&mut room, ACTIONS);
+        // The rest only once the name keeps a comfortable width.
+        let mut spare = room - (NAME_COMFORT - NAME_MIN);
+        let data_type = actions && take(&mut spare, TYPE);
+        let spark = data_type && take(&mut spare, SPARK);
+        let raw = spark && take(&mut spare, RAW);
+        let claimed = [(data_type, TYPE), (spark, SPARK), (raw, RAW)]
+            .iter()
+            .filter(|(shown, _)| *shown)
+            .map(|(_, width)| width + gap)
+            .sum::<f32>();
         Self {
             raw,
             spark,
             data_type,
             actions,
-            name: NAME_MIN + room.max(0.0),
-            address,
+            name: (NAME_MIN + room - claimed).max(NAME_FLOOR),
+            address: show_address.then_some(address),
+            value,
         }
     }
 }
@@ -153,12 +178,14 @@ pub fn render(
         .text_size(FONT_CAPTION)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme.fg_dim)
-        .child(heading(Some(columns.address), "ADDRESS"))
+        .when_some(columns.address, |this, address| {
+            this.child(heading(Some(address), "ADDRESS"))
+        })
         .child(heading(None, "NAME"))
         .when(columns.data_type, |this| {
             this.child(heading(Some(TYPE), "TYPE"))
         })
-        .child(heading(Some(VALUE), "VALUE").text_right())
+        .child(heading(Some(columns.value), "VALUE").text_right())
         .when(columns.raw, |this| this.child(heading(Some(RAW), "RAW")))
         .when(columns.spark, |this| {
             this.child(heading(Some(SPARK), "LAST MINUTE"))
@@ -263,16 +290,18 @@ fn row(
         .when(selected, |this| this.bg(theme.selected))
         .when(!selected, |this| this.hover(move |style| style.bg(hover)))
         .on_click(cx.listener(move |model, _, _, cx| model.select_point(connection, point, cx)))
-        .child(
-            div()
-                .w(px(columns.address))
-                .flex_none()
-                .truncate()
-                .font_family(MONO)
-                .text_size(FONT_SMALL)
-                .text_color(theme.fg_muted)
-                .child(info.address.clone()),
-        )
+        .when_some(columns.address, |this, address| {
+            this.child(
+                div()
+                    .w(px(address))
+                    .flex_none()
+                    .truncate()
+                    .font_family(MONO)
+                    .text_size(FONT_SMALL)
+                    .text_color(theme.fg_muted)
+                    .child(info.address.clone()),
+            )
+        })
         .child(
             div()
                 .flex()
@@ -309,7 +338,7 @@ fn row(
         })
         .child(
             div()
-                .w(px(VALUE))
+                .w(px(columns.value))
                 .flex_none()
                 .flex()
                 .justify_end()
@@ -470,4 +499,73 @@ fn value(info: &PointInfo, reading: Reading, text: Option<&str>, theme: &Theme) 
             )
         })
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_narrow_pane_drops_the_address_before_the_name() {
+        // A two-pane split beside the sidebar and the inspector.
+        let columns = Columns::fitting(238.0, ADDRESS);
+        assert_eq!(columns.address, None);
+        assert!(!columns.actions && !columns.data_type);
+        assert!(columns.name >= 80.0, "name kept {}", columns.name);
+        let inner = 238.0 - 2.0 * f32::from(SPACE_7);
+        assert!(columns.name + f32::from(SPACE_5) + columns.value <= inner + 0.5);
+    }
+
+    #[test]
+    fn a_half_pane_keeps_address_name_and_value() {
+        let columns = Columns::fitting(388.0, ADDRESS);
+        assert_eq!(columns.address, Some(ADDRESS));
+        assert_eq!(columns.value, VALUE);
+        assert!(columns.name >= NAME_MIN);
+    }
+
+    #[test]
+    fn the_type_waits_until_the_name_is_comfortable() {
+        // An OPC UA table beside its browser: long addresses.
+        let columns = Columns::fitting(546.0, ADDRESS_MAX);
+        assert!(columns.actions);
+        assert!(!columns.data_type);
+        assert!(columns.name >= NAME_COMFORT);
+    }
+
+    #[test]
+    fn a_wide_pane_shows_every_column() {
+        let columns = Columns::fitting(1400.0, ADDRESS);
+        assert!(columns.raw && columns.spark && columns.data_type && columns.actions);
+        assert!(columns.name >= NAME_COMFORT);
+    }
+
+    #[test]
+    fn the_columns_never_overflow_the_pane() {
+        let gap = f32::from(SPACE_5);
+        for width in (200..1600).step_by(7) {
+            #[allow(clippy::cast_precision_loss)]
+            let width = width as f32;
+            let c = Columns::fitting(width, ADDRESS_MAX);
+            let used = c.address.map_or(0.0, |a| a + gap)
+                + c.name
+                + gap
+                + c.value
+                + [
+                    (c.data_type, TYPE),
+                    (c.spark, SPARK),
+                    (c.raw, RAW),
+                    (c.actions, ACTIONS),
+                ]
+                .iter()
+                .filter(|(shown, _)| *shown)
+                .map(|(_, w)| w + gap)
+                .sum::<f32>();
+            let inner = width - 2.0 * f32::from(SPACE_7);
+            assert!(
+                used <= inner.max(c.name + gap + c.value) + 0.5,
+                "{width}: {used} > {inner}"
+            );
+        }
+    }
 }

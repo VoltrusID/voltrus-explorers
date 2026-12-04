@@ -233,6 +233,7 @@ impl Render for AppModel {
                 Overlay::Palette(_) => this.child(palette::render(self, cx)),
                 Overlay::Editor(_) => this.child(editor::render(self, cx)),
                 Overlay::NewMenu { .. } => this.child(new_menu::render(self, cx)),
+                Overlay::PaneMenu { .. } => this.child(pane::menu(self, cx)),
             })
             // Above every overlay: a refused command can come from any of them.
             .child(licence::render(self, cx))
