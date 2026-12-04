@@ -6,8 +6,30 @@ use vt_ui::components::kbd;
 use vt_ui::theme::*;
 
 use crate::actions::PALETTE;
-use crate::model::palette::{self, Command, Mode};
+use crate::model::palette::{self, Command, Mode, Row};
 use crate::model::{AppModel, Overlay};
+
+/// Height of every palette line, entries and section labels alike (the list
+/// is uniform).
+const ROW: gpui::Pixels = px(32.0);
+
+/// Longest hint, in characters, shown beside an entry; about what fits the
+/// hint column at caption size.
+const HINT_CHARS: usize = 40;
+
+/// `text` cut at a word boundary to at most `limit` characters, with an
+/// ellipsis, so a hint never ends mid-word.
+fn shorten(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_owned();
+    }
+    let cut: String = text.chars().take(limit.saturating_sub(1)).collect();
+    let kept = match cut.rfind(' ') {
+        Some(space) if space > limit / 2 => &cut[..space],
+        _ => cut.as_str(),
+    };
+    format!("{}…", kept.trim_end_matches([' ', ',', '·', ':']))
+}
 
 pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
     let theme = theme(cx).clone();
@@ -15,8 +37,11 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         return div().into_any_element();
     };
     let mode = state.mode;
-    let count = palette::entries(model, mode, &state.query(cx)).len();
-    let title = match mode {
+    let query = state.query(cx);
+    let entries = palette::entries(model, mode, &query);
+    let count = entries.len();
+    let row_count = palette::rows(&entries, mode, &query).len();
+    let scope = match mode {
         Mode::Commands => "Commands",
         Mode::Themes => "Themes",
     };
@@ -24,7 +49,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
     let list =
         uniform_list(
             "palette-entries",
-            count,
+            row_count,
             cx.processor(
                 move |model: &mut AppModel, range: std::ops::Range<usize>, _, cx| {
                     let theme = vt_ui::theme::theme(cx).clone();
@@ -32,14 +57,33 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                         return Vec::new();
                     };
                     let selected = state.selected;
-                    let entries = palette::entries(model, mode, &state.query(cx));
+                    let query = state.query(cx);
+                    let entries = palette::entries(model, mode, &query);
+                    let rows = palette::rows(&entries, mode, &query);
                     let catalog = model.catalog.clone();
-                    entries
-                        .into_iter()
+                    rows[range.start.min(rows.len())..range.end.min(rows.len())]
+                        .iter()
                         .enumerate()
-                        .skip(range.start)
-                        .take(range.len())
-                        .map(|(index, entry)| {
+                        .map(|(offset, row)| {
+                            let row_index = range.start + offset;
+                            let index = match *row {
+                                Row::Header(section) => {
+                                    return div()
+                                        .id(("palette-section", row_index))
+                                        .flex()
+                                        .items_end()
+                                        .h(ROW)
+                                        .px(SPACE_5)
+                                        .pb(SPACE_2)
+                                        .text_size(FONT_CAPTION)
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(theme.fg_dim)
+                                        .child(section.label())
+                                        .into_any_element();
+                                }
+                                Row::Entry(index) => index,
+                            };
+                            let entry = &entries[index];
                             let active = index == selected;
                             let swatch = match &entry.command {
                                 Command::Theme(name) => catalog.get(name),
@@ -47,16 +91,30 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                             };
                             div()
                                 .id(("palette-entry", index))
+                                .relative()
                                 .flex()
                                 .items_center()
                                 .gap(SPACE_5)
-                                .h(px(36.0))
+                                .h(ROW)
                                 .w_full()
                                 .px(SPACE_5)
                                 .rounded(RADIUS_MD)
                                 .cursor_pointer()
-                                .when(active, |this| this.bg(theme.selected))
-                                .when(!active, |this| this.hover(|style| style.bg(theme.hover)))
+                                .when(active, |this| {
+                                    this.bg(theme.hover).child(
+                                        div()
+                                            .absolute()
+                                            .left_0()
+                                            .top(px(8.0))
+                                            .bottom(px(8.0))
+                                            .w(px(2.0))
+                                            .rounded(px(1.0))
+                                            .bg(theme.accent),
+                                    )
+                                })
+                                .when(!active, |this| {
+                                    this.hover(|style| style.bg(theme.hover.alpha(0.5)))
+                                })
                                 .on_click(cx.listener(move |model, _, window, cx| {
                                     model.run_palette_entry(index, window, cx);
                                 }))
@@ -66,7 +124,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                             div()
                                                 .flex()
                                                 .flex_none()
-                                                .size(px(22.0))
+                                                .size(px(18.0))
                                                 .rounded(RADIUS_SM)
                                                 .overflow_hidden()
                                                 .border_1()
@@ -74,31 +132,44 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                                 .bg(preview.bg)
                                                 .items_end()
                                                 .children(preview.series.iter().take(4).map(
-                                                    |color| div().flex_1().h(px(8.0)).bg(*color),
+                                                    |color| div().flex_1().h(px(6.0)).bg(*color),
                                                 )),
                                         )
                                     }
-                                    None => {
-                                        this.child(vt_ui::icon(entry.icon, ICON_MD, theme.fg_muted))
-                                    }
+                                    None => this.child(vt_ui::icon(
+                                        entry.icon,
+                                        ICON_MD,
+                                        if active { theme.accent } else { theme.fg_dim },
+                                    )),
                                 })
                                 .child(
                                     div()
                                         .flex_1()
                                         .min_w_0()
                                         .truncate()
-                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(if active { theme.fg } else { theme.fg_muted })
+                                        .when(active, |this| this.font_weight(FontWeight::MEDIUM))
                                         .child(entry.title.clone()),
                                 )
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .max_w(px(240.0))
-                                        .truncate()
-                                        .text_size(FONT_SMALL)
-                                        .text_color(theme.fg_dim)
-                                        .child(entry.detail.clone()),
-                                )
+                                .when(!entry.detail.is_empty(), |this| {
+                                    this.child(
+                                        div()
+                                            .flex_shrink()
+                                            .min_w_0()
+                                            .max_w(px(220.0))
+                                            .overflow_hidden()
+                                            .text_ellipsis()
+                                            .whitespace_nowrap()
+                                            .text_size(FONT_CAPTION)
+                                            .text_color(theme.fg_dim.alpha(if active {
+                                                1.0
+                                            } else {
+                                                0.75
+                                            }))
+                                            .child(shorten(&entry.detail, HINT_CHARS)),
+                                    )
+                                })
+                                .into_any_element()
                         })
                         .collect::<Vec<_>>()
                 },
@@ -139,20 +210,26 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                         .flex()
                         .flex_none()
                         .items_center()
-                        .gap(SPACE_4)
-                        .p(SPACE_6)
+                        .gap(SPACE_5)
+                        .h(px(52.0))
+                        .px(SPACE_7)
                         .border_b_1()
-                        .border_color(theme.border)
+                        .border_color(theme.border.alpha(0.6))
                         .child(vt_ui::icon(vt_ui::Icon::Search, ICON_LG, theme.fg_dim))
-                        .child(div().flex_1().child(state.input.clone()))
+                        .child(div().flex_1().min_w_0().child(state.input.clone()))
                         .child(
                             div()
+                                .flex_none()
+                                .px(SPACE_3)
+                                .py(px(1.0))
+                                .rounded(RADIUS_SM)
+                                .bg(theme.hover)
                                 .text_size(FONT_CAPTION)
                                 .text_color(theme.fg_dim)
-                                .child(title),
+                                .child(scope),
                         ),
                 )
-                .child(div().flex_1().min_h_0().py(SPACE_3).child(list))
+                .child(div().flex_1().min_h_0().py(SPACE_2).child(list))
                 .child(
                     div()
                         .flex()
@@ -160,11 +237,11 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                         .items_center()
                         .gap(SPACE_6)
                         .px(SPACE_6)
-                        .h(px(34.0))
+                        .h(px(30.0))
                         .border_t_1()
-                        .border_color(theme.border)
+                        .border_color(theme.border.alpha(0.6))
                         .text_size(FONT_CAPTION)
-                        .text_color(theme.fg_dim)
+                        .text_color(theme.fg_dim.alpha(0.8))
                         .child(
                             div()
                                 .flex()
@@ -198,4 +275,18 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                 ),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shorten;
+
+    #[test]
+    fn hints_are_cut_between_words() {
+        assert_eq!(shorten("Connection settings", 40), "Connection settings");
+        let long = "Subscribe to a broker's topics and publish to it";
+        let short = shorten(long, 40);
+        assert!(short.chars().count() <= 40, "{short}");
+        assert_eq!(short, "Subscribe to a broker's topics and…");
+    }
 }

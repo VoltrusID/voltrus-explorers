@@ -111,7 +111,7 @@ impl Palette {
             Mode::Commands => "Search connections and commands…",
             Mode::Themes => "Search themes…",
         };
-        let input = cx.new(|cx| TextInput::new(cx).placeholder(placeholder));
+        let input = cx.new(|cx| TextInput::new(cx).placeholder(placeholder).bare());
         let subscription = cx.subscribe_in(
             &input,
             window,
@@ -160,6 +160,8 @@ pub fn entries(model: &AppModel, mode: Mode, query: &str) -> Vec<Entry> {
             .collect(),
     };
     if query.trim().is_empty() {
+        // Grouped by section, in the order they were listed within one.
+        entries.sort_by_key(|entry| section(&entry.command) as u8);
         return entries;
     }
     let mut scored: Vec<(i32, Entry)> = entries
@@ -171,6 +173,79 @@ pub fn entries(model: &AppModel, mode: Mode, query: &str) -> Vec<Entry> {
         .collect();
     scored.sort_by_key(|a| std::cmp::Reverse(a.0));
     scored.into_iter().map(|(_, entry)| entry).collect()
+}
+
+/// The group an entry is listed under while the query is empty.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Section {
+    Connections,
+    Actions,
+    New,
+    View,
+    Themes,
+}
+
+impl Section {
+    pub fn label(self) -> &'static str {
+        match self {
+            Section::Connections => "Connections",
+            Section::Actions => "Actions",
+            Section::New => "New",
+            Section::View => "View",
+            Section::Themes => "Themes",
+        }
+    }
+}
+
+pub fn section(command: &Command) -> Section {
+    use Command::*;
+    match command {
+        Open(_) | Toggle(_) | Edit(_) => Section::Connections,
+        Dnp3(..) | SerialMacro(..) | ReadS7Plc(_) | NatsRequest | NatsJetStream => Section::Actions,
+        SplitRight | SplitDown | ClosePane | ToggleSidebar | ToggleInspector | View(_)
+        | ChooseTheme => Section::View,
+        Theme(_) => Section::Themes,
+        NewMaster | NewSlave | QuickStart | NewMqttClient | NewMqttBroker | MqttDemo
+        | NewBacnetClient | NewBacnetDevice | BacnetDemo | NewOpcuaClient | NewOpcuaServer
+        | OpcuaDemo | NewDnp3Master | NewDnp3Outstation | Dnp3Demo | NewEnipClient
+        | NewEnipAdapter | EnipDemo | NewSerialMonitor | NewSerialDevice | SerialDemo
+        | NewS7Client | NewS7Server | S7Demo | NewMtconnectClient | NewMtconnectAgent
+        | MtconnectDemo | NewFocasClient | NewFocasSimulator | FocasDemo | NewSecsGemClient
+        | NewSecsGemSimulator | SecsGemDemo | NewCanClient | NewCanSimulator | CanDemo
+        | NewNatsClient | NewNatsServer | NatsDemo | NewBleClient | BleDemo => Section::New,
+    }
+}
+
+/// One line of the palette list: a section label or an entry (by index into
+/// [`entries`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Row {
+    Header(Section),
+    Entry(usize),
+}
+
+/// The list's lines: section labels between groups while browsing (empty
+/// query, commands), plain ranked entries while searching.
+pub fn rows(entries: &[Entry], mode: Mode, query: &str) -> Vec<Row> {
+    let grouped = mode == Mode::Commands && query.trim().is_empty();
+    let mut rows = Vec::with_capacity(entries.len() + 6);
+    let mut current = None;
+    for (index, entry) in entries.iter().enumerate() {
+        let here = section(&entry.command);
+        if grouped && current != Some(here) {
+            rows.push(Row::Header(here));
+            current = Some(here);
+        }
+        rows.push(Row::Entry(index));
+    }
+    rows
+}
+
+/// The row showing entry `index`, for scrolling it into view.
+pub fn row_of(rows: &[Row], index: usize) -> usize {
+    rows.iter()
+        .position(|row| *row == Row::Entry(index))
+        .unwrap_or(index)
 }
 
 fn commands(model: &AppModel) -> Vec<Entry> {
@@ -474,4 +549,51 @@ fn commands(model: &AppModel) -> Vec<Entry> {
     entries.extend(super::secsgem::palette_entries());
     entries.extend(super::can::palette_entries());
     entries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(command: Command) -> Entry {
+        Entry {
+            title: SharedString::default(),
+            detail: SharedString::default(),
+            icon: Icon::Plus,
+            command,
+        }
+    }
+
+    #[test]
+    fn browsing_groups_entries_under_section_labels() {
+        let entries = [
+            entry(Command::Open(ConnectionId(1))),
+            entry(Command::NatsRequest),
+            entry(Command::NewMaster),
+            entry(Command::CanDemo),
+            entry(Command::SplitRight),
+        ];
+        let rows = rows(&entries, Mode::Commands, "");
+        assert_eq!(
+            rows,
+            vec![
+                Row::Header(Section::Connections),
+                Row::Entry(0),
+                Row::Header(Section::Actions),
+                Row::Entry(1),
+                Row::Header(Section::New),
+                Row::Entry(2),
+                Row::Entry(3),
+                Row::Header(Section::View),
+                Row::Entry(4),
+            ]
+        );
+        assert_eq!(row_of(&rows, 3), 6);
+        // Searching ranks entries without labels.
+        assert_eq!(rows_len(&entries, "modbus"), entries.len());
+    }
+
+    fn rows_len(entries: &[Entry], query: &str) -> usize {
+        rows(entries, Mode::Commands, query).len()
+    }
 }

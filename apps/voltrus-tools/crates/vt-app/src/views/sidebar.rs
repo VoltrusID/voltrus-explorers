@@ -165,13 +165,12 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
                 .px(SPACE_5)
                 .h(CONTROL_LG)
                 .rounded(RADIUS_MD)
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.surface)
+                // Borderless, like the palette it opens.
+                .bg(theme.hover.alpha(0.5))
                 .text_size(FONT_SMALL)
-                .text_color(theme.fg_muted)
+                .text_color(theme.fg_dim)
                 .cursor_pointer()
-                .hover(|style| style.bg(theme.hover))
+                .hover(|style| style.bg(theme.hover).text_color(theme.fg_muted))
                 .on_click(cx.listener(|model, _, window, cx| {
                     model.open_palette(Mode::Commands, window, cx);
                 }))

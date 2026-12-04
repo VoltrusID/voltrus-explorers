@@ -1112,16 +1112,20 @@ impl AppModel {
         let Overlay::Palette(palette) = &self.overlay else {
             return;
         };
-        let count = palette::entries(self, palette.mode, &palette.query(cx)).len();
+        let query = palette.query(cx);
+        let entries = palette::entries(self, palette.mode, &query);
+        let rows = palette::rows(&entries, palette.mode, &query);
+        let count = entries.len();
         if let Overlay::Palette(palette) = &mut self.overlay
             && count > 0
         {
             let current = isize::try_from(palette.selected).unwrap_or(0);
             let last = isize::try_from(count - 1).unwrap_or(0);
             palette.selected = usize::try_from((current + delta).clamp(0, last)).unwrap_or(0);
-            palette
-                .scroll
-                .scroll_to_item(palette.selected, gpui::ScrollStrategy::Center);
+            palette.scroll.scroll_to_item(
+                palette::row_of(&rows, palette.selected),
+                gpui::ScrollStrategy::Center,
+            );
         }
         self.preview_selected_theme(cx);
         cx.notify();
