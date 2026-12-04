@@ -8627,7 +8627,7 @@ dependencies = [
 
 [[package]]
 name = "vt-app"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "async-channel 2.5.0",
  "gpui",
@@ -8640,7 +8640,7 @@ dependencies = [
 
 [[package]]
 name = "vt-app-core"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "dirs 7.0.0",
  "regex",
@@ -8653,7 +8653,7 @@ dependencies = [
 
 [[package]]
 name = "vt-engine"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "async-channel 2.5.0",
  "async-nats",
@@ -8688,7 +8688,7 @@ dependencies = [
 
 [[package]]
 name = "vt-protocol"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -8696,7 +8696,7 @@ dependencies = [
 
 [[package]]
 name = "vt-store"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "reqwest",
  "security-framework",
@@ -8709,7 +8709,7 @@ dependencies = [
 
 [[package]]
 name = "vt-ui"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "gpui",
  "unicode-segmentation",
