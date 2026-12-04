@@ -6,13 +6,15 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use mt_mqtt::sparkplug::{SparkplugAliases, SparkplugTopic, pb};
 use mt_mqtt::{MqttClientConfig, MqttClientEvent, MqttMessage, MqttPubClient, MqttTlsConfig};
 use prost::Message as _;
-use rumqttc::{AsyncClient, Event, Outgoing};
+use rumqttc::{AsyncClient, ConnectionError, Event, Incoming, Outgoing};
 use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
 use vt_protocol::{
@@ -161,31 +163,58 @@ pub(crate) async fn run(
             }
         }
 
+        // One poll of the event loop stays in flight across ticks and
+        // commands: rumqttc reads, pings and (re)connects inside `poll`, so
+        // dropping it half-way would cancel a slow read or connect before it
+        // could fail, and a lost broker would go unnoticed.
+        let raw = client.raw_client().clone();
+        let mut pending = poll(client);
+        let mut ping_sent: Option<Instant> = None;
         let mut ticker = tokio::time::interval(TICK);
         ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             tokio::select! {
-                event = client.next_event() => match event {
-                    Some(MqttClientEvent::Message(message)) => {
-                        stats.frames += 1;
-                        topics.receive(&message, &filters, &mut traffic, client.raw_client(), out);
-                    }
-                    Some(MqttClientEvent::Rtt(ms)) => {
-                        stats.last_latency_us = ms.saturating_mul(1000);
-                    }
-                    None => {
-                        stats.errors += 1;
-                        let reason = format!("Lost the connection to {url}");
-                        out.log(LogLevel::Error, reason.clone());
-                        topics.flush(&mut stats, out);
-                        out.traffic(std::mem::take(&mut traffic));
-                        attempt = 1;
-                        if !retry(&mut control, attempt, &reason, out).await {
-                            break 'session;
+                (client, polled) = &mut pending => {
+                    match polled {
+                        Ok(Event::Incoming(Incoming::Publish(publish))) => {
+                            stats.frames += 1;
+                            let message = MqttMessage {
+                                topic: publish.topic,
+                                payload: publish.payload.to_vec(),
+                                qos: publish.qos.into(),
+                                retained: publish.retain,
+                            };
+                            topics.receive(&message, &filters, &mut traffic, &raw, out);
                         }
-                        continue 'session;
+                        Ok(Event::Outgoing(Outgoing::PingReq)) => ping_sent = Some(Instant::now()),
+                        Ok(Event::Incoming(Incoming::PingResp)) => {
+                            if let Some(sent) = ping_sent.take() {
+                                stats.last_latency_us =
+                                    u32::try_from(sent.elapsed().as_micros()).unwrap_or(u32::MAX);
+                            }
+                        }
+                        Ok(_) => {}
+                        // rumqttc would reconnect on the next poll, but say
+                        // so first: the session reconnects itself, with a
+                        // bounded connect and a backoff.
+                        Err(error) => {
+                            drop(client);
+                            stats.errors += 1;
+                            let reason = format!("Lost the connection to {url}: {error}");
+                            out.log(LogLevel::Error, reason.clone());
+                            topics.flush(&mut stats, out);
+                            out.traffic(std::mem::take(&mut traffic));
+                            out.stats(stats);
+                            reported = stats;
+                            attempt = 1;
+                            if !retry(&mut control, attempt, &reason, out).await {
+                                break 'session;
+                            }
+                            continue 'session;
+                        }
                     }
-                },
+                    pending = poll(client);
+                }
                 _ = ticker.tick() => {
                     topics.flush(&mut stats, out);
                     out.traffic(std::mem::take(&mut traffic));
@@ -196,18 +225,18 @@ pub(crate) async fn run(
                 }
                 command = control.recv() => match command {
                     None | Some(Control::Close) => {
-                        disconnect(&mut client).await;
+                        disconnect(&raw, &mut pending).await;
                         traffic.push(frame(Direction::Tx, "DISCONNECT".into(), String::new(), 0));
                         topics.flush(&mut stats, out);
                         out.traffic(std::mem::take(&mut traffic));
                         break 'session;
                     }
                     Some(Control::Write { point, value }) => {
-                        let result = topics.write(point, value, client.raw_client(), &mut traffic);
+                        let result = topics.write(point, value, &raw, &mut traffic);
                         out.written(point, result);
                     }
                     Some(Control::Publish { topic, payload, qos, retain }) => {
-                        let result = publish(client.raw_client(), &topic, payload.into_bytes(), qos, retain, &mut traffic);
+                        let result = publish(&raw, &topic, payload.into_bytes(), qos, retain, &mut traffic);
                         out.published(topic, result);
                     }
                     // Clients serve nothing, so there is nothing to hold.
@@ -237,16 +266,28 @@ fn config(spec: &MqttClientSpec, client_id: &str) -> MqttClientConfig {
     }
 }
 
-/// Say DISCONNECT and give the event loop a moment to send it.
-async fn disconnect(client: &mut MqttPubClient) {
-    if client.raw_client().try_disconnect().is_err() {
+/// One poll of the client's event loop. It owns the client, so the poll can
+/// outlive a `select!` iteration, and hands the client back when it is done.
+type Pending =
+    Pin<Box<dyn Future<Output = (MqttPubClient, Result<Event, ConnectionError>)> + Send>>;
+
+fn poll(mut client: MqttPubClient) -> Pending {
+    Box::pin(async move {
+        let polled = client.raw_eventloop_poll().await;
+        (client, polled)
+    })
+}
+
+/// Say DISCONNECT and give the event loop in flight a moment to send it.
+async fn disconnect(raw: &AsyncClient, pending: &mut Pending) {
+    if raw.try_disconnect().is_err() {
         return;
     }
     let _ = tokio::time::timeout(Duration::from_millis(500), async {
         loop {
-            match client.raw_eventloop_poll().await {
-                Ok(Event::Outgoing(Outgoing::Disconnect)) | Err(_) => break,
-                Ok(_) => {}
+            match pending.as_mut().await {
+                (_, Ok(Event::Outgoing(Outgoing::Disconnect)) | Err(_)) => break,
+                (client, Ok(_)) => *pending = poll(client),
             }
         }
     })
