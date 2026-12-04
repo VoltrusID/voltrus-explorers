@@ -36,6 +36,9 @@ impl NatsClient {
             })
             .connection_timeout(Duration::from_millis(config.connect_timeout_ms))
             .max_reconnects(2);
+        if let Some(ping) = config.ping_interval_ms {
+            opts = opts.ping_interval(Duration::from_millis(ping.max(1)));
+        }
 
         // Resolve effective auth: the new `auth` field wins; fall back to the
         // legacy username/password/token fields when it is `None`.
