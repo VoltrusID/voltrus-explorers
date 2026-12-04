@@ -6,7 +6,7 @@ edition.workspace = true
 [dependencies]
 mt-plc-types = { path = "../mt-plc-types" }
 prost = "0.13"
-rumqttc = "0.24"
+rumqttc = "0.25"
 tokio = { workspace = true }
 thiserror = { workspace = true }
 tracing = "0.1"
