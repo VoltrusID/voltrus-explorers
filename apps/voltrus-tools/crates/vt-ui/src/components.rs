@@ -418,10 +418,13 @@ impl Element for Truncated {
         // Shrinks to nothing as a flex item; the text is cut to fit.
         layout.min_size.width = px(0.0).into();
         let layout_id = window.request_measured_layout(layout, move |known, available, _, _| {
+            // Content-sized boxes get the whole line: a min-content of zero
+            // would collapse them to the ellipsis. Shrinking comes from the
+            // zero minimum width above, or a `min_w_0` or `overflow_hidden`
+            // parent.
             let width = known.width.unwrap_or(match available.width {
                 AvailableSpace::Definite(room) => full_width.min(room),
-                AvailableSpace::MinContent => px(0.0),
-                AvailableSpace::MaxContent => full_width,
+                AvailableSpace::MinContent | AvailableSpace::MaxContent => full_width,
             });
             size(width, known.height.unwrap_or(line_height))
         });
