@@ -342,23 +342,6 @@ pub(crate) fn state_color(state: &vt_protocol::SessionState, theme: &Theme) -> g
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::at_end;
-
-    #[test]
-    fn lists_follow_only_from_their_end() {
-        // Nothing to scroll yet.
-        assert!(at_end(0.0, 0.0, 24.0));
-        // At the end, or a row short of it after new rows arrived.
-        assert!(at_end(-480.0, 480.0, 24.0));
-        assert!(at_end(-456.0, 480.0, 24.0));
-        // Scrolled back to read: stay put.
-        assert!(!at_end(-100.0, 480.0, 24.0));
-        assert!(!at_end(0.0, 480.0, 24.0));
-    }
-}
-
 /// The icon that stands for `protocol` in badges (sidebar, pane header, New menu, welcome).
 pub(crate) fn protocol_icon(protocol: Protocol) -> Icon {
     match protocol {
@@ -375,5 +358,22 @@ pub(crate) fn protocol_icon(protocol: Protocol) -> Icon {
         Protocol::Mtconnect => Icon::Factory,
         Protocol::Focas => Icon::Cog,
         Protocol::SecsGem => Icon::Microchip,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::at_end;
+
+    #[test]
+    fn lists_follow_only_from_their_end() {
+        // Nothing to scroll yet.
+        assert!(at_end(0.0, 0.0, 24.0));
+        // At the end, or a row short of it after new rows arrived.
+        assert!(at_end(-480.0, 480.0, 24.0));
+        assert!(at_end(-456.0, 480.0, 24.0));
+        // Scrolled back to read: stay put.
+        assert!(!at_end(-100.0, 480.0, 24.0));
+        assert!(!at_end(0.0, 480.0, 24.0));
     }
 }

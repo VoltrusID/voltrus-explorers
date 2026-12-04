@@ -10,6 +10,7 @@ use vt_ui::theme::*;
 use super::cnc::beta_badge;
 use crate::model::AppModel;
 use crate::model::cnc::is_beta;
+use crate::model::editor::EditorKind;
 
 pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
     let theme = theme(cx).clone();
@@ -69,7 +70,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                 .flex_col()
                 .gap(SPACE_9)
                 .w_full()
-                .max_w(px(640.0))
+                .max_w(px(760.0))
                 .child(
                     div()
                         .flex()
@@ -127,26 +128,6 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                 .child(
                     div()
                         .flex()
-                        .gap(SPACE_4)
-                        .child(card(
-                            Icon::Table,
-                            "Live points",
-                            "Every register with its raw words, quality and a sparkline of the last minute.",
-                        ))
-                        .child(card(
-                            Icon::ChartLine,
-                            "GPU trends",
-                            "Multi-series charts that scroll at your display's refresh rate.",
-                        ))
-                        .child(card(
-                            Icon::Columns,
-                            "Side by side",
-                            "Split panes to watch a device and its simulator, or two views of one.",
-                        )),
-                )
-                .child(
-                    div()
-                        .flex()
                         .flex_col()
                         .gap(SPACE_4)
                         .child(
@@ -197,25 +178,78 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                             ),
                                     )
                                     .child(
-                                        Button::new(
-                                            ElementId::Name(
-                                                format!("welcome-demo-{}", protocol.monogram())
-                                                    .into(),
+                                        div()
+                                            .flex()
+                                            .flex_none()
+                                            .items_center()
+                                            .gap(SPACE_2)
+                                            .when(EditorKind::for_protocol(protocol, Role::Client).is_some(), |this| {
+                                                this.child(
+                                                    Button::new(
+                                                        ElementId::Name(format!("welcome-connect-{}", protocol.monogram()).into()),
+                                                        "Connect",
+                                                    )
+                                                    .icon(Icon::Plug)
+                                                    .compact()
+                                                    .tooltip(format!("A new {} connection to a real device", protocol.name()))
+                                                    .on_click(cx.listener(move |model, _, window, cx| {
+                                                        model.new_connection(protocol, Role::Client, window, cx);
+                                                    })),
+                                                )
+                                            })
+                                            .when(EditorKind::for_protocol(protocol, Role::Simulator).is_some(), |this| {
+                                                this.child(
+                                                    Button::new(
+                                                        ElementId::Name(format!("welcome-simulate-{}", protocol.monogram()).into()),
+                                                        "Simulate",
+                                                    )
+                                                    .icon(Icon::Server)
+                                                    .ghost()
+                                                    .compact()
+                                                    .tooltip(format!("Serve a simulated {} device on this computer", protocol.name()))
+                                                    .on_click(cx.listener(move |model, _, window, cx| {
+                                                        model.new_connection(protocol, Role::Simulator, window, cx);
+                                                    })),
+                                                )
+                                            })
+                                            .child(
+                                                Button::new(
+                                                    ElementId::Name(format!("welcome-demo-{}", protocol.monogram()).into()),
+                                                    "Demo",
+                                                )
+                                                .icon(Icon::Play)
+                                                .ghost()
+                                                .compact()
+                                                .tooltip(format!(
+                                                    "A simulated {} plant and a client, side by side",
+                                                    protocol.name()
+                                                ))
+                                                .on_click(cx.listener(move |model, _, _, cx| {
+                                                    model.start_demo(protocol, cx);
+                                                })),
                                             ),
-                                            "Demo",
-                                        )
-                                        .icon(Icon::Play)
-                                        .ghost()
-                                        .compact()
-                                        .tooltip(format!(
-                                            "A simulated {} plant and a client, side by side",
-                                            protocol.name()
-                                        ))
-                                        .on_click(cx.listener(move |model, _, _, cx| {
-                                            model.start_demo(protocol, cx);
-                                        })),
                                     )
                             }),
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(SPACE_4)
+                        .child(card(
+                            Icon::Table,
+                            "Live points",
+                            "Every register with its raw words, quality and a sparkline of the last minute.",
+                        ))
+                        .child(card(
+                            Icon::ChartLine,
+                            "Live trends",
+                            "Multi-series charts that scroll at your display's refresh rate.",
+                        ))
+                        .child(card(
+                            Icon::Columns,
+                            "Side by side",
+                            "Split panes to watch a device and its simulator, or two views of one.",
                         )),
                 )
                 .child(
