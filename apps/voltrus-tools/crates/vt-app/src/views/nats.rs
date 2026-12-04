@@ -6,7 +6,7 @@ use gpui::{AnyElement, Context, ElementId, FontWeight, Hsla, SharedString, div, 
 use vt_app_core::ConnectionId;
 use vt_protocol::{NatsStoredMessage, NatsStreamDetail};
 use vt_ui::Icon;
-use vt_ui::components::{Button, IconButton, field, section_label};
+use vt_ui::components::{Button, IconButton, field, section_label, truncated};
 use vt_ui::theme::*;
 
 use crate::model::AppModel;
@@ -301,10 +301,10 @@ pub fn jetstream(model: &AppModel, connection: ConnectionId, cx: &Context<AppMod
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .truncate()
+                                        .overflow_hidden()
                                         .font_family(MONO)
                                         .font_weight(FontWeight::MEDIUM)
-                                        .child(stream.name.clone()),
+                                        .child(truncated(stream.name.clone())),
                                 )
                                 .child(
                                     div()
@@ -317,16 +317,16 @@ pub fn jetstream(model: &AppModel, connection: ConnectionId, cx: &Context<AppMod
                         .child(
                             div()
                                 .pl(SPACE_7)
-                                .truncate()
+                                .overflow_hidden()
                                 .font_family(MONO)
                                 .text_size(FONT_SMALL)
                                 .text_color(theme.fg_dim)
-                                .child(format!(
+                                .child(truncated(format!(
                                     "{} · {} · {}",
                                     stream.subjects.join(" "),
                                     bytes(stream.bytes),
                                     plural(stream.consumers, "consumer", "consumers")
-                                )),
+                                ))),
                         );
                     let detail = is_open.then(|| {
                         stream_detail(
@@ -393,22 +393,22 @@ fn stream_detail(
                         .child(
                             div()
                                 .font_family(MONO)
-                                .truncate()
-                                .child(consumer.name.clone()),
+                                .overflow_hidden()
+                                .child(truncated(consumer.name.clone())),
                         )
                         .child(
                             div()
                                 .font_family(MONO)
                                 .text_size(FONT_SMALL)
                                 .text_color(theme.fg_dim)
-                                .truncate()
-                                .child(format!(
+                                .overflow_hidden()
+                                .child(truncated(format!(
                                     "{}{} · {} pending · {} unacked",
                                     consumer.kind,
                                     if consumer.durable { ", durable" } else { "" },
                                     consumer.pending,
                                     consumer.ack_pending
-                                )),
+                                ))),
                         ),
                 )
                 .when(consumer.kind == "pull", |this| {
@@ -562,24 +562,24 @@ fn message_list(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .truncate()
+                                .overflow_hidden()
                                 .text_color(theme.fg_muted)
-                                .child(message.subject.clone()),
+                                .child(truncated(message.subject.clone())),
                         ),
                 )
                 .child(
                     div()
-                        .truncate()
+                        .overflow_hidden()
                         .font_family(MONO)
                         .text_size(FONT_SMALL)
-                        .child(
+                        .child(truncated(
                             message
                                 .payload
                                 .lines()
                                 .next()
                                 .unwrap_or_default()
                                 .to_owned(),
-                        ),
+                        )),
                 )
         }))
 }

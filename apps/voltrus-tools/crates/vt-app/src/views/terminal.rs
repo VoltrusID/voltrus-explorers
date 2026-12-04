@@ -9,7 +9,9 @@ use gpui::{
 use vt_app_core::ConnectionId;
 use vt_protocol::{Direction, LineEnding, SessionSpec};
 use vt_ui::Icon;
-use vt_ui::components::{Button, IconButton, Segment, checkbox, empty_state, kbd, pill, segmented};
+use vt_ui::components::{
+    Button, IconButton, Segment, checkbox, empty_state, kbd, pill, segmented, truncated,
+};
 use vt_ui::theme::*;
 
 use super::{clock, follow_end};
@@ -131,10 +133,10 @@ pub fn render(
                     .child(
                         div()
                             .max_w(px(180.0))
-                            .truncate()
+                            .overflow_hidden()
                             .font_family(MONO)
                             .text_color(theme.fg)
-                            .child(file),
+                            .child(truncated(file)),
                     ),
             )
         })
@@ -272,9 +274,9 @@ pub fn render(
                                                 div()
                                                     .w(px(HEX_COLUMN.min(text_width)))
                                                     .flex_none()
-                                                    .truncate()
+                                                    .overflow_hidden()
                                                     .text_color(theme.fg)
-                                                    .child(text),
+                                                    .child(truncated(text)),
                                             )
                                             // The ASCII column only where it fits.
                                             .when(text_width > HEX_COLUMN + 60.0, |this| {
@@ -290,13 +292,13 @@ pub fn render(
                                                 div()
                                                     .w(px(text_width))
                                                     .flex_none()
-                                                    .truncate()
+                                                    .overflow_hidden()
                                                     .text_color(if tx {
                                                         theme.info
                                                     } else {
                                                         theme.fg
                                                     })
-                                                    .child(text),
+                                                    .child(truncated(text)),
                                             )
                                         }
                                     }),
@@ -519,7 +521,7 @@ fn send_bar(
                                 .min_w_0()
                                 .text_color(color)
                                 .child(vt_ui::icon(glyph, ICON_SM, color))
-                                .child(div().truncate().child(text)),
+                                .child(div().overflow_hidden().child(truncated(text))),
                         )
                     })
                     .when(history > 0 && !compact, |this| {

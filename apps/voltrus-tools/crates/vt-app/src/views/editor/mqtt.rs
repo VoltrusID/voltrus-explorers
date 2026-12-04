@@ -5,7 +5,9 @@ use gpui::{AnyElement, Context, ElementId, FontWeight, div, px};
 use vt_engine::templates;
 use vt_protocol::MqttQos;
 use vt_ui::Icon;
-use vt_ui::components::{Button, IconButton, Segment, checkbox, field, section_label, segmented};
+use vt_ui::components::{
+    Button, IconButton, Segment, checkbox, field, section_label, segmented, truncated,
+};
 use vt_ui::theme::*;
 
 use super::{on_edit, row};
@@ -247,10 +249,10 @@ pub(super) fn broker(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement 
                         .child(div().font_weight(FontWeight::MEDIUM).child(title))
                         .child(
                             div()
-                                .truncate()
+                                .overflow_hidden()
                                 .text_size(FONT_SMALL)
                                 .text_color(theme.fg_muted)
-                                .child(detail),
+                                .child(truncated(detail)),
                         ),
                 )
         });

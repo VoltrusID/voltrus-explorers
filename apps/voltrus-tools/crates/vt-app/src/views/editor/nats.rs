@@ -5,7 +5,9 @@ use gpui::{AnyElement, Context, ElementId, FontWeight, div, px};
 use vt_app_core::forms::NatsAuthKind;
 use vt_engine::templates;
 use vt_ui::Icon;
-use vt_ui::components::{Button, IconButton, Segment, checkbox, field, section_label, segmented};
+use vt_ui::components::{
+    Button, IconButton, Segment, checkbox, field, section_label, segmented, truncated,
+};
 use vt_ui::theme::*;
 
 use super::{on_edit, row};
@@ -119,15 +121,17 @@ pub(super) fn client(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement 
                         .flex_col()
                         .flex_1()
                         .min_w_0()
-                        .child(div().font_family(MONO).truncate().child(if chosen {
-                            if fields.creds_file.is_empty() {
-                                "credentials".to_owned()
+                        .child(div().font_family(MONO).overflow_hidden().child(truncated(
+                            if chosen {
+                                if fields.creds_file.is_empty() {
+                                    "credentials".to_owned()
+                                } else {
+                                    fields.creds_file.clone()
+                                }
                             } else {
-                                fields.creds_file.clone()
-                            }
-                        } else {
-                            "No file chosen".to_owned()
-                        }))
+                                "No file chosen".to_owned()
+                            },
+                        )))
                         .child(
                             div()
                                 .text_size(FONT_SMALL)
@@ -288,10 +292,10 @@ pub(super) fn server(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement 
                         .child(div().font_weight(FontWeight::MEDIUM).child(title))
                         .child(
                             div()
-                                .truncate()
+                                .overflow_hidden()
                                 .text_size(FONT_SMALL)
                                 .text_color(theme.fg_muted)
-                                .child(detail),
+                                .child(truncated(detail)),
                         ),
                 )
         });

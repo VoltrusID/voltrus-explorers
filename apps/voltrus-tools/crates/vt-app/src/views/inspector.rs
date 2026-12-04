@@ -6,7 +6,7 @@ use gpui::{AnyElement, Context, FontWeight, SharedString, div, px};
 use vt_protocol::{Protocol, Quality, Role, SessionSpec};
 use vt_ui::Icon;
 use vt_ui::chart::format_value;
-use vt_ui::components::{Button, divider, pill, section_label};
+use vt_ui::components::{Button, divider, pill, section_label, truncated, truncated_with_tooltip};
 use vt_ui::theme::*;
 
 use super::ble;
@@ -215,11 +215,11 @@ fn point_detail(
                                 .font_family(MONO)
                                 .when(text_value.is_none(), |this| this.text_size(FONT_VALUE))
                                 .when(text_value.is_some(), |this| {
-                                    this.text_size(FONT_TITLE).min_w_0().truncate()
+                                    this.text_size(FONT_TITLE).min_w_0().overflow_hidden()
                                 })
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(if good { theme.fg } else { theme.danger })
-                                .child(big_value),
+                                .child(truncated(big_value)),
                         )
                         .when(!info.unit.is_empty(), |this| {
                             this.child(
@@ -740,7 +740,7 @@ fn serial_card(
             .gap(SPACE_4)
             .text_size(FONT_SMALL)
             .child(div().flex_none().text_color(theme.fg_muted).child(label))
-            .child(div().min_w_0().truncate().font_family(MONO).child(value))
+            .child(truncated_with_tooltip(label, value).font_family(MONO))
     };
     let mut card = div()
         .flex()

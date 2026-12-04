@@ -7,7 +7,9 @@ use gpui::{AnyElement, Context, ElementId, SharedString, div, px};
 use vt_engine::ble::gatt;
 use vt_protocol::BleFormat;
 use vt_ui::Icon;
-use vt_ui::components::{Button, Segment, field, pill, section_label, segmented};
+use vt_ui::components::{
+    Button, Segment, field, pill, section_label, segmented, truncated_with_tooltip,
+};
 use vt_ui::theme::*;
 
 use crate::model::AppModel;
@@ -36,12 +38,9 @@ pub fn card(live: &Live, point: u32, state: &BleState, cx: &Context<AppModel>) -
             .text_size(FONT_SMALL)
             .child(div().flex_none().text_color(theme.fg_muted).child(label))
             .child(
-                div()
-                    .min_w_0()
-                    .truncate()
+                truncated_with_tooltip(label, value)
                     .font_family(MONO)
-                    .text_color(theme.fg)
-                    .child(value),
+                    .text_color(theme.fg),
             )
     };
     let mut supports = Vec::new();

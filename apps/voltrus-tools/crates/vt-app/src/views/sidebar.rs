@@ -7,6 +7,7 @@ use vt_protocol::Role;
 use vt_ui::Icon;
 use vt_ui::components::{
     Button, IconButton, brand_mark, kbd, protocol_badge, section_label, status_dot,
+    truncated_with_tooltip,
 };
 use vt_ui::theme::*;
 
@@ -276,20 +277,16 @@ fn row(model: &AppModel, connection: &Connection, cx: &mut Context<AppModel>) ->
                 .flex_1()
                 .min_w_0()
                 .child(
-                    div()
-                        .truncate()
+                    truncated_with_tooltip("name", connection.name.clone())
                         .text_size(FONT_BODY)
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.fg)
-                        .child(connection.name.clone()),
+                        .text_color(theme.fg),
                 )
                 .child(
-                    div()
-                        .truncate()
+                    truncated_with_tooltip("address", connection.spec.address())
                         .font_family(MONO)
                         .text_size(FONT_CAPTION)
-                        .text_color(theme.fg_dim)
-                        .child(connection.spec.address()),
+                        .text_color(theme.fg_dim),
                 ),
         )
         .child(

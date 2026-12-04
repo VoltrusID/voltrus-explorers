@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, div, px};
 use vt_protocol::{FocasProfile, MtconnectTemplate};
 use vt_ui::Icon;
-use vt_ui::components::{Segment, checkbox, field, pill, section_label, segmented};
+use vt_ui::components::{Segment, checkbox, field, pill, section_label, segmented, truncated};
 use vt_ui::theme::*;
 
 use super::{on_edit, row};
@@ -69,10 +69,10 @@ fn card(
                 .child(div().font_weight(FontWeight::MEDIUM).child(title))
                 .child(
                     div()
-                        .truncate()
+                        .overflow_hidden()
                         .text_size(FONT_SMALL)
                         .text_color(theme.fg_muted)
-                        .child(description),
+                        .child(truncated(description)),
                 ),
         )
 }

@@ -5,7 +5,9 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, ElementId, FontWeight, div, px};
 use vt_engine::templates;
 use vt_ui::Icon;
-use vt_ui::components::{Button, IconButton, Segment, checkbox, field, section_label, segmented};
+use vt_ui::components::{
+    Button, IconButton, Segment, checkbox, field, section_label, segmented, truncated,
+};
 use vt_ui::theme::*;
 
 use super::{on_edit, row};
@@ -271,14 +273,14 @@ pub fn server(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                         )
                         .child(
                             div()
-                                .truncate()
+                                .overflow_hidden()
                                 .text_size(FONT_SMALL)
                                 .text_color(theme.fg_muted)
-                                .child(format!(
+                                .child(truncated(format!(
                                     "{} · {} tags",
                                     template.description,
                                     template.points.len()
-                                )),
+                                ))),
                         ),
                 )
         })

@@ -7,7 +7,7 @@ use vt_app_core::forms::CanAdapterKind;
 use vt_protocol::{CAN_BITRATES, CAN_DATA_BITRATES, CanDbc, short_port};
 use vt_ui::Icon;
 use vt_ui::components::{
-    Button, IconButton, Segment, checkbox, field, pill, section_label, segmented,
+    Button, IconButton, Segment, checkbox, field, pill, section_label, segmented, truncated,
 };
 use vt_ui::theme::*;
 
@@ -186,10 +186,10 @@ fn adapter_picker(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                         .when(!choice.detail.is_empty(), |this| {
                             this.child(
                                 div()
-                                    .truncate()
+                                    .overflow_hidden()
                                     .text_size(FONT_SMALL)
                                     .text_color(theme.fg_muted)
-                                    .child(choice.detail),
+                                    .child(truncated(choice.detail)),
                             )
                         }),
                 )
