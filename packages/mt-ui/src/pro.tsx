@@ -22,9 +22,14 @@ interface ProContextValue {
   /** The last status this device had until the backend answers (`null` on a first launch: Pro stays locked meanwhile). */
   status: StoreStatus | null;
   pro: boolean;
-  /** True when Pro is unlocked; otherwise opens the upsell for `feature` and returns false. */
-  requirePro: (feature: string) => boolean;
-  openUpsell: (feature?: string) => void;
+  /**
+   * True when Pro is unlocked; otherwise opens the upsell for `feature` and returns false. `limit` names a free-tier
+   * count limit for the daily ping (`values`, `tags`, `profiles`...); without it the feature text is used.
+   */
+  requirePro: (feature: string, limit?: string) => boolean;
+  openUpsell: (feature?: string, limit?: string) => void;
+  /** Counts one hit of a free limit for the daily ping (free users only). */
+  noteLimit: (limit: string) => void;
   /** Replaces the status after a command that returned a new one (for example removing a licence key). */
   applyStatus: (status: StoreStatus) => void;
 }
@@ -34,6 +39,15 @@ const ProContext = createContext<ProContextValue | null>(null);
 /** Event the backend sends when the status changes on its own (mt-store `STATUS_EVENT`). */
 const STATUS_EVENT = "store-status";
 const CACHE_KEY = "mt-store-status";
+
+/** Reports a free-limit hit to mt-store for the daily ping; does nothing in source builds. Never throws. */
+export function reportLimitHit(limit: string) {
+  try {
+    invoke("usage_limit_hit", { limit }).catch(() => { /* no backend (tests, a browser preview) */ });
+  } catch {
+    // no Tauri bridge
+  }
+}
 
 function isStatus(v: unknown): v is StoreStatus {
   if (!v || typeof v !== "object") return false;
@@ -113,16 +127,21 @@ export function ProProvider({ appName, features, children }: ProProviderProps) {
   }, [setStatus]);
   const pro = status?.pro ?? false;
 
-  const openUpsell = useCallback((feature?: string) => {
+  const noteLimit = useCallback((limit: string) => {
+    if (!pro) reportLimitHit(limit);
+  }, [pro]);
+
+  const openUpsell = useCallback((feature?: string, limit?: string) => {
     setError(null);
     setNotice(null);
     setUpsell({ feature });
-  }, []);
+    if (limit ?? feature) noteLimit((limit ?? feature)!);
+  }, [noteLimit]);
 
   const requirePro = useCallback(
-    (feature: string) => {
+    (feature: string, limit?: string) => {
       if (pro) return true;
-      openUpsell(feature);
+      openUpsell(feature, limit);
       return false;
     },
     [pro, openUpsell],
@@ -173,8 +192,8 @@ export function ProProvider({ appName, features, children }: ProProviderProps) {
   };
 
   const value = useMemo(
-    () => ({ status, pro, requirePro, openUpsell, applyStatus: setStatus }),
-    [status, pro, requirePro, openUpsell, setStatus],
+    () => ({ status, pro, requirePro, openUpsell, noteLimit, applyStatus: setStatus }),
+    [status, pro, requirePro, openUpsell, noteLimit, setStatus],
   );
 
   return (
@@ -290,6 +309,49 @@ export function ProBadge() {
   );
 }
 
+const noticed = new Set<string>();
+
+/**
+ * For limits that apply silently (only the first N items update live): counts one hit per launch while `active`.
+ */
+export function useLimitNotice(limit: string, active: boolean) {
+  const { pro, status } = useProStatus();
+  useEffect(() => {
+    // Wait for the real status so a Pro user is never counted from the first frames.
+    if (!active || pro || !status || noticed.has(limit)) return;
+    noticed.add(limit);
+    reportLimitHit(limit);
+  }, [limit, active, pro, status]);
+}
+
+interface PingSetting {
+  available: boolean;
+  enabled: boolean;
+}
+
+/**
+ * Opt-out of the anonymous daily "app opened" ping (mt-store `ping`). Shown only in builds that send it.
+ */
+export function UsagePingToggle() {
+  const [setting, setSetting] = useState<PingSetting | null>(null);
+  useEffect(() => {
+    let live = true;
+    invoke<PingSetting>("usage_ping_state").then((s) => { if (live) setSetting(s); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+  if (!setting?.available) return null;
+  const toggle = (enabled: boolean) => {
+    setSetting({ ...setting, enabled });
+    invoke<PingSetting>("usage_ping_set", { enabled }).then(setSetting).catch(() => {});
+  };
+  return (
+    <label className="vt-check" title="Once a day: app version, platform, a random install id, free or Pro, and how often a free limit was hit. Nothing else. Also off with VOLTRUS_NO_PING=1.">
+      <input type="checkbox" checked={setting.enabled} onChange={(e) => toggle(e.target.checked)} />
+      Send an anonymous daily usage ping
+    </label>
+  );
+}
+
 /** Pro row for an About dialog: state plus purchase/restore/activate entry point. Hidden in source builds. */
 export function ProAboutRow() {
   const { status, openUpsell, applyStatus } = useProStatus();
@@ -320,6 +382,7 @@ export function ProAboutRow() {
         )}
       </div>
       {error && <Callout tone="danger">{error}</Callout>}
+      <UsagePingToggle />
     </div>
   );
 }

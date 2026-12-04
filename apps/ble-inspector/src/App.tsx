@@ -224,7 +224,7 @@ function App() {
 
   const handleConnect = useCallback(async (device: BleDevice) => {
     if (devices.some((d) => d.connected && d.id !== device.id)) {
-      if (!requirePro("Several connected devices")) return;
+      if (!requirePro("Several connected devices", "devices")) return;
     }
     try {
       await invoke("connect_device", { id: device.id });
@@ -303,7 +303,7 @@ function App() {
       }
       return;
     }
-    if (subscribed.size >= 1 && !requirePro("Several notifications at once")) return;
+    if (subscribed.size >= 1 && !requirePro("Several notifications at once", "notifications")) return;
     try {
       await invoke("subscribe_characteristic", {
         deviceId: selectedDevice.id,

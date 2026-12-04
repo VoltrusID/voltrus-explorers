@@ -38,7 +38,7 @@ import {
   Tabs,
   ProAboutRow,
   ProBadge,
-  useProStatus,
+  useLimitNotice, useProStatus,
   saveTextFile,
   openTextFile,
   SheetSelect,
@@ -282,6 +282,7 @@ function App() {
     const wanted = watchedTags ?? tags;
     return pro ? wanted : orderedTags.slice(0, FREE_POLL_TAGS);
   }, [pro, watchedTags, tags, orderedTags]);
+  useLimitNotice("tags", (watchedTags ?? tags).length > FREE_POLL_TAGS);
   const [log, setLog] = useState<LogEntry[]>([]);
   const [editingTag, setEditingTag] = useState<{ name: string; currentValue: string; type?: string } | null>(null);
   const [showInfo, setShowInfo] = useState(false);
@@ -498,7 +499,7 @@ function App() {
     const name = watchName.trim();
     if (!watch || !name) return;
     const isNew = !watchLists.some((l) => l.name === name);
-    if (isNew && watchLists.length >= FREE_WATCHLIST_LIMIT && !requirePro("More than one saved watch list")) return;
+    if (isNew && watchLists.length >= FREE_WATCHLIST_LIMIT && !requirePro("More than one saved watch list", "watchlists")) return;
     setWatchLists(upsertWatchLists([{ name, tags: watch.tags }]));
     setWatch({ name, tags: watch.tags });
     setWatchName(name);
@@ -533,7 +534,7 @@ function App() {
           return;
         }
         const merged = mergeWatchLists(watchLists, parsed);
-        if (merged.length > watchLists.length && merged.length > FREE_WATCHLIST_LIMIT && !requirePro("More than one saved watch list")) return;
+        if (merged.length > watchLists.length && merged.length > FREE_WATCHLIST_LIMIT && !requirePro("More than one saved watch list", "watchlists")) return;
         setWatchLists(upsertWatchLists(parsed));
         addLog("info", `Imported ${parsed.length} watch list${parsed.length === 1 ? "" : "s"} from ${file.path}`);
         applyWatch(parsed[0]);

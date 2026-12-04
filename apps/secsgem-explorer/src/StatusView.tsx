@@ -34,12 +34,12 @@ export default function StatusView({ sv, pro, requirePro, trending, trendLabel, 
 
   const toggleLive = () => {
     if (sv.live) return sv.setLive(false);
-    if (!liveSelectionAllowed(selected.size, pro) && !requirePro("More than 10 live status variables")) return;
+    if (!liveSelectionAllowed(selected.size, pro) && !requirePro("More than 10 live status variables", "variables")) return;
     sv.setLive(true);
   };
 
   const select = (id: number) => {
-    if (!selected.has(id) && !liveSelectionAllowed(selected.size + 1, pro) && sv.live && !requirePro("More than 10 live status variables")) return;
+    if (!selected.has(id) && !liveSelectionAllowed(selected.size + 1, pro) && sv.live && !requirePro("More than 10 live status variables", "variables")) return;
     sv.toggle(id);
   };
 

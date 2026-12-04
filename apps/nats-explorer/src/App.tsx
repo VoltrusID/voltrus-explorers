@@ -385,7 +385,7 @@ export default function App() {
   // -------------------------------------------------------------------------
   // Saved connection profiles. The free tier keeps one; secrets are never persisted (see profiles.ts).
   const openSaveProfile = () => {
-    if (profiles.length >= FREE_PROFILE_LIMIT && !requirePro("More than one saved connection profile")) return;
+    if (profiles.length >= FREE_PROFILE_LIMIT && !requirePro("More than one saved connection profile", "profiles")) return;
     setSaveAsName(selectedProfile || clientHost);
     setSaveAsOpen(true);
   };
@@ -394,7 +394,7 @@ export default function App() {
     const name = saveAsName.trim();
     if (!name) return;
     const isNew = !profiles.some((x) => x.name === name);
-    if (isNew && profiles.length >= FREE_PROFILE_LIMIT && !requirePro("More than one saved connection profile")) return;
+    if (isNew && profiles.length >= FREE_PROFILE_LIMIT && !requirePro("More than one saved connection profile", "profiles")) return;
     const p: ConnProfile = {
       name,
       host: clientHost,

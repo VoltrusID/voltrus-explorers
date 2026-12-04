@@ -21,7 +21,7 @@ import {
   Toolbar,
   noteDeviceError,
   noteDeviceSuccess,
-  useProStatus,
+  useLimitNotice, useProStatus,
   withUtm,
 } from "@mactools/ui";
 import type { LogEntry } from "@mactools/ui";
@@ -134,6 +134,7 @@ function App() {
   const [obs, setObs] = useState<Map<string, Observation>>(new Map());
   const items = useMemo<Item[]>(() => (devices ? flattenItems(devices) : []), [devices]);
   const liveIds = useMemo(() => (pro ? null : liveIdSet(items, FREE_LIVE_ITEMS)), [pro, items]);
+  useLimitNotice("items", items.length > FREE_LIVE_ITEMS);
   const liveRef = useRef<Set<string> | null>(null);
   liveRef.current = liveIds;
 
@@ -273,7 +274,7 @@ function App() {
   const saveProfile = useCallback((name: string) => {
     const n = name.trim();
     if (!n) return;
-    if (needsPro(profiles, n, pro) && !requirePro("More than one saved connection profile")) return;
+    if (needsPro(profiles, n, pro) && !requirePro("More than one saved connection profile", "profiles")) return;
     const next = [...profiles.filter((p) => p.name !== n), profileOf(connType, formValues, n)];
     setProfiles(next);
     saveProfiles(next);

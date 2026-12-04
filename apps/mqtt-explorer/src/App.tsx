@@ -797,7 +797,7 @@ function App() {
 
   // Save the current form fields (+ TLS) as a named profile. The free tier keeps one profile.
   const openSaveProfile = useCallback(() => {
-    if (profiles.length >= FREE_PROFILE_LIMIT && !requirePro("More than one saved connection profile")) return;
+    if (profiles.length >= FREE_PROFILE_LIMIT && !requirePro("More than one saved connection profile", "profiles")) return;
     setSaveAsName(selectedProfile || String(formValues.host || "broker"));
     setSaveAsOpen(true);
   }, [profiles.length, requirePro, selectedProfile, formValues.host]);
@@ -806,7 +806,7 @@ function App() {
     const name = saveAsName.trim();
     if (!name) return;
     const isNew = !profiles.some((x) => x.name === name);
-    if (isNew && profiles.length >= FREE_PROFILE_LIMIT && !requirePro("More than one saved connection profile")) return;
+    if (isNew && profiles.length >= FREE_PROFILE_LIMIT && !requirePro("More than one saved connection profile", "profiles")) return;
     const p: ConnProfile = {
       name,
       host: String(formValues.host ?? ""),

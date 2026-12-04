@@ -57,7 +57,7 @@ export default function TagsPanel({ device, onLoadSim }: Props) {
     if (editingId) {
       setDeviceTags(device.id, (prev) => prev.map((t) => (t.id === editingId ? { ...t, ...tag } : t)));
     } else {
-      if (tags.length >= FREE_TAG_LIMIT && !requirePro("More than 10 live tags")) return;
+      if (tags.length >= FREE_TAG_LIMIT && !requirePro("More than 10 live tags", "tags")) return;
       setDeviceTags(device.id, (prev) => [...prev, { id: uid(), ...tag }]);
     }
     reset();

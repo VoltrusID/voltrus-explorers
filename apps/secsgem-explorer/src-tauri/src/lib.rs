@@ -174,7 +174,7 @@ pub fn run() {
             sim_start, sim_stop, sim_view, sim_action,
             open_url,
             mt_store::request_review, mt_store::store_status, mt_store::store_purchase, mt_store::store_restore,
-            mt_store::store_activate, mt_store::store_deactivate,
+            mt_store::store_activate, mt_store::store_deactivate, mt_store::usage_ping_state, mt_store::usage_ping_set, mt_store::usage_limit_hit,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

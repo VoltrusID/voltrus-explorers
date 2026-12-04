@@ -201,7 +201,7 @@ pub fn run() {
             sim_start, sim_stop, sim_state, sim_action,
             open_url,
             mt_store::request_review, mt_store::store_status, mt_store::store_purchase, mt_store::store_restore,
-            mt_store::store_activate, mt_store::store_deactivate,
+            mt_store::store_activate, mt_store::store_deactivate, mt_store::usage_ping_state, mt_store::usage_ping_set, mt_store::usage_limit_hit,
             mt_update::update_supported, mt_update::update_check, mt_update::update_download, mt_update::update_install, mt_update::update_open_download,
         ])
         .build(context)

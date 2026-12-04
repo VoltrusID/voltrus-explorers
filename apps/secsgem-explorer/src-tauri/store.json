@@ -8,5 +8,6 @@
     "server": "https://dl-secsgem-explorer.voltrus.id",
     "buy_url": "https://console.voltrus.id/checkout/p/a7bfae63-8d11-4e19-bae7-f7b1b41cade4",
     "price": "$39.99"
-  }
+  },
+  "ping": "https://dl-secsgem-explorer.voltrus.id/ping"
 }

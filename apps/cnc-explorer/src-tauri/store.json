@@ -8,5 +8,6 @@
     "server": "https://dl-cnc-explorer.voltrus.id",
     "buy_url": "https://console.voltrus.id/checkout/p/6f42df6e-6dd2-46f1-af23-72d2e074534c",
     "price": "$39.99"
-  }
+  },
+  "ping": "https://dl-cnc-explorer.voltrus.id/ping"
 }

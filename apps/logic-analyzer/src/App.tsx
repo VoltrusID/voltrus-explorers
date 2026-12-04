@@ -247,7 +247,7 @@ function App() {
 
   const run = useCallback(async () => {
     setError(null);
-    if (samples > FREE_SAMPLES && !requirePro(`Captures longer than ${fmtSamples(FREE_SAMPLES)} samples`)) return;
+    if (samples > FREE_SAMPLES && !requirePro(`Captures longer than ${fmtSamples(FREE_SAMPLES)} samples`, "samples")) return;
     if (trigger.kind === "pattern" && !requirePro("Pattern triggers")) return;
     let source: Source;
     let chans = channels;

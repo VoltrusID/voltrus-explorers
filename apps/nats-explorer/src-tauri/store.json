@@ -8,5 +8,6 @@
     "server": "https://dl-nats-explorer.voltrus.id",
     "buy_url": "https://console.voltrus.id/checkout/p/b5bea778-4f94-40cf-8bde-e3d6e5618d0c",
     "price": "$29.99"
-  }
+  },
+  "ping": "https://dl-nats-explorer.voltrus.id/ping"
 }

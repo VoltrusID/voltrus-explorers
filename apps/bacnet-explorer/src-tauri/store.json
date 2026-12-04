@@ -6,5 +6,6 @@
   },
   "paid_since": {
     "date": "2026-10-28T00:00:00Z"
-  }
+  },
+  "ping": "https://dl-bacnet-explorer.voltrus.id/ping"
 }
