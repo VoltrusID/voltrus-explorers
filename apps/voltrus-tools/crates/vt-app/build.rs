@@ -22,18 +22,21 @@ fn windows_resources() {
     for path in [&icon, &manifest] {
         println!("cargo:rerun-if-changed={}", path.display());
     }
-    // The .rc names the files by absolute path, so rc.exe finds them from
-    // any working directory.
+    // The .rc names the icon by absolute path, so rc.exe finds it from any
+    // working directory.
     let quoted = |path: &PathBuf| path.display().to_string().replace('\\', "\\\\");
     let rc =
         PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets it")).join("voltrus-tools.rc");
-    let source = format!(
-        "1 ICON \"{}\"\n1 24 \"{}\"\n",
-        quoted(&icon),
-        quoted(&manifest)
-    );
+    let source = format!("1 ICON \"{}\"\n", quoted(&icon));
     std::fs::write(&rc, source).expect("write voltrus-tools.rc");
     embed_resource::compile_for(&rc, ["voltrus-tools"], embed_resource::NONE)
         .manifest_required()
         .expect("compile the Windows resources");
+    // The linker embeds a default manifest; merge ours into it rather than
+    // add a second one as a resource.
+    println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
+    println!(
+        "cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}",
+        manifest.display()
+    );
 }
