@@ -21,7 +21,7 @@ use vt_protocol::{
 };
 
 use super::values::{self, Extracted, Sample, Sparkplug};
-use super::{format_number, preview, wire_qos};
+use super::{format_number, preview, short_topic, wire_qos};
 use crate::Control;
 use crate::emit::{Emitter, now_ms};
 
@@ -517,7 +517,7 @@ impl Topics {
                 self.added.push(PointInfo {
                     id,
                     name,
-                    address: qos.name().into(),
+                    address: short_topic(&key.0),
                     data_type: found.data_type.clone(),
                     unit: found.unit.clone(),
                     writable,
@@ -642,6 +642,7 @@ impl Topics {
     fn flush(&mut self, stats: &mut Stats, out: &Emitter) {
         if !self.added.is_empty() {
             out.points_added(std::mem::take(&mut self.added));
+            out.mqtt_qos(self.origins.iter().map(|origin| origin.qos).collect());
         }
         if self.changed {
             self.changed = false;

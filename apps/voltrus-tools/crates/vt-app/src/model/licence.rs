@@ -90,6 +90,7 @@ impl Gate {
                 EngineCommand::Close { .. }
                     | EngineCommand::Shutdown
                     | EngineCommand::ListSerialPorts { .. }
+                    | EngineCommand::ListCanAdapters { .. }
             )
         {
             return true;
@@ -878,9 +879,12 @@ mod tests {
             session: SessionId(1)
         }));
         assert!(gate.admit(&EngineCommand::Shutdown));
-        // Neither is listing serial ports for the editor.
+        // Neither is listing serial ports or CAN adapters for the editor.
         assert!(gate.admit(&EngineCommand::ListSerialPorts {
             session: SessionId(2)
+        }));
+        assert!(gate.admit(&EngineCommand::ListCanAdapters {
+            session: SessionId(3)
         }));
         assert!(!gate.take_refused());
     }
@@ -949,6 +953,8 @@ mod tests {
             (Protocol::SecsGem, Role::Simulator) => {
                 SessionSpec::SecsGemSimulator(Default::default())
             }
+            (Protocol::Can, Role::Client) => SessionSpec::CanClient(Default::default()),
+            (Protocol::Can, Role::Simulator) => SessionSpec::CanSimulator(Default::default()),
         })
     }
 
@@ -1034,6 +1040,15 @@ mod tests {
                 session,
                 request: vt_protocol::OpcuaRequest::Endpoints {
                     url: "opc.tcp://localhost:4840".into(),
+                },
+            },
+            EngineCommand::Can {
+                session,
+                request: vt_protocol::CanRequest::Send {
+                    id: 0x123,
+                    extended: false,
+                    fd: false,
+                    data: vec![1, 2],
                 },
             },
         ] {

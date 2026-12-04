@@ -5,7 +5,7 @@ use gpui::{AnyElement, Context, ElementId, FontWeight, SharedString, canvas, div
 use vt_app_core::ConnectionId;
 use vt_ui::Icon;
 use vt_ui::chart::{Series, format_value, needs_lanes, trend_chart};
-use vt_ui::components::{Segment, empty_state, segmented};
+use vt_ui::components::{Segment, empty_state, segmented, truncated};
 use vt_ui::theme::*;
 
 use super::now_ms;
@@ -148,11 +148,16 @@ pub fn render(
         .text_size(FONT_SMALL)
         .text_color(theme.fg_muted)
         .whitespace_nowrap()
-        .child(div().min_w_0().truncate().child(if count == 1 {
-            "1 point".to_owned()
-        } else {
-            format!("{count} points")
-        }))
+        .child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .child(truncated(if count == 1 {
+                    "1 point".to_owned()
+                } else {
+                    format!("{count} points")
+                })),
+        )
         .child(div().flex_1())
         .child(segmented(
             ElementId::NamedInteger("trend-window".into(), connection.0),

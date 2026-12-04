@@ -7,7 +7,7 @@ use vt_app_core::forms::OpcuaAuthKind;
 use vt_protocol::{OpcuaSecurityMode, OpcuaSecurityPolicy};
 use vt_ui::Icon;
 use vt_ui::components::{
-    Button, IconButton, Segment, checkbox, field, pill, section_label, segmented,
+    Button, IconButton, Segment, checkbox, field, pill, section_label, segmented, truncated,
 };
 use vt_ui::theme::*;
 
@@ -154,10 +154,10 @@ fn picker(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                                 )
                                 .child(
                                     div()
-                                        .truncate()
+                                        .overflow_hidden()
                                         .text_size(FONT_SMALL)
                                         .text_color(theme.fg_dim)
-                                        .child(endpoint.user_tokens.join(" · ")),
+                                        .child(truncated(endpoint.user_tokens.join(" · "))),
                                 ),
                         )
                         .child(
@@ -226,10 +226,10 @@ fn picker(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
         )
         .child(
             div()
-                .truncate()
+                .overflow_hidden()
                 .text_size(FONT_SMALL)
                 .text_color(theme.fg_dim)
-                .child(status),
+                .child(truncated(status)),
         )
         .child(list)
         .into_any_element()
@@ -372,22 +372,26 @@ pub fn client(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                 .border_1()
                 .border_color(theme.border)
                 .child(vt_ui::icon(Icon::Gauge, ICON_MD, theme.fg_muted))
-                .child(div().flex_none().max_w(px(220.0)).truncate().child(
-                    if node.name.is_empty() {
-                        "Display name".to_owned()
-                    } else {
-                        node.name.clone()
-                    },
-                ))
+                .child(
+                    div()
+                        .flex_none()
+                        .max_w(px(220.0))
+                        .overflow_hidden()
+                        .child(truncated(if node.name.is_empty() {
+                            "Display name".to_owned()
+                        } else {
+                            node.name.clone()
+                        })),
+                )
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .truncate()
+                        .overflow_hidden()
                         .font_family(MONO)
                         .text_size(FONT_SMALL)
                         .text_color(theme.fg_dim)
-                        .child(node.node_id.clone()),
+                        .child(truncated(node.node_id.clone())),
                 )
                 .child(
                     IconButton::new(
@@ -532,12 +536,12 @@ pub fn server(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                             .child(div().font_weight(FontWeight::MEDIUM).child("Process plant"))
                             .child(
                                 div()
-                                    .truncate()
+                                    .overflow_hidden()
                                     .text_size(FONT_SMALL)
                                     .text_color(theme.fg_muted)
-                                    .child(
+                                    .child(truncated(
                                         "Batch reactor, steam boiler and utilities · 17 variables with units and ranges · StartBatch and ResetAlarms methods",
-                                    ),
+                                    )),
                             ),
                     ),
             ),

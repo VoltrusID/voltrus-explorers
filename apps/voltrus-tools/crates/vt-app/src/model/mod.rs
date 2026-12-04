@@ -6,6 +6,7 @@
 
 pub mod bacnet;
 pub mod ble;
+pub mod can;
 pub mod cnc;
 pub mod dnp3;
 pub mod editor;
@@ -70,6 +71,12 @@ pub enum Overlay {
     /// simulator, shown where it was clicked.
     NewMenu {
         role: Role,
+        at: Point<Pixels>,
+    },
+    /// A narrow pane's overflow menu (its views and session), shown where
+    /// its button was clicked.
+    PaneMenu {
+        pane: PaneId,
         at: Point<Pixels>,
     },
 }
@@ -139,9 +146,6 @@ pub struct AppModel {
     pub drag: Option<Drag>,
     pub split_bounds: SplitBounds,
     pub pane_widths: PaneWidths,
-    /// Each wide pane header's name column at the last layout: its address
-    /// line only truncates inside a known width.
-    pub header_text_widths: PaneWidths,
     pane_scrolls: RefCell<HashMap<PaneId, PaneScroll>>,
     pub chrome: Chrome,
     pub write_input: Entity<TextInput>,
@@ -157,6 +161,8 @@ pub struct AppModel {
     pub opcua: opcua::OpcuaModel,
     /// The inspector's explicit message form (EtherNet/IP).
     pub cip: enip::CipForm,
+    /// The inspector's CAN send card.
+    pub can_send: can::CanSendForm,
     /// The App Store trial and unlock, and their sheets.
     pub licensing: licence::Licensing,
     /// BLE: the inspector's characteristic tools and the adapter new
@@ -240,7 +246,6 @@ impl AppModel {
             drag: None,
             split_bounds: Rc::default(),
             pane_widths: Rc::default(),
-            header_text_widths: Rc::default(),
             pane_scrolls: RefCell::default(),
             chrome: Chrome {
                 sidebar: CachedView::new(
@@ -269,6 +274,7 @@ impl AppModel {
             _subscriptions: subscriptions,
             opcua: opcua::OpcuaModel::new(window, cx),
             cip: enip::CipForm::new(window, cx),
+            can_send: can::CanSendForm::new(window, cx),
             licensing,
             ble: ble::BleState::new(window, cx),
             review,
@@ -308,6 +314,14 @@ impl AppModel {
                 kind: vt_protocol::EventKind::SerialPorts(found),
             } => {
                 self.serial_ports_found(session, found);
+                return;
+            }
+            // So does the CAN adapter picker's.
+            Event {
+                session,
+                kind: vt_protocol::EventKind::CanAdapters(found),
+            } => {
+                self.can_adapters_found(session, found);
                 return;
             }
             event => event,
@@ -452,9 +466,6 @@ impl AppModel {
         self.pane_widths
             .borrow_mut()
             .retain(|pane, _| open.contains(pane));
-        self.header_text_widths
-            .borrow_mut()
-            .retain(|pane, _| open.contains(pane));
         for pane in open {
             self.chrome.panes.entry(pane).or_insert_with(|| {
                 CachedView::new(move |model, _, cx| views::pane::render(model, pane, cx), cx)
@@ -465,6 +476,13 @@ impl AppModel {
     pub fn open_connection(&mut self, connection: ConnectionId, cx: &mut Context<Self>) {
         self.workspace.open(connection);
         self.save(cx);
+        cx.notify();
+    }
+
+    /// Show a narrow pane's overflow menu at `at`.
+    pub fn open_pane_menu(&mut self, pane: PaneId, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.restore_previewed_theme(cx);
+        self.overlay = Overlay::PaneMenu { pane, at };
         cx.notify();
     }
 
@@ -680,6 +698,9 @@ impl AppModel {
             }
             Protocol::SecsGem => {
                 self.start_secsgem_demo(cx);
+            }
+            Protocol::Can => {
+                self.start_can_demo(cx);
             }
         }
     }
@@ -921,6 +942,7 @@ impl AppModel {
         let scan = kind == EditorKind::BleClient && existing.is_none();
         self.overlay = Overlay::Editor(Box::new(Editor::new(kind, existing, window, cx)));
         self.prepare_serial_editor(cx);
+        self.prepare_can_editor(cx);
         // A new BACnet client starts by looking for devices.
         if discover {
             self.discover_bacnet(cx);
@@ -1061,6 +1083,12 @@ impl AppModel {
         }
         if editing.is_none()
             && add_client
+            && let SessionSpec::CanSimulator(simulator) = &spec
+        {
+            self.add_can_client(&name, simulator, cx);
+        }
+        if editing.is_none()
+            && add_client
             && let SessionSpec::NatsServer(server) = &spec
             && server.template.is_some()
         {
@@ -1090,16 +1118,20 @@ impl AppModel {
         let Overlay::Palette(palette) = &self.overlay else {
             return;
         };
-        let count = palette::entries(self, palette.mode, &palette.query(cx)).len();
+        let query = palette.query(cx);
+        let entries = palette::entries(self, palette.mode, &query);
+        let rows = palette::rows(&entries, palette.mode, &query);
+        let count = entries.len();
         if let Overlay::Palette(palette) = &mut self.overlay
             && count > 0
         {
             let current = isize::try_from(palette.selected).unwrap_or(0);
             let last = isize::try_from(count - 1).unwrap_or(0);
             palette.selected = usize::try_from((current + delta).clamp(0, last)).unwrap_or(0);
-            palette
-                .scroll
-                .scroll_to_item(palette.selected, gpui::ScrollStrategy::Center);
+            palette.scroll.scroll_to_item(
+                palette::row_of(&rows, palette.selected),
+                gpui::ScrollStrategy::Center,
+            );
         }
         self.preview_selected_theme(cx);
         cx.notify();
@@ -1260,6 +1292,13 @@ impl AppModel {
             }
             Command::SecsGemDemo => {
                 self.start_secsgem_demo(cx);
+            }
+            Command::NewCanClient => self.open_editor(EditorKind::CanClient, None, window, cx),
+            Command::NewCanSimulator => {
+                self.open_editor(EditorKind::CanSimulator, None, window, cx)
+            }
+            Command::CanDemo => {
+                self.start_can_demo(cx);
             }
             Command::SplitRight => self.split(Axis::Horizontal, cx),
             Command::SplitDown => self.split(Axis::Vertical, cx),

@@ -5,7 +5,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, ElementId, FontWeight, SharedString, div, px};
 use vt_engine::templates;
 use vt_ui::Icon;
-use vt_ui::components::{Button, IconButton, checkbox, field, section_label};
+use vt_ui::components::{Button, IconButton, checkbox, field, section_label, truncated};
 use vt_ui::theme::*;
 
 use super::{on_edit, row};
@@ -101,22 +101,25 @@ fn picker(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                                 .flex_col()
                                 .flex_1()
                                 .min_w_0()
-                                .child(div().truncate().font_weight(FontWeight::MEDIUM).child(
-                                    if device.product.is_empty() {
-                                        device.device_type.clone()
-                                    } else {
-                                        device.product.clone()
-                                    },
-                                ))
                                 .child(
                                     div()
-                                        .truncate()
+                                        .overflow_hidden()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(truncated(if device.product.is_empty() {
+                                            device.device_type.clone()
+                                        } else {
+                                            device.product.clone()
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .overflow_hidden()
                                         .text_size(FONT_SMALL)
                                         .text_color(theme.fg_muted)
-                                        .child(format!(
+                                        .child(truncated(format!(
                                             "{} · {} · rev {}",
                                             device.vendor, device.device_type, device.revision
-                                        )),
+                                        ))),
                                 ),
                         )
                         .child(
@@ -187,10 +190,10 @@ fn picker(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                         .child(section_label("Find devices", cx))
                         .child(
                             div()
-                                .truncate()
+                                .overflow_hidden()
                                 .text_size(FONT_SMALL)
                                 .text_color(theme.fg_dim)
-                                .child(status),
+                                .child(truncated(status)),
                         ),
                 )
                 .child(
@@ -390,14 +393,14 @@ pub fn adapter(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                         )
                         .child(
                             div()
-                                .truncate()
+                                .overflow_hidden()
                                 .text_size(FONT_SMALL)
                                 .text_color(theme.fg_muted)
-                                .child(format!(
+                                .child(truncated(format!(
                                     "{} · {} tags",
                                     template.description,
                                     template.points.len()
-                                )),
+                                ))),
                         ),
                 )
         })

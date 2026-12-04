@@ -6,7 +6,9 @@ use gpui::{AnyElement, Context, ElementId, FontWeight, div, px};
 use vt_engine::templates;
 use vt_protocol::{Dnp3ControlMode, Dnp3PointKind};
 use vt_ui::Icon;
-use vt_ui::components::{Button, IconButton, Segment, checkbox, field, section_label, segmented};
+use vt_ui::components::{
+    Button, IconButton, Segment, checkbox, field, section_label, segmented, truncated,
+};
 use vt_ui::theme::*;
 
 use super::{on_edit, row};
@@ -285,14 +287,14 @@ pub fn outstation(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                         )
                         .child(
                             div()
-                                .truncate()
+                                .overflow_hidden()
                                 .text_size(FONT_SMALL)
                                 .text_color(theme.fg_muted)
-                                .child(format!(
+                                .child(truncated(format!(
                                     "{} · {} points, {outputs} outputs",
                                     plant.description,
                                     plant.points.len()
-                                )),
+                                ))),
                         ),
                 )
         })

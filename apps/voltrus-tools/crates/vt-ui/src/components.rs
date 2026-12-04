@@ -1,10 +1,15 @@
 //! Small stateless building blocks. Every colour comes from the active theme,
 //! except the Voltrus logo, which keeps its brand colours in every theme.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, Pixels, SharedString, Window, div,
-    px, rgb, transparent_black,
+    AnyElement, App, AvailableSpace, Bounds, ClickEvent, Div, Element, ElementId, EmptyView,
+    FontWeight, GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, ShapedLine,
+    SharedString, Stateful, Style, TextAlign, TextStyle, Window, div, point, px, rgb, size,
+    transparent_black,
 };
 
 use crate::icon::{Icon, icon};
@@ -299,6 +304,197 @@ impl Render for Tooltip {
     }
 }
 
+/// One line of text that ends in "…" when its box is narrower than the text.
+///
+/// GPUI's `truncate()` decides where to cut while the layout measures the
+/// text, and keeps the first measurement of a frame. Taffy often asks for the
+/// min- or max-content size first, so the whole text is laid out and then
+/// clipped by the box without an ellipsis. This element reports the whole
+/// line as its size but lets the layout shrink it to any width (its minimum
+/// is zero), and cuts the text to its final bounds just before painting.
+///
+/// It inherits font, size, weight, colour and alignment from its parent, like
+/// a plain string child. Give the parent (or this element, as a flex item) a
+/// constrained width: `flex_1().min_w_0()`, `w(..)` or `max_w(..)`.
+#[must_use]
+pub struct Truncated {
+    text: SharedString,
+    /// Set at prepaint: whether the text was cut.
+    clipped: Option<Rc<Cell<bool>>>,
+}
+
+/// One line of `text`, cut with an ellipsis to the width it is given. See
+/// [`Truncated`]; [`truncated_with_tooltip`] also shows the whole text on
+/// hover.
+pub fn truncated(text: impl Into<SharedString>) -> Truncated {
+    let text: SharedString = text.into();
+    // A shaped line cannot hold line breaks.
+    let text = if text.contains(['\n', '\r']) {
+        text.replace(['\n', '\r'], " ").into()
+    } else {
+        text
+    };
+    Truncated {
+        text,
+        clipped: None,
+    }
+}
+
+/// [`truncated`] text in a hoverable box that shows the whole text in a
+/// tooltip when it was cut. `id` must be unique among its siblings.
+pub fn truncated_with_tooltip(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+) -> Stateful<Div> {
+    let mut line = truncated(text);
+    let full = line.text.clone();
+    let clipped = Rc::new(Cell::new(false));
+    line.clipped = Some(clipped.clone());
+    div()
+        .id(id)
+        .min_w_0()
+        .overflow_hidden()
+        .child(line)
+        .tooltip(move |_, cx| {
+            if clipped.get() {
+                Tooltip::view(full.clone(), cx)
+            } else {
+                cx.new(|_| EmptyView).into()
+            }
+        })
+}
+
+/// What [`Truncated`] measured: its inherited text style and the width of
+/// the whole line.
+pub struct TruncatedLayout {
+    style: TextStyle,
+    font_size: Pixels,
+    line_height: Pixels,
+    full_width: Pixels,
+}
+
+impl IntoElement for Truncated {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for Truncated {
+    type RequestLayoutState = TruncatedLayout;
+    type PrepaintState = Option<ShapedLine>;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        _cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let line_height = style
+            .line_height
+            .to_pixels(font_size.into(), window.rem_size());
+        let full_width = window
+            .text_system()
+            .shape_line(
+                self.text.clone(),
+                font_size,
+                &[style.to_run(self.text.len())],
+                None,
+            )
+            .width;
+        let mut layout = Style::default();
+        // Shrinks to nothing as a flex item; the text is cut to fit.
+        layout.min_size.width = px(0.0).into();
+        let layout_id = window.request_measured_layout(layout, move |known, available, _, _| {
+            // Content-sized boxes get the whole line: a min-content of zero
+            // would collapse them to the ellipsis. Shrinking comes from the
+            // zero minimum width above, or a `min_w_0` or `overflow_hidden`
+            // parent.
+            let width = known.width.unwrap_or(match available.width {
+                AvailableSpace::Definite(room) => full_width.min(room),
+                AvailableSpace::MinContent | AvailableSpace::MaxContent => full_width,
+            });
+            size(width, known.height.unwrap_or(line_height))
+        });
+        (
+            layout_id,
+            TruncatedLayout {
+                style,
+                font_size,
+                line_height,
+                full_width,
+            },
+        )
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let mut runs = vec![layout.style.to_run(self.text.len())];
+        // The shaped width includes kerning the per-character cut does not,
+        // so a line that fits as shaped is never cut.
+        let fits = layout.full_width <= bounds.size.width + px(0.5);
+        let text = if fits {
+            self.text.clone()
+        } else {
+            cx.text_system()
+                .line_wrapper(layout.style.font(), layout.font_size)
+                .truncate_line(self.text.clone(), bounds.size.width, "…", &mut runs)
+        };
+        if let Some(clipped) = &self.clipped {
+            clipped.set(text.len() != self.text.len());
+        }
+        Some(
+            window
+                .text_system()
+                .shape_line(text, layout.font_size, &runs, None),
+        )
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        layout: &mut Self::RequestLayoutState,
+        line: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some(line) = line.take() else {
+            return;
+        };
+        let room = (bounds.size.width - line.width).max(px(0.0));
+        let offset = match layout.style.text_align {
+            TextAlign::Left => px(0.0),
+            TextAlign::Center => room * 0.5,
+            TextAlign::Right => room,
+        };
+        let origin = point(bounds.origin.x + offset, bounds.origin.y);
+        // Painting only fails when a glyph cannot be rasterised; the line is
+        // then left out, as GPUI's own text does.
+        let _ = line.paint(origin, layout.line_height, window, cx);
+    }
+}
+
 /// A small filled circle, e.g. a session state.
 pub fn status_dot(color: Hsla) -> impl IntoElement {
     div()
@@ -325,8 +521,8 @@ pub fn pill(text: impl Into<SharedString>, color: Hsla) -> impl IntoElement {
         .child(text.into())
 }
 
-/// A coloured square with two letters, identifying a protocol or connection.
-pub fn monogram(letters: impl Into<SharedString>, color: Hsla, size: Pixels) -> impl IntoElement {
+/// A tinted square with a protocol's icon, identifying a protocol or connection.
+pub fn protocol_badge(glyph: Icon, color: Hsla, size: Pixels) -> impl IntoElement {
     div()
         .flex()
         .flex_none()
@@ -337,14 +533,7 @@ pub fn monogram(letters: impl Into<SharedString>, color: Hsla, size: Pixels) -> 
         .bg(color.alpha(0.16))
         .border_1()
         .border_color(color.alpha(0.3))
-        .text_color(color)
-        .text_size(if size > px(24.0) {
-            FONT_BODY
-        } else {
-            FONT_CAPTION
-        })
-        .font_weight(FontWeight::BOLD)
-        .child(letters.into())
+        .child(icon(glyph, size * 0.58, color))
 }
 
 /// Voltrus brand green (the logo's stroke).
@@ -459,8 +648,19 @@ impl Segment {
 pub fn segmented(id: impl Into<ElementId>, segments: Vec<Segment>, cx: &App) -> AnyElement {
     let theme = theme(cx);
     let id: ElementId = id.into();
-    let (selected_bg, selected_fg, fg, hover) =
-        (theme.elevated, theme.fg, theme.fg_muted, theme.hover);
+    // The selected segment is a raised thumb on the sunken track: white with
+    // a shadow in light themes, a clearly lighter fill in dark ones (where
+    // `elevated` is too close to `surface` to read as selected). Its icon
+    // takes the accent, as the palette's selected row does.
+    let selected_bg = if theme.dark {
+        theme.fg.alpha(0.14)
+    } else {
+        theme.elevated
+    };
+    let (selected_fg, fg, hover) = (theme.fg, theme.fg_muted, theme.hover);
+    let (selected_icon, icon_color) = (theme.accent, theme.fg_dim);
+    let selected_border = theme.border_strong;
+    let shadow = theme.shadow(Elevation::Raised);
     let border = theme.border;
     let ring = theme.accent;
     div()
@@ -479,6 +679,12 @@ pub fn segmented(id: impl Into<ElementId>, segments: Vec<Segment>, cx: &App) -> 
                 .enumerate()
                 .map(move |(index, segment)| {
                     let color = if segment.selected { selected_fg } else { fg };
+                    let glyph_color = if segment.selected {
+                        selected_icon
+                    } else {
+                        icon_color
+                    };
+                    let shadow = shadow.clone();
                     let handler = segment.on_click;
                     let icon_only = segment.icon_only && segment.icon.is_some();
                     let label = segment.label;
@@ -507,13 +713,15 @@ pub fn segmented(id: impl Into<ElementId>, segments: Vec<Segment>, cx: &App) -> 
                         .border_color(transparent_black())
                         .focus(move |style| style.border_color(ring))
                         .when(segment.selected, |this| {
-                            this.bg(selected_bg).border_color(border)
+                            this.bg(selected_bg)
+                                .border_color(selected_border)
+                                .shadow(shadow)
                         })
                         .when(!segment.selected, |this| {
                             this.hover(move |style| style.bg(hover))
                         })
                         .when_some(segment.icon, |this, glyph| {
-                            this.child(icon(glyph, ICON_SM, color))
+                            this.child(icon(glyph, ICON_SM, glyph_color))
                         })
                         .map(|this| {
                             if icon_only {

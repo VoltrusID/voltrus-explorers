@@ -7,6 +7,7 @@
 
 mod bacnet;
 pub mod ble;
+pub mod can;
 mod cnc;
 mod dnp3;
 mod emit;
@@ -132,6 +133,12 @@ pub fn sample_interval_ms(spec: &SessionSpec) -> u64 {
         SessionSpec::SecsGemSimulator(_) => {
             u64::try_from(secsgem::simulator::TICK.as_millis()).unwrap_or(u64::MAX)
         }
+        SessionSpec::CanClient(_) => {
+            u64::try_from(can::client::TICK.as_millis()).unwrap_or(u64::MAX)
+        }
+        SessionSpec::CanSimulator(_) => {
+            u64::try_from(can::simulator::TICK.as_millis()).unwrap_or(u64::MAX)
+        }
     }
 }
 
@@ -178,6 +185,8 @@ pub(crate) enum Control {
     Nats(vt_protocol::NatsRequest),
     /// BLE clients: read, write, subscribe to or re-decode a characteristic.
     Ble(vt_protocol::BleRequest),
+    /// CAN clients: send a frame or a DBC message.
+    Can(vt_protocol::CanRequest),
 }
 
 /// Longest an Open waits for closing sessions to free its port.
@@ -259,6 +268,8 @@ async fn run(commands: async_channel::Receiver<Command>, events: async_channel::
                     SessionSpec::FocasClient(_) => None,
                     SessionSpec::SecsGemSimulator(simulator) => Some(simulator.port),
                     SessionSpec::SecsGemClient(_) => None,
+                    // Virtual CAN buses are claimed by name, not by port.
+                    SessionSpec::CanClient(_) | SessionSpec::CanSimulator(_) => None,
                 };
                 if let Some(port) = port {
                     settle(&mut closing, port).await;
@@ -365,6 +376,26 @@ async fn run(commands: async_channel::Receiver<Command>, events: async_channel::
             Command::Ble { session, request } => {
                 forward(&sessions, session, Control::Ble(request));
             }
+            Command::Can { session, request } => {
+                if sessions.contains_key(&session) {
+                    forward(&sessions, session, Control::Can(request));
+                } else {
+                    Emitter::new(session, events.clone())
+                        .can(vt_protocol::CanEvent::Sent(Err("Not connected".into())));
+                }
+            }
+            Command::ListCanAdapters { session } => {
+                let events = events.clone();
+                tokio::spawn(async move {
+                    let found = can::list_adapters().await;
+                    let _ = events
+                        .send(Event {
+                            session,
+                            kind: EventKind::CanAdapters(found),
+                        })
+                        .await;
+                });
+            }
             Command::Shutdown => break,
             Command::Opcua { session, request } => match request {
                 vt_protocol::OpcuaRequest::Endpoints { url } => {
@@ -454,5 +485,7 @@ async fn run_session(spec: SessionSpec, control: mpsc::UnboundedReceiver<Control
         SessionSpec::SecsGemSimulator(spec) => {
             secsgem::simulator::run(spec, control, &out).await;
         }
+        SessionSpec::CanClient(spec) => can::client::run(spec, control, &out).await,
+        SessionSpec::CanSimulator(spec) => can::simulator::run(spec, control, &out).await,
     }
 }

@@ -6,7 +6,7 @@ use gpui::{AnyElement, Context, FontWeight, Hsla, SharedString, div, px};
 use vt_app_core::ConnectionId;
 use vt_protocol::{S7Block, S7DiagEntry, S7PlcReport};
 use vt_ui::Icon;
-use vt_ui::components::{Button, empty_state, pill, section_label};
+use vt_ui::components::{Button, empty_state, pill, section_label, truncated};
 use vt_ui::theme::*;
 
 use crate::model::AppModel;
@@ -232,7 +232,7 @@ fn identity(report: &S7PlcReport, cx: &Context<AppModel>) -> impl IntoElement {
                     )
                     .child(
                         div()
-                            .truncate()
+                            .overflow_hidden()
                             .font_family(MONO)
                             .text_size(FONT_BODY)
                             .text_color(if value.is_empty() {
@@ -240,11 +240,11 @@ fn identity(report: &S7PlcReport, cx: &Context<AppModel>) -> impl IntoElement {
                             } else {
                                 theme.fg
                             })
-                            .child(if value.is_empty() {
+                            .child(truncated(if value.is_empty() {
                                 "—".to_owned()
                             } else {
                                 value.to_owned()
-                            }),
+                            })),
                     )
             })),
     )

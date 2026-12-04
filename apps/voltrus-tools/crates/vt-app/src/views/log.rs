@@ -5,7 +5,7 @@ use gpui::{AnyElement, Context, ElementId, UniformListScrollHandle, div, px, uni
 use vt_app_core::ConnectionId;
 use vt_protocol::LogLevel;
 use vt_ui::Icon;
-use vt_ui::components::{Button, empty_state, pill};
+use vt_ui::components::{Button, empty_state, pill, truncated};
 use vt_ui::theme::*;
 
 use super::{clock, follow_end};
@@ -128,8 +128,8 @@ pub fn render(
                                     div()
                                         .w(px(message_width))
                                         .flex_none()
-                                        .truncate()
-                                        .child(entry.message.clone()),
+                                        .overflow_hidden()
+                                        .child(truncated(entry.message.clone())),
                                 ),
                         )
                     })

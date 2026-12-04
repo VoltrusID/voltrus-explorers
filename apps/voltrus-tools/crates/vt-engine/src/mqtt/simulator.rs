@@ -21,12 +21,12 @@ use serde_json::json;
 use tokio::sync::mpsc;
 use tokio::time::{Instant, MissedTickBehavior};
 use vt_protocol::{
-    Direction, LogLevel, MqttBrokerSpec, PointInfo, Quality, Reading, SPARKPLUG_GROUP,
+    Direction, LogLevel, MqttBrokerSpec, MqttQos, PointInfo, Quality, Reading, SPARKPLUG_GROUP,
     SPARKPLUG_NAMESPACE, SessionState, Stats, TrafficFrame, ValueFrame,
 };
 
 use super::broker::{Broker, BrokerEvent};
-use super::{format_number, listen_ip, preview, qos_name, wire_qos};
+use super::{format_number, listen_ip, preview, qos_name, short_topic, wire_qos};
 use crate::Control;
 use crate::emit::{Emitter, now_ms};
 use crate::templates;
@@ -107,7 +107,11 @@ pub(crate) async fn run(
     let mut traffic = Vec::new();
     match &mut device {
         Some(device) => {
-            out.points(device.points());
+            let points = device.points();
+            let count = points.len();
+            out.points(points);
+            // The template publishes everything at QoS 0.
+            out.mqtt_qos(vec![MqttQos::AtMostOnce; count]);
             device.publish(&mut broker, true, &mut traffic);
             out.values(device.frame());
         }
@@ -402,7 +406,7 @@ impl Device {
             .map(|(index, (topic, register))| PointInfo {
                 id: u32::try_from(index).unwrap_or(u32::MAX),
                 name: topic.clone(),
-                address: qos_name(QoS::AtMostOnce).into(),
+                address: short_topic(topic),
                 data_type: "Number".into(),
                 unit: register.unit.clone(),
                 writable: true,

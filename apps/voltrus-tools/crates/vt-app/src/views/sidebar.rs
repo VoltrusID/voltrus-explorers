@@ -5,7 +5,9 @@ use gpui::{AnyElement, ClickEvent, Context, ElementId, FontWeight, SharedString,
 use vt_app_core::Connection;
 use vt_protocol::Role;
 use vt_ui::Icon;
-use vt_ui::components::{Button, IconButton, brand_mark, kbd, monogram, section_label, status_dot};
+use vt_ui::components::{
+    IconButton, brand_mark, kbd, protocol_badge, section_label, status_dot, truncated_with_tooltip,
+};
 use vt_ui::theme::*;
 
 use super::{resize_handle, state_color};
@@ -106,6 +108,8 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
                     cx,
                 ))
                 .children(device_rows)
+                // The welcome screen offers the demo plant; this stays quiet.
+                .when(empty, |this| this.child(hint("No connections yet", cx)))
                 .when(devices.is_empty() && !empty, |this| {
                     this.child(hint("No devices yet. ⌘N adds one.", cx))
                 })
@@ -120,35 +124,6 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
                 .children(simulator_rows)
                 .when(simulators.is_empty() && !empty, |this| {
                     this.child(hint("Simulators serve a device on this computer.", cx))
-                })
-                .when(empty, |this| {
-                    this.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(SPACE_4)
-                            .m(SPACE_6)
-                            .p(SPACE_6)
-                            .rounded(RADIUS_LG)
-                            .border_1()
-                            .border_color(theme.border)
-                            .bg(theme.surface)
-                            .child(
-                                div()
-                                    .text_size(FONT_SMALL)
-                                    .text_color(theme.fg_muted)
-                                    .child("Nothing saved yet. Try a simulated plant first."),
-                            )
-                            .child(
-                                Button::new("sidebar-demo", "Start demo plant")
-                                    .icon(Icon::Zap)
-                                    .primary()
-                                    .compact()
-                                    .on_click(cx.listener(|model, _, _, cx| {
-                                        model.start_demo_plant(cx);
-                                    })),
-                            ),
-                    )
                 }),
         )
         .child(
@@ -163,13 +138,12 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
                 .px(SPACE_5)
                 .h(CONTROL_LG)
                 .rounded(RADIUS_MD)
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.surface)
+                // Borderless, like the palette it opens.
+                .bg(theme.hover.alpha(0.5))
                 .text_size(FONT_SMALL)
-                .text_color(theme.fg_muted)
+                .text_color(theme.fg_dim)
                 .cursor_pointer()
-                .hover(|style| style.bg(theme.hover))
+                .hover(|style| style.bg(theme.hover).text_color(theme.fg_muted))
                 .on_click(cx.listener(|model, _, window, cx| {
                     model.open_palette(Mode::Commands, window, cx);
                 }))
@@ -263,8 +237,8 @@ fn row(model: &AppModel, connection: &Connection, cx: &mut Context<AppModel>) ->
         .when(focused, |this| this.bg(theme.selected))
         .when(!focused, |this| this.hover(|style| style.bg(theme.hover)))
         .on_click(cx.listener(move |model, _, _, cx| model.open_connection(id, cx)))
-        .child(monogram(
-            connection.spec.protocol().monogram(),
+        .child(protocol_badge(
+            super::protocol_icon(connection.spec.protocol()),
             color,
             px(28.0),
         ))
@@ -275,20 +249,16 @@ fn row(model: &AppModel, connection: &Connection, cx: &mut Context<AppModel>) ->
                 .flex_1()
                 .min_w_0()
                 .child(
-                    div()
-                        .truncate()
+                    truncated_with_tooltip("name", connection.name.clone())
                         .text_size(FONT_BODY)
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.fg)
-                        .child(connection.name.clone()),
+                        .text_color(theme.fg),
                 )
                 .child(
-                    div()
-                        .truncate()
+                    truncated_with_tooltip("address", connection.spec.address())
                         .font_family(MONO)
                         .text_size(FONT_CAPTION)
-                        .text_color(theme.fg_dim)
-                        .child(connection.spec.address()),
+                        .text_color(theme.fg_dim),
                 ),
         )
         .child(

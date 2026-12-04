@@ -114,6 +114,8 @@ pub struct TextInput {
     mono: bool,
     /// Draw bullets instead of the text, and refuse copy and cut.
     secure: bool,
+    /// No field chrome and larger text: the input is the whole header of a launcher.
+    bare: bool,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -136,6 +138,7 @@ impl TextInput {
             kind: InputKind::Text,
             mono: false,
             secure: false,
+            bare: false,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -163,6 +166,14 @@ impl TextInput {
     #[must_use]
     pub fn mono(mut self) -> Self {
         self.mono = true;
+        self
+    }
+
+    /// Borderless, at title size: for a launcher whose header is the input
+    /// (the command palette). The caller draws the surroundings.
+    #[must_use]
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
         self
     }
 
@@ -542,6 +553,7 @@ impl Render for TextInput {
             cx.emit(InputEvent::Blurred);
         }
         self.was_focused = focused;
+        let bare = self.bare;
         let theme = theme(cx);
         div()
             .id(ElementId::from(("text-input", cx.entity_id())))
@@ -571,18 +583,24 @@ impl Render for TextInput {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .w_full()
-            .h(CONTROL_MD)
-            .px(SPACE_4)
-            .rounded(RADIUS_MD)
-            .bg(theme.bg)
-            .border_1()
-            .border_color(if focused {
-                theme.accent
-            } else {
-                theme.border_strong
+            .map(|this| {
+                if bare {
+                    this.h(px(24.0)).text_size(FONT_TITLE).line_height(px(22.0))
+                } else {
+                    this.h(CONTROL_MD)
+                        .px(SPACE_4)
+                        .rounded(RADIUS_MD)
+                        .bg(theme.bg)
+                        .border_1()
+                        .border_color(if focused {
+                            theme.accent
+                        } else {
+                            theme.border_strong
+                        })
+                        .text_size(FONT_BODY)
+                        .line_height(px(18.0))
+                }
             })
-            .text_size(FONT_BODY)
-            .line_height(px(18.0))
             .text_color(theme.fg)
             .font_family(if self.mono { MONO } else { SANS })
             .child(TextElement { input: cx.entity() })

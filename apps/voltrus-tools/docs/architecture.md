@@ -194,6 +194,30 @@ panes. Sends, macros and logging are `Command::SerialSend` and
 writes exactly what it is given. The serial device simulator prints on a
 pseudo-terminal from `mt-serial` (`pty::VirtualPort`) and links it into the
 temporary folder under a stable name, which is what its monitors open.
+CAN sessions (`vt-engine/src/can`) run on `mt-can`. A client opens an SLCAN,
+gs_usb or (Linux only, behind `cfg` in `mt-can`) SocketCAN adapter, or a
+virtual bus, and retries while it is missing. Its points appear over time with
+`PointsAdded`: with a DBC each decoded signal is a point as its message first
+arrives; without one (and for identifiers the DBC does not describe) each
+identifier is a point whose value is its frame rate, the one number every
+identifier has. The frame behind a point (data, identifier, DLC, period) goes
+in `Payloads`, and every frame is a `TrafficFrame` (identifier, kind, DLC and
+DBC message as the summary, the data bytes as the detail). Values, payloads
+and traffic are batched every 200 ms. `Command::Can` sends a frame or a DBC
+message from signal values and is answered by `EventKind::Can(CanEvent::Sent)`;
+a point write encodes the signal into its message over the last data seen and
+sends it. `CanEvent::Dbc` gives the inspector's send card the DBC's messages.
+The adapter picker sends `Command::ListCanAdapters` like the serial picker and
+gets `EventKind::CanAdapters` (serial ports, gs_usb devices, SocketCAN
+interfaces, virtual buses in use). Virtual buses live in the engine by name
+(`can::virtual_bus`), so a client and the simulator meet on one in-process
+`mt_can::VirtualBus`; one simulator may claim a bus at a time. The simulator is
+`mt-can`'s genset (`sim::Simulator`): its controls are writable points, its
+DBC (`vt_engine::can::DEMO_DBC`) is bundled for clients, and a second node on
+the bus feeds its traffic view. `nusb` (gs_usb) is vendored with a relaxed
+`core-foundation` requirement to resolve beside gpui's pin
+(`../../vendor/README.md`).
+
 What a device says about itself, beyond its points, goes in the pane's
 **Device** view (`PaneView::Device`, `vt-app/src/views/device.rs`). It is not
 in `PaneView::ALL`: the switcher offers it, and ⌘5 opens it, only for

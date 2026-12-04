@@ -13,7 +13,9 @@ use gpui::{
 use vt_app_core::{ConnectionId, PaneId};
 use vt_protocol::{OpcuaNodeClass, PointInfo, Role, SessionSpec, SessionState};
 use vt_ui::Icon;
-use vt_ui::components::{Button, IconButton, divider, field, kbd, pill, section_label};
+use vt_ui::components::{
+    Button, IconButton, divider, field, kbd, pill, section_label, truncated, truncated_with_tooltip,
+};
 use vt_ui::theme::*;
 
 use super::points;
@@ -271,9 +273,9 @@ fn browser(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .truncate()
+                        .overflow_hidden()
                         .text_color(if error { theme.danger } else { theme.fg_muted })
-                        .child(text),
+                        .child(truncated(text)),
                 ),
             None => this
                 .child(kbd("↑↓", cx))
@@ -340,7 +342,13 @@ fn tree_row(
             .text_size(FONT_SMALL)
             .text_color(color)
             .child(vt_ui::icon(icon, ICON_SM, color))
-            .child(div().flex_1().min_w_0().truncate().child(text))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(truncated(text)),
+            )
             .into_any_element()
     };
     match &row.kind {
@@ -423,24 +431,21 @@ fn tree_row(
         )
         .child(vt_ui::icon(class_icon(node), ICON_SM, class_color))
         .child(
-            div()
+            truncated_with_tooltip("name", node.display_name.clone())
                 .flex_1()
-                .min_w_0()
-                .truncate()
                 .text_size(FONT_SMALL)
-                .when(is_selected, |this| this.font_weight(FontWeight::MEDIUM))
-                .child(node.display_name.clone()),
+                .when(is_selected, |this| this.font_weight(FontWeight::MEDIUM)),
         )
         .when(variable && !node.data_type.is_empty(), |this| {
             this.child(
                 div()
                     .flex_none()
                     .max_w(px(72.0))
-                    .truncate()
+                    .overflow_hidden()
                     .font_family(MONO)
                     .text_size(FONT_CAPTION)
                     .text_color(theme.fg_dim)
-                    .child(node.data_type.clone()),
+                    .child(truncated(node.data_type.clone())),
             )
         })
         .when(monitored, |this| {
@@ -618,9 +623,9 @@ pub fn node_detail(
                         div()
                             .w(px(116.0))
                             .flex_none()
-                            .truncate()
+                            .overflow_hidden()
                             .text_color(theme.fg_muted)
-                            .child(attribute.name.clone()),
+                            .child(truncated(attribute.name.clone())),
                     )
                     .child(
                         div()
