@@ -112,7 +112,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                 )
                             })
                             .when(!active, |this| {
-                                this.hover(|style| style.bg(theme.hover.alpha(0.5)))
+                                this.hover(|style| style.bg(theme.hover.opacity(0.5)))
                             })
                             .on_click(cx.listener(move |model, _, window, cx| {
                                 model.run_palette_entry(index, window, cx);
@@ -177,7 +177,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                         .text_ellipsis()
                                         .whitespace_nowrap()
                                         .text_size(FONT_CAPTION)
-                                        .text_color(theme.fg_dim.alpha(if active {
+                                        .text_color(theme.fg_dim.opacity(if active {
                                             1.0
                                         } else {
                                             0.75
@@ -257,7 +257,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                         .border_t_1()
                         .border_color(theme.border.alpha(0.6))
                         .text_size(FONT_CAPTION)
-                        .text_color(theme.fg_dim.alpha(0.8))
+                        .text_color(theme.fg_dim.opacity(0.8))
                         .child(
                             div()
                                 .flex()
