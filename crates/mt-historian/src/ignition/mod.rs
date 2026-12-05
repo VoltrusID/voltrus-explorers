@@ -1,4 +1,4 @@
-//! The Ignition SQL historian (8.1 and 8.3), on any [`Db`]: PostgreSQL and MySQL/MariaDB so far.
+//! The Ignition SQL historian (8.1 and 8.3), on any [`Db`]: PostgreSQL, MySQL/MariaDB and SQL Server.
 //!
 //! Tags are keyed `<drvid>:<tagpath>`: one path on one gateway/provider, whatever ids it had over time.
 //! A read resolves the ids alive in the range, finds the raw partitions, and reads up to three partitions
@@ -14,6 +14,7 @@ use async_trait::async_trait;
 
 use crate::bucket::BucketMerger;
 use crate::db::DbConfig;
+use crate::db::mssql::MssqlDb;
 use crate::db::mysql::MysqlDb;
 use crate::db::pg::{PgConfig, PgDb};
 use crate::db::{Cell, Db, Statement, StatementObserver, query_all};
@@ -67,6 +68,18 @@ impl Ignition {
     ) -> Result<Self> {
         Ok(Ignition::new(
             Box::new(MysqlDb::connect(config, observer).await?),
+            options,
+        ))
+    }
+
+    /// Ignition on SQL Server 2012+ (SQL logins).
+    pub async fn connect_mssql(
+        config: &DbConfig,
+        options: IgnitionOptions,
+        observer: Option<StatementObserver>,
+    ) -> Result<Self> {
+        Ok(Ignition::new(
+            Box::new(MssqlDb::connect(config, observer).await?),
             options,
         ))
     }

@@ -76,3 +76,30 @@ services:
       interval: 2s
       timeout: 5s
       retries: 90
+
+  # The same Ignition tables and rows on SQL Server 2022 (ignition/mssql-fixture.sql). The image has no
+  # init directory: the command starts the server, runs the fixture with the bundled sqlcmd, then marks
+  # itself ready for the healthcheck. x86-64 only (emulated on Apple Silicon). SQL Server encrypts
+  # with its own self-signed certificate.
+  ignition-mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: Test-pass-1
+      MSSQL_PID: Developer
+    ports: ["127.0.0.1:51433:1433"]
+    volumes: [./ignition/mssql-fixture.sql:/fixture/ignition.sql:ro]
+    command:
+      - /bin/bash
+      - -c
+      - |
+        /opt/mssql/bin/sqlservr &
+        sql() { /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$$MSSQL_SA_PASSWORD" "$$@"; }
+        until sql -Q "SELECT 1" >/dev/null 2>&1; do sleep 1; done
+        sql -b -i /fixture/ignition.sql && touch /tmp/fixture-ready
+        wait
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/fixture-ready"]
+      interval: 2s
+      timeout: 5s
+      retries: 150

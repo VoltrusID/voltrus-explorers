@@ -36,6 +36,8 @@ pub fn checked_table(name: &str) -> Option<&str> {
 fn limit(d: Dialect, n: Option<u64>) -> String {
     match (d, n) {
         (Dialect::Postgres | Dialect::Mysql, Some(n)) => format!("\nLIMIT {n}"),
+        // After the ORDER BY every limited template has; it limits a whole UNION, unlike TOP.
+        (Dialect::Mssql, Some(n)) => format!("\nOFFSET 0 ROWS FETCH NEXT {n} ROWS ONLY"),
         (_, None) => String::new(),
     }
 }
@@ -232,7 +234,7 @@ pub fn last_before(
             "SELECT DISTINCT ON (tag) {case} AS tag, tagid, {VALUE_COLUMNS}\nFROM {table}\n\
              WHERE tagid IN ({list}){cond}\nORDER BY tag, t_stamp DESC"
         ),
-        Dialect::Mysql => format!(
+        Dialect::Mysql | Dialect::Mssql => format!(
             "SELECT tag, tagid, {VALUE_COLUMNS}\nFROM (\n  SELECT {case} AS tag, tagid, {VALUE_COLUMNS},\n    \
              ROW_NUMBER() OVER (PARTITION BY {case} ORDER BY t_stamp DESC) AS rn\n  FROM {table}\n  \
              WHERE tagid IN ({list}){cond}\n) newest\nWHERE rn = 1\nORDER BY tag"
@@ -311,6 +313,10 @@ pub fn tables_exist(d: Dialect, names: &[&str]) -> Statement {
                 )
             })
             .collect(),
+        Dialect::Mssql => names
+            .iter()
+            .map(|n| format!("CASE WHEN OBJECT_ID(N'{n}', N'U') IS NULL THEN 0 ELSE 1 END"))
+            .collect(),
     };
     let sql = format!("SELECT {}", cols.join(", "));
     Statement::new("SELECT · Ignition tables", sql, Vec::new())
@@ -348,9 +354,10 @@ mod tests {
 
     const PG: Dialect = Dialect::Postgres;
     const MY: Dialect = Dialect::Mysql;
+    const MS: Dialect = Dialect::Mssql;
 
     fn all_templates() -> Vec<Statement> {
-        [PG, MY].into_iter().flat_map(templates).collect()
+        [PG, MY, MS].into_iter().flat_map(templates).collect()
     }
 
     fn templates(d: Dialect) -> Vec<Statement> {
@@ -524,6 +531,37 @@ mod tests {
                 .sql
                 .contains("lower(te.tagpath) LIKE lower($1)")
         );
+    }
+
+    #[test]
+    fn sql_server_dialect() {
+        let r = raw(MS, &["a", "b"], &[(1, 0)], 0, 10, Some(5));
+        assert!(r.sql.contains("t_stamp >= @P1 AND t_stamp < @P2"));
+        assert!(
+            r.sql
+                .ends_with("ORDER BY tag, t_stamp\nOFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY")
+        );
+        let s = search(MS, "%a%", Some("default"), false, 3);
+        assert!(s.sql.contains(
+            "WHERE d.provider = @P2\n  AND lower(te.tagpath) LIKE lower(@P1) ESCAPE '\\'"
+        ));
+        assert!(s.sql.ends_with("OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY"));
+        assert!(
+            last_before(MS, "t", &[(1, 0)], None)
+                .sql
+                .contains("ROW_NUMBER() OVER (PARTITION BY")
+        );
+        let b = buckets(MS, &["t"], &[(1, 0)], 0, 10, 60_000);
+        assert!(
+            b.sql
+                .starts_with("SELECT tag, (t_stamp / 60000) * 60000 AS bucket,")
+        );
+        assert_eq!(
+            tables_exist(MS, &["sqlth_te"]).sql,
+            "SELECT CASE WHEN OBJECT_ID(N'sqlth_te', N'U') IS NULL THEN 0 ELSE 1 END"
+        );
+        let i = ids(MS, 1, &["a".into()], 0, 1);
+        assert!(i.sql.contains("sc.drvid = @P1 AND te.tagpath IN (@P4)"));
     }
 
     #[test]
