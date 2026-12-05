@@ -10,6 +10,7 @@ mod can;
 mod caption;
 mod cip;
 mod cnc;
+mod connection_menu;
 mod device;
 mod dnp3;
 mod editor;
@@ -235,6 +236,7 @@ impl Render for AppModel {
                 Overlay::Editor(_) => this.child(editor::render(self, cx)),
                 Overlay::NewMenu { .. } => this.child(new_menu::render(self, cx)),
                 Overlay::PaneMenu { .. } => this.child(pane::menu(self, cx)),
+                Overlay::ConnectionMenu { .. } => this.child(connection_menu::render(self, cx)),
             })
             // Above every overlay: a refused command can come from any of them.
             .child(licence::render(self, cx))

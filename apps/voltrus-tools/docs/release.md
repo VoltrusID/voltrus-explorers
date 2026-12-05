@@ -296,8 +296,12 @@ Test purchases in TestFlight builds use the sandbox, so nothing is charged.
 - Price: free. Category: Developer Tools, secondary Utilities, like BACnet Explorer and EtherNet/IP Explorer. The
   people who buy it commission and debug PLCs, meters and controllers, the same audience as the explorer apps, and the
   App Store lists protocol analysers there.
-- Age rating 4+. App Privacy: "Data Not Collected" (true: no account, analytics, telemetry or crash reporting;
-  StoreKit is Apple's).
+- Age rating 4+. App Privacy (from 1.1.2, the anonymous daily usage ping, `vt-store/src/ping.rs`): data collected
+  are **Device ID** (the random install id) and **Product Interaction** (app opened that day, with version, system,
+  build and plan), both used for **Analytics** only, **not linked** to the user's identity and **not used for
+  tracking**. No crash reporting; StoreKit is Apple's. Users turn the ping off in About ("Send anonymous daily usage
+  ping"). Synced connections (Pro) are stored for the signed-in account and are its content, not analytics; they hold
+  no passwords.
 - Listing (en-US). Nothing may promise more than Community gives free: the Modbus, MQTT and OPC UA clients are free;
   simulators, the other protocols and the demos are Pro.
   - Subtitle: "Modbus, MQTT, OPC UA & BACnet" (30).
@@ -323,7 +327,9 @@ Test purchases in TestFlight builds use the sandbox, so nothing is charged.
     > auto-renewable subscription. After 12 paid months, the version you have stays yours as a permanent fallback
     > licence, also if you stop paying (cloud services need an active subscription).
     >
-    > Privacy: no analytics, no tracking. Signing in with a Voltrus account is needed only to subscribe.
+    > Privacy: no tracking. Once a day the app sends an anonymous usage ping (version, system, plan and a random
+    > install id), which you can turn off in About. Signing in with a Voltrus account is needed only to subscribe and
+    > to sync connections; passwords never leave your Mac.
 
     Re-read it against the protocols that ship before submitting. Marketing, support and privacy URLs:
     `https://voltrus.id/voltrus-tools/`, `…/support`, `…/privacy`.

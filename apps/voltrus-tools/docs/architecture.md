@@ -20,9 +20,9 @@ flowchart LR
 | --- | --- | --- |
 | `vt-protocol` | `Command`s to the engine, `Event`s back, session specs. Plain serde data. | no |
 | `vt-engine` | One tokio task per session on its own runtime thread. Polls, writes, simulates, reports. | no |
-| `vt-app-core` | Saved connections, tabs, split tree, form validation, fuzzy search, atomic storage. | no |
+| `vt-app-core` | Saved connections, tabs, split tree, form validation, fuzzy search, atomic storage. Synced connections, the local half (`cloud.rs`): a connection as a Connect profile with its secrets stripped, and how a sync pass's answers change the workspace. | no |
 | `vt-ui` | Theme tokens from a colour scheme, metrics, components, text input, charts. No app state. | yes |
-| `vt-store` | Community, the trial, Voltrus Tools Pro and the legacy unlock: licence state machine and feature tiers, cached entitlements, prices from the console (`pricing.rs`), Sign in with Voltrus and `/me` through `../../crates/mt-connect-core` (`connect` feature), StoreKit 2 through a Swift bridge (`store` feature) or a legacy licence key checked against the download worker (`license` feature). See [release.md](release.md). | no |
+| `vt-store` | Community, the trial, Voltrus Tools Pro and the legacy unlock: licence state machine and feature tiers, cached entitlements, prices from the console (`pricing.rs`), Sign in with Voltrus, `/me` and the synced-connection pass (`cloud.rs`, `mt-connect-core`'s tombstone-safe reconcile, refused without cloud services) through `../../crates/mt-connect-core` (`connect` feature), StoreKit 2 through a Swift bridge (`store` feature) or a legacy licence key checked against the download worker (`license` feature). See [release.md](release.md). | no |
 | `vt-app` | The binary: one `AppModel` entity, views as functions over it. | yes |
 
 The allowed dependencies are listed in `Cargo.toml`
@@ -254,3 +254,41 @@ colours, six chart series) from one Ghostty-format colour scheme, so all 492
 bundled schemes work. `Voltrus` and `Voltrus Light` are the house themes.
 Spacing, type and control sizes come from `theme::metrics`; views never use
 raw colours or sizes.
+
+## Synced connections and team sharing
+
+Saved connections sync as Voltrus Connect profiles of app `voltrus-tools`
+(Pro cloud services: an active subscription or Team seat, never the trial,
+the fallback licence, the old unlock or Community).
+
+- A profile's `data` is `{ v: 1, spec, secrets }`: the `SessionSpec` without
+  its passwords, tokens, NKey seeds, `.creds` and private keys, and the
+  names of the secret slots it uses (`vt-app-core/src/secrets.rs` lists
+  every secret field). Secrets stay on each computer, in the system's vault
+  (below); a connection synced to another computer asks for them once.
+- `vt-store::account::Account::sync_profiles` runs `mt-connect-core`'s
+  reconcile (shared with the explorer apps): only tombstones delete, a
+  missing profile is never deleted, a stale edit is a `409` conflict. The
+  app keeps both copies then: the server's, and its own renamed
+  "<name> (this computer)".
+- Passes run once `/me` answers (launch, sign-in, daily: full list), when
+  cloud services come back, and two seconds after a connection is saved or
+  deleted (`vt-app/src/model/cloud.rs`). Tabs, splits and the theme are per
+  computer.
+- Team connections (`team_id`) have their own sidebar group: read-only for
+  members, editable by their creator (and the team owner). When the
+  subscription lapses, sync and sharing show "Renew to use", local
+  connections keep working and team connections stay as read-only local
+  copies marked "not syncing" until it is renewed. Teams and invites are
+  managed in the console.
+
+## Connection secrets
+
+The same field list (`vt-app-core/src/secrets.rs`) keeps secrets out of
+`workspace.json`: `store::save_with` writes each connection's secrets to one
+vault item (`vt-store/src/connection_vault.rs`: the Keychain on macOS,
+Credential Manager on Windows, an owner-only `connection-secrets/` folder
+elsewhere) and the file keeps only its `vault_key`. A file from an earlier
+release is migrated at launch; a secret whose vault write fails stays in the
+(owner-only) file and moves at a later save, and an unreadable (locked)
+vault leaves its items alone and asks for the secret instead.

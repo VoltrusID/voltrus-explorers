@@ -77,6 +77,8 @@ pub enum Command {
     BleDemo,
     /// The About sheet: the app menu's first item on macOS.
     About,
+    /// "Report a problem or suggest something…": an email to support.
+    ReportProblem,
     /// Voltrus Tools Pro (sold builds): the app menu's "Voltrus Tools Pro…".
     ShowPro,
     /// Quit: ⌘Q and the app menu on macOS.
@@ -270,7 +272,7 @@ pub fn section(command: &Command) -> Section {
         Open(_) | Toggle(_) | Edit(_) => Section::Connections,
         Dnp3(..) | SerialMacro(..) | ReadS7Plc(_) | NatsRequest | NatsJetStream => Section::Actions,
         SplitRight | SplitDown | ClosePane | ToggleSidebar | ToggleInspector | View(_)
-        | ChooseTheme | About | ShowPro | Quit => Section::View,
+        | ChooseTheme | About | ReportProblem | ShowPro | Quit => Section::View,
         Theme(_) => Section::Themes,
         NewMaster | NewSlave | QuickStart | NewMqttClient | NewMqttBroker | MqttDemo
         | NewBacnetClient | NewBacnetDevice | BacnetDemo | NewOpcuaClient | NewOpcuaServer
@@ -588,6 +590,13 @@ fn commands(model: &AppModel) -> Vec<Entry> {
             }),
     );
     entries.extend(app_menu_entries());
+    // In the Help menu on macOS, and here on every system.
+    entries.push(Entry {
+        title: "Report a problem or suggest something…".into(),
+        detail: "Write to Voltrus support in your mail app".into(),
+        icon: Icon::Send,
+        command: Command::ReportProblem,
+    });
     entries.extend(super::dnp3::palette_entries(model));
     // The focused serial connection's macros, so they are a ⌘K away.
     if let Some(connection) = model.focused_connection()

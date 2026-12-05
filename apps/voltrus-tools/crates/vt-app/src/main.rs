@@ -3,6 +3,7 @@
 mod actions;
 mod deep_link;
 mod demo;
+mod feedback;
 mod model;
 mod views;
 
@@ -13,6 +14,8 @@ use gpui::{
     App, AppContext as _, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point,
     px, size,
 };
+use std::path::Path;
+
 use vt_app_core::{Workspace, store};
 use vt_ui::theme::ThemeCatalog;
 
@@ -73,6 +76,8 @@ fn main() -> ExitCode {
         Boot {
             workspace: Workspace::default(),
             store: None,
+            secrets: None,
+            migrate: false,
             notice: None,
         }
     } else {
@@ -110,6 +115,8 @@ fn main() -> ExitCode {
         cx.set_menus(menus);
         // The model saves on the way out (`AppModel::new` hooks app quit).
         cx.on_action(|_: &actions::Quit, cx| cx.quit());
+        // An email in the user's own mail app; nothing is sent from here.
+        cx.on_action(|_: &actions::ReportProblem, cx| cx.open_url(&feedback::mailto_here()));
 
         // Startup failures exit straight away with a failing status: on
         // macOS `cx.quit()` ends the process with status 0.
@@ -193,7 +200,24 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// The saved workspace, or a fresh one with a note about why.
+/// The system's vault for connection secrets, as the workspace store
+/// takes it.
+struct Vault(vt_store::connection_vault::ConnectionVault);
+
+impl store::SecretVault for Vault {
+    fn get(&self, key: &str) -> Result<Option<String>, String> {
+        self.0.get(key)
+    }
+    fn set(&self, key: &str, value: &str) -> Result<(), String> {
+        self.0.set(key, value)
+    }
+    fn delete(&self, key: &str) -> Result<(), String> {
+        self.0.delete(key)
+    }
+}
+
+/// The saved workspace, its secrets from the system's vault, or a fresh
+/// one with a note about why.
 fn load_workspace() -> Boot {
     let path = match store::default_path() {
         Ok(path) => path,
@@ -201,25 +225,47 @@ fn load_workspace() -> Boot {
             return Boot {
                 workspace: Workspace::default(),
                 store: None,
+                secrets: None,
+                migrate: false,
                 notice: Some(format!("Changes won't be saved: {error}")),
             };
         }
     };
-    match store::load(&path) {
-        Ok(workspace) => Boot {
-            workspace,
-            store: Some(path),
-            notice: None,
-        },
+    let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let secrets = store::Secrets::new(Box::new(Vault(
+        vt_store::connection_vault::ConnectionVault::open(&dir),
+    )));
+    match store::load_with(&path, &secrets) {
+        Ok((workspace, loaded)) => {
+            for unreadable in &loaded.unreadable {
+                eprintln!("vault: {unreadable}");
+            }
+            let notice = (!loaded.unreadable.is_empty()).then(|| {
+                "Saved passwords could not be read from the system's vault. Connections that \
+                 need one ask for it again."
+                    .to_owned()
+            });
+            Boot {
+                workspace,
+                store: Some(path),
+                secrets: Some(secrets),
+                migrate: loaded.inline_secrets,
+                notice,
+            }
+        }
         Err(error @ store::StoreError::Corrupt { .. }) => Boot {
             workspace: Workspace::default(),
             store: Some(path),
+            secrets: Some(secrets),
+            migrate: false,
             notice: Some(error.to_string()),
         },
         // Unreadable but present: work in memory rather than overwrite it.
         Err(error) => Boot {
             workspace: Workspace::default(),
             store: None,
+            secrets: None,
+            migrate: false,
             notice: Some(format!("{error}. Changes won't be saved this session.")),
         },
     }

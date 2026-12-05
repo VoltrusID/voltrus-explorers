@@ -78,6 +78,12 @@ pub enum Scenario {
     CanTraffic,
     CanInspector,
     CanEditor,
+    /// Synced connections: the sidebar's Team group and a connection's menu
+    /// with "Share with team".
+    SyncTeam,
+    /// A lapsed subscription: sync and sharing off with "Renew to use",
+    /// team connections kept read-only.
+    SyncLapsed,
 }
 
 impl Scenario {
@@ -148,6 +154,8 @@ impl Scenario {
         "can-traffic",
         "can-inspector",
         "can-editor",
+        "sync-team",
+        "sync-lapsed",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -218,6 +226,8 @@ impl Scenario {
             "can-traffic" => Self::CanTraffic,
             "can-inspector" => Self::CanInspector,
             "can-editor" => Self::CanEditor,
+            "sync-team" => Self::SyncTeam,
+            "sync-lapsed" => Self::SyncLapsed,
             _ => return None,
         })
     }
@@ -325,6 +335,7 @@ pub fn apply(
         | Scenario::CanTraffic
         | Scenario::CanInspector
         | Scenario::CanEditor => can(model, scenario, window, cx),
+        Scenario::SyncTeam | Scenario::SyncLapsed => synced(model, scenario, cx),
         Scenario::Palette => {
             model.start_demo_plant(cx);
             model.workspace.ui.inspector_open = false;
@@ -1229,4 +1240,112 @@ fn ble(model: &mut AppModel, scenario: Scenario, window: &mut Window, cx: &mut C
         });
     })
     .detach();
+}
+
+/// A subscriber's synced connections: two private ones, two a teammate
+/// shares (one still needing its password here) and one shared by this
+/// account. Nothing is sent: the account is a preview.
+fn synced(model: &mut AppModel, scenario: Scenario, cx: &mut Context<AppModel>) {
+    use vt_app_core::cloud::CloudLink;
+    use vt_protocol::{
+        ModbusMasterSpec, MqttClientSpec, OpcuaClientSpec, S7ClientSpec, SessionSpec,
+    };
+    use vt_store::account::{AccountState, Team};
+
+    const TEAM: &str = "8d6f0c1e-team-plant-crew";
+    let lapsed = scenario == Scenario::SyncLapsed;
+    let user = AccountState {
+        email: "you@example.com".to_owned(),
+        user_id: "u1".to_owned(),
+        teams: vec![
+            Team {
+                id: TEAM.to_owned(),
+                name: "Plant crew".to_owned(),
+                role: "member".to_owned(),
+            },
+            Team {
+                id: "2b7e-team-commissioning".to_owned(),
+                name: "Commissioning".to_owned(),
+                role: "owner".to_owned(),
+            },
+        ],
+        ..AccountState::default()
+    };
+    model.licensing.preview_cloud(user, !lapsed);
+    let workspace = &mut model.workspace;
+    let link = |id: &str, owner: bool| CloudLink {
+        id: id.to_owned(),
+        version: 3,
+        synced: 0,
+        owner,
+        can_edit: owner,
+        listed: true,
+    };
+    let mut add = |name: &str, spec: SessionSpec, team: bool, owner: bool, secret: bool| {
+        let id = workspace.add_connection(name, spec);
+        if let Some(saved) = workspace.connections.iter_mut().find(|c| c.id == id) {
+            saved.cloud = Some(link(&format!("profile-{}", id.0), owner));
+            saved.team = team.then(|| TEAM.to_owned());
+            saved.needs_secret = secret;
+        }
+        // Synced as they are now: nothing to upload.
+        let out = workspace.outgoing();
+        if let Some(out) = out.iter().find(|out| out.connection == id)
+            && let Some(saved) = workspace.connections.iter_mut().find(|c| c.id == id)
+            && let Some(link) = saved.cloud.as_mut()
+        {
+            link.synced = out.fingerprint;
+        }
+        id
+    };
+    let boiler = add(
+        "Boiler room PLC",
+        SessionSpec::ModbusMaster(ModbusMasterSpec::default()),
+        false,
+        true,
+        false,
+    );
+    add(
+        "Packaging line S7",
+        SessionSpec::S7Client(S7ClientSpec::default()),
+        false,
+        true,
+        false,
+    );
+    add(
+        "Reactor OPC UA",
+        SessionSpec::OpcuaClient(OpcuaClientSpec::default()),
+        true,
+        false,
+        false,
+    );
+    add(
+        "Site broker",
+        SessionSpec::MqttClient(MqttClientSpec {
+            host: "broker.plant.local".into(),
+            username: "line3".into(),
+            ..MqttClientSpec::default()
+        }),
+        true,
+        false,
+        true,
+    );
+    add(
+        "Chiller plant",
+        SessionSpec::ModbusMaster(ModbusMasterSpec {
+            poll_ms: 2000,
+            ..ModbusMasterSpec::default()
+        }),
+        true,
+        true,
+        false,
+    );
+    model.workspace.open(boiler);
+    model.workspace.ui.inspector_open = false;
+    if lapsed {
+        return;
+    }
+    model.sync.synced_at = Some(1);
+    // The menu of a connection this account made: share it with a team.
+    model.open_connection_menu(boiler, gpui::point(gpui::px(150.0), gpui::px(160.0)), cx);
 }

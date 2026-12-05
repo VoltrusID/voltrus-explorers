@@ -14,18 +14,18 @@ publish.workspace = true
 # legacy one-time unlock is still honoured. Without it (source and GitHub
 # builds) everything is unlocked and nothing is sold. The trial's clock floor
 # and start are also kept in the Keychain.
-store = ["dep:security-framework", "connect"]
+store = ["connect", "dep:reqwest", "dep:uuid"]
 # Direct download (Developer ID DMG): the same 14-day trial, started and kept
 # on this Mac (licence.json plus the Keychain marks), then Pro from the Voltrus
 # account (subscribed on voltrus.id). Legacy one-time licence keys are still
 # activated against the download worker (src/license.rs). Exclusive with
 # `store`.
-license = ["dep:security-framework", "dep:reqwest", "dep:tokio", "dep:uuid", "connect"]
+license = ["dep:reqwest", "dep:tokio", "dep:uuid", "connect"]
 # On Windows both sold builds keep their secrets (the trial's marks, a licence
 # key, the sign-in) in Credential Manager (src/credentials.rs).
 # Sign in with Voltrus and read the account's Pro subscription (src/account.rs),
 # through mt-connect-core. Both sold builds turn it on.
-connect = ["dep:mt-connect-core", "dep:tokio", "dep:ed25519-dalek", "dep:base64", "dep:keyring"]
+connect = ["dep:mt-connect-core", "dep:tokio", "dep:ed25519-dalek", "dep:base64"]
 
 [dependencies]
 serde.workspace = true
@@ -41,11 +41,13 @@ mt-connect-core = { path = "../../../../crates/mt-connect-core", optional = true
 raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-security-framework = { version = "3", optional = true }
+# The Keychain: connection secrets in every build, the trial marks and
+# sign-in in sold builds.
+security-framework = "3"
 
 # Windows Credential Manager (generic credentials), the Keychain's place there.
 [target.'cfg(windows)'.dependencies]
-keyring = { version = "3", optional = true, default-features = false, features = ["windows-native"] }
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
 
 [build-dependencies]
 serde_json.workspace = true

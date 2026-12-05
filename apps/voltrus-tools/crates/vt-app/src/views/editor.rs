@@ -213,6 +213,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         EditorKind::CanSimulator => can::simulator(editor, cx),
     };
     let save_label = match (editor.kind, editing.is_some()) {
+        (_, true) if editor.locked => "Save secret here",
         (_, true) => "Save",
         (EditorKind::Master | EditorKind::MqttClient | EditorKind::BacnetClient, false) => {
             "Save and connect"
@@ -243,6 +244,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         (EditorKind::CanSimulator, false) => "Start simulator",
     };
     let confirm_delete = editor.confirm_delete;
+    let editing = editing.filter(|_| !editor.locked);
 
     div()
         .absolute()
@@ -321,6 +323,28 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                         .p(SPACE_8)
                         .child(body),
                 )
+                .when_some(editor.notice.clone(), |this, notice| {
+                    this.child(
+                        div()
+                            .id("editor-notice")
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(SPACE_4)
+                            .mx(SPACE_8)
+                            .mb(SPACE_4)
+                            .px(SPACE_6)
+                            .py(SPACE_4)
+                            .rounded(RADIUS_MD)
+                            .bg(theme.accent.alpha(0.1))
+                            .border_1()
+                            .border_color(theme.accent.alpha(0.3))
+                            .text_size(FONT_SMALL)
+                            .text_color(theme.fg)
+                            .child(vt_ui::icon(Icon::Lock, ICON_MD, theme.accent))
+                            .child(div().flex_1().min_w_0().child(notice)),
+                    )
+                })
                 .when_some(editor.error.as_ref(), |this, error| {
                     this.child(
                         div()

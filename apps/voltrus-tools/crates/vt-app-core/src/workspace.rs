@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use vt_protocol::SessionSpec;
 
+use crate::cloud::{CloudLink, CloudState};
 use crate::{Axis, Layout};
 
 macro_rules! id {
@@ -24,6 +25,23 @@ pub struct Connection {
     pub id: ConnectionId,
     pub name: String,
     pub spec: SessionSpec,
+    /// The team it is shared with (synced connections); `None`: private.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    /// The Voltrus Connect profile it is synced with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud: Option<CloudLink>,
+    /// Synced from another computer without a secret it needs (a
+    /// password, token or key): asked for before it connects.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_secret: bool,
+    /// The item in the system's vault (Keychain, Credential Manager) that
+    /// holds its secrets; `workspace.json` never does once it is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault_key: Option<String>,
+    /// The vault could not be read at launch: its item is left alone.
+    #[serde(skip)]
+    pub vault_unread: bool,
 }
 
 /// What a pane shows of its connection's session.
@@ -122,7 +140,17 @@ pub struct Workspace {
     /// The app version the App Store rating prompt was last requested for
     /// (empty: never).
     pub review_prompted: String,
+    /// Synced connections: the account, cursor and deletions to send.
+    #[serde(skip_serializing_if = "is_default")]
+    pub cloud: CloudState,
+    /// Vault items of deleted connections, removed at the next save.
+    #[serde(skip)]
+    pub forgotten_secrets: Vec<String>,
     next_id: u64,
+}
+
+fn is_default(state: &CloudState) -> bool {
+    *state == CloudState::default()
 }
 
 impl Workspace {
@@ -160,6 +188,11 @@ impl Workspace {
             id,
             name: name.into(),
             spec,
+            team: None,
+            cloud: None,
+            needs_secret: false,
+            vault_key: None,
+            vault_unread: false,
         });
         id
     }
@@ -180,7 +213,20 @@ impl Workspace {
     }
 
     /// Forget a connection and close every pane showing it.
+    /// A synced one this account may delete is deleted on the server at the
+    /// next sync; a team copy it may not stays there.
     pub fn remove_connection(&mut self, id: ConnectionId) {
+        if let Some(link) = self
+            .connection(id)
+            .and_then(|connection| connection.cloud.as_ref())
+            .filter(|link| link.can_edit && link.listed)
+        {
+            let profile = link.id.clone();
+            if !self.cloud.deleted.contains(&profile) {
+                self.cloud.deleted.push(profile);
+            }
+        }
+        self.forget_secrets(id);
         self.connections.retain(|connection| connection.id != id);
         let doomed: Vec<PaneId> = self
             .panes
@@ -190,6 +236,16 @@ impl Workspace {
             .collect();
         for pane in doomed {
             self.close_pane(pane);
+        }
+    }
+
+    /// Queue the vault item of `id` for removal at the next save.
+    pub fn forget_secrets(&mut self, id: ConnectionId) {
+        if let Some(key) = self
+            .connection(id)
+            .and_then(|connection| connection.vault_key.clone())
+        {
+            self.forgotten_secrets.push(key);
         }
     }
 

@@ -15,6 +15,8 @@
 //! [`CredentialApi`] is the operating system's part, so the rest is tested
 //! everywhere against [`MemoryCredentials`].
 
+#![cfg_attr(not(any(feature = "license", feature = "connect")), allow(dead_code))]
+
 use std::path::Path;
 
 /// The most bytes one Windows credential holds (`CRED_MAX_CREDENTIAL_BLOB_SIZE`).
@@ -201,10 +203,10 @@ impl CredentialApi for MemoryCredentials {
 }
 
 /// Windows Credential Manager, through the `keyring` crate's Windows store.
-#[cfg(all(windows, any(feature = "license", feature = "connect")))]
+#[cfg(windows)]
 pub(crate) struct WindowsCredentials;
 
-#[cfg(all(windows, any(feature = "license", feature = "connect")))]
+#[cfg(windows)]
 impl WindowsCredentials {
     fn entry(target: &str) -> Result<keyring::Entry, String> {
         keyring::Entry::new_with_target(target, target, "Voltrus Tools")
@@ -212,7 +214,7 @@ impl WindowsCredentials {
     }
 }
 
-#[cfg(all(windows, any(feature = "license", feature = "connect")))]
+#[cfg(windows)]
 impl CredentialApi for WindowsCredentials {
     fn read(&self, target: &str) -> Result<Option<Vec<u8>>, String> {
         match Self::entry(target)?.get_secret() {
@@ -399,7 +401,7 @@ mod tests {
     }
 
     /// The real Credential Manager, on Windows only.
-    #[cfg(all(windows, any(feature = "license", feature = "connect")))]
+    #[cfg(windows)]
     #[test]
     fn windows_credential_manager_round_trips() {
         let store = CredentialStore::new(

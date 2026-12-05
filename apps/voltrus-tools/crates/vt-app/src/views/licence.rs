@@ -279,6 +279,32 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                 .collect::<Vec<_>>(),
                         )
                         .when_some(account_row(model, cx), |this, row| this.child(row))
+                        .when(sheet == Sheet::About && licensing.pings(), |this| {
+                            let enabled = licensing.ping_enabled;
+                            this.child(
+                                div()
+                                    .id("usage-ping")
+                                    .child(vt_ui::components::checkbox(
+                                        "usage-ping-check",
+                                        enabled,
+                                        "Send anonymous daily usage ping",
+                                        cx.listener(move |model, _, _, cx| {
+                                            model.set_usage_ping(!enabled, cx);
+                                        }),
+                                        cx,
+                                    ))
+                                    .tooltip(|_, cx| {
+                                        Tooltip::view(
+                                            "Once a day: the app version, the system, the build, \
+                                             the plan and a random install id. Nothing about \
+                                             your connections, devices, data or account. Also \
+                                             off with VOLTRUS_NO_PING=1."
+                                                .into(),
+                                            cx,
+                                        )
+                                    }),
+                            )
+                        })
                         .when_some(key_entry(model, sheet, cx), |this, entry| this.child(entry)),
                 )
                 .when_some(licensing.notice.as_ref(), |this, (message, failed)| {
