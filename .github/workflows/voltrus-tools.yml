@@ -196,9 +196,11 @@ jobs:
           path: apps/voltrus-tools/dist-store/*-mas-unsigned.zip
           if-no-files-found: error
 
-  # Windows (milestone W1 of the port): the direct download's flavour
-  # (`license`), built and tested on windows-latest, the .exe kept as an
-  # artifact. Unsigned and unpackaged: MSIX comes later.
+  # Windows: the direct download's flavour (`license`), built and tested on
+  # windows-latest; the .exe, the Store's MSIX (unsigned, with stand-in
+  # Partner Center identity until the account exists) and a test-signed copy
+  # for sideloading, the single instance and deep links checked on the
+  # runner, and screenshots of a few demo scenarios.
   windows:
     runs-on: windows-latest
     timeout-minutes: 120
@@ -228,6 +230,10 @@ jobs:
       - name: Test
         run: cargo test --locked --no-fail-fast --workspace --features vt-app/license
 
+      # The app's Windows-only code (title bar, single instance, resources).
+      - name: Lint app
+        run: cargo clippy --locked -p vt-app --all-targets --features vt-app/license -- -D warnings
+
       - name: Build release
         run: cargo build --locked --release -p vt-app --features vt-app/license
 
@@ -245,3 +251,77 @@ jobs:
           name: voltrus-tools-windows
           path: apps/voltrus-tools/target/release/voltrus-tools.exe
           if-no-files-found: error
+
+      - name: MSIX
+        shell: pwsh
+        run: scripts/build-msix.ps1 -Exe target/release/voltrus-tools.exe -Out dist-msix -TestSign
+
+      # The plain exe, then the installed package: a second launch with a
+      # deep link hands it to the running instance and exits.
+      - name: Single instance and deep links
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Wait-Count([int]$want) {
+            for ($i = 0; $i -lt 40; $i++) {
+              $count = @(Get-Process voltrus-tools -ErrorAction SilentlyContinue).Count
+              if ($count -eq $want) { return }
+              Start-Sleep -Milliseconds 250
+            }
+            throw "expected $want voltrus-tools process(es), found $count"
+          }
+          $first = Start-Process target/release/voltrus-tools.exe -PassThru
+          Start-Sleep -Seconds 5
+          Wait-Count 1
+          $second = Start-Process target/release/voltrus-tools.exe -ArgumentList 'voltrus-voltrus-tools://connect?check=exe' -PassThru
+          if (-not $second.WaitForExit(15000)) { throw 'the second launch kept running' }
+          if ($second.ExitCode -ne 0) { throw "the second launch exited with $($second.ExitCode)" }
+          Wait-Count 1
+          Write-Host 'exe: the second launch handed over and exited'
+          Stop-Process -Id $first.Id -Force
+          Wait-Count 0
+
+          Import-Certificate -FilePath dist-msix/sideload/voltrus-tools-test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+          Add-AppxPackage -Path 'dist-msix/sideload/Voltrus Tools.msix'
+          $package = Get-AppxPackage | Where-Object { $_.Name -like '*VoltrusTools*' }
+          if (-not $package) { throw 'the package did not install' }
+          Write-Host "installed $($package.PackageFullName)"
+          # Protocol activation starts the packaged app; a second link goes
+          # to it.
+          Start-Process 'voltrus-voltrus-tools://connect?check=msix-1'
+          Start-Sleep -Seconds 5
+          Wait-Count 1
+          $path = (Get-Process voltrus-tools).Path
+          if ($path -notlike "$($package.InstallLocation)*") { throw "the running app is $path, not the package's" }
+          Start-Process 'voltrus-voltrus-tools://connect?check=msix-2'
+          Start-Sleep -Seconds 5
+          Wait-Count 1
+          Write-Host 'msix: the protocol starts the packaged app, and a second link goes to it'
+          Get-Process voltrus-tools | Stop-Process -Force
+          Remove-AppxPackage -Package $package.PackageFullName
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: voltrus-tools-msix
+          path: |
+            apps/voltrus-tools/dist-msix/Voltrus Tools.msix
+            apps/voltrus-tools/dist-msix/sideload
+          if-no-files-found: error
+
+      # Screenshots need the demo scenarios, which a licence-key build
+      # keeps behind its trial sheet: build the unlocked flavour last (it
+      # replaces target/release/voltrus-tools.exe, uploaded above).
+      - name: Build release (unlocked, for screenshots)
+        run: cargo build --locked --release -p vt-app
+
+      - name: Screenshots
+        shell: pwsh
+        run: scripts/screenshots-windows.ps1 target/release/voltrus-tools.exe dist-screenshots
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: voltrus-tools-windows-screenshots
+          path: apps/voltrus-tools/dist-screenshots
+          if-no-files-found: ignore

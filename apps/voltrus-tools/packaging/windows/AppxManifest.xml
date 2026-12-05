@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The MSIX manifest of Voltrus Tools, filled in by scripts/build-msix.ps1.
+
+  PARTNER CENTER PLACEHOLDERS: @IDENTITY_NAME@, @PUBLISHER@ and
+  @PUBLISHER_DISPLAY_NAME@ take the values on Partner Center's
+  "Product identity" page (Package/Identity/Name, Package/Identity/Publisher
+  and Package/Properties/PublisherDisplayName). Until the account is
+  verified the script uses obvious stand-ins (see packaging/windows/README.md);
+  a package built with them sideloads for testing but can't be submitted.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap3 rescap">
+
+  <Identity
+    Name="@IDENTITY_NAME@"
+    Publisher="@PUBLISHER@"
+    Version="@VERSION@"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>Voltrus Tools</DisplayName>
+    <PublisherDisplayName>@PUBLISHER_DISPLAY_NAME@</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <Description>Industrial protocol tools in one native app: Modbus, MQTT, OPC UA, BACnet, DNP3, EtherNet/IP, S7, NATS, serial, Bluetooth LE and CAN.</Description>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application Id="VoltrusTools" Executable="voltrus-tools.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="Voltrus Tools"
+        Description="Industrial protocol tools in one native app."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile
+          ShortName="Voltrus Tools"
+          Wide310x150Logo="Assets\Wide310x150Logo.png"
+          Square71x71Logo="Assets\SmallTile.png"
+          Square310x310Logo="Assets\LargeTile.png">
+          <uap:ShowNameOnTiles>
+            <uap:ShowOn Tile="square150x150Logo" />
+            <uap:ShowOn Tile="wide310x150Logo" />
+            <uap:ShowOn Tile="square310x310Logo" />
+          </uap:ShowNameOnTiles>
+        </uap:DefaultTile>
+      </uap:VisualElements>
+      <Extensions>
+        <!-- The Voltrus sign-in redirect, voltrus-voltrus-tools://connect:
+             Windows starts the app with the URL as its argument, and a
+             running instance takes it over (vt-app src/deep_link.rs). -->
+        <uap3:Extension Category="windows.protocol">
+          <uap3:Protocol Name="voltrus-voltrus-tools" Parameters="&quot;%1&quot;">
+            <uap:DisplayName>Voltrus Tools</uap:DisplayName>
+          </uap3:Protocol>
+        </uap3:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <Capability Name="internetClient" />
+    <Capability Name="privateNetworkClientServer" />
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

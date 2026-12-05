@@ -154,8 +154,12 @@ jobs:
         run: |
           product="$(python3 -c "import json; print(json.load(open('apps/$APP/src-tauri/tauri.conf.json'))['productName'])")"
           version="$(python3 -c "import json; print(json.load(open('apps/$APP/src-tauri/tauri.conf.json'))['version'])")"
+          # Release notes for customers (changes/README.md); GitHub's PR list only when the file is missing.
+          notes="changes/released/$APP/$version.md"
+          if [[ -f "$notes" ]]; then set -- --notes-file "$notes"; else set -- --generate-notes; fi
           gh release create "$APP-v$version" build/$APP/dmg/*.dmg -R "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --title "$product $version" --generate-notes
+            --target "$GITHUB_SHA" --title "$product $version" "$@"
+          echo "Record it in the Voltrus console (run locally, with your Cloudflare login): \`bun scripts/release/console.ts publish $APP $version --source github\`" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Remove signing material
         if: always()
@@ -483,3 +487,4 @@ jobs:
           NOTES
           gh release create "modbus-poll-windows-v$version" files/*.exe files/*.zip files/SHA256SUMS.txt -R "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "Modbus Poll $version for Windows" --notes-file notes.md
+          echo "Record it in the Voltrus console (run locally, with your Cloudflare login): \`bun scripts/release/console.ts publish modbus-poll-windows $version\`" | tee -a "$GITHUB_STEP_SUMMARY"

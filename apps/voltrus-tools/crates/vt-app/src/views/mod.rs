@@ -7,6 +7,7 @@
 mod ble;
 pub mod cached;
 mod can;
+mod caption;
 mod cip;
 mod cnc;
 mod device;

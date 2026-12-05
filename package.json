@@ -18,7 +18,10 @@
     "dev:can": "bun --filter can-explorer tauri dev",
     "dev:logic": "bun --filter logic-analyzer tauri dev",
     "dev:mcfins": "bun --filter mc-fins-explorer tauri dev",
-    "dev:ethercat": "bun --filter ethercat-explorer tauri dev"
+    "dev:ethercat": "bun --filter ethercat-explorer tauri dev",
+    "change": "bun scripts/release/new-change.ts",
+    "changes:check": "bun scripts/release/check-changes.ts",
+    "release:prepare": "bun scripts/release/prepare.ts"
   },
   "devDependencies": {
     "puppeteer-core": "^25.15.0"
