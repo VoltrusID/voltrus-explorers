@@ -8671,7 +8671,9 @@ name = "vt-app"
 version = "1.1.0"
 dependencies = [
  "async-channel 2.5.0",
+ "embed-resource",
  "gpui",
+ "tokio",
  "vt-app-core",
  "vt-engine",
  "vt-protocol",

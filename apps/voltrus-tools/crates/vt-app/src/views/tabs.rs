@@ -1,20 +1,20 @@
 //! The tab strip, sharing the title bar row.
 
 use gpui::prelude::*;
-use gpui::{Context, ElementId, FontWeight, SharedString, div, px};
+use gpui::{Context, ElementId, FontWeight, SharedString, Window, div, px};
 use vt_app_core::Axis;
 use vt_ui::Icon;
 use vt_ui::components::{IconButton, status_dot, truncated_with_tooltip};
 use vt_ui::theme::*;
 
-use super::state_color;
+use super::{caption, state_color};
 use crate::model::AppModel;
 use crate::model::palette::Mode;
 
 /// Tabs share one title width, like a browser's.
 const TAB_TITLE: f32 = 150.0;
 
-pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement {
+pub fn render(model: &AppModel, window: &Window, cx: &mut Context<AppModel>) -> impl IntoElement {
     let theme = theme(cx).clone();
     let sidebar_open = model.workspace.ui.sidebar_open;
     let inspector_open = model.workspace.ui.inspector_open;
@@ -114,7 +114,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
         .w_full()
         .h(TITLE_BAR_HEIGHT)
         .pl(left)
-        .pr(SPACE_4)
+        .when(!caption::DRAWN, |this| this.pr(SPACE_4))
         .bg(theme.chrome)
         .border_b_1()
         .border_color(theme.border)
@@ -141,7 +141,8 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
                         .on_click(cx.listener(|model, _, window, cx| {
                             model.open_palette(Mode::Commands, window, cx);
                         })),
-                ),
+                )
+                .when(caption::DRAWN, |this| this.child(caption::drag_area())),
         )
         .when(active.is_some(), |this| {
             this.child(
@@ -160,5 +161,8 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
                     .tooltip("Inspector  ⌘I")
                     .on_click(cx.listener(|model, _, _, cx| model.toggle_inspector(cx))),
             )
+        })
+        .when(caption::DRAWN, |this| {
+            this.child(caption::buttons(window, &theme))
         })
 }

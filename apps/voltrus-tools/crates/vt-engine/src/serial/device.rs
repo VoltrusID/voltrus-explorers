@@ -10,6 +10,9 @@
 //! A stable link in the temporary folder (`SerialDeviceSpec::path`) points
 //! at the port, so a monitor finds the device again after a restart.
 
+// The instrument runs on a pseudo-terminal, which only Unix has.
+#![cfg_attr(not(unix), allow(dead_code))]
+
 use std::time::Duration;
 
 use mt_modbus::{SimDeviceProfile, Simulation, tick_values};

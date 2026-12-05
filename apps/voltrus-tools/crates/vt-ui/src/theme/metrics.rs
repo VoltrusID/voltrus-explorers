@@ -43,5 +43,6 @@ pub const TRAFFIC_LIGHT_WIDTH: Pixels = px(78.0);
 
 /// The bundled monospace face, for values, addresses and hex.
 pub const MONO: &str = "JetBrains Mono";
-/// The platform UI face (San Francisco on macOS).
+/// The platform UI face: San Francisco on macOS; on Windows gpui reads the
+/// system's UI font (Segoe UI unless the user changed it).
 pub const SANS: &str = ".SystemUIFont";
