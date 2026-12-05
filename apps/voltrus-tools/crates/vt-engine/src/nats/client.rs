@@ -34,6 +34,9 @@ const MAX_BACKOFF: Duration = Duration::from_secs(10);
 /// drops it and starts over.
 const LOST_AFTER: Duration = Duration::from_secs(5);
 const CONNECT_TIMEOUT_MS: u64 = 5000;
+/// A server that stops answering misses two pings: lost within about 15 s,
+/// not the client's default of two to three minutes.
+const PING_INTERVAL_MS: u64 = 5000;
 /// Longest a request may wait for its reply.
 pub const MAX_REQUEST_MS: u64 = 60_000;
 /// How long a fetch waits for a consumer's first message.
@@ -305,6 +308,7 @@ fn config(spec: &NatsClientSpec, name: &str) -> NatsClientConfig {
             ..NatsClientTlsConfig::default()
         },
         connect_timeout_ms: CONNECT_TIMEOUT_MS,
+        ping_interval_ms: Some(PING_INTERVAL_MS),
         ..NatsClientConfig::default()
     }
 }

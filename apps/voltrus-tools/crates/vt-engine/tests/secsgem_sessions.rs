@@ -4,6 +4,9 @@
 //! simulator's controls, events and alarms in the log, and the SML of every
 //! message in the traffic view.
 
+mod common;
+use common::free_port;
+
 use std::time::{Duration, Instant};
 
 use vt_engine::templates;
@@ -11,13 +14,6 @@ use vt_protocol::{
     Command, Event, EventKind, PointInfo, Quality, Reading, SecsGemSimulatorSpec, SessionId,
     SessionSpec, SessionState,
 };
-/// A TCP port nothing on this machine listens on.
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("0.0.0.0:0")
-        .and_then(|listener| listener.local_addr())
-        .map(|address| address.port())
-        .expect("a free TCP port")
-}
 
 /// The engine's events, kept until a test asks for them: two sessions talk at
 /// once, and waiting for one must not lose the other's.

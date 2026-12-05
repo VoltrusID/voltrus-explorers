@@ -66,8 +66,7 @@ pub(crate) async fn run(
                 out.state(SessionState::Closed { error: None });
                 return;
             }
-            Err(error) => {
-                let message = format!("Cannot listen on {address}: {error}");
+            Err(message) => {
                 out.log(LogLevel::Error, message.clone());
                 out.state(SessionState::Closed {
                     error: Some(message),
@@ -210,7 +209,19 @@ async fn listen(
                     () = until_closed(control, out) => return Ok(None),
                 }
             }
-            Err(error) => return Err(error.to_string()),
+            Err(error) => {
+                let in_use = error
+                    .downcast_ref::<io::Error>()
+                    .is_some_and(|error| error.kind() == io::ErrorKind::AddrInUse);
+                return Err(if in_use {
+                    format!("TCP port {} is in use by another program", spec.port)
+                } else {
+                    format!(
+                        "Cannot listen on {}: {error}",
+                        SocketAddr::new(ip, spec.port)
+                    )
+                });
+            }
         }
     }
 }

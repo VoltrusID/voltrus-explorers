@@ -2,6 +2,9 @@
 //! drives them: endpoint discovery, anonymous, user-name and certificate sign-in, browsing,
 //! monitoring, typed writes (and refusals), holds, and method calls.
 
+mod common;
+use common::free_port;
+
 use std::path::PathBuf;
 use std::sync::Once;
 use std::time::{Duration, Instant};
@@ -30,13 +33,6 @@ fn pki_root() -> PathBuf {
             .try_init();
     });
     root
-}
-
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .map(|address| address.port())
-        .expect("a free TCP port")
 }
 
 /// The engine's events, kept until a test asks for them: several sessions talk at once.

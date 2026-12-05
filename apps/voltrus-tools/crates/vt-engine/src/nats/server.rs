@@ -125,11 +125,17 @@ pub(crate) async fn run(
             return;
         }
         Err(error) => {
-            let message = format!(
-                "Cannot listen on {}:{}: {error}",
-                url_host(&ip.to_string()),
-                spec.port
-            );
+            // The server's error is text; Windows words a taken port as
+            // "Only one usage of each socket address ... (os error 10048)".
+            let message = if error.contains("in use") || error.contains("os error 10048") {
+                format!("TCP port {} is in use by another program", spec.port)
+            } else {
+                format!(
+                    "Cannot listen on {}:{}: {error}",
+                    url_host(&ip.to_string()),
+                    spec.port
+                )
+            };
             out.log(LogLevel::Error, message.clone());
             out.state(SessionState::Closed {
                 error: Some(message),
