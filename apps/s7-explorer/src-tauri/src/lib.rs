@@ -438,3 +438,4 @@ mod tests {
         assert!(coerce_value("Real", &json!("")).is_err());
     }
 }
+// CI scope test
