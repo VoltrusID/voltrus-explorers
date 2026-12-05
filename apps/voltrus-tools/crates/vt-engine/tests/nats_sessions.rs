@@ -376,13 +376,39 @@ fn a_client_watches_requests_and_browses_the_simulated_server() {
             .map(|point| point.address.as_str()),
         Some("sub 2 · panel")
     );
-    // The server reports its traffic on its own tick.
-    engine.until("the server to see the publish", |engine| {
+    // The server reports its traffic on its own tick, every client message
+    // included, even one routed while the device publishes (every 100 ms):
+    // more publishes spread over a few of the device's ticks all show.
+    const PUBLISHES: usize = 20;
+    for _ in 1..PUBLISHES {
+        engine.nats(NatsRequest::Publish {
+            subject: "test.limit".into(),
+            payload: r#"{"kw": 42.5, "mode": "eco"}"#.into(),
+            headers: vec![NatsHeader {
+                name: "X-Unit".into(),
+                value: "kW".into(),
+            }],
+        });
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    engine.until("the publishes to be sent", |engine| {
+        engine.client.published.len() == PUBLISHES
+    });
+    assert!(
+        engine
+            .client
+            .published
+            .iter()
+            .all(|(_, result)| result.is_ok())
+    );
+    engine.until("the server to see every publish", |engine| {
         engine
             .server
             .traffic
             .iter()
-            .any(|line| line.starts_with("HPUB test.limit"))
+            .filter(|line| line.starts_with("HPUB test.limit"))
+            .count()
+            == PUBLISHES
     });
     // Wildcards are refused before the wire.
     engine.nats(NatsRequest::Publish {
@@ -390,8 +416,10 @@ fn a_client_watches_requests_and_browses_the_simulated_server() {
         payload: "1".into(),
         headers: Vec::new(),
     });
-    engine.until("the refusal", |engine| engine.client.published.len() == 2);
-    assert!(engine.client.published[1].1.is_err());
+    engine.until("the refusal", |engine| {
+        engine.client.published.len() == PUBLISHES + 1
+    });
+    assert!(engine.client.published[PUBLISHES].1.is_err());
 
     // JetStream: the simulator's stream keeps what the device publishes.
     engine.nats(NatsRequest::Streams);

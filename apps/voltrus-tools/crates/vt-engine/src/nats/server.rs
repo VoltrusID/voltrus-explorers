@@ -14,7 +14,6 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures_util::StreamExt as _;
@@ -49,6 +48,12 @@ const STREAM_MESSAGES: i64 = 10_000;
 const RESPONDER: &str = "voltrus-simulator";
 /// Header that carries a value's unit; the client shows it on the point.
 pub(crate) const UNIT_HEADER: &str = "Unit";
+
+tokio::task_local! {
+    /// Set while the session publishes through the server itself; see the
+    /// server's callback in [`run`].
+    static OWN: ();
+}
 
 /// A message the server routed, as its callback reports it.
 struct Routed {
@@ -98,26 +103,23 @@ pub(crate) async fn run(
             }
         },
     });
-    // The server reports every routed message; the device's own publishes
-    // are summarised instead (while `own` is set, which also hides a client
-    // message routed in that instant from the traffic view, never from the
-    // subscribers).
-    let own = Arc::new(AtomicBool::new(false));
+    // The server reports every routed message; the session's own publishes
+    // (the device's, and those sent from the app) are reported where they are
+    // made. They run inside an [`OWN`] scope on this task, and the server calls
+    // back inline from `publish`, so a client message routed meanwhile by its
+    // connection's task is never mistaken for one of them.
     let (routed_tx, mut routed) = mpsc::unbounded_channel::<Routed>();
-    let on_message: OnMessage = {
-        let own = own.clone();
-        Arc::new(
-            move |subject: String, payload: Vec<u8>, _at: i64, headers: Vec<(String, String)>| {
-                if !own.load(Ordering::Relaxed) {
-                    let _ = routed_tx.send(Routed {
-                        subject,
-                        payload,
-                        headers: headers.len(),
-                    });
-                }
-            },
-        )
-    };
+    let on_message: OnMessage = Arc::new(
+        move |subject: String, payload: Vec<u8>, _at: i64, headers: Vec<(String, String)>| {
+            if OWN.try_with(|()| ()).is_err() {
+                let _ = routed_tx.send(Routed {
+                    subject,
+                    payload,
+                    headers: headers.len(),
+                });
+            }
+        },
+    );
     let address = match listen(&server, ip, &on_message, &mut control, out).await {
         Ok(Some(address)) => address,
         Ok(None) => {
@@ -210,7 +212,7 @@ pub(crate) async fn run(
     match &mut device {
         Some(device) => {
             out.points(device.points());
-            device.publish(&server, &own, &mut traffic).await;
+            device.publish(&server, &mut traffic).await;
             out.values(device.frame());
         }
         None => out.points(Vec::new()),
@@ -243,7 +245,7 @@ pub(crate) async fn run(
             }
             request = next_request(&mut requests), if serving => match (request, &client, &mut device) {
                 (Some(request), Some(client), Some(device)) => {
-                    device.serve(&request, client, &server, &own, &mut traffic, out).await;
+                    device.serve(&request, client, &server, &mut traffic, out).await;
                 }
                 _ => {
                     requests = None;
@@ -253,7 +255,7 @@ pub(crate) async fn run(
             _ = simulate.tick() => {
                 if let Some(device) = &mut device {
                     tick_values(&mut device.simulation);
-                    device.publish(&server, &own, &mut traffic).await;
+                    device.publish(&server, &mut traffic).await;
                     stats.polls += 1;
                 }
             }
@@ -269,7 +271,7 @@ pub(crate) async fn run(
                 None | Some(Control::Close) => break,
                 Some(Control::Write { point, value }) => match &mut device {
                     Some(device) => {
-                        let result = device.set(point, value, &server, &own, &mut traffic).await;
+                        let result = device.set(point, value, &server, &mut traffic).await;
                         let held = result.is_ok();
                         out.written(point, result);
                         if held {
@@ -287,11 +289,11 @@ pub(crate) async fn run(
                     }
                 }
                 Some(Control::Publish { topic, payload, .. }) => {
-                    let result = route(&server, &own, &topic, payload.into_bytes(), &[], &mut traffic).await;
+                    let result = route(&server, &topic, payload.into_bytes(), &[], &mut traffic).await;
                     out.published(topic, result);
                 }
                 Some(Control::Nats(NatsRequest::Publish { subject, payload, headers })) => {
-                    let result = route(&server, &own, &subject, payload.into_bytes(), &headers, &mut traffic).await;
+                    let result = route(&server, &subject, payload.into_bytes(), &headers, &mut traffic).await;
                     out.published(subject, result);
                 }
                 Some(Control::Nats(request)) => {
@@ -499,7 +501,6 @@ async fn watch_clients(
 /// JetStream and the traffic monitor all see it.
 async fn route(
     server: &NatsServerState,
-    own: &AtomicBool,
     subject: &str,
     payload: Vec<u8>,
     headers: &[NatsHeader],
@@ -521,12 +522,11 @@ async fn route(
         .iter()
         .map(|header| (header.name.clone(), header.value.clone()))
         .collect();
-    own.store(true, Ordering::Relaxed);
-    let result = server
-        .publish(subject.to_owned(), None, headers, payload)
-        .await;
-    own.store(false, Ordering::Relaxed);
-    result
+    OWN.scope(
+        (),
+        server.publish(subject.to_owned(), None, headers, payload),
+    )
+    .await
 }
 
 /// The simulated device and where it publishes.
@@ -607,40 +607,36 @@ impl Device {
     }
 
     /// Publish every value and the nameplate.
-    async fn publish(
-        &self,
-        server: &NatsServerState,
-        own: &AtomicBool,
-        traffic: &mut Vec<TrafficFrame>,
-    ) {
-        own.store(true, Ordering::Relaxed);
-        for ((subject, value), register) in self
-            .subjects
-            .iter()
-            .zip(&self.simulation.values)
-            .zip(&self.simulation.profile.registers)
-        {
+    async fn publish(&self, server: &NatsServerState, traffic: &mut Vec<TrafficFrame>) {
+        OWN.scope((), async {
+            for ((subject, value), register) in self
+                .subjects
+                .iter()
+                .zip(&self.simulation.values)
+                .zip(&self.simulation.profile.registers)
+            {
+                let _ = server
+                    .publish(
+                        subject.clone(),
+                        None,
+                        unit_header(&register.unit)
+                            .into_iter()
+                            .map(|header| (header.name, header.value))
+                            .collect(),
+                        format_number(*value).into_bytes(),
+                    )
+                    .await;
+            }
             let _ = server
                 .publish(
-                    subject.clone(),
+                    format!("{}.status", self.prefix),
                     None,
-                    unit_header(&register.unit)
-                        .into_iter()
-                        .map(|header| (header.name, header.value))
-                        .collect(),
-                    format_number(*value).into_bytes(),
+                    Vec::new(),
+                    self.status().to_string().into_bytes(),
                 )
                 .await;
-        }
-        let _ = server
-            .publish(
-                format!("{}.status", self.prefix),
-                None,
-                Vec::new(),
-                self.status().to_string().into_bytes(),
-            )
-            .await;
-        own.store(false, Ordering::Relaxed);
+        })
+        .await;
         traffic.push(frame(
             Direction::Tx,
             format!("PUB {} subjects", self.subjects.len() + 1),
@@ -656,7 +652,6 @@ impl Device {
         request: &async_nats::Message,
         client: &NatsClient,
         server: &NatsServerState,
-        own: &AtomicBool,
         traffic: &mut Vec<TrafficFrame>,
         out: &Emitter,
     ) {
@@ -683,7 +678,7 @@ impl Device {
                     match text.trim().parse::<f64>() {
                         Ok(value) if value.is_finite() => {
                             let point = u32::try_from(index).unwrap_or(u32::MAX);
-                            match self.set(point, value, server, own, traffic).await {
+                            match self.set(point, value, server, traffic).await {
                                 Ok(()) => {
                                     out.log(
                                         LogLevel::Info,
@@ -732,7 +727,6 @@ impl Device {
         point: u32,
         value: f64,
         server: &NatsServerState,
-        own: &AtomicBool,
         traffic: &mut Vec<TrafficFrame>,
     ) -> Result<(), String> {
         if !value.is_finite() {
@@ -761,7 +755,6 @@ impl Device {
         if let Some(subject) = self.subjects.get(index) {
             route(
                 server,
-                own,
                 subject,
                 format_number(value).into_bytes(),
                 &headers,
