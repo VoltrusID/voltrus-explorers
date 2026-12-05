@@ -837,7 +837,7 @@ Phase 1, as built so far (no screens yet; nothing appears in any release build):
   `.github/workflows/historian.yml` (Linux). The Ignition cases (`tests/common/ignition.rs`) run
   unchanged on every database: PostgreSQL 16, MySQL 8.4, MariaDB 11.4 and SQL Server 2022.
 
-Left for phase 1: the vault secret, and every screen (editor, tag
+Left for phase 1: every screen (editor, tag
 picker, range trend, table, device view, compare with live, licence split).
 
 Differences from this note, decided while building:
@@ -852,6 +852,12 @@ Differences from this note, decided while building:
 - `time_bucket` gets an explicit epoch origin: its default origin (2000-01-03) shifts buckets
   that don't divide a week.
 - One read runs per session; a new read or `Cancel` aborts it and cancels the statement.
+- The password is one more connection secret (slot `historian.password` in vt-app-core's `secrets`,
+  behind vt-app-core's `historian` feature), so the vault that 1.1.2 brought for every protocol keeps
+  it: the workspace file holds only the connection's vault key, synced profiles list the slot without
+  the value, a failed vault write keeps it in the owner-only file until a later save, and a missing
+  item asks for it again. The spec's `password` field is therefore serialisable like the other
+  protocols' (empty, it is left out), not `serde(skip)`.
 - One connection settings type, `db::DbConfig`, for every database (`PgConfig` is its old name).
 - MySQL has only positional `?` parameters: the templates keep `$n` and `MysqlDb` rewrites them,
   repeating a parameter a template uses twice. The ids of a read bind each path (`IN ($4, $5, …)`)

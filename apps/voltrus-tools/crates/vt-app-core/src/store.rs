@@ -414,6 +414,51 @@ mod tests {
         assert!(!again.connections[0].needs_secret);
     }
 
+    /// A historian connection's password goes to the vault like any other secret; the file keeps the
+    /// rest of the spec and the vault key.
+    #[cfg(feature = "historian")]
+    #[test]
+    fn a_historian_password_lives_in_the_vault() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        let mut spec =
+            vt_protocol::HistorianSpec::ignition("10.0.4.20", "ignition", "historian_ro");
+        spec.db.password = "domain pass 1".into();
+        let mut workspace = Workspace::default();
+        workspace.add_connection(
+            "Historian",
+            SessionSpec::HistorianClient(Box::new(spec.clone())),
+        );
+        let vault = Memory::default();
+        let secrets = Secrets::new(Box::new(vault.clone()));
+        save_with(&path, &mut workspace, &secrets).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("domain pass 1"), "{text}");
+        assert!(
+            text.contains("historian_ro") && text.contains("vault_key"),
+            "{text}"
+        );
+        let items = vault.items.borrow().clone();
+        assert_eq!(items.len(), 1);
+        assert!(
+            items
+                .values()
+                .next()
+                .unwrap()
+                .contains("historian.password")
+        );
+        let (again, loaded) = load_with(&path, &secrets).unwrap();
+        assert_eq!(loaded, Loaded::default());
+        assert_eq!(
+            again.connections[0].spec,
+            SessionSpec::HistorianClient(Box::new(spec))
+        );
+        // Gone from the vault: asked for again.
+        vault.items.borrow_mut().clear();
+        let (again, _) = load_with(&path, &secrets).unwrap();
+        assert!(again.connections[0].needs_secret);
+    }
+
     #[test]
     fn a_failed_vault_write_keeps_the_secret_in_the_file() {
         let dir = tempfile::tempdir().unwrap();

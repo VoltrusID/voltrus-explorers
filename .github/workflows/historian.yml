@@ -12,6 +12,7 @@ on:
       - apps/voltrus-tools/tests/historian/**
       - apps/voltrus-tools/crates/vt-protocol/**
       - apps/voltrus-tools/crates/vt-engine/**
+      - apps/voltrus-tools/crates/vt-app-core/**
       - apps/voltrus-tools/Cargo.lock
       - .github/workflows/historian.yml
       - Cargo.lock
@@ -22,6 +23,7 @@ on:
       - apps/voltrus-tools/tests/historian/**
       - apps/voltrus-tools/crates/vt-protocol/**
       - apps/voltrus-tools/crates/vt-engine/**
+      - apps/voltrus-tools/crates/vt-app-core/**
       - apps/voltrus-tools/Cargo.lock
       - .github/workflows/historian.yml
       - Cargo.lock
@@ -71,17 +73,18 @@ jobs:
           HISTORIAN_IT: "1"
         run: cargo test -p mt-historian
 
-      # The engine's historian session is behind the `historian` feature, which the app does not enable
-      # until phase 1 ships, so no other job builds it: linted and tested here.
-      - name: Engine session (historian feature)
+      # The engine's historian session (and vt-app-core's vault slot for its password) is behind the
+      # `historian` feature, which the app does not enable until phase 1 ships, so no other job builds
+      # it: linted and tested here.
+      - name: Engine session and vault (historian feature)
         working-directory: apps/voltrus-tools
         env:
           HISTORIAN_IT: "1"
         run: |
           sudo apt-get update && sudo apt-get install -y libudev-dev libdbus-1-dev pkg-config
           rustup show active-toolchain || rustup toolchain install
-          cargo clippy --locked -p vt-protocol -p vt-engine --all-targets --features vt-engine/historian -- -D warnings
-          cargo test --locked -p vt-protocol -p vt-engine --features vt-engine/historian --lib
+          cargo clippy --locked -p vt-protocol -p vt-engine -p vt-app-core --all-targets --features vt-engine/historian,vt-app-core/historian -- -D warnings
+          cargo test --locked -p vt-protocol -p vt-engine -p vt-app-core --features vt-engine/historian,vt-app-core/historian --lib
           cargo test --locked -p vt-engine --features historian --test historian_sessions
 
       - name: Database logs

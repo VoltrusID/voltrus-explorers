@@ -94,7 +94,7 @@ fn db_config(spec: &HistorianSpec) -> DbConfig {
     let db = &spec.db;
     let mut c = DbConfig::new(db.host.trim(), db.database.trim(), db.user.trim());
     c.port = db.port;
-    c.password = db.password.clone();
+    c.password = (!db.password.is_empty()).then(|| db.password.clone());
     c.tls = match db.tls {
         HistorianTls::Off => TlsMode::Off,
         HistorianTls::Required => TlsMode::Required,

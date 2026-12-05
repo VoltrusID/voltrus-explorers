@@ -445,6 +445,20 @@ mod tests {
                 "nats_server.password",
                 "broker-pw",
             ),
+            #[cfg(feature = "historian")]
+            (
+                SessionSpec::HistorianClient({
+                    let mut spec = vt_protocol::HistorianSpec::ignition(
+                        "10.0.4.20",
+                        "ignition",
+                        "historian_ro",
+                    );
+                    spec.db.password = "historian-pw".into();
+                    Box::new(spec)
+                }),
+                "historian.password",
+                "historian-pw",
+            ),
         ]
     }
 
