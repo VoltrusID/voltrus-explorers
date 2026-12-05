@@ -351,6 +351,12 @@ pub struct Licensing {
     last_sync: Option<Instant>,
     /// A refused App Store link was reported this session.
     link_refusal_shown: bool,
+    /// `usage-ping.json` beside `licence.json`.
+    ping_path: Option<PathBuf>,
+    /// "Send anonymous daily usage ping" (About sheet).
+    pub ping_enabled: bool,
+    /// The UTC day this session last started the ping for.
+    ping_day: Option<i64>,
     _key_events: Subscription,
 }
 
@@ -367,6 +373,7 @@ impl Licensing {
         }
         let config = LicenseConfig::bundled();
         let data_dir = cache_path.as_deref().and_then(|path| path.parent());
+        let ping_path = data_dir.map(|dir| dir.join(vt_store::ping::FILE));
         let keys = data_dir
             .and_then(|dir| Keys::open(&config, dir.to_owned()))
             .map(Arc::new);
@@ -449,6 +456,11 @@ impl Licensing {
             pending_purchase: None,
             last_sync: None,
             link_refusal_shown: false,
+            ping_enabled: ping_path
+                .as_deref()
+                .is_none_or(|path| vt_store::ping::load(path).enabled),
+            ping_path,
+            ping_day: None,
             _key_events: key_events,
         }
     }
@@ -491,6 +503,14 @@ impl Licensing {
     /// Whether the demo plants are locked.
     pub fn demo_locked(&self) -> bool {
         !self.licence.allows(Feature::DemoPlant)
+    }
+
+    /// Whether this copy sends the daily usage ping (sold builds, not
+    /// turned off by `VOLTRUS_NO_PING`): the About sheet shows its check box.
+    pub fn pings(&self) -> bool {
+        self.live()
+            && self.ping_path.is_some()
+            && vt_store::ping::available(std::env::var("VOLTRUS_NO_PING").ok().as_deref())
     }
 
     /// The account client and what it is entitled to now, when a sync pass
@@ -662,6 +682,50 @@ impl AppModel {
         self.refresh_licence(cx);
     }
 
+    /// The day's anonymous usage ping, in the background: at most once per
+    /// UTC day, nothing when turned off, silent when offline.
+    fn maybe_ping(&mut self) {
+        if !self.licensing.pings() || !self.licensing.ping_enabled {
+            return;
+        }
+        let Some(path) = self.licensing.ping_path.clone() else {
+            return;
+        };
+        let day = vt_store::ping::utc_day(unix_now());
+        if self.licensing.ping_day == Some(day) {
+            return;
+        }
+        self.licensing.ping_day = Some(day);
+        #[cfg(any(feature = "store", feature = "license"))]
+        {
+            let licence = self.licensing.licence;
+            std::thread::spawn(move || {
+                vt_store::ping::run(
+                    &path,
+                    day,
+                    env!("CARGO_PKG_VERSION"),
+                    licence,
+                    vt_store::ping::new_install_id,
+                    vt_store::ping::send,
+                );
+            });
+        }
+        #[cfg(not(any(feature = "store", feature = "license")))]
+        let _ = path;
+    }
+
+    /// The About sheet's "Send anonymous daily usage ping".
+    pub fn set_usage_ping(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let Some(path) = self.licensing.ping_path.clone() else {
+            return;
+        };
+        self.licensing.ping_enabled = vt_store::ping::set_enabled(&path, enabled).enabled;
+        if enabled {
+            self.licensing.ping_day = None;
+        }
+        cx.notify();
+    }
+
     /// Re-check the trial and Pro every minute, so running sessions stop
     /// when they end, and ask the account again every 24 hours.
     fn every_minute(&mut self, cx: &mut Context<Self>) {
@@ -673,6 +737,9 @@ impl AppModel {
                 if this
                     .update(cx, |model, cx| {
                         model.recheck_licence(cx);
+                        // The first check of a day, after the licence and
+                        // account had a minute to settle at launch.
+                        model.maybe_ping();
                         let due = model
                             .licensing
                             .last_sync

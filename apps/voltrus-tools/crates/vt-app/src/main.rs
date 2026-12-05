@@ -3,6 +3,7 @@
 mod actions;
 mod deep_link;
 mod demo;
+mod feedback;
 mod model;
 mod views;
 
@@ -114,6 +115,8 @@ fn main() -> ExitCode {
         cx.set_menus(menus);
         // The model saves on the way out (`AppModel::new` hooks app quit).
         cx.on_action(|_: &actions::Quit, cx| cx.quit());
+        // An email in the user's own mail app; nothing is sent from here.
+        cx.on_action(|_: &actions::ReportProblem, cx| cx.open_url(&feedback::mailto_here()));
 
         // Startup failures exit straight away with a failing status: on
         // macOS `cx.quit()` ends the process with status 0.

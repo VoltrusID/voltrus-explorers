@@ -53,6 +53,7 @@ pub mod connection_vault;
 #[cfg(any(test, windows))]
 mod credentials;
 pub mod license;
+pub mod ping;
 pub mod pricing;
 #[cfg(feature = "connect")]
 pub mod signed;

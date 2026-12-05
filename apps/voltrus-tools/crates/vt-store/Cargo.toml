@@ -14,7 +14,7 @@ publish.workspace = true
 # legacy one-time unlock is still honoured. Without it (source and GitHub
 # builds) everything is unlocked and nothing is sold. The trial's clock floor
 # and start are also kept in the Keychain.
-store = ["connect"]
+store = ["connect", "dep:reqwest", "dep:uuid"]
 # Direct download (Developer ID DMG): the same 14-day trial, started and kept
 # on this Mac (licence.json plus the Keychain marks), then Pro from the Voltrus
 # account (subscribed on voltrus.id). Legacy one-time licence keys are still

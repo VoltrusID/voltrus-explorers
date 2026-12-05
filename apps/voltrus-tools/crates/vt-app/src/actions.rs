@@ -6,6 +6,7 @@ actions!(
     voltrus_tools,
     [
         Quit,
+        ReportProblem,
         ToggleCommandPalette,
         NewConnection,
         NewSimulator,
@@ -166,6 +167,13 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Next Tab", NextTab),
                 MenuItem::action("Previous Tab", PreviousTab),
             ],
+        },
+        Menu {
+            name: "Help".into(),
+            items: vec![MenuItem::action(
+                "Report a Problem or Suggest Something…",
+                ReportProblem,
+            )],
         },
     ]
 }

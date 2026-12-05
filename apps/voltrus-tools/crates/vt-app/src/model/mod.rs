@@ -1413,6 +1413,7 @@ impl AppModel {
             Command::About => self.open_licence_sheet(licence::Sheet::About, cx),
             Command::ShowPro => self.open_licence_sheet(licence::Sheet::Unlock, cx),
             Command::Quit => cx.quit(),
+            Command::ReportProblem => cx.open_url(&crate::feedback::mailto_here()),
             Command::Theme(name) => self.choose_theme(&name, window, cx),
             Command::NewOpcuaClient => self.open_editor(EditorKind::OpcuaClient, None, window, cx),
             Command::NewOpcuaServer => self.open_editor(EditorKind::OpcuaServer, None, window, cx),
