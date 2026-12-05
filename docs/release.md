@@ -13,7 +13,9 @@ Voltrus Tools (the GPUI suite in `apps/voltrus-tools`) has its own Mac App Store
 
 ## Running a release
 
-1. Bump `version` in `apps/<app>/src-tauri/tauri.conf.json` and `apps/<app>/package.json`, merge to `main`.
+1. Bump `version` in `apps/<app>/src-tauri/tauri.conf.json` and `apps/<app>/package.json`, run
+   `bun run release:prepare <app>` (turns the pending notes in `changes/` into `changes/released/<app>/<version>.md`;
+   CI refuses a version bump without it), review that file, merge to `main`.
 2. Run:
 
    ```bash
@@ -27,6 +29,25 @@ Voltrus Tools (the GPUI suite in `apps/voltrus-tools`) has its own Mac App Store
 
 Build numbers (`CFBundleVersion`) are the Unix time of the build, the scheme the earlier App Store builds used, so they
 always increase.
+
+## Console: What's new
+
+Every release is recorded in the Voltrus console (D1 `voltrus-console`, table `app_releases`), which feeds
+[console.voltrus.id/app/whats-new](https://console.voltrus.id/app/whats-new) and the Licenses page download dialog.
+`bun scripts/release/console.ts publish <app> <version>` writes the row from `changes/released/<app>/<version>.md`
+with your own Cloudflare login; it is idempotent (a second run updates the notes and files, keeps the date) and
+`--dry-run` prints the SQL instead.
+
+| Release path | Recorded by |
+| --- | --- |
+| Direct download (`scripts/publish-direct.sh`) | the script, after `/latest` serves the new file |
+| Voltrus PLC (`scripts/publish-plc.sh`) | the script, after the upload |
+| GitHub Release (Modbus Poll Mac) | `bun scripts/release/console.ts publish <app> <version> --source github` (the job summary prints it) |
+| Modbus Poll for Windows | `bun scripts/release/console.ts publish modbus-poll-windows <version>` (printed in the summary) |
+| Mac App Store (BACnet, DNP3, EtherNet/IP Explorer, Modbus Poll) | `bun scripts/release/console.ts publish <app> <version> --source appstore` once Apple has released the version |
+
+The CI secrets never include a Cloudflare token: the row is written by whoever publishes, like the download worker's
+own rows.
 
 ## What the release job does
 

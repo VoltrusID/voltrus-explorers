@@ -10,7 +10,7 @@ use vt_ui::components::{
 };
 use vt_ui::theme::*;
 
-use super::{resize_handle, state_color};
+use super::{caption, resize_handle, state_color};
 use crate::model::editor::EditorKind;
 use crate::model::palette::Mode;
 use crate::model::{AppModel, Drag};
@@ -59,6 +59,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
                 .h(TITLE_BAR_HEIGHT)
                 .pl(top_pad)
                 .pr(SPACE_4)
+                .when(caption::DRAWN, |this| this.child(caption::drag_area()))
                 .child(
                     IconButton::new("hide-sidebar", Icon::PanelLeft)
                         .tooltip("Hide sidebar  ⌘B")
@@ -138,12 +139,19 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
                 .px(SPACE_5)
                 .h(CONTROL_LG)
                 .rounded(RADIUS_MD)
-                // Borderless, like the palette it opens.
-                .bg(theme.hover.alpha(0.5))
+                // A quiet search field: the input background and border, a
+                // stronger border and text on hover.
+                .bg(theme.bg)
+                .border_1()
+                .border_color(theme.border)
                 .text_size(FONT_SMALL)
                 .text_color(theme.fg_dim)
                 .cursor_pointer()
-                .hover(|style| style.bg(theme.hover).text_color(theme.fg_muted))
+                .hover(|style| {
+                    style
+                        .border_color(theme.border_strong)
+                        .text_color(theme.fg_muted)
+                })
                 .on_click(cx.listener(|model, _, window, cx| {
                     model.open_palette(Mode::Commands, window, cx);
                 }))

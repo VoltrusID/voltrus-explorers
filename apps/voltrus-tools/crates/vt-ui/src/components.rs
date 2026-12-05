@@ -505,7 +505,7 @@ pub fn status_dot(color: Hsla) -> impl IntoElement {
         .rounded_full()
         .bg(color)
         .border_2()
-        .border_color(color.alpha(0.25))
+        .border_color(color.opacity(0.25))
 }
 
 /// A rounded tinted label.
@@ -515,7 +515,7 @@ pub fn pill(text: impl Into<SharedString>, color: Hsla) -> impl IntoElement {
         .px(SPACE_3)
         .py(px(1.0))
         .rounded(RADIUS_SM)
-        .bg(color.alpha(0.14))
+        .bg(color.opacity(0.14))
         .text_color(color)
         .text_size(FONT_CAPTION)
         .font_weight(FontWeight::SEMIBOLD)
@@ -532,9 +532,9 @@ pub fn protocol_badge(glyph: Icon, color: Hsla, size: Pixels) -> impl IntoElemen
         .justify_center()
         .size(size)
         .rounded(RADIUS_MD)
-        .bg(color.alpha(0.16))
+        .bg(color.opacity(0.16))
         .border_1()
-        .border_color(color.alpha(0.3))
+        .border_color(color.opacity(0.3))
         .child(icon(glyph, size * 0.58, color))
 }
 

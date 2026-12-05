@@ -1,6 +1,7 @@
 //! Voltrus Tools: industrial protocol tools in one native window.
 
 mod actions;
+mod deep_link;
 mod demo;
 mod model;
 mod views;
@@ -53,6 +54,19 @@ fn main() -> ExitCode {
         },
         _ => None,
     };
+
+    // Windows runs one instance per user: a second launch (a deep link, or
+    // the app started again) goes to the running one. Demo and
+    // licence-preview runs stand apart.
+    let deep_links = deep_link::urls_in(args.get(1..).unwrap_or_default());
+    if demo.is_none() && preview.is_none() {
+        if deep_link::single_instance(&deep_links) == deep_link::Instance::Forwarded {
+            return ExitCode::SUCCESS;
+        }
+        if !deep_links.is_empty() {
+            deep_link::deliver(deep_links);
+        }
+    }
 
     // Demo and licence-preview runs never touch the user's saved workspace.
     let boot = if demo.is_some() || preview.is_some() {
@@ -154,11 +168,27 @@ fn main() -> ExitCode {
             });
             model
         });
-        if let Err(error) = opened {
-            eprintln!("voltrus-tools: could not open the window: {error}");
-            std::process::exit(1);
-        }
+        let window = match opened {
+            Ok(window) => window,
+            Err(error) => {
+                eprintln!("voltrus-tools: could not open the window: {error}");
+                std::process::exit(1);
+            }
+        };
         cx.activate(true);
+
+        // Launches handed over by later instances (Windows), and the
+        // deep links this one started with: bring the window forward and
+        // hand the URLs to the Voltrus sign-in (gpui calls `on_open_urls`
+        // on macOS only).
+        let launches = deep_link::receiver();
+        cx.spawn(async move |cx| {
+            while let Ok(urls) = launches.recv().await {
+                model::licence::deliver_urls(urls);
+                let _ = window.update(cx, |_, window, _| window.activate_window());
+            }
+        })
+        .detach();
     });
     ExitCode::SUCCESS
 }

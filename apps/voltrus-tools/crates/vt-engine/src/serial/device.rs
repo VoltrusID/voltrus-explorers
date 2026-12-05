@@ -13,6 +13,9 @@
 //! Windows has no pseudo-terminals: there the device plays on an in-app port
 //! ([`super::in_app`]), `virtual:<alias>`, which monitors in this app open.
 
+// The instrument runs on a pseudo-terminal, which only Unix has.
+#![cfg_attr(not(unix), allow(dead_code))]
+
 use std::time::Duration;
 
 use mt_modbus::{SimDeviceProfile, Simulation, tick_values};
