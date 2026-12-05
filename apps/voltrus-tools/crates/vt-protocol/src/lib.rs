@@ -73,9 +73,9 @@ pub use secsgem::{
     SecsGemSimulatorSpec,
 };
 pub use serial::{
-    FlowControl, LineEnding, LineParser, SerialChunk, SerialDeviceSpec, SerialFormat, SerialMacro,
-    SerialMonitorSpec, SerialPortInfo, encode_send, parse_hex, short_port, unescape,
-    virtual_port_path,
+    FlowControl, IN_APP_PORT_PREFIX, LineEnding, LineParser, SerialChunk, SerialDeviceSpec,
+    SerialFormat, SerialMacro, SerialMonitorSpec, SerialPortInfo, encode_send, in_app_port,
+    is_com_port, is_in_app_port, parse_hex, short_port, unescape, virtual_port_path,
 };
 pub use value::{Direction, PointInfo, Quality, Reading, TrafficFrame, ValueFrame};
 mod opcua;
@@ -87,6 +87,20 @@ pub use opcua::{
 };
 
 use serde::{Deserialize, Serialize};
+
+/// How messages name the computer the app runs on: "this Mac" on macOS,
+/// "this computer" elsewhere.
+pub const THIS_COMPUTER: &str = if cfg!(target_os = "macos") {
+    "this Mac"
+} else {
+    "this computer"
+};
+/// [`THIS_COMPUTER`] at the start of a sentence.
+pub const THIS_COMPUTER_TITLE: &str = if cfg!(target_os = "macos") {
+    "This Mac"
+} else {
+    "This computer"
+};
 
 /// What a session does. One variant per protocol role the engine can run.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

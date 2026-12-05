@@ -117,7 +117,9 @@ standalone Tauri apps in this repository.
   the form), or a regular expression's capture groups. Modbus RTU stays a
   Modbus connection: **Poll as Modbus RTU** carries the port settings over.
 - **Serial device simulator**: plays any device template on a virtual serial
-  port (a pseudo-terminal) with a stable link in the temporary folder,
+  port (a pseudo-terminal with a stable link in the temporary folder; on
+  Windows an in-app port, or a com0com COM port, see
+  [docs/windows.md](docs/windows.md#serial-simulator-and-demo)),
   printing its drifting values as `key=value` or CSV lines. It answers
   `HELP`, `READ`, `SET <name> <value>` (held until `RELEASE`) and
   `RATE <ms>`; a value set from the app is held too.
@@ -341,6 +343,8 @@ system appearance, so screenshots are comparable.
 | ↑ ↓ (send bar) | Walk the sends history |
 | ⌃1 … ⌃9 (send bar) | Send a macro |
 
+On Windows and Linux, Ctrl takes ⌘'s place (Ctrl+K, Ctrl+Shift+D…).
+
 ## Build
 
 GitHub Actions builds, tests and bundles every push
@@ -359,6 +363,10 @@ scripts/bundle-macos.sh target/release/voltrus-tools dist
 Linux needs the usual GPUI libraries (`libxkbcommon`, `libwayland`, `libvulkan`,
 `libfontconfig`), `libudev` for serial ports and `libdbus-1` for Bluetooth.
 A gs_usb CAN adapter needs read-write access to its USB device (a udev rule).
+
+Windows builds with the same commands (CI: the `windows` job). What differs
+there (the serial simulator, gs_usb and WinUSB, Credential Manager, the
+firewall) is in [docs/windows.md](docs/windows.md).
 
 macOS only lets an app with a Bluetooth usage description use the radio:
 try Bluetooth LE on real peripherals from the bundle (`dist/Voltrus Tools.app`),

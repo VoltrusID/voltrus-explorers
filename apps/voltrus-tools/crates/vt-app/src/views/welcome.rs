@@ -16,13 +16,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
     let theme = theme(cx).clone();
     let has_connections = !model.workspace.connections.is_empty();
     let demo_pro = super::licence::badge_demo(model);
-    let shortcut = |keys: &str| -> SharedString {
-        if cfg!(target_os = "macos") {
-            keys.replace("Mod", "⌘").into()
-        } else {
-            keys.replace("Mod", "Ctrl ").into()
-        }
-    };
+    let shortcut = |keys: &str| -> SharedString { keys.replace("Mod", "⌘").into() };
 
     let card = |icon: Icon, title: &'static str, body: &'static str| {
         div()

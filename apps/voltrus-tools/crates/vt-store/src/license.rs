@@ -173,7 +173,7 @@ impl Keys {
 }
 
 #[cfg(feature = "license")]
-mod client {
+pub(crate) mod client {
     use std::path::PathBuf;
     use std::time::Duration;
 
@@ -196,14 +196,15 @@ mod client {
         fn delete(&self, item: &str) -> Result<(), String>;
     }
 
-    /// One file per item in a private folder, where there's no Keychain.
-    /// macOS uses the Keychain, so there this is only used by the tests.
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    /// One file per item in a private folder, where there's no Keychain or
+    /// Credential Manager (Linux). macOS and Windows use those, so there this
+    /// is only used by the tests.
+    #[cfg_attr(any(target_os = "macos", windows), allow(dead_code))]
     pub struct FileSecrets {
         dir: PathBuf,
     }
 
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    #[cfg_attr(any(target_os = "macos", windows), allow(dead_code))]
     impl FileSecrets {
         pub fn new(dir: impl Into<PathBuf>) -> Self {
             Self { dir: dir.into() }
@@ -293,14 +294,23 @@ mod client {
         }
     }
 
-    /// The Keychain on macOS; files in `data_dir/licence-key` elsewhere.
+    /// The Keychain on macOS; Credential Manager on Windows (moving in the
+    /// files an earlier release kept in `data_dir/licence-key`); files in
+    /// `data_dir/licence-key` elsewhere.
     pub fn platform_secrets(service: &str, data_dir: PathBuf) -> Box<dyn Secrets> {
         #[cfg(target_os = "macos")]
         {
             let _ = data_dir;
             Box::new(keychain::KeychainSecrets::new(service))
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
+        {
+            use crate::credentials::{CredentialStore, WindowsCredentials, migrate_dir};
+            let store = CredentialStore::new(service, WindowsCredentials);
+            migrate_dir(&data_dir.join("licence-key"), &store);
+            Box::new(store)
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
         {
             let _ = service;
             Box::new(FileSecrets::new(data_dir.join("licence-key")))
@@ -809,8 +819,7 @@ mod client_tests {
 
     #[tokio::test]
     async fn seat_limit_then_move_licence_here() {
-        let text =
-            "This licence is active on another Mac. Move licence here to use it on this one.";
+        let text = "This licence is already active on another device (Studio PC). Move licence here to use it on this one.";
         let server = MockServer::start(move |r| match r.path.as_str() {
             "/license/move" => ok_activation(r),
             _ => (

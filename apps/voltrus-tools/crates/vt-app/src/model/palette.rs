@@ -75,6 +75,12 @@ pub enum Command {
     NatsJetStream,
     NewBleClient,
     BleDemo,
+    /// The About sheet: the app menu's first item on macOS.
+    About,
+    /// Voltrus Tools Pro (sold builds): the app menu's "Voltrus Tools Pro…".
+    ShowPro,
+    /// Quit: ⌘Q and the app menu on macOS.
+    Quit,
 }
 
 /// What a command needs from the licence, for its Pro badge.
@@ -264,7 +270,7 @@ pub fn section(command: &Command) -> Section {
         Open(_) | Toggle(_) | Edit(_) => Section::Connections,
         Dnp3(..) | SerialMacro(..) | ReadS7Plc(_) | NatsRequest | NatsJetStream => Section::Actions,
         SplitRight | SplitDown | ClosePane | ToggleSidebar | ToggleInspector | View(_)
-        | ChooseTheme => Section::View,
+        | ChooseTheme | About | ShowPro | Quit => Section::View,
         Theme(_) => Section::Themes,
         NewMaster | NewSlave | QuickStart | NewMqttClient | NewMqttBroker | MqttDemo
         | NewBacnetClient | NewBacnetDevice | BacnetDemo | NewOpcuaClient | NewOpcuaServer
@@ -574,11 +580,6 @@ fn commands(model: &AppModel) -> Vec<Entry> {
     entries.extend(
         fixed
             .into_iter()
-            // The serial device simulator plays on a pseudo-terminal, which
-            // Windows does not have.
-            .filter(|(_, _, _, command)| {
-                cfg!(unix) || !matches!(command, Command::NewSerialDevice | Command::SerialDemo)
-            })
             .map(|(title, detail, icon, command)| Entry {
                 title: title.into(),
                 detail: detail.into(),
@@ -586,6 +587,7 @@ fn commands(model: &AppModel) -> Vec<Entry> {
                 command,
             }),
     );
+    entries.extend(app_menu_entries());
     entries.extend(super::dnp3::palette_entries(model));
     // The focused serial connection's macros, so they are a ⌘K away.
     if let Some(connection) = model.focused_connection()
@@ -617,9 +619,53 @@ fn commands(model: &AppModel) -> Vec<Entry> {
     entries
 }
 
+/// What macOS keeps in the app menu (About, Voltrus Tools Pro…, Quit).
+/// Windows and Linux show no menu bar, so the palette offers them there.
+fn app_menu_entries() -> Vec<Entry> {
+    if cfg!(target_os = "macos") {
+        return Vec::new();
+    }
+    let mut entries = vec![Entry {
+        title: "About Voltrus Tools".into(),
+        detail: "Version, licence and the software licences".into(),
+        icon: Icon::Info,
+        command: Command::About,
+    }];
+    if vt_store::sells() {
+        entries.push(Entry {
+            title: "Voltrus Tools Pro…".into(),
+            detail: "Start the trial, see the plans, sign in".into(),
+            icon: Icon::LockOpen,
+            command: Command::ShowPro,
+        });
+    }
+    entries.push(Entry {
+        title: "Quit Voltrus Tools".into(),
+        detail: vt_ui::shortcut("⌘Q").into(),
+        icon: Icon::X,
+        command: Command::Quit,
+    });
+    entries
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_app_menu_is_in_the_palette_where_there_is_no_menu_bar() {
+        let commands: Vec<Command> = app_menu_entries()
+            .into_iter()
+            .map(|entry| entry.command)
+            .collect();
+        if cfg!(target_os = "macos") {
+            assert!(commands.is_empty(), "the menu bar has them");
+        } else {
+            assert!(commands.contains(&Command::About));
+            assert!(commands.contains(&Command::Quit));
+            assert_eq!(commands.contains(&Command::ShowPro), vt_store::sells());
+        }
+    }
 
     fn entry(command: Command) -> Entry {
         Entry {

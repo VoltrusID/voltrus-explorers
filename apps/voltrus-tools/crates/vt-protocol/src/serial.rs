@@ -222,8 +222,9 @@ pub fn unescape(text: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// Play an instrument on a virtual serial port (a pseudo-terminal): it
-/// prints a device template's drifting values as lines and takes commands.
+/// Play an instrument on a virtual serial port (a pseudo-terminal on macOS
+/// and Linux, an in-app port on Windows): it prints a device template's
+/// drifting values as lines and takes commands.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SerialDeviceSpec {
     /// Device template (the Modbus templates' values and units).
@@ -231,8 +232,9 @@ pub struct SerialDeviceSpec {
     pub format: SerialFormat,
     /// Milliseconds between printed lines.
     pub interval_ms: u64,
-    /// Name of the stable link to the port in the temporary folder, so a
-    /// monitor finds the device again after a restart.
+    /// Name of the stable link to the port in the temporary folder (the
+    /// in-app port's name on Windows), so a monitor finds the device again
+    /// after a restart.
     pub alias: String,
 }
 
@@ -250,7 +252,8 @@ impl Default for SerialDeviceSpec {
 impl SerialDeviceSpec {
     pub const MIN_INTERVAL_MS: u64 = 100;
 
-    /// Where monitors open the device: the link in the temporary folder.
+    /// Where monitors open the device: the link in the temporary folder, or
+    /// the in-app port on Windows.
     pub fn path(&self) -> String {
         virtual_port_path(&self.alias)
     }
@@ -309,20 +312,60 @@ impl SerialFormat {
     }
 }
 
-/// The path of a virtual port's link named `alias` (in the temporary
-/// folder, inside the container when sandboxed).
+/// How the name of an in-app virtual port starts: `virtual:voltrus-serial-1`.
+/// Such a port lives inside this app (the engine's in-memory loopback), so
+/// only monitors in the same app can open it.
+pub const IN_APP_PORT_PREFIX: &str = "virtual:";
+
+/// Where monitors open a virtual device named `alias`.
+///
+/// On macOS and Linux the device plays on a pseudo-terminal and this is the
+/// stable link to it in the temporary folder (inside the container when
+/// sandboxed), so other programs can open it too. Windows has no
+/// pseudo-terminals: there the device plays on an in-app port,
+/// `virtual:<alias>` (see [`IN_APP_PORT_PREFIX`]).
+///
+/// A Windows device named after a COM port (`COM10`, one end of a com0com
+/// pair) plays on that port instead, so another program can open the
+/// pair's other end.
 pub fn virtual_port_path(alias: &str) -> String {
-    std::env::temp_dir()
-        .join(alias)
-        .to_string_lossy()
-        .into_owned()
+    if cfg!(unix) {
+        std::env::temp_dir()
+            .join(alias)
+            .to_string_lossy()
+            .into_owned()
+    } else if is_com_port(alias) {
+        alias.to_ascii_uppercase()
+    } else {
+        in_app_port(alias)
+    }
+}
+
+/// Whether `name` is a Windows COM port name: `COM` and a number.
+pub fn is_com_port(name: &str) -> bool {
+    name.len() > 3
+        && name[..3].eq_ignore_ascii_case("COM")
+        && name[3..].bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// The name of the in-app virtual port `alias`.
+pub fn in_app_port(alias: &str) -> String {
+    format!("{IN_APP_PORT_PREFIX}{alias}")
+}
+
+/// Whether `port` names an in-app virtual port rather than a device.
+pub fn is_in_app_port(port: &str) -> bool {
+    port.starts_with(IN_APP_PORT_PREFIX)
 }
 
 /// A serial port as shown by a port picker, short where it lives under the
-/// temporary folder: `voltrus-serial-1` rather than its full path. Windows
-/// ports (`COM3`) have no folder and stay as they are.
+/// temporary folder: `voltrus-serial-1` rather than its full path, and the
+/// same for an in-app port. Windows ports (`COM3`) have no folder and stay
+/// as they are.
 pub fn short_port(port: &str) -> &str {
-    if port.starts_with("/dev/") {
+    if let Some(alias) = port.strip_prefix(IN_APP_PORT_PREFIX) {
+        alias
+    } else if port.starts_with("/dev/") {
         port
     } else {
         port.rsplit(std::path::is_separator).next().unwrap_or(port)
@@ -417,5 +460,24 @@ mod tests {
             monitor.parser,
             LineParser::Csv { delimiter: ',', .. }
         ));
+        // Windows has no pseudo-terminals: the device plays on an in-app port.
+        assert_eq!(is_in_app_port(&monitor.link.port), cfg!(windows));
+    }
+
+    #[test]
+    fn in_app_ports_are_named_by_their_alias() {
+        let port = in_app_port("voltrus-serial-2");
+        assert_eq!(port, "virtual:voltrus-serial-2");
+        assert!(is_in_app_port(&port));
+        assert_eq!(short_port(&port), "voltrus-serial-2");
+        assert!(!is_in_app_port("COM3"));
+        assert_eq!(short_port("COM3"), "COM3");
+        let port = in_app_port("voltrus-serial-1");
+        assert!(is_com_port("COM10") && is_com_port("com3"));
+        assert!(!is_com_port("COM") && !is_com_port("COMX") && !is_com_port("voltrus-serial-1"));
+        if cfg!(windows) {
+            assert_eq!(virtual_port_path("com10"), "COM10");
+            assert_eq!(virtual_port_path("voltrus-serial-1"), port);
+        }
     }
 }

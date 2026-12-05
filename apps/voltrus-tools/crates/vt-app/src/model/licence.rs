@@ -1244,7 +1244,10 @@ impl AppModel {
                                 plural_days(days_left)
                             ),
                             // A trial started long ago on this Mac.
-                            _ => "Your free trial on this Mac has already ended.".to_owned(),
+                            _ => format!(
+                                "Your free trial on {} has already ended.",
+                                vt_protocol::THIS_COMPUTER
+                            ),
                         };
                         if model.licensing.licence.pro_features() {
                             model.licensing.sheet = None;
@@ -1366,7 +1369,10 @@ impl AppModel {
                 )
             }
             Licence::Unlocked => "Voltrus Tools is unlocked.".to_owned(),
-            _ => "Your free trial on this Mac has already ended.".to_owned(),
+            _ => format!(
+                "Your free trial on {} has already ended.",
+                vt_protocol::THIS_COMPUTER
+            ),
         };
         if self.licensing.licence.pro_features() {
             self.licensing.sheet = None;
@@ -1455,9 +1461,12 @@ impl AppModel {
                         model.licensing.cache.entitlements.unlocked = false;
                         model.recheck_licence(cx);
                         model.licensing.notice = Some((
-                            "The licence key was removed from this Mac. You can activate it \
-                             on another one."
-                                .into(),
+                            format!(
+                                "The licence key was removed from {}. You can activate it \
+                                 on another one.",
+                                vt_protocol::THIS_COMPUTER
+                            )
+                            .into(),
                             false,
                         ));
                     }
@@ -1487,8 +1496,11 @@ impl AppModel {
                 model.licensing.cache.entitlements.unlocked = false;
                 model.recheck_licence(cx);
                 model.show_toast(
-                    "The licence server no longer accepts the licence key on this Mac, so it \
-                     was removed. Activate it again, or write to support@voltrus.id.",
+                    format!(
+                        "The licence server no longer accepts the licence key on {}, so it \
+                         was removed. Activate it again, or write to support@voltrus.id.",
+                        vt_protocol::THIS_COMPUTER
+                    ),
                     true,
                     cx,
                 );

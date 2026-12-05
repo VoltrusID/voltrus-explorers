@@ -335,7 +335,7 @@ pub async fn open(cfg: &InterfaceConfig, vbus: &VirtualBus) -> Result<CanHandle,
         InterfaceConfig::Socketcan { ifname } => crate::socketcan::open(ifname, cfg.describe()),
         #[cfg(not(target_os = "linux"))]
         InterfaceConfig::Socketcan { .. } => {
-            Err(CanError::Unsupported("SocketCAN is only available on Linux. On a Mac, use an SLCAN or gs_usb adapter.".into()))
+            Err(CanError::Unsupported("SocketCAN is only available on Linux. On this computer, use an SLCAN or gs_usb adapter.".into()))
         }
     }
 }

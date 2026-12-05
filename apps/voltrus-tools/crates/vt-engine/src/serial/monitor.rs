@@ -6,8 +6,8 @@
 use std::io;
 use std::time::Duration;
 
-use mt_serial::{SerialConfig, SerialStream};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use mt_serial::SerialConfig;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
 use vt_protocol::{
@@ -48,6 +48,22 @@ pub(crate) fn config(link: &vt_protocol::SerialLink, flow: FlowControl) -> Seria
         },
         timeout_ms: 1000,
     }
+}
+
+/// An open port: a device through `mt-serial`, or an in-app virtual port.
+trait Port: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Port for T {}
+
+/// Open `config`'s port. An in-app port (`virtual:…`) takes no line
+/// settings, but bad ones are refused all the same, as a device would.
+fn open(config: &SerialConfig) -> io::Result<Box<dyn Port>> {
+    if vt_protocol::is_in_app_port(&config.port_name) {
+        config
+            .to_serial_port_builder()
+            .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
+        return Ok(Box::new(super::in_app::open(&config.port_name)?));
+    }
+    Ok(Box::new(mt_serial::open_stream(config)?))
 }
 
 /// What the monitor keeps across reconnects.
@@ -96,7 +112,7 @@ pub(crate) async fn run(
     let mut attempt: u32 = 0;
     let mut last_reason = String::new();
     loop {
-        let reason = match mt_serial::open_stream(&config) {
+        let reason = match open(&config) {
             Ok(mut stream) => {
                 attempt = 0;
                 last_reason.clear();
@@ -175,7 +191,7 @@ impl Monitor<'_> {
 
     async fn connected(
         &mut self,
-        stream: &mut SerialStream,
+        stream: &mut Box<dyn Port>,
         control: &mut mpsc::UnboundedReceiver<Control>,
     ) -> Ended {
         let mut buffer = vec![0u8; 4096];

@@ -24,6 +24,9 @@ mod serial;
 pub mod templates;
 
 pub use enip::cip_service_name;
+/// In-app virtual serial ports (`virtual:…`): what the serial device
+/// simulator plays on where there are no pseudo-terminals (Windows).
+pub use serial::in_app as in_app_serial;
 
 use std::collections::HashMap;
 use std::thread;

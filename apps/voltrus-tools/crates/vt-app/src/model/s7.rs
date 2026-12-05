@@ -43,7 +43,7 @@ pub(super) fn palette_entries(model: &AppModel) -> Vec<Entry> {
     if model.focused_spec().is_some_and(has_device_view) {
         entries.push(Entry {
             title: "Show PLC".into(),
-            detail: "CPU identity, mode, diagnostic buffer and blocks  ⌘5".into(),
+            detail: vt_ui::shortcut("CPU identity, mode, diagnostic buffer and blocks  ⌘5").into(),
             icon: Icon::Cpu,
             command: Command::View(PaneView::Device),
         });
