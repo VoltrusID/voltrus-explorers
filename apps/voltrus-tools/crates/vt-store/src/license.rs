@@ -819,8 +819,7 @@ mod client_tests {
 
     #[tokio::test]
     async fn seat_limit_then_move_licence_here() {
-        let text =
-            "This licence is active on another Mac. Move licence here to use it on this one.";
+        let text = "This licence is already active on another device (Studio PC). Move licence here to use it on this one.";
         let server = MockServer::start(move |r| match r.path.as_str() {
             "/license/move" => ok_activation(r),
             _ => (
