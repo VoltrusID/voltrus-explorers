@@ -26,6 +26,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  # Line numbers for panics, no full debug info: smaller caches, faster links (see ci.yml).
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
   # Saved by main only (see ci.yml).
   SAVE_CACHE: ${{ github.ref == 'refs/heads/main' }}
   FULL: ${{ inputs.full }}

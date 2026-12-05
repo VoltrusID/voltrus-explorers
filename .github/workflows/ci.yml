@@ -28,6 +28,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Test builds keep line numbers for panics but no full debug info: smaller target dirs (caches) and faster links.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
   # Caches are saved by main only: a pull request's cache is visible to that pull request alone, and the
   # repository's 10 GB would fill with copies that evict main's.
   SAVE_CACHE: ${{ github.ref == 'refs/heads/main' }}
@@ -354,7 +356,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: windows-${{ matrix.arch }}
-          save-if: ${{ env.SAVE_CACHE }}
+          # Not saved: 1 GB for both for a 5-minute job, which the caches pull requests wait on need more.
+          save-if: false
 
       - name: Install frontend deps
         run: bun install --frozen-lockfile
@@ -428,3 +431,26 @@ jobs:
           bad="$(echo "$RESULTS" | jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key')"
           if [[ -n "$bad" ]]; then echo "::error::failed or cancelled: $(echo $bad)"; exit 1; fi
           if [[ "$(echo "$RESULTS" | jq -r .changes.result)" != success ]]; then echo "::error::changes did not run"; exit 1; fi
+
+  # Each main run saves its caches under keys with the lockfile's hash; drop the older copies so they don't push
+  # the caches in use out of the repository's 10 GB.
+  prune-caches:
+    needs: ci-ok
+    if: ${{ always() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Keep the newest cache of each job kind
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh cache list -R "$GITHUB_REPOSITORY" -L 200 --ref refs/heads/main --json id,key,createdAt \
+            | jq -r '[.[] | select(.key | test("^v0-rust-(linux|macos|windows|voltrus-tools-macos|voltrus-tools-windows)-"))]
+                | group_by(.key | sub("-[0-9a-f]+-[0-9a-f]+$"; ""))
+                | .[] | sort_by(.createdAt) | reverse | .[1:][] | "\(.id) \(.key)"' \
+            | while read -r id key; do
+                echo "deleting $key"
+                gh cache delete "$id" -R "$GITHUB_REPOSITORY" || true
+              done
