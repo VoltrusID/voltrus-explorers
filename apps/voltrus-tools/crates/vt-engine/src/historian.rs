@@ -1030,7 +1030,8 @@ mod tests {
             panic!("tags")
         };
         assert_eq!(tags.len(), 1);
-        let end = i64::try_from(now_ms()).expect("now");
+        // Whole hours inside the demo's data (it ends at the hour the session opened in).
+        let end = i64::try_from(now_ms()).expect("now") / 3_600_000 * 3_600_000 - 3_600_000;
         let csv = dir.path().join("pressure.csv");
         send(HistorianRequest::Export {
             id: 3,
@@ -1059,7 +1060,7 @@ mod tests {
         else {
             panic!("{done:?}")
         };
-        assert!((24..=25).contains(&rows), "{rows} hourly buckets");
+        assert_eq!(rows, 24, "hourly buckets");
         let text = std::fs::read_to_string(&csv).expect("written");
         assert!(text.starts_with(
             "tag,time_utc,time_UTC,min,max,mean,count,not_good,first_utc,last_utc\r\n"
