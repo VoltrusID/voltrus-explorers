@@ -263,9 +263,9 @@ the fallback licence, the old unlock or Community).
 
 - A profile's `data` is `{ v: 1, spec, secrets }`: the `SessionSpec` without
   its passwords, tokens, NKey seeds, `.creds` and private keys, and the
-  names of the secret slots it uses (`vt-app-core/src/cloud.rs`). Secrets
-  stay in the owner-only workspace file of each computer; a connection
-  synced to another computer asks for them once.
+  names of the secret slots it uses (`vt-app-core/src/secrets.rs` lists
+  every secret field). Secrets stay on each computer, in the system's vault
+  (below); a connection synced to another computer asks for them once.
 - `vt-store::account::Account::sync_profiles` runs `mt-connect-core`'s
   reconcile (shared with the explorer apps): only tombstones delete, a
   missing profile is never deleted, a stale edit is a `409` conflict. The
@@ -281,3 +281,14 @@ the fallback licence, the old unlock or Community).
   connections keep working and team connections stay as read-only local
   copies marked "not syncing" until it is renewed. Teams and invites are
   managed in the console.
+
+## Connection secrets
+
+The same field list (`vt-app-core/src/secrets.rs`) keeps secrets out of
+`workspace.json`: `store::save_with` writes each connection's secrets to one
+vault item (`vt-store/src/connection_vault.rs`: the Keychain on macOS,
+Credential Manager on Windows, an owner-only `connection-secrets/` folder
+elsewhere) and the file keeps only its `vault_key`. A file from an earlier
+release is migrated at launch; a secret whose vault write fails stays in the
+(owner-only) file and moves at a later save, and an unreadable (locked)
+vault leaves its items alone and asks for the secret instead.

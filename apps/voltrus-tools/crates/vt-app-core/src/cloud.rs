@@ -14,7 +14,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use vt_protocol::{NatsAuth, OpcuaAuth, SessionSpec};
+use vt_protocol::SessionSpec;
 
 use crate::{Connection, ConnectionId, Workspace};
 
@@ -91,71 +91,7 @@ pub struct Outgoing {
     pub fingerprint: u64,
 }
 
-// ── Secrets ──────────────────────────────────────────────────────────────
-
-/// Take every secret out of `spec`: the spec to upload and the slots that
-/// held one.
-pub fn strip_secrets(spec: &SessionSpec) -> (SessionSpec, Vec<&'static str>) {
-    let mut spec = spec.clone();
-    let mut slots = Vec::new();
-    for_each_secret(&mut spec, |slot, value| {
-        if !value.is_empty() {
-            slots.push(slot);
-            value.clear();
-        }
-    });
-    (spec, slots)
-}
-
-/// Copy the secrets in `slots` from `from` (a local copy of the connection)
-/// into `into` (the server's copy), where both use the same kind of sign-in.
-/// `true` when every slot got a value.
-pub fn restore_secrets(into: &mut SessionSpec, from: &SessionSpec, slots: &[String]) -> bool {
-    let mut kept: Vec<(&'static str, String)> = Vec::new();
-    let mut from = from.clone();
-    for_each_secret(&mut from, |slot, value| {
-        if !value.is_empty() {
-            kept.push((slot, std::mem::take(value)));
-        }
-    });
-    let mut complete = true;
-    for_each_secret(into, |slot, value| {
-        if !slots.iter().any(|wanted| wanted == slot) {
-            return;
-        }
-        match kept.iter().find(|(name, _)| *name == slot) {
-            Some((_, secret)) => *value = secret.clone(),
-            None => complete = false,
-        }
-    });
-    complete
-}
-
-/// Every secret field of a spec, under a stable slot name. New secret
-/// fields must be added here: the tests check each variant that has one.
-fn for_each_secret(spec: &mut SessionSpec, mut visit: impl FnMut(&'static str, &mut String)) {
-    match spec {
-        SessionSpec::MqttClient(client) => visit("mqtt.password", &mut client.password),
-        SessionSpec::OpcuaClient(client) => match &mut client.auth {
-            OpcuaAuth::Anonymous => {}
-            OpcuaAuth::UserName { password, .. } => visit("opcua.password", password),
-            // A path on this computer, but it names key material: kept here.
-            OpcuaAuth::Certificate { private_key, .. } => {
-                visit("opcua.private_key", private_key);
-            }
-        },
-        SessionSpec::OpcuaServer(server) => visit("opcua_server.password", &mut server.password),
-        SessionSpec::NatsClient(client) => match &mut client.auth {
-            NatsAuth::None => {}
-            NatsAuth::Token { token } => visit("nats.token", token),
-            NatsAuth::UserPassword { password, .. } => visit("nats.password", password),
-            NatsAuth::Nkey { seed } => visit("nats.seed", seed),
-            NatsAuth::Credentials { creds, .. } => visit("nats.creds", creds),
-        },
-        SessionSpec::NatsServer(server) => visit("nats_server.password", &mut server.password),
-        _ => {}
-    }
-}
+pub use crate::secrets::{restore_secrets, strip_secrets};
 
 // ── Profile data ─────────────────────────────────────────────────────────
 
@@ -347,6 +283,7 @@ impl Workspace {
 
     /// A tombstone: the connection was deleted on another computer.
     pub fn apply_removed(&mut self, connection: ConnectionId) {
+        self.forget_secrets(connection);
         self.connections
             .retain(|existing| existing.id != connection);
         self.repair();
@@ -409,8 +346,8 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use vt_protocol::{
-        ModbusMasterSpec, MqttClientSpec, NatsClientSpec, NatsServerSpec, OpcuaClientSpec,
-        OpcuaServerSpec,
+        ModbusMasterSpec, MqttClientSpec, NatsAuth, NatsClientSpec, NatsServerSpec, OpcuaAuth,
+        OpcuaClientSpec, OpcuaServerSpec,
     };
 
     use super::*;

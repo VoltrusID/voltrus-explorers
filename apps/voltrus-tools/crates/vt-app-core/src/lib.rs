@@ -5,6 +5,7 @@ pub mod cloud;
 pub mod forms;
 mod layout;
 pub mod search;
+pub mod secrets;
 pub mod store;
 mod workspace;
 

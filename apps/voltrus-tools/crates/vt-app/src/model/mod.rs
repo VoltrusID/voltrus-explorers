@@ -59,6 +59,10 @@ pub struct Boot {
     pub workspace: Workspace,
     /// Where to save; `None` keeps the workspace in memory (demo runs).
     pub store: Option<PathBuf>,
+    /// The system's vault for connection secrets, beside `store`.
+    pub secrets: Option<store::Secrets>,
+    /// The file still holds secrets inline: save at once to move them.
+    pub migrate: bool,
     /// Shown once at startup, e.g. a workspace file that had to be set aside.
     pub notice: Option<String>,
 }
@@ -139,6 +143,7 @@ pub struct Chrome {
 pub struct AppModel {
     pub workspace: Workspace,
     store: Option<PathBuf>,
+    secrets: Option<store::Secrets>,
     /// The session engine behind the licence gate (store builds lock it once
     /// the trial is over).
     engine: licence::GatedEngine,
@@ -243,6 +248,7 @@ impl AppModel {
         let mut model = Self {
             workspace: boot.workspace,
             store: boot.store,
+            secrets: boot.secrets,
             engine: licence::GatedEngine::new(engine, licensing.gate.clone()),
             live: HashMap::new(),
             sessions: HashMap::new(),
@@ -291,6 +297,11 @@ impl AppModel {
             launched: Instant::now(),
         };
         window.focus(&model.focus);
+        if boot.migrate {
+            // Passwords from an earlier release move into the vault now;
+            // any the vault refuses stay in the file and move next time.
+            model.save_without_sync(cx);
+        }
         model.start_licensing(cx);
         if let Some(notice) = boot.notice {
             model.show_toast(notice, true, cx);
@@ -1576,17 +1587,23 @@ impl AppModel {
     }
 
     fn save_without_sync(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = &self.store else {
-            return;
-        };
-        if let Err(error) = store::save(path, &self.workspace) {
+        if let Err(error) = self.write_workspace() {
             self.show_toast(error.to_string(), true, cx);
         }
     }
 
-    fn save_quietly(&self) {
-        if let Some(path) = &self.store {
-            let _ = store::save(path, &self.workspace);
+    fn save_quietly(&mut self) {
+        let _ = self.write_workspace();
+    }
+
+    /// The workspace to its file, its secrets to the system's vault.
+    fn write_workspace(&mut self) -> Result<(), store::StoreError> {
+        let Some(path) = &self.store else {
+            return Ok(());
+        };
+        match &self.secrets {
+            Some(secrets) => store::save_with(path, &mut self.workspace, secrets),
+            None => store::save(path, &self.workspace),
         }
     }
 

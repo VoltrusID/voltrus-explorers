@@ -35,6 +35,13 @@ pub struct Connection {
     /// password, token or key): asked for before it connects.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_secret: bool,
+    /// The item in the system's vault (Keychain, Credential Manager) that
+    /// holds its secrets; `workspace.json` never does once it is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault_key: Option<String>,
+    /// The vault could not be read at launch: its item is left alone.
+    #[serde(skip)]
+    pub vault_unread: bool,
 }
 
 /// What a pane shows of its connection's session.
@@ -136,6 +143,9 @@ pub struct Workspace {
     /// Synced connections: the account, cursor and deletions to send.
     #[serde(skip_serializing_if = "is_default")]
     pub cloud: CloudState,
+    /// Vault items of deleted connections, removed at the next save.
+    #[serde(skip)]
+    pub forgotten_secrets: Vec<String>,
     next_id: u64,
 }
 
@@ -181,6 +191,8 @@ impl Workspace {
             team: None,
             cloud: None,
             needs_secret: false,
+            vault_key: None,
+            vault_unread: false,
         });
         id
     }
@@ -214,6 +226,7 @@ impl Workspace {
                 self.cloud.deleted.push(profile);
             }
         }
+        self.forget_secrets(id);
         self.connections.retain(|connection| connection.id != id);
         let doomed: Vec<PaneId> = self
             .panes
@@ -223,6 +236,16 @@ impl Workspace {
             .collect();
         for pane in doomed {
             self.close_pane(pane);
+        }
+    }
+
+    /// Queue the vault item of `id` for removal at the next save.
+    pub fn forget_secrets(&mut self, id: ConnectionId) {
+        if let Some(key) = self
+            .connection(id)
+            .and_then(|connection| connection.vault_key.clone())
+        {
+            self.forgotten_secrets.push(key);
         }
     }
 
