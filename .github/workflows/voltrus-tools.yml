@@ -1,57 +1,34 @@
-# Voltrus Tools (the native GPUI suite in apps/voltrus-tools): formatting, lints,
-# tests, an unsigned macOS app bundle and screenshots of every demo scenario
-# and licence sheet; and the Mac App Store variant (`store`) linted, tested and
-# bundled universal, unsigned. No secrets: safe for forks.
+# Voltrus Tools (the native GPUI suite in apps/voltrus-tools). Called by ci.yml when a change touches
+# the app or a protocol crate it links (scripts/ci/affected.ts), or run by hand. No secrets: safe for forks.
+#
+# Every run: formatting, lints and tests on macOS (the plain build, the Mac App Store variant `store` and
+# the direct download's `license`) and on Windows (`license`).
+# With `full` (push to main, manual runs, pull requests labelled `full-ci`): an unsigned macOS app bundle
+# and screenshots of every demo scenario and licence sheet, the App Store variant bundled universal and
+# unsigned, and on Windows the release exe, the MSIX and its install checks, and screenshots.
 name: Voltrus Tools
 
 on:
-  push:
-    branches: [main, "tools-*"]
-    paths:
-      - apps/voltrus-tools/**
-      - crates/mt-modbus/**
-      - crates/mt-protocol/**
-      - crates/mt-bacnet/**
-      - crates/mt-mqtt/**
-      - crates/mt-opcua/**
-      - crates/mt-dnp3/**
-      - crates/mt-enip/**
-      - crates/mt-serial/**
-      - crates/mt-s7/**
-      - crates/mt-nats/**
-      - crates/mt-ble/**
-      - crates/mt-can/**
-      - crates/mt-connect-core/**
-      - .github/workflows/voltrus-tools.yml
-  pull_request:
-    paths:
-      - apps/voltrus-tools/**
-      - crates/mt-modbus/**
-      - crates/mt-protocol/**
-      - crates/mt-bacnet/**
-      - crates/mt-mqtt/**
-      - crates/mt-opcua/**
-      - crates/mt-dnp3/**
-      - crates/mt-enip/**
-      - crates/mt-serial/**
-      - crates/mt-s7/**
-      - crates/mt-nats/**
-      - crates/mt-ble/**
-      - crates/mt-can/**
-      - crates/mt-connect-core/**
-      - .github/workflows/voltrus-tools.yml
+  workflow_call:
+    inputs:
+      full:
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      full:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
-concurrency:
-  group: voltrus-tools-${{ github.ref }}
-  cancel-in-progress: true
-
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  # Saved by main only (see ci.yml).
+  SAVE_CACHE: ${{ github.ref == 'refs/heads/main' }}
+  FULL: ${{ inputs.full }}
 
 jobs:
   macos:
@@ -65,25 +42,18 @@ jobs:
         with:
           persist-credentials: false
 
-      # One cache per lockfile, saved after the build steps succeed and only
-      # when there was no exact hit, so runs don't pile up copies and a broken
-      # build never replaces a good cache.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: cache
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/voltrus-tools/target
-          key: voltrus-tools-macos-${{ hashFiles('apps/voltrus-tools/Cargo.lock') }}
-          restore-keys: |
-            voltrus-tools-macos-
-
       - name: Toolchain
         run: rustup show active-toolchain || rustup toolchain install
 
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/voltrus-tools -> target
+          shared-key: voltrus-tools-macos
+          save-if: ${{ env.SAVE_CACHE }}
+
       # Only this workspace's packages: `--all` would also reformat the shared
-      # protocol crates, which follow the repository's own style.
+      # protocol crates, which follow the repository's own style. (Their tests
+      # run in ci.yml when they change.)
       - name: Format
         run: cargo fmt -p vt-protocol -p vt-engine -p vt-app-core -p vt-ui -p vt-app -- --check
 
@@ -93,46 +63,55 @@ jobs:
       - name: Test
         run: cargo test --locked --no-fail-fast --workspace
 
-      # The shared protocol crates this app extends keep their own tests, run
-      # in the repository's workspace (the root CI runs them only on main).
-      - name: Test shared protocol crates
-        working-directory: .
-        run: cargo test --locked -p mt-dnp3 -p mt-enip -p mt-serial -p mt-s7 -p mt-nats -p mt-ble -p mt-opcua
+      # The Mac App Store variant: `--features store` (StoreKit 2 trial and
+      # unlock through the Swift bridge in vt-store). Includes the gate: an
+      # expired trial refuses connecting and asks to unlock (vt-app
+      # model::licence), and the licence state machine (vt-store).
+      - name: Lint (App Store build)
+        run: cargo clippy --locked --keep-going --workspace --all-targets --features vt-app/store -- -D warnings
+
+      - name: Test (App Store build)
+        run: cargo test --locked --no-fail-fast --workspace --features vt-app/store
+
+      # The direct download's flavour (`license`: trial on this Mac, licence
+      # key against a mock worker). Built with scripts/build-dmg.sh;
+      # release.yml (app voltrus-tools, dmg) signs it.
+      - name: Lint (licence key build)
+        run: cargo clippy --locked --keep-going -p vt-store -p vt-app --all-targets --features vt-app/license -- -D warnings
+
+      - name: Test (licence key build)
+        run: cargo test --locked --no-fail-fast -p vt-store -p vt-app --features vt-app/license
 
       - name: Build release
+        if: env.FULL == 'true'
         run: cargo build --locked --release -p vt-app
 
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: success() && steps.cache.outputs.cache-hit != 'true'
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/voltrus-tools/target
-          key: ${{ steps.cache.outputs.cache-primary-key }}
-
       - name: Bundle
+        if: env.FULL == 'true'
         run: scripts/bundle-macos.sh target/release/voltrus-tools dist
 
       - name: Screenshots
+        if: env.FULL == 'true'
         run: scripts/screenshots-macos.sh "dist/Voltrus Tools.app" dist/screenshots
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: ${{ !cancelled() && env.FULL == 'true' }}
         with:
           name: voltrus-tools-screenshots
           path: apps/voltrus-tools/dist/screenshots
           if-no-files-found: ignore
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.FULL == 'true'
         with:
           name: voltrus-tools-macos-arm64
           path: apps/voltrus-tools/dist/Voltrus-Tools-macos-arm64.zip
 
-  # The Mac App Store variant: `--features store` (StoreKit 2 trial and unlock
-  # through the Swift bridge in vt-store), universal like the release, so it
-  # can't rot. Unsigned: release.yml (app voltrus-tools) signs and uploads.
+  # The Mac App Store variant bundled universal like the release, so it can't
+  # rot. Unsigned: release.yml (app voltrus-tools) signs and uploads. Its lints
+  # and tests run in the macos job.
   store:
+    if: inputs.full
     runs-on: macos-15
     timeout-minutes: 120
     defaults:
@@ -143,50 +122,20 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: cache
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/voltrus-tools/target
-          key: voltrus-tools-store-${{ hashFiles('apps/voltrus-tools/Cargo.lock') }}
-          restore-keys: |
-            voltrus-tools-store-
-
       - name: Toolchain
         run: |
           rustup show active-toolchain || rustup toolchain install
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
-      - name: Lint
-        run: cargo clippy --locked --keep-going --workspace --all-targets --features vt-app/store -- -D warnings
-
-      # Includes the gate: an expired trial refuses connecting and asks to
-      # unlock (vt-app model::licence), and the licence state machine (vt-store).
-      - name: Test
-        run: cargo test --locked --no-fail-fast --workspace --features vt-app/store
-
-      # The direct download's flavour (`license`: trial on this Mac, licence
-      # key against a mock worker), so it can't rot either. Built with
-      # scripts/build-dmg.sh; release.yml (app voltrus-tools, dmg) signs it.
-      - name: Lint (licence key build)
-        run: cargo clippy --locked --keep-going -p vt-store -p vt-app --all-targets --features vt-app/license -- -D warnings
-
-      - name: Test (licence key build)
-        run: cargo test --locked --no-fail-fast -p vt-store -p vt-app --features vt-app/license
+      # Main's runs only: restored by the next one, never saved by a pull request.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/voltrus-tools -> target
+          shared-key: voltrus-tools-store
+          save-if: ${{ env.SAVE_CACHE }}
 
       - name: Bundle (universal, unsigned)
         run: scripts/build-mas.sh bundle dist-store
-
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: success() && steps.cache.outputs.cache-hit != 'true'
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/voltrus-tools/target
-          key: ${{ steps.cache.outputs.cache-primary-key }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -211,19 +160,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: cache
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/voltrus-tools/target
-          key: voltrus-tools-windows-${{ hashFiles('apps/voltrus-tools/Cargo.lock') }}
-          restore-keys: |
-            voltrus-tools-windows-
-
       - name: Toolchain
         run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/voltrus-tools -> target
+          shared-key: voltrus-tools-windows
+          save-if: ${{ env.SAVE_CACHE }}
 
       - name: Test
         run: cargo test --locked --no-fail-fast --workspace --features vt-app/license
@@ -233,30 +177,25 @@ jobs:
         run: cargo clippy --locked -p vt-app --all-targets --features vt-app/license -- -D warnings
 
       - name: Build release
+        if: env.FULL == 'true'
         run: cargo build --locked --release -p vt-app --features vt-app/license
 
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: success() && steps.cache.outputs.cache-hit != 'true'
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/voltrus-tools/target
-          key: ${{ steps.cache.outputs.cache-primary-key }}
-
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.FULL == 'true'
         with:
           name: voltrus-tools-windows
           path: apps/voltrus-tools/target/release/voltrus-tools.exe
           if-no-files-found: error
 
       - name: MSIX
+        if: env.FULL == 'true'
         shell: pwsh
         run: scripts/build-msix.ps1 -Exe target/release/voltrus-tools.exe -Out dist-msix -TestSign
 
       # The plain exe, then the installed package: a second launch with a
       # deep link hands it to the running instance and exits.
       - name: Single instance and deep links
+        if: env.FULL == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -299,7 +238,7 @@ jobs:
           Remove-AppxPackage -Package $package.PackageFullName
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.FULL == 'true' }}
         with:
           name: voltrus-tools-msix
           path: |
@@ -311,14 +250,16 @@ jobs:
       # keeps behind its trial sheet: build the unlocked flavour last (it
       # replaces target/release/voltrus-tools.exe, uploaded above).
       - name: Build release (unlocked, for screenshots)
+        if: env.FULL == 'true'
         run: cargo build --locked --release -p vt-app
 
       - name: Screenshots
+        if: env.FULL == 'true'
         shell: pwsh
         run: scripts/screenshots-windows.ps1 target/release/voltrus-tools.exe dist-screenshots
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.FULL == 'true' }}
         with:
           name: voltrus-tools-windows-screenshots
           path: apps/voltrus-tools/dist-screenshots

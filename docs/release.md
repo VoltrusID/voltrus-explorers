@@ -4,7 +4,7 @@ All builds run on GitHub-hosted `macos-15` runners. No local Mac is needed.
 
 | Workflow | Trigger | Secrets | Does |
 | --- | --- | --- | --- |
-| `ci.yml` | push to `main`, pull requests, manual | none | crate tests, frontend typecheck/build/tests (Linux); unsigned universal build of both apps (macOS) |
+| `ci.yml` | push to `main`, pull requests, manual | none | what a change touches (`scripts/ci/affected.ts`): crate tests, frontend typecheck/build/tests (Linux, the required `test`), crate tests and `cargo check` of the touched apps (macOS), Modbus Poll on Windows, Voltrus Tools (`voltrus-tools.yml`). Main, manual runs and pull requests labelled `full-ci`: everything, plus every app's unsigned universal bundle in one macOS job (`macos-bundles`). `ci-ok` sums it up |
 | `release.yml` | manual only | environment `release` | Mac App Store `.pkg`, notarized Developer ID `.dmg`, iOS IPA of the apps that ship on iOS (Modbus Poll and BACnet Explorer; iPhone and iPad); optional App Store Connect upload and GitHub Release (never for Serial Monitor, BLE Inspector, CNC Explorer and SECS/GEM Explorer, see below) |
 
 Voltrus Tools (the GPUI suite in `apps/voltrus-tools`) has its own Mac App Store path: `release.yml` with
@@ -65,7 +65,7 @@ own rows.
     are built with `--features license` (Pro by licence key, see below); every other app's DMG has everything unlocked.
 - iOS: `apps/<app>/scripts/build-ios.sh` (always `--features store`) for the selected app, with Tauri's manual signing
   (`IOS_CERTIFICATE`, `IOS_CERTIFICATE_PASSWORD`, `IOS_MOBILE_PROVISION`). The profile is made for the bundle id in the
-  app's `tauri.conf.json`. CI (`ci.yml`) also runs `cargo check --target aarch64-apple-ios` for every app that ships on iOS (Modbus Poll, BACnet Explorer).
+  app's `tauri.conf.json`. CI (`ci.yml`) also runs `cargo check --target aarch64-apple-ios` for every app that ships on iOS (Modbus Poll, BACnet Explorer), in `macos-bundles` (main and `full-ci`).
 - BACnet Explorer on iOS needs Apple's multicast entitlement for Who-Is scanning: see [ios-multicast.md](ios-multicast.md).
   Until it is granted the build simply leaves it out; connecting by IP address works either way.
 
