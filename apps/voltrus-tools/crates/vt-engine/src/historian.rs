@@ -72,7 +72,9 @@ pub(crate) fn refuse(request: HistorianRequest, out: &Emitter) {
         HistorianRequest::Search { .. } | HistorianRequest::Browse { .. } => {
             out.historian(HistorianEvent::Tags(Err(error)));
         }
-        HistorianRequest::Read { id, .. } => out.historian(HistorianEvent::Failed { id, error }),
+        HistorianRequest::Read { id, .. } | HistorianRequest::Export { id, .. } => {
+            out.historian(HistorianEvent::Failed { id, error });
+        }
         HistorianRequest::Pick { .. }
         | HistorianRequest::Latest
         | HistorianRequest::Cancel { .. } => {}
@@ -147,6 +149,17 @@ async fn open(
     observer: StatementObserver,
 ) -> Result<Arc<dyn Historian>, String> {
     let config = db_config(spec);
+    if spec.db.kind == HistorianDbKind::Demo {
+        let dir = match spec.db.database.trim() {
+            "" => std::env::temp_dir().join("voltrus-tools-historian-demo"),
+            folder => std::path::PathBuf::from(folder),
+        };
+        let end = i64::try_from(now_ms()).unwrap_or(i64::MAX);
+        let demo = Ignition::open_demo(&dir, end, config.statement_timeout, Some(observer))
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok(Arc::new(demo));
+    }
     let historian: Arc<dyn Historian> = match &spec.backend {
         HistorianBackend::Ignition { provider } => {
             let options = IgnitionOptions {
@@ -162,6 +175,7 @@ async fn open(
                 HistorianDbKind::Mssql => {
                     Ignition::connect_mssql(&config, options, Some(observer)).await
                 }
+                HistorianDbKind::Demo => unreachable!("opened above"),
             };
             Arc::new(ignition.map_err(|e| e.to_string())?)
         }
@@ -291,6 +305,17 @@ pub(crate) async fn serve(
                                 start_ms,
                                 end_ms,
                                 mode,
+                                out.clone(),
+                            ));
+                            read = Some(ReadTask { id, task });
+                        }
+                        HistorianRequest::Export { id, tags, start_ms, end_ms, mode, path, zone } => {
+                            if let Some(running) = read.take() {
+                                stop_read(running, &connections, out);
+                            }
+                            let task = tokio::spawn(export_task(
+                                connections.reads.clone(),
+                                Export { id, tags, start_ms, end_ms, mode, path, zone },
                                 out.clone(),
                             ));
                             read = Some(ReadTask { id, task });
@@ -429,6 +454,147 @@ async fn read_task(
     }
 }
 
+/// An export request.
+struct Export {
+    id: u64,
+    tags: Vec<HistorianTag>,
+    start_ms: i64,
+    end_ms: i64,
+    mode: HistorianReadMode,
+    path: String,
+    zone: Option<String>,
+}
+
+/// The partly written file of an export: removed unless the export completes (also when its task is
+/// aborted).
+struct PartFile {
+    path: std::path::PathBuf,
+    keep: bool,
+}
+
+impl Drop for PartFile {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// How often an export reports progress.
+const PROGRESS_EVERY: Duration = Duration::from_millis(250);
+
+/// Streams a read to a CSV file: rows go from the database to the file without collecting.
+async fn export_task(historian: Arc<dyn Historian>, export: Export, out: Emitter) {
+    let id = export.id;
+    match write_export(historian.as_ref(), &export, &out).await {
+        Ok((rows, truncated)) => {
+            out.log(
+                LogLevel::Info,
+                format!("Exported {rows} rows to {}", export.path),
+            );
+            out.historian(HistorianEvent::Exported {
+                id,
+                path: export.path,
+                rows,
+                truncated,
+            });
+        }
+        Err(error) => {
+            out.log(LogLevel::Error, format!("Export {id}: {error}"));
+            out.historian(HistorianEvent::Failed { id, error });
+        }
+    }
+}
+
+async fn write_export(
+    historian: &dyn Historian,
+    export: &Export,
+    out: &Emitter,
+) -> Result<(u64, bool), String> {
+    use mt_historian::export::{CsvWriter, CsvZone};
+    use std::io::Write as _;
+
+    let zone = match export.zone.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(name) => {
+            Some(CsvZone::parse(name).ok_or_else(|| format!("Unknown time zone {name}"))?)
+        }
+    };
+    let target = std::path::PathBuf::from(export.path.trim());
+    let file_name = target
+        .file_name()
+        .ok_or_else(|| format!("Not a file path: {}", export.path))?
+        .to_string_lossy()
+        .into_owned();
+    let mut part = PartFile {
+        path: target.with_file_name(format!(".{file_name}.part")),
+        keep: false,
+    };
+    let file =
+        std::fs::File::create(&part.path).map_err(|e| format!("{}: {e}", part.path.display()))?;
+    let tags: Vec<mt_historian::TagRef> = export.tags.iter().map(tag_ref).collect();
+    let mut csv = CsvWriter::new(
+        std::io::BufWriter::with_capacity(1 << 16, file),
+        tags.clone(),
+        zone,
+    );
+    let buckets = matches!(export.mode, HistorianReadMode::Buckets { .. });
+    csv.start(buckets).map_err(|e| e.to_string())?;
+    let (seed, row_cap) = match export.mode {
+        HistorianReadMode::Raw { seed, row_cap } => (seed, row_cap),
+        HistorianReadMode::Buckets { .. } => (false, None),
+    };
+    let req = mt_historian::ReadRequest {
+        tags,
+        start_ms: export.start_ms,
+        end_ms: export.end_ms,
+        seed,
+        row_cap,
+    };
+    let mut failed: Option<String> = None;
+    let mut reported = Instant::now();
+    let mut sink = |chunk: mt_historian::Chunk| {
+        if let Err(e) = csv.chunk(&chunk) {
+            failed = Some(e.to_string());
+            return ControlFlow::Break(());
+        }
+        if reported.elapsed() >= PROGRESS_EVERY {
+            reported = Instant::now();
+            out.historian(HistorianEvent::Progress {
+                id: export.id,
+                rows: csv.rows(),
+                done: chunk.progress.done,
+                total: chunk.progress.total,
+            });
+        }
+        ControlFlow::Continue(())
+    };
+    let summary = match export.mode {
+        HistorianReadMode::Raw { .. } => historian.read_raw(&req, &mut sink).await,
+        HistorianReadMode::Buckets { max } => {
+            let width =
+                mt_historian::pick_bucket(export.end_ms.saturating_sub(export.start_ms), max);
+            historian.read_buckets(&req, width, &mut sink).await
+        }
+    }
+    .map_err(|e| e.to_string())?;
+    if let Some(error) = failed {
+        return Err(error);
+    }
+    let rows = csv.rows();
+    let mut file = csv
+        .finish()
+        .map_err(|e| e.to_string())?
+        .into_inner()
+        .map_err(|e| e.to_string())?;
+    file.flush().map_err(|e| e.to_string())?;
+    file.sync_all().map_err(|e| e.to_string())?;
+    drop(file);
+    std::fs::rename(&part.path, &target).map_err(|e| format!("{}: {e}", target.display()))?;
+    part.keep = true;
+    Ok((rows, summary.truncated))
+}
+
 async fn meta_task(
     historian: Arc<dyn Historian>,
     request: HistorianRequest,
@@ -475,6 +641,7 @@ async fn meta_task(
         // Handled by the session loop.
         HistorianRequest::Pick { .. }
         | HistorianRequest::Read { .. }
+        | HistorianRequest::Export { .. }
         | HistorianRequest::Latest
         | HistorianRequest::Cancel { .. } => {}
     }
@@ -826,6 +993,106 @@ mod tests {
                 .send(Control::Historian(request))
                 .expect("session running");
         }
+    }
+
+    #[tokio::test]
+    async fn the_demo_session_reads_and_exports_csv() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut spec = HistorianSpec::ignition("", dir.path().display().to_string(), "");
+        spec.db.kind = HistorianDbKind::Demo;
+        spec.latest_poll_ms = None;
+        let (control, control_rx) = mpsc::unbounded_channel();
+        let (tx, events) = async_channel::unbounded();
+        let out = Emitter::new(SessionId(1), tx);
+        let task = tokio::spawn(async move { run(spec, control_rx, &out).await });
+        let next = async |want: &dyn Fn(&EventKind) -> bool| loop {
+            let event = tokio::time::timeout(Duration::from_secs(20), events.recv())
+                .await
+                .expect("an event in time")
+                .expect("open channel");
+            if want(&event.kind) {
+                return event.kind;
+            }
+        };
+        let info = next(&|k| matches!(k, EventKind::Historian(HistorianEvent::Info(_)))).await;
+        assert!(
+            matches!(&info, EventKind::Historian(HistorianEvent::Info(Ok(i))) if i.tag_count == 6),
+            "{info:?}"
+        );
+        let send = |r| control.send(Control::Historian(r)).expect("running");
+        send(HistorianRequest::Search {
+            text: "pressure".into(),
+            include_retired: false,
+        });
+        let EventKind::Historian(HistorianEvent::Tags(Ok(HistorianTags::Tags { tags }))) =
+            next(&|k| matches!(k, EventKind::Historian(HistorianEvent::Tags(_)))).await
+        else {
+            panic!("tags")
+        };
+        assert_eq!(tags.len(), 1);
+        let end = i64::try_from(now_ms()).expect("now");
+        let csv = dir.path().join("pressure.csv");
+        send(HistorianRequest::Export {
+            id: 3,
+            tags: tags.clone(),
+            start_ms: end - 86_400_000,
+            end_ms: end,
+            mode: HistorianReadMode::Buckets { max: 24 },
+            path: csv.display().to_string(),
+            zone: Some("UTC".into()),
+        });
+        let done = next(&|k| {
+            matches!(
+                k,
+                EventKind::Historian(
+                    HistorianEvent::Exported { .. } | HistorianEvent::Failed { .. }
+                )
+            )
+        })
+        .await;
+        let EventKind::Historian(HistorianEvent::Exported {
+            id: 3,
+            rows,
+            truncated: false,
+            ..
+        }) = done
+        else {
+            panic!("{done:?}")
+        };
+        assert!((24..=25).contains(&rows), "{rows} hourly buckets");
+        let text = std::fs::read_to_string(&csv).expect("written");
+        assert!(text.starts_with(
+            "tag,time_utc,time_UTC,min,max,mean,count,not_good,first_utc,last_utc\r\n"
+        ));
+        assert_eq!(text.matches("\r\n").count() as u64, rows + 1);
+        // Nothing but the demo database and the export is left in the folder.
+        let names: Vec<String> = std::fs::read_dir(dir.path())
+            .expect("dir")
+            .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+
+        // A bad zone fails before anything is written.
+        send(HistorianRequest::Export {
+            id: 4,
+            tags,
+            start_ms: end - 60_000,
+            end_ms: end,
+            mode: HistorianReadMode::Raw {
+                seed: false,
+                row_cap: None,
+            },
+            path: dir.path().join("x.csv").display().to_string(),
+            zone: Some("Nowhere/Land".into()),
+        });
+        let failed =
+            next(&|k| matches!(k, EventKind::Historian(HistorianEvent::Failed { .. }))).await;
+        assert!(
+            matches!(&failed, EventKind::Historian(HistorianEvent::Failed { id: 4, error }) if error.contains("zone"))
+        );
+        assert!(!dir.path().join("x.csv").exists());
+        drop(control);
+        let _ = tokio::time::timeout(Duration::from_secs(5), task).await;
     }
 
     fn pressure() -> HistorianTag {

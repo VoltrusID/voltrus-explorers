@@ -52,6 +52,7 @@ historian = ["dep:mt-historian", "vt-protocol/historian"]
 
 [dev-dependencies]
 async-trait = "0.1"
+tempfile = "3"
 # The OPC UA session test prints the stack's trace when a step times out.
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 
