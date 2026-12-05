@@ -329,6 +329,9 @@ fn query_error(e: tokio_postgres::Error) -> Error {
 // --- TLS ---------------------------------------------------------------------------------------------
 
 fn rustls_config(skip_verify: bool, ca_file: Option<&PathBuf>) -> Result<ClientConfig> {
+    // ring, as the other protocol crates use. rustls 0.23.48 deprecates ring's default provider for
+    // lacking post-quantum key exchange, which no historian database offers yet.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let builder = ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()

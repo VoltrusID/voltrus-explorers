@@ -44,7 +44,14 @@ tracing.workspace = true
 # Where the OPC UA certificates live: under the app's data directory.
 dirs = "7"
 
+# Historian sessions (docs/historian.md): off until the whole phase 1 ships.
+mt-historian = { path = "../../../../crates/mt-historian", optional = true }
+
+[features]
+historian = ["dep:mt-historian", "vt-protocol/historian"]
+
 [dev-dependencies]
+async-trait = "0.1"
 # The OPC UA session test prints the stack's trace when a step times out.
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 
