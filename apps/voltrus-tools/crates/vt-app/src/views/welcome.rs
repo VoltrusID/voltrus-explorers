@@ -15,6 +15,7 @@ use crate::model::editor::EditorKind;
 pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
     let theme = theme(cx).clone();
     let has_connections = !model.workspace.connections.is_empty();
+    let demo_pro = super::licence::badge_demo(model);
     let shortcut = |keys: &str| -> SharedString {
         if cfg!(target_os = "macos") {
             keys.replace("Mod", "⌘").into()
@@ -100,14 +101,24 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                 .child(
                     div()
                         .flex()
+                        .items_center()
                         .gap(SPACE_4)
                         .child(
-                            Button::new("welcome-demo", "Start demo plant")
-                                .icon(Icon::Zap)
-                                .primary()
-                                .on_click(cx.listener(|model, _, _, cx| {
-                                    model.start_demo_plant(cx);
-                                })),
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(SPACE_3)
+                                .child(
+                                    Button::new("welcome-demo", "Start demo plant")
+                                        .icon(Icon::Zap)
+                                        .primary()
+                                        .on_click(cx.listener(|model, _, _, cx| {
+                                            model.start_demo_plant(cx);
+                                        })),
+                                )
+                                .when(demo_pro, |this| {
+                                    this.child(super::licence::pro_badge("welcome-demo-pro", cx))
+                                }),
                         )
                         .child(
                             Button::new("welcome-new", "New connection")
@@ -168,6 +179,15 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                                             protocol,
                                                             cx,
                                                         ))
+                                                    })
+                                                    .when(super::licence::badge_any_role(model, protocol), |this| {
+                                                        this.child(super::licence::pro_badge(
+                                                            ElementId::Name(
+                                                                format!("welcome-pro-{}", protocol.monogram())
+                                                                    .into(),
+                                                            ),
+                                                            cx,
+                                                        ))
                                                     }),
                                             )
                                             .child(
@@ -206,7 +226,11 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                                     .icon(Icon::Server)
                                                     .ghost()
                                                     .compact()
-                                                    .tooltip(format!("Serve a simulated {} device on this computer", protocol.name()))
+                                                    .tooltip(if super::licence::badge_protocol(model, protocol, Role::Simulator) {
+                                                        format!("Serve a simulated {} device on this computer (Pro)", protocol.name())
+                                                    } else {
+                                                        format!("Serve a simulated {} device on this computer", protocol.name())
+                                                    })
                                                     .on_click(cx.listener(move |model, _, window, cx| {
                                                         model.new_connection(protocol, Role::Simulator, window, cx);
                                                     })),
@@ -221,8 +245,9 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                                 .ghost()
                                                 .compact()
                                                 .tooltip(format!(
-                                                    "A simulated {} plant and a client, side by side",
-                                                    protocol.name()
+                                                    "A simulated {} plant and a client, side by side{}",
+                                                    protocol.name(),
+                                                    if demo_pro { " (Pro)" } else { "" }
                                                 ))
                                                 .on_click(cx.listener(move |model, _, _, cx| {
                                                     model.start_demo(protocol, cx);

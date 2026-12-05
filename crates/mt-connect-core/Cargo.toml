@@ -1,0 +1,34 @@
+[package]
+name = "mt-connect-core"
+description = "Voltrus Connect client without a UI framework: OAuth code + PKCE sign-in, tokens in a vault, the HTTP layer and /me"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# The in-process mock HTTP server and session seeding, for other crates' tests.
+testutil = []
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+thiserror = { workspace = true }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
+sha2 = "0.10"
+base64 = "0.22"
+getrandom = "0.3"
+url = "2"
+parking_lot = "0.12"
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+security-framework = "3"
+objc2 = "0.6"
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSObject", "NSString", "NSURL", "NSError"] }
+objc2-authentication-services = { version = "0.3", default-features = false, features = ["std", "block2", "ASFoundation", "ASWebAuthenticationSession"] }
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dev-dependencies]
+# `NSError::new` builds the AuthenticationServices errors the web_auth tests classify.
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSDictionary", "NSError", "NSString", "NSURL"] }

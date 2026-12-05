@@ -1,0 +1,181 @@
+{
+ "date": "2026-12-04",
+ "note": "1-hour generated captures; see ../protocol-capture.md section 3",
+ "results": {
+  "modbus": {
+   "proto": "modbus",
+   "pcapng": 276474176,
+   "pcapng_compressed": {
+    "zstd3": 65891715,
+    "zstd19": 46256652,
+    "zstd19_long": 46259995
+   },
+   "transactions": 720000,
+   "values": 36000000,
+   "events_all_jsonl": {
+    "raw": 238713287,
+    "zstd3": 21305822,
+    "zstd19": 14144129
+   },
+   "events_all_columnar": {
+    "raw": 79200000,
+    "zstd3": 9586920,
+    "zstd19": 8301857
+   },
+   "changes": 6755625,
+   "change_only_full_timing": {
+    "values_raw": 54049000,
+    "timing_raw": 9360080,
+    "values_zstd3": 6936096,
+    "values_zstd19": 4451540,
+    "timing_zstd3": 3027721,
+    "timing_zstd19": 2696806
+   },
+   "change_only_deadband4_full_timing": {
+    "changes": 1435139,
+    "values_zstd19": 1565284,
+    "timing_zstd19": 2696806
+   },
+   "change_only_summary_timing": {
+    "values_zstd19": 6312911,
+    "timing_zstd19": 301773,
+    "anomalies_kept_whole": 798
+   },
+   "anomaly_count": 1411,
+   "raw_frames_around_anomalies_2s": {
+    "packets": 98378,
+    "bytes": 12598244,
+    "zstd3": 2739643,
+    "zstd19": 2026008
+   },
+   "containers_change_values": {
+    "parquet_zstd9": 6062211,
+    "arrow_ipc_zstd9": 6014354,
+    "sqlite": 73080832,
+    "sqlite_zstd19": 20547725
+   },
+   "chunked_64k_change_values": {
+    "64k": {
+     "blocks": 827,
+     "zstd19": 4966421,
+     "zstd19_dict": 5248399
+    },
+    "4k": {
+     "blocks": 13197,
+     "zstd19": 6326436,
+     "zstd19_dict": 6524634
+    }
+   },
+   "share_of_values_changed": 0.1893
+  },
+  "s7": {
+   "proto": "s7",
+   "pcapng": 126720048,
+   "pcapng_compressed": {
+    "zstd3": 15180502,
+    "zstd19": 11109394,
+    "zstd19_long": 11111468
+   },
+   "transactions": 180000,
+   "values": 3600000,
+   "events_all_jsonl": {
+    "raw": 47519981,
+    "zstd3": 4132993,
+    "zstd19": 2825313
+   },
+   "events_all_columnar": {
+    "raw": 16200000,
+    "zstd3": 1516655,
+    "zstd19": 1309639
+   },
+   "changes": 672301,
+   "change_only_full_timing": {
+    "values_raw": 8068012,
+    "timing_raw": 2340020,
+    "values_zstd3": 1082800,
+    "values_zstd19": 583290,
+    "timing_zstd3": 757292,
+    "timing_zstd19": 690693
+   },
+   "change_only_summary_timing": {
+    "values_zstd19": 773381,
+    "timing_zstd19": 79969,
+    "anomalies_kept_whole": 139
+   },
+   "anomaly_count": 250,
+   "raw_frames_around_anomalies_2s": {
+    "packets": 17302,
+    "bytes": 4060584,
+    "zstd3": 452497,
+    "zstd19": 357210
+   },
+   "containers_change_values": {
+    "parquet_zstd9": 876920,
+    "arrow_ipc_zstd9": 916802,
+    "sqlite": 9359360,
+    "sqlite_zstd19": 2846371
+   },
+   "chunked_64k_change_values": {
+    "64k": {
+     "blocks": 126,
+     "zstd19": 701111,
+     "zstd19_dict": 694738
+    },
+    "4k": {
+     "blocks": 1972,
+     "zstd19": 1039286,
+     "zstd19_dict": 885880
+    }
+   },
+   "share_of_values_changed": 0.1879
+  },
+  "mqtt": {
+   "proto": "mqtt",
+   "pcapng": 115761924,
+   "pcapng_compressed": {
+    "zstd3": 15776372,
+    "zstd19": 13112017,
+    "zstd19_long": 13116840
+   },
+   "publishes": 720000,
+   "topics": 200,
+   "events_all_jsonl": {
+    "raw": 66690459,
+    "zstd3": 6995240,
+    "zstd19": 3851906
+   },
+   "events_all_columnar": {
+    "raw": 15124840,
+    "zstd3": 490869,
+    "zstd19": 414778
+   },
+   "changes": 200475,
+   "change_only_full_timing": {
+    "values_zstd19": 522488,
+    "timing_zstd19": 179166
+   },
+   "change_only_summary_timing": {
+    "values_zstd19": 522488,
+    "timing_zstd19": 771
+   },
+   "containers_change_values": {
+    "parquet_zstd9": 574786,
+    "arrow_ipc_zstd9": 584386,
+    "sqlite": 4657152,
+    "sqlite_zstd19": 1118785
+   },
+   "chunked_64k_change_values": {
+    "64k": {
+     "blocks": 55,
+     "zstd19": 606788,
+     "zstd19_dict": 600627
+    },
+    "4k": {
+     "blocks": 834,
+     "zstd19": 733630,
+     "zstd19_dict": 738826
+    }
+   }
+  }
+ }
+}

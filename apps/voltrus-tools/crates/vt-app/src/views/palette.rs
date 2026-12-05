@@ -1,12 +1,12 @@
 //! The command palette and theme picker overlay.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, MouseButton, div, hsla, px, uniform_list};
+use gpui::{AnyElement, Context, ElementId, FontWeight, MouseButton, div, hsla, px, uniform_list};
 use vt_ui::components::kbd;
 use vt_ui::theme::*;
 
 use crate::actions::PALETTE;
-use crate::model::palette::{self, Command, Mode, Row};
+use crate::model::palette::{self, Command, Mode, Needs, Row};
 use crate::model::{AppModel, Overlay};
 
 /// Height of every palette line, entries and section labels alike (the list
@@ -46,138 +46,154 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         Mode::Themes => "Themes",
     };
 
-    let list =
-        uniform_list(
-            "palette-entries",
-            row_count,
-            cx.processor(
-                move |model: &mut AppModel, range: std::ops::Range<usize>, _, cx| {
-                    let theme = vt_ui::theme::theme(cx).clone();
-                    let Overlay::Palette(state) = &model.overlay else {
-                        return Vec::new();
-                    };
-                    let selected = state.selected;
-                    let query = state.query(cx);
-                    let entries = palette::entries(model, mode, &query);
-                    let rows = palette::rows(&entries, mode, &query);
-                    let catalog = model.catalog.clone();
-                    rows[range.start.min(rows.len())..range.end.min(rows.len())]
-                        .iter()
-                        .enumerate()
-                        .map(|(offset, row)| {
-                            let row_index = range.start + offset;
-                            let index = match *row {
-                                Row::Header(section) => {
-                                    return div()
-                                        .id(("palette-section", row_index))
-                                        .flex()
-                                        .items_end()
-                                        .h(ROW)
-                                        .px(SPACE_5)
-                                        .pb(SPACE_2)
-                                        .text_size(FONT_CAPTION)
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(theme.fg_dim)
-                                        .child(section.label())
-                                        .into_any_element();
-                                }
-                                Row::Entry(index) => index,
-                            };
-                            let entry = &entries[index];
-                            let active = index == selected;
-                            let swatch = match &entry.command {
-                                Command::Theme(name) => catalog.get(name),
-                                _ => None,
-                            };
-                            div()
-                                .id(("palette-entry", index))
-                                .relative()
-                                .flex()
-                                .items_center()
-                                .gap(SPACE_5)
-                                .h(ROW)
-                                .w_full()
-                                .px(SPACE_5)
-                                .rounded(RADIUS_MD)
-                                .cursor_pointer()
-                                .when(active, |this| {
-                                    this.bg(theme.hover).child(
-                                        div()
-                                            .absolute()
-                                            .left_0()
-                                            .top(px(8.0))
-                                            .bottom(px(8.0))
-                                            .w(px(2.0))
-                                            .rounded(px(1.0))
-                                            .bg(theme.accent),
-                                    )
-                                })
-                                .when(!active, |this| {
-                                    this.hover(|style| style.bg(theme.hover.alpha(0.5)))
-                                })
-                                .on_click(cx.listener(move |model, _, window, cx| {
-                                    model.run_palette_entry(index, window, cx);
-                                }))
-                                .map(|this| match swatch {
-                                    Some(preview) => {
-                                        this.child(
-                                            div()
-                                                .flex()
-                                                .flex_none()
-                                                .size(px(18.0))
-                                                .rounded(RADIUS_SM)
-                                                .overflow_hidden()
-                                                .border_1()
-                                                .border_color(theme.border_strong)
-                                                .bg(preview.bg)
-                                                .items_end()
-                                                .children(preview.series.iter().take(4).map(
-                                                    |color| div().flex_1().h(px(6.0)).bg(*color),
-                                                )),
-                                        )
-                                    }
-                                    None => this.child(vt_ui::icon(
-                                        entry.icon,
-                                        ICON_MD,
-                                        if active { theme.accent } else { theme.fg_dim },
-                                    )),
-                                })
-                                .child(
+    let list = uniform_list(
+        "palette-entries",
+        row_count,
+        cx.processor(
+            move |model: &mut AppModel, range: std::ops::Range<usize>, _, cx| {
+                let theme = vt_ui::theme::theme(cx).clone();
+                let Overlay::Palette(state) = &model.overlay else {
+                    return Vec::new();
+                };
+                let selected = state.selected;
+                let query = state.query(cx);
+                let entries = palette::entries(model, mode, &query);
+                let rows = palette::rows(&entries, mode, &query);
+                let catalog = model.catalog.clone();
+                rows[range.start.min(rows.len())..range.end.min(rows.len())]
+                    .iter()
+                    .enumerate()
+                    .map(|(offset, row)| {
+                        let row_index = range.start + offset;
+                        let index = match *row {
+                            Row::Header(section) => {
+                                return div()
+                                    .id(("palette-section", row_index))
+                                    .flex()
+                                    .items_end()
+                                    .h(ROW)
+                                    .px(SPACE_5)
+                                    .pb(SPACE_2)
+                                    .text_size(FONT_CAPTION)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.fg_dim)
+                                    .child(section.label())
+                                    .into_any_element();
+                            }
+                            Row::Entry(index) => index,
+                        };
+                        let entry = &entries[index];
+                        let active = index == selected;
+                        let swatch = match &entry.command {
+                            Command::Theme(name) => catalog.get(name),
+                            _ => None,
+                        };
+                        div()
+                            .id(("palette-entry", index))
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .gap(SPACE_5)
+                            .h(ROW)
+                            .w_full()
+                            .px(SPACE_5)
+                            .rounded(RADIUS_MD)
+                            .cursor_pointer()
+                            .when(active, |this| {
+                                this.bg(theme.hover).child(
                                     div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_color(if active { theme.fg } else { theme.fg_muted })
-                                        .when(active, |this| this.font_weight(FontWeight::MEDIUM))
-                                        .child(entry.title.clone()),
+                                        .absolute()
+                                        .left_0()
+                                        .top(px(8.0))
+                                        .bottom(px(8.0))
+                                        .w(px(2.0))
+                                        .rounded(px(1.0))
+                                        .bg(theme.accent),
                                 )
-                                .when(!entry.detail.is_empty(), |this| {
+                            })
+                            .when(!active, |this| {
+                                this.hover(|style| style.bg(theme.hover.alpha(0.5)))
+                            })
+                            .on_click(cx.listener(move |model, _, window, cx| {
+                                model.run_palette_entry(index, window, cx);
+                            }))
+                            .map(|this| match swatch {
+                                Some(preview) => {
                                     this.child(
                                         div()
-                                            .flex_shrink()
-                                            .min_w_0()
-                                            .max_w(px(220.0))
+                                            .flex()
+                                            .flex_none()
+                                            .size(px(18.0))
+                                            .rounded(RADIUS_SM)
                                             .overflow_hidden()
-                                            .text_ellipsis()
-                                            .whitespace_nowrap()
-                                            .text_size(FONT_CAPTION)
-                                            .text_color(theme.fg_dim.alpha(if active {
-                                                1.0
-                                            } else {
-                                                0.75
-                                            }))
-                                            .child(shorten(&entry.detail, HINT_CHARS)),
+                                            .border_1()
+                                            .border_color(theme.border_strong)
+                                            .bg(preview.bg)
+                                            .items_end()
+                                            .children(
+                                                preview.series.iter().take(4).map(|color| {
+                                                    div().flex_1().h(px(6.0)).bg(*color)
+                                                }),
+                                            ),
                                     )
-                                })
-                                .into_any_element()
-                        })
-                        .collect::<Vec<_>>()
-                },
-            ),
-        )
-        .track_scroll(state.scroll.clone())
-        .px(SPACE_3)
-        .size_full();
+                                }
+                                None => this.child(vt_ui::icon(
+                                    entry.icon,
+                                    ICON_MD,
+                                    if active { theme.accent } else { theme.fg_dim },
+                                )),
+                            })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(if active { theme.fg } else { theme.fg_muted })
+                                    .when(active, |this| this.font_weight(FontWeight::MEDIUM))
+                                    .child(entry.title.clone()),
+                            )
+                            .when(
+                                match entry.command.needs() {
+                                    Some(Needs::Session(protocol, role)) => {
+                                        super::licence::badge_protocol(model, protocol, role)
+                                    }
+                                    Some(Needs::Demo) => super::licence::badge_demo(model),
+                                    None => false,
+                                },
+                                |this| {
+                                    this.child(super::licence::pro_badge(
+                                        ElementId::NamedInteger("palette-pro".into(), index as u64),
+                                        cx,
+                                    ))
+                                },
+                            )
+                            .when(!entry.detail.is_empty(), |this| {
+                                this.child(
+                                    div()
+                                        .flex_shrink()
+                                        .min_w_0()
+                                        .max_w(px(220.0))
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .whitespace_nowrap()
+                                        .text_size(FONT_CAPTION)
+                                        .text_color(theme.fg_dim.alpha(if active {
+                                            1.0
+                                        } else {
+                                            0.75
+                                        }))
+                                        .child(shorten(&entry.detail, HINT_CHARS)),
+                                )
+                            })
+                            .into_any_element()
+                    })
+                    .collect::<Vec<_>>()
+            },
+        ),
+    )
+    .track_scroll(state.scroll.clone())
+    .px(SPACE_3)
+    .size_full();
 
     div()
         .absolute()

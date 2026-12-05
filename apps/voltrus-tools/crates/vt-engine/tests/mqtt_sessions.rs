@@ -1,15 +1,17 @@
 //! An MQTT broker simulator and a client talking over loopback through the
 //! engine, the way the app drives them.
 
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
 use vt_protocol::{
-    Command, Event, EventKind, MqttBrokerSpec, MqttQos, MqttSubscription, PointInfo, Quality,
-    Reading, SessionId, SessionSpec, SessionState,
+    Command, Event, EventKind, MqttBrokerSpec, MqttClientSpec, MqttQos, MqttSubscription,
+    PointInfo, Quality, Reading, SessionId, SessionSpec, SessionState,
 };
 
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
+    TcpListener::bind("127.0.0.1:0")
         .and_then(|listener| listener.local_addr())
         .map(|address| address.port())
         .expect("a free loopback port")
@@ -28,6 +30,7 @@ struct Seen {
     locked: Vec<(u32, bool)>,
     traffic: Vec<String>,
     log: Vec<String>,
+    errors: u64,
 }
 
 impl Seen {
@@ -61,6 +64,7 @@ impl Seen {
                     .map(|frame| format!("{} {}", frame.summary, frame.detail)),
             ),
             EventKind::Log(entry) => self.log.push(entry.message),
+            EventKind::Stats(stats) => self.errors = stats.errors,
             _ => {}
         }
     }
@@ -289,15 +293,9 @@ fn a_client_watches_and_publishes_to_the_simulated_broker() {
             Some(SessionState::Closed { error: None })
         )
     });
-    // On Windows the client does not report the loss, even after two
-    // minutes (W1 of the Windows port, known issue): only the broker's
-    // restart on its port is checked there.
-    let reconnects = !cfg!(windows);
-    if reconnects {
-        engine.until("the client to lose the broker", |engine| {
-            matches!(engine.client.state, Some(SessionState::Reconnecting { .. }))
-        });
-    }
+    engine.until("the client to lose the broker", |engine| {
+        matches!(engine.client.state, Some(SessionState::Reconnecting { .. }))
+    });
     engine.broker = Seen::default();
     engine.send(Command::Open {
         session: BROKER,
@@ -306,11 +304,9 @@ fn a_client_watches_and_publishes_to_the_simulated_broker() {
     engine.until("the broker to listen again", |engine| {
         matches!(engine.broker.state, Some(SessionState::Listening { .. }))
     });
-    if reconnects {
-        engine.until("the client to reconnect", |engine| {
-            engine.client.state == Some(SessionState::Connected)
-        });
-    }
+    engine.until("the client to reconnect", |engine| {
+        engine.client.state == Some(SessionState::Connected)
+    });
 
     engine.send(Command::Close { session: CLIENT });
     engine.send(Command::Close { session: BROKER });
@@ -355,4 +351,88 @@ fn a_client_without_a_broker_keeps_retrying() {
     engine.until("it to stop", |engine| {
         engine.client.state == Some(SessionState::Closed { error: None })
     });
+}
+
+/// A broker that accepts the first connection and then falls silent: no
+/// PINGRESP, nothing. Later connections are accepted at the TCP level but
+/// never answered, like a broker that hangs or a link that drops packets.
+/// Each read or connect then fails only after a timeout, which the client
+/// must wait out rather than drop on its next tick.
+fn silent_broker() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
+    let port = listener.local_addr().expect("its address").port();
+    std::thread::spawn(move || {
+        let mut held: Vec<TcpStream> = Vec::new();
+        for (index, stream) in listener.incoming().enumerate() {
+            let Ok(mut stream) = stream else { return };
+            if index == 0 {
+                // CONNECT in, CONNACK (session not present, accepted) out.
+                let mut connect = [0u8; 256];
+                if stream.read(&mut connect).is_ok() {
+                    let _ = stream.write_all(&[0x20, 0x02, 0x00, 0x00]);
+                }
+                let mut reader = stream.try_clone().expect("a second handle");
+                std::thread::spawn(move || {
+                    let mut sink = [0u8; 1024];
+                    while matches!(reader.read(&mut sink), Ok(read) if read > 0) {}
+                });
+            }
+            held.push(stream);
+        }
+    });
+    port
+}
+
+#[test]
+fn a_client_notices_a_broker_that_stops_answering() {
+    let mut engine = Engine::start();
+    engine.send(Command::Open {
+        session: CLIENT,
+        spec: SessionSpec::MqttClient(MqttClientSpec {
+            port: silent_broker(),
+            keep_alive_s: 1,
+            subscriptions: Vec::new(),
+            ..MqttClientSpec::default()
+        }),
+    });
+    engine.until("the client to connect", |engine| {
+        engine.client.state == Some(SessionState::Connected)
+    });
+    // The missing PINGRESP shows within a couple of keep-alives, well before
+    // `until` gives up.
+    let connected = Instant::now();
+    engine.until("the client to notice the silence", |engine| {
+        matches!(engine.client.state, Some(SessionState::Reconnecting { .. }))
+    });
+    assert!(connected.elapsed() < Duration::from_secs(8));
+    assert!(
+        engine
+            .client
+            .log
+            .iter()
+            .any(|line| line.starts_with("Lost the connection")),
+        "the loss is logged: {:?}",
+        engine.client.log
+    );
+    assert_eq!(engine.client.errors, 1);
+
+    // The next attempt connects at the TCP level and hears nothing: it times
+    // out, is counted and retried, and the client never claims to be connected.
+    engine.until("the attempt to time out", |engine| {
+        engine.client.errors >= 2
+    });
+    assert!(
+        matches!(
+            engine.client.state,
+            Some(SessionState::Connecting | SessionState::Reconnecting { .. })
+        ),
+        "{:?}",
+        engine.client.state
+    );
+
+    engine.send(Command::Close { session: CLIENT });
+    engine.until("it to stop", |engine| {
+        engine.client.state == Some(SessionState::Closed { error: None })
+    });
+    engine.send(Command::Shutdown);
 }

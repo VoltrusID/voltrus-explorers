@@ -1,6 +1,6 @@
 [package]
 name = "vt-store"
-description = "Voltrus Tools licensing without UI: the 14-day trial, the App Store unlock and licence keys"
+description = "Voltrus Tools licensing without UI: the 14-day trial, Voltrus Tools Pro, the App Store and licence keys"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,16 +9,21 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-# Mac App Store build: the 14-day trial and the unlock are bought through
-# StoreKit 2 (swift/StoreKitBridge.swift, compiled by build.rs). Without it
-# (source and GitHub builds) everything is unlocked and nothing is sold. The
-# trial's clock floor and start are also kept in the Keychain.
-store = ["dep:security-framework"]
+# Mac App Store build: the 14-day trial and the Pro subscriptions are bought
+# through StoreKit 2 (swift/StoreKitBridge.swift, compiled by build.rs); the
+# legacy one-time unlock is still honoured. Without it (source and GitHub
+# builds) everything is unlocked and nothing is sold. The trial's clock floor
+# and start are also kept in the Keychain.
+store = ["dep:security-framework", "connect"]
 # Direct download (Developer ID DMG): the same 14-day trial, started and kept
-# on this Mac (licence.json plus the Keychain marks), then a one-time licence
-# key bought in the Voltrus console and activated against the download worker
-# (src/license.rs). Exclusive with `store`.
-license = ["dep:security-framework", "dep:reqwest", "dep:tokio", "dep:uuid"]
+# on this Mac (licence.json plus the Keychain marks), then Pro from the Voltrus
+# account (subscribed on voltrus.id). Legacy one-time licence keys are still
+# activated against the download worker (src/license.rs). Exclusive with
+# `store`.
+license = ["dep:security-framework", "dep:reqwest", "dep:tokio", "dep:uuid", "connect"]
+# Sign in with Voltrus and read the account's Pro subscription (src/account.rs),
+# through mt-connect-core. Both sold builds turn it on.
+connect = ["dep:mt-connect-core", "dep:tokio", "dep:ed25519-dalek", "dep:base64"]
 
 [dependencies]
 serde.workspace = true
@@ -26,6 +31,12 @@ serde_json.workspace = true
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"], optional = true }
 tokio = { workspace = true, optional = true }
 uuid = { version = "1", features = ["v4"], optional = true }
+# Verifying the console's signed entitlement (src/signed.rs).
+ed25519-dalek = { version = "2", default-features = false, features = ["std"], optional = true }
+base64 = { version = "0.22", optional = true }
+mt-connect-core = { path = "../../../../crates/mt-connect-core", optional = true }
+# The NSView behind a window, for the macOS sign-in sheet (gpui's Window implements it).
+raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = { version = "3", optional = true }
@@ -34,7 +45,10 @@ security-framework = { version = "3", optional = true }
 serde_json.workspace = true
 
 [dev-dependencies]
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+base64 = "0.22"
 tempfile = "3"
+mt-connect-core = { path = "../../../../crates/mt-connect-core", features = ["testutil"] }
 tokio.workspace = true
 
 [lints]

@@ -1,7 +1,9 @@
 {
   "license": {
-    "server": "https://dl-voltrus-tools.voltrus.id",
-    "buy_url": "https://console.voltrus.id/checkout/p/6d83af93-bc3a-41dc-af90-51a907270790",
-    "price": "$49"
+    "server": "https://dl-voltrus-tools.voltrus.id"
+  },
+  "pro": {
+    "api_base": "https://console.voltrus.id",
+    "subscribe_url": "https://voltrus.id/pricing/"
   }
 }

@@ -21,6 +21,7 @@ on:
       - crates/mt-nats/**
       - crates/mt-ble/**
       - crates/mt-can/**
+      - crates/mt-connect-core/**
       - .github/workflows/voltrus-tools.yml
   pull_request:
     paths:
@@ -37,6 +38,7 @@ on:
       - crates/mt-nats/**
       - crates/mt-ble/**
       - crates/mt-can/**
+      - crates/mt-connect-core/**
       - .github/workflows/voltrus-tools.yml
   workflow_dispatch:
 

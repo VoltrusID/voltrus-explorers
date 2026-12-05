@@ -311,6 +311,20 @@ fn row(model: &AppModel, connection: &Connection, cx: &mut Context<AppModel>) ->
                             )),
                         ),
                 )
+                .when(
+                    !running
+                        && super::licence::badge_protocol(
+                            model,
+                            connection.spec.protocol(),
+                            connection.spec.role(),
+                        ),
+                    |this| {
+                        this.child(super::licence::pro_badge(
+                            ElementId::NamedInteger("connection-pro".into(), id.0),
+                            cx,
+                        ))
+                    },
+                )
                 .when_some(state.filter(|_| running), |this, (color, _)| {
                     this.child(status_dot(color))
                 }),
