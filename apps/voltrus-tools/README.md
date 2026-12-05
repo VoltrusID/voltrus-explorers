@@ -347,9 +347,11 @@ On Windows and Linux, Ctrl takes ⌘'s place (Ctrl+K, Ctrl+Shift+D…).
 
 ## Build
 
-GitHub Actions builds, tests and bundles every push
-([workflow](../../.github/workflows/voltrus-tools.yml)): download
-`voltrus-tools-macos-arm64` and the screenshots from the run.
+GitHub Actions lints and tests every pull request that touches the app or a
+protocol crate it links, and builds, bundles and screenshots it on main and on
+pull requests labelled `full-ci`
+([workflow](../../.github/workflows/voltrus-tools.yml), called by `ci.yml`):
+download `voltrus-tools-macos-arm64` and the screenshots from the run.
 
 Locally (needs a few GB for GPUI's build):
 

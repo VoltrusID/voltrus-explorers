@@ -6,7 +6,7 @@
 | `Assets/` | The Start menu, taskbar and Store logos at every scale, from `packaging/AppIcon.svg`, and `AppIcon-small.svg` at 32 px and below (`scripts/windows-assets.sh`). |
 | `voltrus-tools.ico` | The exe's icon (resource 1, which gpui uses for its windows), embedded by `crates/vt-app/build.rs`. The exe's application manifest (per-monitor DPI awareness v2) comes from gpui's default `windows-manifest` feature. |
 
-CI (`.github/workflows/voltrus-tools.yml`, job `windows`) builds the exe
+CI (`.github/workflows/voltrus-tools.yml`, job `windows`, on main and `full-ci` pull requests) builds the exe
 (artifact `voltrus-tools-windows`), screenshots of a few demo scenarios
 (`voltrus-tools-windows-screenshots`) and the MSIX (`voltrus-tools-msix`):
 

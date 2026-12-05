@@ -1,5 +1,15 @@
 # Checks for every push and pull request. No secrets: safe for forks.
-# Linux: crate tests, frontend typecheck/build/tests. macOS: crate tests, and an unsigned universal build of each app.
+#
+# A pull request builds and tests only what it touches (scripts/ci/affected.ts: the apps a change is in, and
+# everything that depends on a changed crate or frontend package). Docs and release notes build nothing.
+# - Linux (`test`, required): crate tests, frontend typecheck/build/tests.
+# - macOS (`test-macos`, one runner): crate tests and `cargo check` of the touched apps' licence and App Store variants.
+# - Windows: Modbus Poll's crates, installer and smoke test, when Modbus Poll is touched.
+# - Voltrus Tools (voltrus-tools.yml), when it or a protocol crate it links is touched.
+# Everything, plus the unsigned universal macOS bundles of every app (`macos-bundles`, one runner, one after another)
+# and the Voltrus Tools bundles, MSIX and screenshots, runs on push to main, a manual run, or a pull request labelled
+# `full-ci` (add the label, then re-run the workflow).
+# `ci-ok` passes when every job that ran passed.
 name: CI
 
 on:
@@ -11,11 +21,74 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels its running checks; runs on main are never cancelled or queued behind each other.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # Caches are saved by main only: a pull request's cache is visible to that pull request alone, and the
+  # repository's 10 GB would fill with copies that evict main's.
+  SAVE_CACHE: ${{ github.ref == 'refs/heads/main' }}
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      all: ${{ steps.affected.outputs.all }}
+      bundles: ${{ steps.scope.outputs.bundles }}
+      apps: ${{ steps.affected.outputs.apps }}
+      frontends: ${{ steps.affected.outputs.frontends }}
+      frontend_tests: ${{ steps.affected.outputs.frontend_tests }}
+      linux: ${{ steps.affected.outputs.linux }}
+      linux_tests: ${{ steps.affected.outputs.linux_tests }}
+      mt_store: ${{ steps.affected.outputs.mt_store }}
+      oee_edge: ${{ steps.affected.outputs.oee_edge }}
+      macos: ${{ steps.affected.outputs.macos }}
+      macos_tests: ${{ steps.affected.outputs.macos_tests }}
+      macos_check_license: ${{ steps.affected.outputs.macos_check_license }}
+      macos_check_store: ${{ steps.affected.outputs.macos_check_store }}
+      windows: ${{ steps.affected.outputs.windows }}
+      voltrus_tools: ${{ steps.affected.outputs.voltrus_tools }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # A pull request checks out its merge commit: the first parent is the base it is compared with.
+          fetch-depth: 2
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      # The label is read now, not from the event, so re-running the workflow after adding it works.
+      - name: Scope
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          bundles=true
+          if [[ -n "$PR" ]]; then
+            labels="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '.[].name')"
+            if ! grep -qx full-ci <<<"$labels"; then bundles=false; fi
+          fi
+          echo "bundles=$bundles" >> "$GITHUB_OUTPUT"
+
+      - name: What this change touches
+        id: affected
+        env:
+          BUNDLES: ${{ steps.scope.outputs.bundles }}
+        run: |
+          if [[ "$BUNDLES" == true ]]; then
+            bun scripts/ci/affected.ts HEAD --all
+          else
+            bun scripts/ci/affected.ts HEAD^1
+          fi
+
   # Release notes (changes/, see changes/README.md): an app change brings a note, a version bump brings
   # changes/released/<app>/<version>.md. The console's What's new page is built from them.
   release-notes:
@@ -27,111 +100,134 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - name: Release tooling tests
-        run: bun test scripts/release
+      - name: Release and CI tooling tests
+        run: bun test scripts/release scripts/ci
       - name: Release notes
         if: github.event_name == 'pull_request'
         run: bun scripts/release/check-changes.ts "${{ github.event.pull_request.base.sha }}"
 
+  # A required check: it always runs, and does the work the change needs (nothing for docs).
   test:
+    needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      RUN: ${{ needs.changes.outputs.linux }}
+      TESTS: ${{ needs.changes.outputs.linux_tests }}
+      FRONTENDS: ${{ needs.changes.outputs.frontends }}
+      FRONTEND_TESTS: ${{ needs.changes.outputs.frontend_tests }}
     steps:
+      - name: Change scope
+        env:
+          RESULT: ${{ needs.changes.result }}
+        run: |
+          if [[ "$RESULT" != success ]]; then echo "::error::the changes job did not succeed ($RESULT)"; exit 1; fi
+          if [[ "$RUN" != true ]]; then echo "Nothing to build or test on Linux for this change."; fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.RUN == 'true'
         with:
           persist-credentials: false
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: env.RUN == 'true'
 
       # serialport (mt-modbus "serial" feature) links libudev; mt-store depends on tauri, which links GTK/WebKitGTK.
       - name: Install system libraries
+        if: env.TESTS != ''
         run: sudo apt-get update && sudo apt-get install -y libudev-dev libdbus-1-dev pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: env.TESTS != ''
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: cargo-test-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-test-${{ runner.os }}-
+          shared-key: linux
+          save-if: ${{ env.SAVE_CACHE }}
 
       - name: Crate tests
-        run: cargo test -p mt-protocol -p mt-modbus -p mt-bacnet -p mt-dnp3 -p mt-s7 -p mt-ble -p mt-enip -p mt-serial -p mt-nats -p mt-mqtt -p mt-opcua -p mt-mtconnect -p focas-proto -p mt-secsgem -p mt-can -p mt-logic -p mt-melsec -p mt-fins -p mt-ethercat -p mt-store -p mt-update -p mt-connect-core -p mt-connect -p oee-edge
+        if: env.TESTS != ''
+        run: cargo test $TESTS
 
       # oee-edge's camera counter: pure-Rust vision, synthetic scenes, no GStreamer needed.
       - name: oee-edge camera counter tests
+        if: needs.changes.outputs.oee_edge == 'true'
         run: cargo test -p oee-edge --features camera
 
-      # Licence-key activation of the Windows build (the logic is portable; the machine id falls back to /etc/machine-id).
+      # Licence-key activation of the Windows build (the logic is portable; the machine id falls back to /etc/machine-id),
+      # and Pro by licence key in the macOS DMGs: features the default run does not build.
       - name: Licence key tests
-        run: cargo test -p mt-store --features keys
-
-      # Pro by licence key in the macOS DMGs of Serial Monitor and BLE Inspector; a feature the default run does not build.
-      - name: Licence-key tests (direct download)
-        run: cargo test -p mt-store --features license
+        if: needs.changes.outputs.mt_store == 'true'
+        run: |
+          cargo test -p mt-store --features keys
+          cargo test -p mt-store --features license
 
       - name: Install frontend deps
+        if: env.FRONTENDS != '' || env.FRONTEND_TESTS != ''
         run: bun install --frozen-lockfile
 
       - name: Typecheck and build frontends
+        if: env.FRONTENDS != ''
         run: |
-          for app in bacnet-explorer modbus-poll dnp3-explorer s7-explorer ble-inspector enip-explorer serial-monitor nats-explorer mqtt-explorer opcua-explorer cnc-explorer secsgem-explorer can-explorer logic-analyzer mc-fins-explorer ethercat-explorer; do
+          for app in $FRONTENDS; do
             (cd "apps/$app" && bunx tsc --noEmit -p . && bun run build)
           done
 
       - name: Frontend tests
+        if: env.FRONTEND_TESTS != ''
         run: |
-          bun run --cwd packages/mt-export test
-          bun run --cwd apps/modbus-poll test
-          bun run --cwd apps/bacnet-explorer test
-          bun run --cwd apps/serial-monitor test
-          bun run --cwd apps/s7-explorer test
-          bun run --cwd apps/opcua-explorer test
-          bun run --cwd apps/ble-inspector test
-          bun run --cwd apps/mqtt-explorer test
-          bun run --cwd apps/nats-explorer test
-          bun run --cwd apps/cnc-explorer test
-          bun run --cwd apps/secsgem-explorer test
-          bun run --cwd apps/can-explorer test
-          bun run --cwd apps/logic-analyzer test
-          bun run --cwd apps/mc-fins-explorer test
-          bun run --cwd apps/ethercat-explorer test
+          for dir in $FRONTEND_TESTS; do
+            bun run --cwd "$dir" test
+          done
 
-  # The same crate tests on a real Mac: the protocol simulators and clients talk over loopback sockets there too.
+  # The touched crates' tests on a real Mac (the protocol simulators and clients talk over loopback sockets there too),
+  # and the touched apps' licence-key (direct download) and App Store variants compiled.
   test-macos:
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
     runs-on: macos-15
     timeout-minutes: 45
+    env:
+      TESTS: ${{ needs.changes.outputs.macos_tests }}
+      CHECK_LICENSE: ${{ needs.changes.outputs.macos_check_license }}
+      CHECK_STORE: ${{ needs.changes.outputs.macos_check_store }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: cargo-test-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-test-${{ runner.os }}-
+          shared-key: macos
+          save-if: ${{ env.SAVE_CACHE }}
 
       - name: Crate tests
+        if: env.TESTS != ''
         timeout-minutes: 20
-        run: cargo test -p mt-protocol -p mt-modbus -p mt-bacnet -p mt-dnp3 -p mt-s7 -p mt-enip -p mt-serial -p mt-nats -p mt-mqtt -p mt-opcua -p mt-mtconnect -p focas-proto -p mt-secsgem -p mt-can -p mt-logic -p mt-melsec -p mt-fins -p mt-ethercat -p mt-store -p mt-update -p mt-connect-core -p mt-connect
+        run: cargo test $TESTS
 
-      - name: Licence-key tests and direct-download builds
-        run: |
-          cargo test -p mt-store --features license
-          cargo check -p serial_monitor -p ble_inspector -p cnc_explorer -p secsgem_explorer -p can_explorer -p logic_analyzer -p ethercat_explorer -p mqtt_explorer -p nats_explorer -p opcua_explorer -p s7_explorer --features license
+      - name: Licence-key tests
+        if: needs.changes.outputs.mt_store == 'true'
+        run: cargo test -p mt-store --features license
 
-  macos:
+      - name: Check licence-key builds
+        if: env.CHECK_LICENSE != ''
+        run: cargo check $CHECK_LICENSE
+
+      # The App Store variant links StoreKit through Swift (tauri-plugin-iap). Both slices of the universal build are
+      # compiled by macos-bundles; here the runner's own.
+      - name: Check App Store builds
+        if: env.CHECK_STORE != ''
+        run: cargo check $CHECK_STORE
+
+  # Every app's unsigned universal bundle, one after another on one runner sharing one target dir, and for each the
+  # App Store variant for both slices, the updater variant and the iOS target. Main, manual runs and `full-ci`.
+  macos-bundles:
+    needs: changes
+    if: needs.changes.outputs.bundles == 'true'
     runs-on: macos-15
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        app: [bacnet-explorer, modbus-poll, dnp3-explorer, s7-explorer, ble-inspector, enip-explorer, serial-monitor, nats-explorer, mqtt-explorer, opcua-explorer, cnc-explorer, secsgem-explorer, can-explorer, logic-analyzer, mc-fins-explorer, ethercat-explorer]
+    timeout-minutes: 240
+    env:
+      APPS: ${{ join(fromJSON(needs.changes.outputs.apps), ' ') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -140,59 +236,63 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
       - name: Rust targets
-        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: cargo-macos-${{ matrix.app }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-macos-${{ matrix.app }}-
+          shared-key: macos-bundles
+          save-if: ${{ env.SAVE_CACHE }}
 
       - name: Install frontend deps
         run: bun install --frozen-lockfile
 
-      - name: Build universal app (unsigned)
-        run: scripts/build-macos.sh ${{ matrix.app }} unsigned
-
-      # The App Store variant links StoreKit through Swift (tauri-plugin-iap); compile it for both slices
-      # so a break shows up here instead of in the release job. One target at a time: with both in one cargo run,
-      # the plugin's build script runs for both slices at once and each regenerates Swift into the same registry
-      # source dir, so swiftc fails with "input file ... was modified during the build" on a cold cache.
-      - name: Check App Store variant (store feature)
-        # EtherCAT Explorer has no App Store build (the App Sandbox blocks the raw Ethernet it needs) and no store feature.
-        if: matrix.app != 'ethercat-explorer'
-        run: |
-          crate="$(echo '${{ matrix.app }}' | tr '-' '_')"
-          for target in aarch64-apple-darwin x86_64-apple-darwin; do
-            cargo check -p "$crate" --features store --target "$target"
-          done
-
+      # One target at a time for the App Store check: with both in one cargo run, tauri-plugin-iap's build script runs
+      # for both slices at once and each regenerates Swift into the same registry source dir, so swiftc fails with
+      # "input file ... was modified during the build" on a cold cache.
+      # EtherCAT Explorer has no App Store build (the App Sandbox blocks the raw Ethernet it needs) and no store feature.
       # Apps that update themselves (src-tauri/tauri.updater.conf.json): the DMG variant (license + updater) must build,
       # and the App Store variant must not contain the updater (the App Store forbids self-updating apps).
-      - name: Check updater variant and its absence from the App Store variant
-        if: hashFiles(format('apps/{0}/src-tauri/tauri.updater.conf.json', matrix.app)) != ''
+      # Modbus Poll and BACnet Explorer ship for iPhone/iPad too: the device target must compile.
+      - name: Build every app (unsigned)
         run: |
-          crate="$(echo '${{ matrix.app }}' | tr '-' '_')"
-          cargo check -p "$crate" --features license,updater --target aarch64-apple-darwin
-          if cargo tree -p "$crate" --features store --target aarch64-apple-darwin -e normal | grep -q tauri-plugin-updater; then
-            echo "::error::$crate with --features store links tauri-plugin-updater"; exit 1
-          fi
-
-      # These apps ship for iPhone/iPad too (the release job builds the IPA). Compile the device target here so a
-      # break in the mobile entry point or an iOS-only dependency shows up in the pull request.
-      - name: Check iOS target
-        if: contains(fromJSON('["bacnet-explorer", "modbus-poll"]'), matrix.app)
-        run: |
-          rustup target add aarch64-apple-ios
-          crate="$(echo '${{ matrix.app }}' | tr '-' '_')"
-          cargo check -p "$crate" --features store --target aarch64-apple-ios
+          failed=()
+          echo "| App | Minutes |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| --- | --- |" >> "$GITHUB_STEP_SUMMARY"
+          for app in $APPS; do
+            echo "::group::$app"
+            start=$SECONDS
+            crate="${app//-/_}"
+            if ! (
+              set -e
+              scripts/build-macos.sh "$app" unsigned
+              if [[ "$app" != ethercat-explorer ]]; then
+                for target in aarch64-apple-darwin x86_64-apple-darwin; do
+                  cargo check -p "$crate" --features store --target "$target"
+                done
+              fi
+              if [[ -f "apps/$app/src-tauri/tauri.updater.conf.json" ]]; then
+                cargo check -p "$crate" --features license,updater --target aarch64-apple-darwin
+                if cargo tree -p "$crate" --features store --target aarch64-apple-darwin -e normal | grep -q tauri-plugin-updater; then
+                  echo "::error::$crate with --features store links tauri-plugin-updater"; exit 1
+                fi
+              fi
+              if [[ "$app" == bacnet-explorer || "$app" == modbus-poll ]]; then
+                cargo check -p "$crate" --features store --target aarch64-apple-ios
+              fi
+            ); then
+              failed+=("$app")
+              echo "::error::$app failed"
+            fi
+            echo "::endgroup::"
+            echo "| $app | $(( (SECONDS - start) / 60 )) |" >> "$GITHUB_STEP_SUMMARY"
+          done
+          if (( ${#failed[@]} )); then echo "::error::failed: ${failed[*]}"; exit 1; fi
 
   # Modbus Poll is the only app that ships for Windows. The crates it links must build and pass on Windows too,
   # and the frontend tests run there as well.
   test-windows:
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -202,14 +302,10 @@ jobs:
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: cargo-test-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-test-${{ runner.os }}-
+          shared-key: windows
+          save-if: ${{ env.SAVE_CACHE }}
 
       - name: Install frontend deps
         run: bun install --frozen-lockfile
@@ -237,6 +333,8 @@ jobs:
 
   # Unsigned Windows installer and portable zip of Modbus Poll (scripts/build-windows.ps1), x64 and ARM64.
   windows:
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 60
     strategy:
@@ -250,14 +348,10 @@ jobs:
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: cargo-windows-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-windows-${{ matrix.arch }}-
+          shared-key: windows-${{ matrix.arch }}
+          save-if: ${{ env.SAVE_CACHE }}
 
       - name: Install frontend deps
         run: bun install --frozen-lockfile
@@ -307,3 +401,26 @@ jobs:
           path: build/modbus-poll-windows/${{ matrix.arch }}/smoke/
           if-no-files-found: ignore
           retention-days: 14
+
+  voltrus-tools:
+    needs: changes
+    if: needs.changes.outputs.voltrus_tools == 'true'
+    uses: ./.github/workflows/voltrus-tools.yml
+    with:
+      full: ${{ needs.changes.outputs.bundles == 'true' }}
+
+  # One check for branch protection: every job that ran passed (jobs the change did not need are skipped).
+  ci-ok:
+    needs: [changes, release-notes, test, test-macos, macos-bundles, test-windows, windows, windows-smoke, voltrus-tools]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed or was not needed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          bad="$(echo "$RESULTS" | jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key')"
+          if [[ -n "$bad" ]]; then echo "::error::failed or cancelled: $(echo $bad)"; exit 1; fi
+          if [[ "$(echo "$RESULTS" | jq -r .changes.result)" != success ]]; then echo "::error::changes did not run"; exit 1; fi
