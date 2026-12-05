@@ -55,6 +55,7 @@ jobs:
       macos_check_store: ${{ steps.affected.outputs.macos_check_store }}
       windows: ${{ steps.affected.outputs.windows }}
       voltrus_tools: ${{ steps.affected.outputs.voltrus_tools }}
+      voltrus_tools_packaging: ${{ steps.affected.outputs.voltrus_tools_packaging }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -241,7 +242,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: macos-bundles
-          save-if: ${{ env.SAVE_CACHE }}
+          # Not saved: 2.7 GB for a job only main runs, and the repository's 10 GB then evicts the caches pull
+          # requests wait on (Linux, Windows). Restored if one exists.
+          save-if: false
 
       - name: Install frontend deps
         run: bun install --frozen-lockfile
@@ -407,7 +410,8 @@ jobs:
     if: needs.changes.outputs.voltrus_tools == 'true'
     uses: ./.github/workflows/voltrus-tools.yml
     with:
-      full: ${{ needs.changes.outputs.bundles == 'true' }}
+      # Release builds, bundles and screenshots: main, full-ci, or a change to its packaging or screenshot scripts.
+      full: ${{ needs.changes.outputs.bundles == 'true' || needs.changes.outputs.voltrus_tools_packaging == 'true' }}
 
   # One check for branch protection: every job that ran passed (jobs the change did not need are skipped).
   ci-ok:

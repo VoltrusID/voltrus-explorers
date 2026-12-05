@@ -79,6 +79,10 @@ describe("affected", () => {
 
   it("runs Voltrus Tools for its own files", () => {
     expect(run("apps/voltrus-tools/Cargo.lock").voltrusTools).toBe(true);
-    expect(run("apps/voltrus-tools/crates/vt-engine/src/lib.rs")).toMatchObject({ voltrusTools: true, apps: [] });
+    expect(run("apps/voltrus-tools/crates/vt-engine/src/lib.rs")).toMatchObject({ voltrusTools: true, voltrusToolsPackaging: false, apps: [] });
+    // Its packaging and screenshot scripts bring the release builds along.
+    expect(run("apps/voltrus-tools/scripts/build-msix.ps1")).toMatchObject({ voltrusTools: true, voltrusToolsPackaging: true });
+    expect(run("apps/voltrus-tools/packaging/windows/AppxManifest.xml").voltrusToolsPackaging).toBe(true);
+    expect(run(".github/workflows/voltrus-tools.yml").voltrusToolsPackaging).toBe(true);
   });
 });

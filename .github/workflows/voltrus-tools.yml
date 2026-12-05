@@ -60,8 +60,17 @@ jobs:
       - name: Lint
         run: cargo clippy --locked --keep-going --workspace --all-targets -- -D warnings
 
+      # nextest runs every test binary's tests at once, in their own processes:
+      # about half the wall time of `cargo test` here (the lost-server and
+      # taken-port tests wait out real timeouts). Doc tests run separately.
+      - uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
+        with:
+          tool: cargo-nextest
+
       - name: Test
-        run: cargo test --locked --no-fail-fast --workspace
+        run: |
+          cargo nextest run --locked --no-fail-fast --workspace
+          cargo test --locked --doc --workspace
 
       # The Mac App Store variant: `--features store` (StoreKit 2 trial and
       # unlock through the Swift bridge in vt-store). Includes the gate: an
@@ -71,7 +80,7 @@ jobs:
         run: cargo clippy --locked --keep-going --workspace --all-targets --features vt-app/store -- -D warnings
 
       - name: Test (App Store build)
-        run: cargo test --locked --no-fail-fast --workspace --features vt-app/store
+        run: cargo nextest run --locked --no-fail-fast --workspace --features vt-app/store
 
       # The direct download's flavour (`license`: trial on this Mac, licence
       # key against a mock worker). Built with scripts/build-dmg.sh;
@@ -80,7 +89,7 @@ jobs:
         run: cargo clippy --locked --keep-going -p vt-store -p vt-app --all-targets --features vt-app/license -- -D warnings
 
       - name: Test (licence key build)
-        run: cargo test --locked --no-fail-fast -p vt-store -p vt-app --features vt-app/license
+        run: cargo nextest run --locked --no-fail-fast -p vt-store -p vt-app --features vt-app/license
 
       - name: Build release
         if: env.FULL == 'true'
@@ -127,12 +136,8 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
-      # Main's runs only: restored by the next one, never saved by a pull request.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: apps/voltrus-tools -> target
-          shared-key: voltrus-tools-store
-          save-if: ${{ env.SAVE_CACHE }}
+      # No cache: a job only main runs, and its 1.2 GB would evict the caches
+      # pull requests wait on from the repository's 10 GB.
 
       - name: Bundle (universal, unsigned)
         run: scripts/build-mas.sh bundle dist-store
@@ -169,8 +174,17 @@ jobs:
           shared-key: voltrus-tools-windows
           save-if: ${{ env.SAVE_CACHE }}
 
+      # nextest runs every test binary's tests at once, in their own processes:
+      # about half the wall time of `cargo test` here (the lost-server and
+      # taken-port tests wait out real timeouts). Doc tests run separately.
+      - uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
+        with:
+          tool: cargo-nextest
+
       - name: Test
-        run: cargo test --locked --no-fail-fast --workspace --features vt-app/license
+        run: |
+          cargo nextest run --locked --no-fail-fast --workspace --features vt-app/license
+          cargo test --locked --doc --workspace --features vt-app/license
 
       # The app's Windows-only code (title bar, single instance, resources).
       - name: Lint app

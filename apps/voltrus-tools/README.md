@@ -348,8 +348,9 @@ On Windows and Linux, Ctrl takes ⌘'s place (Ctrl+K, Ctrl+Shift+D…).
 ## Build
 
 GitHub Actions lints and tests every pull request that touches the app or a
-protocol crate it links, and builds, bundles and screenshots it on main and on
-pull requests labelled `full-ci`
+protocol crate it links, and builds, bundles and screenshots it on main, on
+pull requests labelled `full-ci` and on those that change its packaging or
+screenshot scripts
 ([workflow](../../.github/workflows/voltrus-tools.yml), called by `ci.yml`):
 download `voltrus-tools-macos-arm64` and the screenshots from the run.
 
