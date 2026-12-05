@@ -11,6 +11,8 @@ mod can;
 mod dnp3;
 mod enip;
 mod focas;
+#[cfg(feature = "historian")]
+mod historian;
 mod message;
 mod modbus;
 mod mqtt;
@@ -44,6 +46,8 @@ pub use enip::{
     EnipDeviceInfo, EnipDiscoverSpec, EnipPoint,
 };
 pub use focas::{FOCAS_MAX_MACROS, FOCAS_PORT, FocasClientSpec, FocasProfile, FocasSimulatorSpec};
+#[cfg(feature = "historian")]
+pub use historian::*;
 pub use message::{
     Command, Event, EventKind, LogEntry, LogLevel, PointText, SessionId, SessionState, Stats,
 };
@@ -168,6 +172,9 @@ pub enum SessionSpec {
     CanClient(CanClientSpec),
     /// Play a genset's ECUs on a virtual CAN bus in this app.
     CanSimulator(CanSimulatorSpec),
+    /// Read tag history from a SQL-backed historian (read-only).
+    #[cfg(feature = "historian")]
+    HistorianClient(Box<HistorianSpec>),
 }
 
 impl SessionSpec {
@@ -187,6 +194,8 @@ impl SessionSpec {
             Self::FocasClient(_) | Self::FocasSimulator(_) => Protocol::Focas,
             Self::SecsGemClient(_) | Self::SecsGemSimulator(_) => Protocol::SecsGem,
             Self::CanClient(_) | Self::CanSimulator(_) => Protocol::Can,
+            #[cfg(feature = "historian")]
+            Self::HistorianClient(_) => Protocol::Historian,
         }
     }
 
@@ -215,6 +224,8 @@ impl SessionSpec {
             }
             Self::CanClient(_) => Role::Client,
             Self::CanSimulator(_) => Role::Simulator,
+            #[cfg(feature = "historian")]
+            Self::HistorianClient(_) => Role::Client,
         }
     }
 
@@ -326,6 +337,8 @@ impl SessionSpec {
             Self::SecsGemSimulator(spec) => host_port(&spec.bind, spec.port),
             Self::CanClient(spec) => spec.describe(),
             Self::CanSimulator(spec) => format!("virtual {} · genset", spec.bus),
+            #[cfg(feature = "historian")]
+            Self::HistorianClient(spec) => spec.describe(),
         }
     }
 
@@ -361,12 +374,14 @@ impl SessionSpec {
             Self::SecsGemSimulator(spec) => host_port(&spec.bind, spec.port),
             Self::CanClient(spec) => spec.adapter.label(),
             Self::CanSimulator(spec) => format!("virtual {}", spec.bus),
+            #[cfg(feature = "historian")]
+            Self::HistorianClient(spec) => host_port(&spec.db.host, spec.db.port),
         }
     }
 }
 
 /// `host:port`, with an IPv6 address in brackets.
-fn host_port(host: &str, port: u16) -> String {
+pub(crate) fn host_port(host: &str, port: u16) -> String {
     if host.contains(':') && !host.starts_with('[') {
         format!("[{host}]:{port}")
     } else {
@@ -401,6 +416,9 @@ pub enum Protocol {
     Mtconnect,
     Focas,
     SecsGem,
+    /// Not in [`Protocol::ALL`] (the "+" menu) until the historian's screens ship.
+    #[cfg(feature = "historian")]
+    Historian,
 }
 
 impl Protocol {
@@ -437,6 +455,8 @@ impl Protocol {
             Self::Mtconnect => "MTConnect",
             Self::Focas => "FANUC CNC",
             Self::SecsGem => "SECS/GEM",
+            #[cfg(feature = "historian")]
+            Self::Historian => "Historian",
         }
     }
 
@@ -457,6 +477,8 @@ impl Protocol {
             Self::Mtconnect => "MT",
             Self::Focas => "FC",
             Self::SecsGem => "SG",
+            #[cfg(feature = "historian")]
+            Self::Historian => "HI",
         }
     }
 
@@ -501,6 +523,10 @@ impl Protocol {
             }
             Self::SecsGem => {
                 "Semiconductor equipment over HSMS: status variables, equipment constants, events and alarms with SML traffic, and a chamber simulator"
+            }
+            #[cfg(feature = "historian")]
+            Self::Historian => {
+                "Ignition SQL historian and TimescaleDB / PostgreSQL tables: tag search, trends and tables of stored history, read-only"
             }
         }
     }

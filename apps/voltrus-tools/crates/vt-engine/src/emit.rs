@@ -120,6 +120,11 @@ impl Emitter {
         self.emit(EventKind::Nats(event));
     }
 
+    #[cfg(feature = "historian")]
+    pub(crate) fn historian(&self, event: vt_protocol::HistorianEvent) {
+        self.emit(EventKind::Historian(event));
+    }
+
     pub(crate) fn can(&self, event: vt_protocol::CanEvent) {
         self.emit(EventKind::Can(event));
     }

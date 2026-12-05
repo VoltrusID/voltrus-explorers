@@ -13,6 +13,8 @@ mod dnp3;
 mod emit;
 mod enip;
 mod focas;
+#[cfg(feature = "historian")]
+mod historian;
 mod modbus;
 mod mqtt;
 mod mtconnect;
@@ -142,6 +144,10 @@ pub fn sample_interval_ms(spec: &SessionSpec) -> u64 {
         SessionSpec::CanSimulator(_) => {
             u64::try_from(can::simulator::TICK.as_millis()).unwrap_or(u64::MAX)
         }
+        #[cfg(feature = "historian")]
+        SessionSpec::HistorianClient(spec) => spec
+            .latest_poll_ms
+            .unwrap_or(vt_protocol::HistorianSpec::DEFAULT_LATEST_POLL_MS),
     }
 }
 
@@ -190,6 +196,9 @@ pub(crate) enum Control {
     Ble(vt_protocol::BleRequest),
     /// CAN clients: send a frame or a DBC message.
     Can(vt_protocol::CanRequest),
+    /// Historian sessions: search, browse, pick, read, cancel.
+    #[cfg(feature = "historian")]
+    Historian(vt_protocol::HistorianRequest),
 }
 
 /// Longest an Open waits for closing sessions to free its port.
@@ -273,6 +282,8 @@ async fn run(commands: async_channel::Receiver<Command>, events: async_channel::
                     SessionSpec::SecsGemClient(_) => None,
                     // Virtual CAN buses are claimed by name, not by port.
                     SessionSpec::CanClient(_) | SessionSpec::CanSimulator(_) => None,
+                    #[cfg(feature = "historian")]
+                    SessionSpec::HistorianClient(_) => None,
                 };
                 if let Some(port) = port {
                     settle(&mut closing, port).await;
@@ -399,6 +410,14 @@ async fn run(commands: async_channel::Receiver<Command>, events: async_channel::
                         .await;
                 });
             }
+            #[cfg(feature = "historian")]
+            Command::Historian { session, request } => {
+                if sessions.contains_key(&session) {
+                    forward(&sessions, session, Control::Historian(request));
+                } else {
+                    historian::refuse(request, &Emitter::new(session, events.clone()));
+                }
+            }
             Command::Shutdown => break,
             Command::Opcua { session, request } => match request {
                 vt_protocol::OpcuaRequest::Endpoints { url } => {
@@ -490,5 +509,7 @@ async fn run_session(spec: SessionSpec, control: mpsc::UnboundedReceiver<Control
         }
         SessionSpec::CanClient(spec) => can::client::run(spec, control, &out).await,
         SessionSpec::CanSimulator(spec) => can::simulator::run(spec, control, &out).await,
+        #[cfg(feature = "historian")]
+        SessionSpec::HistorianClient(spec) => historian::run(*spec, control, &out).await,
     }
 }

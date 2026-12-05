@@ -106,6 +106,12 @@ pub enum Command {
         session: SessionId,
         request: NatsRequest,
     },
+    /// Historian sessions: search, browse, pick, read, cancel; answered by [`EventKind::Historian`].
+    #[cfg(feature = "historian")]
+    Historian {
+        session: SessionId,
+        request: crate::HistorianRequest,
+    },
     /// Scan for BLE peripherals; what it sees comes back as
     /// [`EventKind::BleDevices`] under `session`, which names the scan (no
     /// session runs under it), until an answer that is `done`.
@@ -211,6 +217,9 @@ pub enum EventKind {
     S7Plc(Result<S7PlcReport, String>),
     /// A NATS client's answer to a [`Command::Nats`].
     Nats(NatsEvent),
+    /// A historian session's answer to a [`Command::Historian`].
+    #[cfg(feature = "historian")]
+    Historian(crate::HistorianEvent),
     /// Answers to [`Command::ScanBle`]: the peripherals seen so far.
     BleDevices(Result<BleScan, String>),
     /// BLE sessions: each point's characteristic, its service and properties,

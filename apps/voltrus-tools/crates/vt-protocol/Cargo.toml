@@ -11,6 +11,11 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 
+[features]
+# Historian connections (docs/historian.md). Off until the whole phase 1 ships: nothing in the app
+# enables it yet.
+historian = []
+
 [dev-dependencies]
 serde_json.workspace = true
 
