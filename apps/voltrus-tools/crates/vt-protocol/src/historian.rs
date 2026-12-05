@@ -58,8 +58,9 @@ pub enum HistorianTls {
     Verify,
 }
 
-/// Where the database is and how to sign in. The password is not saved with the spec: the app keeps
-/// it in the vault and fills [`HistorianDb::password`] when it opens the session.
+/// Where the database is and how to sign in. The password is a connection secret like every other
+/// protocol's (slot `historian.password` in vt-app-core's `secrets`): the workspace file and synced
+/// profiles hold only the connection's vault key, and the app fills it back in from the system's vault.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HistorianDb {
     pub kind: HistorianDbKind,
@@ -67,8 +68,8 @@ pub struct HistorianDb {
     pub port: u16,
     pub database: String,
     pub user: String,
-    #[serde(skip)]
-    pub password: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub password: String,
     pub tls: HistorianTls,
     #[serde(default)]
     pub trust_server_certificate: bool,
@@ -174,7 +175,7 @@ impl HistorianSpec {
                 port: HISTORIAN_PG_PORT,
                 database: database.into(),
                 user: user.into(),
-                password: None,
+                password: String::new(),
                 tls: HistorianTls::default(),
                 trust_server_certificate: false,
             },
@@ -382,14 +383,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn specs_round_trip_without_the_password() {
+    fn specs_round_trip() {
         let mut spec = HistorianSpec::ignition("10.0.4.20", "ignition", "historian_ro");
-        spec.db.password = Some("secret".into());
+        // Without a password (as saved, the secret in the vault) the field is left out.
         let text = serde_json::to_string(&spec).expect("json");
-        assert!(!text.contains("secret"));
+        assert!(!text.contains("password"), "{text}");
+        assert_eq!(
+            serde_json::from_str::<HistorianSpec>(&text).expect("parse"),
+            spec
+        );
+        spec.db.password = "secret".into();
+        let text = serde_json::to_string(&spec).expect("json");
         let back: HistorianSpec = serde_json::from_str(&text).expect("parse");
-        assert_eq!(back.db.password, None);
-        assert_eq!(back.backend, spec.backend);
+        assert_eq!(back, spec);
         assert_eq!(spec.describe(), "ignition @ 10.0.4.20:5432");
         let mut my = spec.clone();
         my.db.kind = HistorianDbKind::Mysql;

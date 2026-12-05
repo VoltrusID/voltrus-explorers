@@ -25,7 +25,7 @@ fn spec() -> HistorianSpec {
     let (host, port) = addr.rsplit_once(':').expect("host:port");
     let mut spec = HistorianSpec::ignition(host, "ignition", "historian_ro");
     spec.db.port = port.parse().expect("port");
-    spec.db.password = Some("ro pass with spaces".into());
+    spec.db.password = "ro pass with spaces".into();
     spec.db.tls = HistorianTls::Off;
     spec.latest_poll_ms = Some(500);
     spec
