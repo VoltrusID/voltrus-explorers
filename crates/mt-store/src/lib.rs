@@ -385,7 +385,7 @@ mod commands {
 mod commands {
     use super::{ProReason, StoreConfig, StoreStatus, app_transaction, entitlement, installed_receipt};
     use tauri::{AppHandle, State};
-    use tauri_plugin_iap::{IapExt, PurchaseRequest, PurchaseStateValue};
+    use tauri_plugin_iap::{IapExt, PurchaseOptions, PurchaseRequest, PurchaseStateValue};
 
     const INAPP: &str = "inapp";
 
@@ -440,12 +440,26 @@ mod commands {
     }
 
     #[tauri::command]
-    pub async fn store_purchase(app: AppHandle, config: State<'_, StoreConfig>) -> Result<StoreStatus, String> {
+    pub async fn store_purchase(
+        app: AppHandle,
+        config: State<'_, StoreConfig>,
+        app_account_token: Option<String>,
+    ) -> Result<StoreStatus, String> {
+        // Signed in to a Voltrus account: name it on the purchase (StoreKit appAccountToken = the console user
+        // id) so the console can link this App Store buyer to the account.
+        let options = super::account_token(app_account_token.as_deref()).map(|token| PurchaseOptions {
+            offer_token: None,
+            obfuscated_account_id: None,
+            obfuscated_profile_id: None,
+            app_account_token: Some(token),
+            old_purchase_token: None,
+            subscription_replacement_mode: None,
+        });
         app.iap()
             .purchase(PurchaseRequest {
                 product_id: config.pro_product_id.clone(),
                 product_type: INAPP.into(),
-                options: None,
+                options,
             })
             .await
             .map_err(|e| e.to_string())?;
@@ -535,6 +549,35 @@ mod commands {
     pub async fn store_deactivate(app: AppHandle, slot: State<'_, Slot>) -> Result<StoreStatus, String> {
         let e = slot.licence(&app).await?.remove().await?;
         Ok(status_of(&slot, e))
+    }
+}
+
+/// The appAccountToken to put on an App Store purchase: the signed-in Voltrus account's id, accepted only in
+/// StoreKit's UUID form (anything else is dropped, so the purchase still goes through unnamed).
+#[cfg_attr(not(feature = "store"), allow(dead_code))]
+fn account_token(raw: Option<&str>) -> Option<String> {
+    let token = raw?.trim().to_ascii_lowercase();
+    let groups: Vec<&str> = token.split('-').collect();
+    let lengths = [8, 4, 4, 4, 12];
+    (groups.len() == 5
+        && groups.iter().zip(lengths).all(|(g, n)| g.len() == n && g.bytes().all(|b| b.is_ascii_hexdigit())))
+    .then_some(token)
+}
+
+#[cfg(test)]
+mod account_token_tests {
+    use super::account_token;
+
+    #[test]
+    fn only_uuids_name_a_purchase() {
+        assert_eq!(
+            account_token(Some("0F8FAD5B-D9CB-469F-A165-70867728950E")).as_deref(),
+            Some("0f8fad5b-d9cb-469f-a165-70867728950e")
+        );
+        assert_eq!(account_token(None), None);
+        assert_eq!(account_token(Some("")), None);
+        assert_eq!(account_token(Some("not-a-uuid")), None);
+        assert_eq!(account_token(Some("0f8fad5b-d9cb-469f-a165-70867728950")), None);
     }
 }
 

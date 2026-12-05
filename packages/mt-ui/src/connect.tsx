@@ -9,6 +9,7 @@ import {
   type MutableRefObject,
   type ReactNode,
 } from "react";
+import { setAppAccountToken } from "./accountToken";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Check, Cloud, Copy, LogOut, RefreshCw, Share2, Sparkles, UserRound, Users } from "lucide-react";
@@ -210,6 +211,7 @@ export function ConnectProvider({ children }: { children: ReactNode }) {
   const [info, setInfo] = useState<ConnectInfo | null>(null);
   const [signedIn, setSignedIn] = useState(false);
   const [me, setMe] = useState<ConnectMe | null>(null);
+  useEffect(() => setAppAccountToken(me?.app_account_token), [me]);
   const [waitingForBrowser, setWaiting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
