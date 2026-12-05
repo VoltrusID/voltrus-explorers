@@ -429,9 +429,14 @@ fn a_client_watches_requests_and_browses_the_simulated_server() {
             .all(|pair| pair[0].sequence < pair[1].sequence),
         "oldest first"
     );
-    assert_eq!(
-        detail.messages.last().map(|message| message.sequence),
-        Some(detail.stream.last_seq)
+    // The detail reads the stream info first and the newest messages after
+    // it, while the simulated device keeps publishing: the newest message is
+    // the info's last one or a later one, never an earlier one.
+    let newest = detail.messages.last().expect("five messages").sequence;
+    assert!(
+        newest >= detail.stream.last_seq,
+        "newest {newest} before the stream's last {}",
+        detail.stream.last_seq
     );
     let consumer = detail.consumers.first().expect("the durable consumer");
     assert_eq!(consumer.name, NatsServerSpec::CONSUMER);
