@@ -84,6 +84,12 @@ pub enum Scenario {
     /// A lapsed subscription: sync and sharing off with "Renew to use",
     /// team connections kept read-only.
     SyncLapsed,
+    /// AI register mapping in the Modbus editor, with a canned answer (no
+    /// network): blocks with their sources, ready to add as points.
+    RegisterMap,
+    /// The Modbus editor of a lapsed subscriber: "Find register map…"
+    /// with "Renew to use".
+    RegisterMapLapsed,
 }
 
 impl Scenario {
@@ -156,6 +162,8 @@ impl Scenario {
         "can-editor",
         "sync-team",
         "sync-lapsed",
+        "register-map",
+        "register-map-lapsed",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -228,6 +236,8 @@ impl Scenario {
             "can-editor" => Self::CanEditor,
             "sync-team" => Self::SyncTeam,
             "sync-lapsed" => Self::SyncLapsed,
+            "register-map" => Self::RegisterMap,
+            "register-map-lapsed" => Self::RegisterMapLapsed,
             _ => return None,
         })
     }
@@ -336,6 +346,9 @@ pub fn apply(
         | Scenario::CanInspector
         | Scenario::CanEditor => can(model, scenario, window, cx),
         Scenario::SyncTeam | Scenario::SyncLapsed => synced(model, scenario, cx),
+        Scenario::RegisterMap | Scenario::RegisterMapLapsed => {
+            register_map(model, scenario, window, cx);
+        }
         Scenario::Palette => {
             model.start_demo_plant(cx);
             model.workspace.ui.inspector_open = false;
@@ -1348,4 +1361,59 @@ fn synced(model: &mut AppModel, scenario: Scenario, cx: &mut Context<AppModel>) 
     model.sync.synced_at = Some(1);
     // The menu of a connection this account made: share it with a team.
     model.open_connection_menu(boiler, gpui::point(gpui::px(150.0), gpui::px(160.0)), cx);
+}
+
+/// A power meter's Modbus editor on the AI register map, answered from the
+/// canned console reply the tests use. Nothing is sent: the account is a
+/// preview.
+fn register_map(
+    model: &mut AppModel,
+    scenario: Scenario,
+    window: &mut Window,
+    cx: &mut Context<AppModel>,
+) {
+    use vt_protocol::{ModbusLink, ModbusMasterSpec, SessionSpec};
+    use vt_store::account::AccountState;
+    use vt_store::ai::RegisterMapAnswer;
+
+    use crate::model::register_map::RegisterMapPanel;
+
+    let subscribed = scenario == Scenario::RegisterMap;
+    let user = AccountState {
+        email: "you@example.com".to_owned(),
+        user_id: "u1".to_owned(),
+        ..AccountState::default()
+    };
+    model.licensing.preview_cloud(user, subscribed);
+    model.workspace.ai_consent = vt_store::ai::CONSENT_VERSION;
+    let meter = model.workspace.add_connection(
+        "Main incomer meter",
+        SessionSpec::ModbusMaster(ModbusMasterSpec {
+            link: ModbusLink::Tcp {
+                host: "10.20.1.31".into(),
+                port: 502,
+            },
+            ..ModbusMasterSpec::default()
+        }),
+    );
+    model.workspace.open(meter);
+    model.workspace.ui.inspector_open = false;
+    model.open_editor(EditorKind::Master, Some(meter), window, cx);
+    if !subscribed {
+        return;
+    }
+    let reply =
+        RegisterMapAnswer::parse(include_str!("../../vt-store/fixtures/ai-register-map.json"))
+            .unwrap_or_default();
+    let mut panel = RegisterMapPanel::preview("Schneider Electric", "PM5560", reply, window, cx);
+    panel.manual = "Address  Name            Type     Unit\n\
+                    3028     Voltage L1-N    Float32  V\n\
+                    3030     Voltage L2-N    Float32  V\n\
+                    3032     Voltage L3-N    Float32  V\n\
+                    3110     Frequency       UInt16   x0.01 Hz\n\
+                    2700     Active energy   Int32    kWh"
+        .to_owned();
+    if let Some(editor) = model.editor_mut() {
+        editor.register_map = Some(Box::new(panel));
+    }
 }

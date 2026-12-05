@@ -97,6 +97,7 @@ impl Columns {
 
 /// `holds`: the session can pin values (a template simulator), so rows get a
 /// hold button.
+#[allow(clippy::too_many_arguments)]
 pub fn render(
     pane: PaneId,
     connection: ConnectionId,
@@ -104,9 +105,20 @@ pub fn render(
     holds: bool,
     pane_width: f32,
     scroll: UniformListScrollHandle,
+    register_map: Option<crate::model::register_map::AiAccess>,
     cx: &mut Context<AppModel>,
 ) -> AnyElement {
     let theme = theme(cx).clone();
+    let find_map = register_map
+        .filter(|_| pane_width >= 360.0)
+        .and_then(|access| {
+            super::register_map::button(
+                "points-find-register-map",
+                access,
+                move |model, window, cx| model.find_register_map(connection, window, cx),
+                cx,
+            )
+        });
     let longest = live
         .points
         .iter()
@@ -140,6 +152,7 @@ pub fn render(
             this.child(pill(format!("{bad} bad"), theme.danger))
         })
         .child(div().flex_1())
+        .when_some(find_map, |this, button| this.child(button))
         .when(live.last_frame_ms > 0, |this| {
             this.child(
                 div()

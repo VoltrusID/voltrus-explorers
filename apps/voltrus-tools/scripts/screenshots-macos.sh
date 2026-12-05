@@ -26,7 +26,7 @@ for scenario in welcome points trend traffic simulator editor palette light \
   can-points can-trend can-traffic can-inspector can-editor \
   mtconnect-points mtconnect-editor fanuc-points fanuc-editor \
   secsgem-points secsgem-editor \
-  sync-team sync-lapsed; do
+  sync-team sync-lapsed register-map register-map-lapsed; do
   "$binary" --demo "$scenario" &
   pid=$!
   id=""

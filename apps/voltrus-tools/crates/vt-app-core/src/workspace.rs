@@ -143,6 +143,10 @@ pub struct Workspace {
     /// Synced connections: the account, cursor and deletions to send.
     #[serde(skip_serializing_if = "is_default")]
     pub cloud: CloudState,
+    /// The AI assistant's consent note version the user agreed to (0:
+    /// never asked).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub ai_consent: u32,
     /// Vault items of deleted connections, removed at the next save.
     #[serde(skip)]
     pub forgotten_secrets: Vec<String>,
@@ -151,6 +155,11 @@ pub struct Workspace {
 
 fn is_default(state: &CloudState) -> bool {
     *state == CloudState::default()
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 impl Workspace {

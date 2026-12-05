@@ -465,6 +465,49 @@ impl Account {
         }
     }
 
+    /// The assistant's flag, entitlement and quota for this account
+    /// (`GET /api/connect/ai/status`). Asks nothing without cloud services.
+    pub fn ai_status(
+        &self,
+        entitlements: &crate::Entitlements,
+        now: i64,
+    ) -> Result<crate::ai::AiStatus, crate::ai::AiError> {
+        if !entitlements.cloud_services(now) {
+            return Err(crate::ai::AiError::NotEntitled);
+        }
+        #[cfg(feature = "connect")]
+        {
+            self.runtime.block_on(self.inner.ai_status())
+        }
+        #[cfg(not(feature = "connect"))]
+        {
+            Err(crate::ai::AiError::SignedOut)
+        }
+    }
+
+    /// One register-map lookup (see [`crate::ai`]). Asks the server nothing
+    /// unless `entitlements` allow cloud services at `now`: an active
+    /// subscription or Team seat.
+    pub fn register_map(
+        &self,
+        entitlements: &crate::Entitlements,
+        now: i64,
+        request: &crate::ai::RegisterMapRequest,
+    ) -> Result<crate::ai::RegisterMapAnswer, crate::ai::AiError> {
+        if !entitlements.cloud_services(now) {
+            return Err(crate::ai::AiError::NotEntitled);
+        }
+        #[cfg(feature = "connect")]
+        {
+            self.runtime.block_on(self.inner.register_map(request))
+        }
+        #[cfg(not(feature = "connect"))]
+        {
+            let _ = request;
+            Err(crate::ai::AiError::SignedOut)
+        }
+    }
+
     /// Sign out here and, best effort, revoke the grant on the server.
     pub fn sign_out(&self) {
         #[cfg(feature = "connect")]
@@ -474,6 +517,21 @@ impl Account {
 
 #[cfg(all(test, feature = "connect"))]
 impl Account {
+    /// An account signed in at an earlier launch, against `base`.
+    pub(crate) fn signed_in_for_test(base: &str) -> Self {
+        let account = Self::with(
+            base,
+            Box::new(mt_connect_core::vault::MemoryVault::default()),
+        )
+        .expect("a client");
+        let far = mt_connect_core::session::system_now() + 3600;
+        account
+            .inner
+            .session_for_test()
+            .seed_tokens_for_test("a1", "r1", far);
+        account
+    }
+
     /// An account over `other`'s vault that verifies with the console's key.
     fn open_for_test(other: &Self) -> Self {
         Self {
@@ -776,12 +834,40 @@ mod client {
                 .map_err(|e| SyncError::Unreachable(e.to_string()))
         }
 
+        pub async fn ai_status(&self) -> Result<crate::ai::AiStatus, crate::ai::AiError> {
+            let value = mt_connect_core::ai::status(&self.session)
+                .await
+                .map_err(ai_error)?;
+            Ok(crate::ai::AiStatus::from_json(&value))
+        }
+
+        pub async fn register_map(
+            &self,
+            request: &crate::ai::RegisterMapRequest,
+        ) -> Result<crate::ai::RegisterMapAnswer, crate::ai::AiError> {
+            let payload = serde_json::to_value(request)
+                .map_err(|e| crate::ai::AiError::Invalid(e.to_string()))?;
+            let value = mt_connect_core::ai::run(&self.session, "register_map", &payload)
+                .await
+                .map_err(ai_error)?;
+            crate::ai::RegisterMapAnswer::from_json(&value)
+        }
+
         pub async fn sign_out(&self) {
             if let Err(e) = self.session.sign_out().await {
                 eprintln!("account: {e}");
             }
             self.forget_state();
         }
+    }
+
+    fn ai_error(failure: mt_connect_core::ai::AiFailure) -> crate::ai::AiError {
+        crate::ai::AiError::from_refusal(
+            failure.status,
+            &failure.code,
+            &failure.message,
+            failure.quota.as_ref(),
+        )
     }
 
     #[cfg(test)]

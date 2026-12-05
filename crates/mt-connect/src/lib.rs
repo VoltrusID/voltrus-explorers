@@ -8,13 +8,12 @@
 //! plugin comes from `mt_store::setup`, which the app must call first.
 
 mod account;
-mod ai;
 mod commands;
 mod store;
 
 // The framework-free half lives in `mt-connect-core` (shared with Voltrus Tools); these aliases keep the
 // `crate::session::...` paths of the modules above.
-use mt_connect_core::{api, error, model, profiles, session, sync};
+use mt_connect_core::{ai, api, error, model, profiles, session, sync};
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use mt_connect_core::web_auth;
 #[cfg(test)]

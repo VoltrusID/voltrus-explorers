@@ -183,34 +183,47 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
             "Play a diesel genset's ECUs on a virtual CAN bus in this app, for its CAN clients."
         }
     };
-    let body = match editor.kind {
-        EditorKind::Master => master(editor, cx),
-        EditorKind::Slave => slave(editor, cx),
-        EditorKind::MqttClient => mqtt::client(editor, cx),
-        EditorKind::MqttBroker => mqtt::broker(editor, cx),
-        EditorKind::BacnetClient => bacnet::client(editor, cx),
-        EditorKind::BacnetDevice => bacnet::device(editor, cx),
-        EditorKind::OpcuaClient => opcua::client(editor, cx),
-        EditorKind::OpcuaServer => opcua::server(editor, cx),
-        EditorKind::Dnp3Master => dnp3::master(editor, cx),
-        EditorKind::Dnp3Outstation => dnp3::outstation(editor, cx),
-        EditorKind::EnipClient => enip::client(editor, cx),
-        EditorKind::EnipAdapter => enip::adapter(editor, cx),
-        EditorKind::SerialMonitor => serial::monitor(editor, cx),
-        EditorKind::SerialDevice => serial::device(editor, cx),
-        EditorKind::S7Client => s7::client(editor, cx),
-        EditorKind::S7Server => s7::server(editor, cx),
-        EditorKind::NatsClient => nats::client(editor, cx),
-        EditorKind::NatsServer => nats::server(editor, cx),
-        EditorKind::BleClient => ble::client(editor, cx),
-        EditorKind::MtconnectClient => cnc::mtconnect_client(editor, cx),
-        EditorKind::MtconnectAgent => cnc::mtconnect_agent(editor, cx),
-        EditorKind::FocasClient => cnc::focas_client(editor, cx),
-        EditorKind::FocasSimulator => cnc::focas_simulator(editor, cx),
-        EditorKind::SecsGemClient => secsgem::client(editor, cx),
-        EditorKind::SecsGemSimulator => secsgem::simulator(editor, cx),
-        EditorKind::CanClient => can::client(editor, cx),
-        EditorKind::CanSimulator => can::simulator(editor, cx),
+    let map = editor
+        .register_map
+        .as_deref()
+        .filter(|_| editor.kind == EditorKind::Master);
+    let (title, subtitle) = if map.is_some() {
+        (super::register_map::TITLE, super::register_map::SUBTITLE)
+    } else {
+        (title, subtitle)
+    };
+    let body = if let Some(panel) = map {
+        super::register_map::body(panel, cx)
+    } else {
+        match editor.kind {
+            EditorKind::Master => master(editor, model.ai_access(), cx),
+            EditorKind::Slave => slave(editor, cx),
+            EditorKind::MqttClient => mqtt::client(editor, cx),
+            EditorKind::MqttBroker => mqtt::broker(editor, cx),
+            EditorKind::BacnetClient => bacnet::client(editor, cx),
+            EditorKind::BacnetDevice => bacnet::device(editor, cx),
+            EditorKind::OpcuaClient => opcua::client(editor, cx),
+            EditorKind::OpcuaServer => opcua::server(editor, cx),
+            EditorKind::Dnp3Master => dnp3::master(editor, cx),
+            EditorKind::Dnp3Outstation => dnp3::outstation(editor, cx),
+            EditorKind::EnipClient => enip::client(editor, cx),
+            EditorKind::EnipAdapter => enip::adapter(editor, cx),
+            EditorKind::SerialMonitor => serial::monitor(editor, cx),
+            EditorKind::SerialDevice => serial::device(editor, cx),
+            EditorKind::S7Client => s7::client(editor, cx),
+            EditorKind::S7Server => s7::server(editor, cx),
+            EditorKind::NatsClient => nats::client(editor, cx),
+            EditorKind::NatsServer => nats::server(editor, cx),
+            EditorKind::BleClient => ble::client(editor, cx),
+            EditorKind::MtconnectClient => cnc::mtconnect_client(editor, cx),
+            EditorKind::MtconnectAgent => cnc::mtconnect_agent(editor, cx),
+            EditorKind::FocasClient => cnc::focas_client(editor, cx),
+            EditorKind::FocasSimulator => cnc::focas_simulator(editor, cx),
+            EditorKind::SecsGemClient => secsgem::client(editor, cx),
+            EditorKind::SecsGemSimulator => secsgem::simulator(editor, cx),
+            EditorKind::CanClient => can::client(editor, cx),
+            EditorKind::CanSimulator => can::simulator(editor, cx),
+        }
     };
     let save_label = match (editor.kind, editing.is_some()) {
         (_, true) if editor.locked => "Save secret here",
@@ -323,7 +336,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                         .p(SPACE_8)
                         .child(body),
                 )
-                .when_some(editor.notice.clone(), |this, notice| {
+                .when_some(editor.notice.clone().filter(|_| map.is_none()), |this, notice| {
                     this.child(
                         div()
                             .id("editor-notice")
@@ -345,7 +358,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                             .child(div().flex_1().min_w_0().child(notice)),
                     )
                 })
-                .when_some(editor.error.as_ref(), |this, error| {
+                .when_some(editor.error.as_ref().filter(|_| map.is_none()), |this, error| {
                     this.child(
                         div()
                             .flex()
@@ -368,7 +381,10 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                             .child(div().flex_1().min_w_0().child(error.message.clone())),
                     )
                 })
-                .child(
+                .when_some(map, |this, panel| {
+                    this.child(super::register_map::footer(panel, cx))
+                })
+                .when(map.is_none(), |this| this.child(
                     div()
                         .flex()
                         .flex_none()
@@ -420,7 +436,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                     model.save_editor(window, cx);
                                 })),
                         ),
-                ),
+                )),
         )
         .into_any_element()
 }
@@ -429,7 +445,11 @@ pub(super) fn row() -> gpui::Div {
     div().flex().gap(SPACE_6).items_end()
 }
 
-fn master(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
+fn master(
+    editor: &Editor,
+    access: crate::model::register_map::AiAccess,
+    cx: &mut Context<AppModel>,
+) -> AnyElement {
     let theme = theme(cx).clone();
     let tcp = editor.transport == Transport::Tcp;
 
@@ -560,6 +580,13 @@ fn master(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
         .map(|(index, block)| {
             let area = block.area;
             let data_type = block.data_type;
+            // From a register map: the scale and unit the engine applies.
+            let scaled = !area.is_bit() && (block.scale - 1.0).abs() > f64::EPSILON;
+            let scale_unit = match (scaled, block.unit.trim()) {
+                (true, "") => format!("×{}", block.scale),
+                (true, unit) => format!("×{} {unit}", block.scale),
+                (false, unit) => unit.to_owned(),
+            };
             div()
                 .flex()
                 .flex_col()
@@ -582,6 +609,13 @@ fn master(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                                 .w(px(84.0))
                                 .child(field("Count", block.count.clone(), cx)),
                         )
+                        .child(div().when(!scale_unit.is_empty(), |this| {
+                            this.pb(SPACE_3)
+                                .text_size(FONT_SMALL)
+                                .text_color(theme.fg_muted)
+                                .whitespace_nowrap()
+                                .child(scale_unit)
+                        }))
                         .child(
                             IconButton::new(
                                 ElementId::NamedInteger("remove-block".into(), index as u64),
@@ -704,15 +738,36 @@ fn master(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                         .justify_between()
                         .child(section_label("Blocks to read", cx))
                         .child(
-                            Button::new("add-block", "Add block")
-                                .icon(Icon::Plus)
-                                .compact()
-                                .on_click(cx.listener(|model, _, window, cx| {
-                                    if let Some(editor) = model.editor_mut() {
-                                        editor.add_block(window, cx);
-                                        cx.notify();
-                                    }
-                                })),
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(SPACE_4)
+                                .when_some(
+                                    (!editor.locked)
+                                        .then(|| {
+                                            super::register_map::button(
+                                                "find-register-map",
+                                                access,
+                                                |model, window, cx| {
+                                                    model.open_register_map(window, cx);
+                                                },
+                                                cx,
+                                            )
+                                        })
+                                        .flatten(),
+                                    |this, button| this.child(button),
+                                )
+                                .child(
+                                    Button::new("add-block", "Add block")
+                                        .icon(Icon::Plus)
+                                        .compact()
+                                        .on_click(cx.listener(|model, _, window, cx| {
+                                            if let Some(editor) = model.editor_mut() {
+                                                editor.add_block(window, cx);
+                                                cx.notify();
+                                            }
+                                        })),
+                                ),
                         ),
                 )
                 .children(blocks),

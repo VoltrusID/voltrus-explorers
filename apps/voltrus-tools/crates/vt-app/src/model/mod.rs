@@ -18,6 +18,7 @@ pub mod nats;
 pub mod opcua;
 pub mod palette;
 pub mod publish;
+pub mod register_map;
 pub mod review;
 pub mod s7;
 pub mod secsgem;
@@ -186,6 +187,9 @@ pub struct AppModel {
     review: review::ReviewGate,
     /// When the app started: a rating is never asked for at launch.
     launched: Instant,
+    /// Whether the console has the AI assistant switched on for this
+    /// account; `None` until it is asked.
+    pub ai_available: Option<bool>,
 }
 
 impl AppModel {
@@ -295,6 +299,7 @@ impl AppModel {
             ble: ble::BleState::new(window, cx),
             review,
             launched: Instant::now(),
+            ai_available: None,
         };
         window.focus(&model.focus);
         if boot.migrate {

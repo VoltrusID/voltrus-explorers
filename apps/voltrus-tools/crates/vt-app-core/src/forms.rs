@@ -194,7 +194,7 @@ pub enum Transport {
     Rtu,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct BlockForm {
     pub name: String,
     pub area: Area,
@@ -203,9 +203,11 @@ pub struct BlockForm {
     pub data_type: DataType,
     /// Not edited in the form; kept so template units survive an edit.
     pub unit: String,
+    /// Not edited in the form either: set by a register map.
+    pub scale: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MasterForm {
     pub name: String,
     pub transport: Transport,
@@ -257,6 +259,7 @@ impl MasterForm {
                     count: block.count.to_string(),
                     data_type: block.data_type,
                     unit: block.unit.clone(),
+                    scale: block.scale,
                 })
                 .collect(),
         }
@@ -346,6 +349,7 @@ impl MasterForm {
                 count,
                 data_type: block.data_type,
                 unit: block.unit.clone(),
+                scale: block.scale,
             };
             if built.end_address().is_none() {
                 return Err(error(
@@ -446,6 +450,7 @@ pub fn next_block(blocks: &[BlockForm]) -> BlockForm {
         count: "10".into(),
         data_type: blocks.last().map_or(DataType::U16, |last| last.data_type),
         unit: String::new(),
+        scale: 1.0,
     }
 }
 

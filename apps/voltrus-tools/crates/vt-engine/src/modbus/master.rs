@@ -280,7 +280,11 @@ pub(crate) fn layout(spec: &ModbusMasterSpec) -> (Vec<PointInfo>, Vec<ModbusTag>
                 name,
                 address,
                 reg_type: register_type(block.data_type),
-                scale: 1.0,
+                scale: if block.area.is_bit() || !block.scale.is_finite() || block.scale == 0.0 {
+                    1.0
+                } else {
+                    block.scale
+                },
                 register_area: area_name(block.area).into(),
             });
         }
@@ -316,7 +320,8 @@ fn frame(
                     raw[0] = u16::from(value != 0.0);
                     1
                 } else {
-                    let words = mt_modbus::value_to_words(value, &tag.reg_type, &order);
+                    let words =
+                        mt_modbus::value_to_words(unscaled(tag, value), &tag.reg_type, &order);
                     for (slot, word) in raw.iter_mut().zip(&words) {
                         *slot = *word;
                     }
@@ -335,6 +340,20 @@ fn frame(
         at_ms: now_ms(),
         latency_us,
         readings,
+    }
+}
+
+/// The register value behind an engineering value (`value / scale`),
+/// rounded for integer registers.
+#[allow(clippy::float_cmp)]
+fn unscaled(tag: &ModbusTag, value: f64) -> f64 {
+    if tag.is_bit_area() || tag.scale == 1.0 {
+        return value;
+    }
+    let raw = value / tag.scale;
+    match tag.reg_type {
+        mt_modbus::RegisterType::Float32 | mt_modbus::RegisterType::Float64 => raw,
+        _ => raw.round(),
     }
 }
 
@@ -363,7 +382,7 @@ async fn write(
         .and_then(|index| tags.get(index))
         .ok_or_else(|| format!("No point {point}"))?;
     client
-        .write(tag, ModbusValue::Float64(value))
+        .write(tag, ModbusValue::Float64(unscaled(tag, value)))
         .await
         .map_err(|error| error.to_string())
 }
@@ -385,6 +404,7 @@ mod tests {
                     count: 2,
                     data_type: DataType::F32,
                     unit: "kW".into(),
+                    scale: 1.0,
                 },
                 RegisterBlock {
                     name: "Run".into(),
@@ -393,6 +413,7 @@ mod tests {
                     count: 1,
                     data_type: DataType::U16,
                     unit: String::new(),
+                    scale: 1.0,
                 },
             ],
             word_order: WordOrder::Big,
@@ -404,6 +425,50 @@ mod tests {
         assert_eq!(tags[1].address, 12);
         assert_eq!(points[1].unit, "kW");
         assert!(points[2].boolean && points[2].writable);
+    }
+
+    #[test]
+    fn scaled_blocks_read_and_write_in_engineering_units() {
+        let spec = ModbusMasterSpec {
+            blocks: vec![
+                RegisterBlock {
+                    name: "Frequency".into(),
+                    area: Area::Holding,
+                    start: 3109,
+                    count: 1,
+                    data_type: DataType::U16,
+                    unit: "Hz".into(),
+                    scale: 0.01,
+                },
+                RegisterBlock {
+                    name: "Relay".into(),
+                    area: Area::Coil,
+                    start: 0,
+                    count: 1,
+                    data_type: DataType::U16,
+                    unit: String::new(),
+                    scale: 0.01,
+                },
+            ],
+            ..ModbusMasterSpec::default()
+        };
+        let (_, tags) = layout(&spec);
+        assert!((tags[0].scale - 0.01).abs() < 1e-12);
+        assert!(
+            (tags[1].scale - 1.0).abs() < f64::EPSILON,
+            "bits are never scaled"
+        );
+        // 50.01 Hz is register value 5001, rounded for an integer register.
+        assert!((unscaled(&tags[0], 50.01) - 5001.0).abs() < f64::EPSILON);
+        assert!((unscaled(&tags[1], 1.0) - 1.0).abs() < f64::EPSILON);
+        let frame = frame(
+            &spec,
+            &tags,
+            &[ModbusValue::Float64(50.01), ModbusValue::Float64(1.0)],
+            0,
+        );
+        assert_eq!(frame.readings[0].raw[0], 5001);
+        assert_eq!(frame.readings[1].raw[0], 1);
     }
 
     #[test]

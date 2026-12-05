@@ -121,6 +121,7 @@ pub fn points(
             false,
             pane_width - width,
             scroll,
+            None,
             cx,
         )))
         .into_any_element()

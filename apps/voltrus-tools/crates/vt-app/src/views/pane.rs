@@ -298,7 +298,11 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
                     super::opcua::points(model, pane_id, connection_id, live, width, scroll.points, cx)
                 }
                 PaneView::Points => {
-                    points::render(pane_id, connection_id, live, holds, width, scroll.points, cx)
+                    // A Modbus device's points offer the AI register map.
+                    let map = (matches!(connection.spec, SessionSpec::ModbusMaster(_))
+                        && !model.connection_locked(connection))
+                    .then(|| model.ai_access());
+                    points::render(pane_id, connection_id, live, holds, width, scroll.points, map, cx)
                 }
                 PaneView::Trend => trend::render(connection_id, live, width, cx),
                 PaneView::Traffic if serial => terminal::render(
