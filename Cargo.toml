@@ -24,6 +24,7 @@ members = [
     "crates/mt-melsec",
     "crates/mt-fins",
     "crates/mt-ethercat",
+    "crates/mt-historian",
     "apps/modbus-poll/src-tauri",
     "apps/bacnet-explorer/src-tauri",
     "apps/ble-inspector/src-tauri",

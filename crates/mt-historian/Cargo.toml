@@ -1,0 +1,24 @@
+[package]
+name = "mt-historian"
+description = "Read-only clients for SQL-backed process historians (Ignition SQL historian, TimescaleDB / PostgreSQL)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait = "0.1"
+thiserror = { workspace = true }
+tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros"] }
+futures-util = "0.3"
+tokio-postgres = "0.7.15"
+# Wire formats for the type mapping in db/pg.rs (the versions tokio-postgres uses).
+postgres-protocol = "0.6"
+bytes = "1"
+tokio-postgres-rustls = { version = "0.14", features = ["ring"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-native-certs = "0.8"
+rustls-pemfile = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
