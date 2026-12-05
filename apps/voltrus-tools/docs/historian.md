@@ -1,6 +1,6 @@
 # Historian client: design note
 
-Status: proposal, 2026-12-05. No code yet.
+Status: approved by the owner, 2026-12-05 (decisions below). No code yet; the build starts after Voltrus Tools 1.1.3 ships, on the owner's go.
 
 A Historian connection in Voltrus Tools reads tag history from a SQL-backed
 historian. You connect, pick tags, choose a time range, see a trend and a
@@ -9,12 +9,25 @@ connection on the same chart, which shows whether the historian stores what
 the PLC says. It replaces the retired terminal apps PostgresTUI, MSSQLTui
 and Sqltui.
 
-v1 backends:
+Backends, in two phases:
 
-- **Ignition SQL historian** on PostgreSQL, SQL Server or MySQL/MariaDB.
-- **AVEVA (Wonderware) Historian** through its SQL Server `Runtime` database.
-- **TimescaleDB or plain PostgreSQL** tables the user maps (time, tag and
-  value columns).
+- **Phase 1:** the **Ignition SQL historian** (8.1 and 8.3) on PostgreSQL,
+  SQL Server or MySQL/MariaDB, and **TimescaleDB or plain PostgreSQL** tables
+  the user maps (time, tag and value columns).
+- **Phase 2 (Beta):** the **AVEVA (Wonderware) Historian** through its SQL
+  Server `Runtime` database. No AVEVA system is available to test against,
+  so it ships labelled Beta, like FANUC and SECS/GEM.
+
+## Owner decisions (2026-12-05)
+
+1. MySQL/MariaDB is in v1 (phase 1).
+2. Historian-only and read-only: no free SQL console or table browser.
+3. Every protocol's passwords (MQTT, OPC UA, NATS, and the historian's) move
+   to the Keychain / Credential Manager; that move ships with 1.1.2 (sync),
+   so the historian uses the vault from the start.
+4. No AVEVA test system: AVEVA ships Beta, in phase 2.
+5. Community: 3 tags, the last 7 days, no CSV export, no compare with live.
+6. Ignition 8.1 and 8.3 (the SQL historian on both).
 
 Later: InfluxDB and the PI Web API (see [Room for later backends](#room-for-later-backends)).
 
@@ -616,13 +629,13 @@ version, and for Timescale the hypertable chunk span.
 
 ## 4. Community/Pro split
 
-Proposal:
+Decided (2026-12-05):
 
 | | Community | Pro (and trial) |
 | --- | --- | --- |
-| Backends | All three | All three |
-| Tags on a chart | 1 | Up to 16 |
-| Time range | The last 24 h | Any |
+| Backends | All | All |
+| Tags on a chart | 3 | Up to 16 |
+| Time range | The last 7 days | Any |
 | Chart, table, latest value, Traffic, Log | Yes | Yes |
 | Raw rows per read | 20 000 | 100 000 (then step or narrow) |
 | Compare with live | No | Yes |
@@ -633,8 +646,8 @@ Rationale:
 
 - Community's free tier today is "clients of the common protocols, no
   limits" (Modbus, MQTT, OPC UA). The historian fits that model: limits on
-  depth, not on breadth. An engineer can always check one tag from the last
-  day on any historian, which is the common troubleshooting question and
+  depth, not on breadth. An engineer can always check a few tags from the
+  last week on any historian, which is the common troubleshooting question and
   what draws people to the app.
 - Multi-tag analysis, long ranges, export and comparison against live
   values are the work an integrator or reliability engineer pays for.
@@ -651,7 +664,7 @@ How it fits the current code (`vt-store/src/lib.rs`, `vt-app/src/model/licence.r
   `feature.free() || self.pro_features()`, so the trial, Pro, the fallback
   and the legacy unlock get it with no other change.
 - `model/historian.rs` checks `allows(Feature::HistorianPro)` before:
-  - a read with more than one tag or a start older than 24 h;
+  - a read with more than three tags or a start older than 7 days;
   - compare;
   - export.
 
@@ -760,10 +773,18 @@ In developer-days for one developer who knows the codebase:
 | Docs, demo scenario and screenshots, release note | 2 | |
 | **Total** | **≈ 46** | About 9–10 weeks; add 20 % if MySQL and AVEVA auth surprise |
 
-Suggested order: Ignition on Postgres from end to end (driver, session,
-editor, picker, chart) as a first PR. Then the table and export, then
-Timescale, then compare-with-live, then AVEVA and the other Ignition
-databases.
+**Phases**
+
+- **Phase 1 (≈ 40 days, about 8 weeks):** everything above except the AVEVA
+  driver, with Ignition 8.1 and 8.3 on Postgres, SQL Server and MySQL (+2 d
+  for MySQL is already in the base line), and Timescale/Postgres. The vault
+  secret comes from 1.1.2, so "Connection editor, vault secret" shrinks by
+  about half a day. Order inside phase 1: Ignition on Postgres end to end
+  (driver, session, editor, picker, chart) as the first PR; then the table
+  and export; then MySQL and SQL Server for Ignition; then Timescale; then
+  compare-with-live.
+- **Phase 2 (≈ 4–5 days):** the AVEVA driver (3 d) and its fixtures and
+  tests, released as Beta; plus 1–2 d at the first real site if one turns up.
 
 **Risks**
 
@@ -806,17 +827,4 @@ into the same raw-code plus Good/Bad mapping.
 
 ## Open questions for the owner
 
-1. **MySQL in v1?** Many Ignition historians run on MySQL/MariaDB. Including
-   it costs about 2 days and adds `mysql_async`.
-2. **Should Tools also replace the TUIs' general database browsing** (a
-   tables list and a free SQL console)? This note keeps v1 to historians and
-   has no free SQL, which keeps it read-only. A read-only SQL console could be
-   a Pro add-on later.
-3. **Passwords in the vault.** Do historian passwords go in the vault while
-   other protocols keep theirs in `workspace.json`, or should all of them
-   move to the vault in the same change?
-4. **AVEVA access.** Is there a customer or partner system where the
-   recording script can run once? Without one, AVEVA ships as Beta.
-5. **Community limits.** Are 1 tag and 24 h the right limits? An
-   alternative is 3 tags and 7 days with no export.
-6. **Ignition version.** Target 8.1 only, or 8.1 and 8.3 from the start?
+All six were answered on 2026-12-05; see [Owner decisions](#owner-decisions-2026-12-05).
