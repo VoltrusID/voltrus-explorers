@@ -25,3 +25,4 @@ pub use bus::{BusEvent, CanHandle, CanSender, InterfaceConfig, PortInfo, Virtual
 pub use dbc::{Dbc, Message, Signal, SignalValue};
 pub use error::CanError;
 pub use frame::{CanFrame, Direction, TimedFrame};
+// CI scope test
