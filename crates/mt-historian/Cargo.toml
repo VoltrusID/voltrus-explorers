@@ -24,7 +24,12 @@ rustls-pemfile = "2"
 tiberius = { version = "0.13", default-features = false, features = ["rustls", "tds80", "chrono"] }
 tokio-util = { version = "0.7", features = ["compat"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+# The demo historian (SQLite bundled: no system library).
+rusqlite = { version = "0.43", features = ["bundled"] }
+# Display zones in CSV exports.
+chrono-tz = "0.10"
 mysql_async = { version = "0.37.1", default-features = false, features = ["minimal-rust", "rustls-tls", "tls12", "ring"] }
 
 [dev-dependencies]
+tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

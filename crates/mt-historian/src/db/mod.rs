@@ -1,12 +1,13 @@
 //! The SQL layer under the drivers: one [`Db`] per database client, rows as [`Cell`]s.
 //!
 //! A driver (Ignition, Timescale) is written once against [`Db`] and [`Dialect`]. PostgreSQL is
-//! [`pg::PgDb`], MySQL/MariaDB [`mysql::MysqlDb`]. SQL Server (`tiberius`) and the SQLite demo
-//! historian (`rusqlite`) slot in as further implementations.
+//! [`pg::PgDb`], MySQL/MariaDB [`mysql::MysqlDb`], SQL Server [`mssql::MssqlDb`] and the SQLite of the
+//! demo historian [`sqlite::SqliteDb`].
 
 pub mod mssql;
 pub mod mysql;
 pub mod pg;
+pub mod sqlite;
 
 use std::ops::ControlFlow;
 use std::path::PathBuf;
@@ -197,13 +198,17 @@ pub enum Dialect {
     Mysql,
     /// SQL Server 2012+ (`OFFSET … FETCH`).
     Mssql,
+    /// SQLite 3.25+ (window functions): the demo historian.
+    Sqlite,
 }
 
 impl Dialect {
     /// Quotes an identifier that [`valid_ident`] accepted.
     pub fn quote(self, ident: &str) -> String {
         match self {
-            Dialect::Postgres => format!("\"{}\"", ident.replace('"', "\"\"")),
+            Dialect::Postgres | Dialect::Sqlite => {
+                format!("\"{}\"", ident.replace('"', "\"\""))
+            }
             Dialect::Mysql => format!("`{}`", ident.replace('`', "``")),
             Dialect::Mssql => format!("[{}]", ident.replace(']', "]]")),
         }
@@ -216,6 +221,7 @@ impl Dialect {
         match self {
             Dialect::Postgres | Dialect::Mysql => format!("${n}"),
             Dialect::Mssql => format!("@P{n}"),
+            Dialect::Sqlite => format!("?{n}"),
         }
     }
 
@@ -224,14 +230,14 @@ impl Dialect {
     pub fn like(self, left: &str, right: &str) -> String {
         match self {
             Dialect::Postgres | Dialect::Mysql => format!("{left} LIKE {right}"),
-            Dialect::Mssql => format!("{left} LIKE {right} ESCAPE '\\'"),
+            Dialect::Mssql | Dialect::Sqlite => format!("{left} LIKE {right} ESCAPE '\\'"),
         }
     }
 
     /// Integer division of two integer expressions.
     pub fn int_div(self, left: &str, right: &str) -> String {
         match self {
-            Dialect::Postgres | Dialect::Mssql => format!("{left} / {right}"),
+            Dialect::Postgres | Dialect::Mssql | Dialect::Sqlite => format!("{left} / {right}"),
             Dialect::Mysql => format!("{left} DIV {right}"),
         }
     }

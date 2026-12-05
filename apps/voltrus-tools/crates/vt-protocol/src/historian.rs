@@ -21,6 +21,9 @@ pub enum HistorianDbKind {
     Mysql,
     /// SQL Server 2012+ with a SQL login (the Ignition historian only).
     Mssql,
+    /// The built-in demo: an Ignition historian generated in a SQLite file. `database` is the folder for
+    /// it (empty: a folder in the system's temporary directory); host, user and TLS are ignored.
+    Demo,
 }
 
 impl HistorianDbKind {
@@ -29,6 +32,7 @@ impl HistorianDbKind {
             HistorianDbKind::Postgres => HISTORIAN_PG_PORT,
             HistorianDbKind::Mysql => HISTORIAN_MYSQL_PORT,
             HistorianDbKind::Mssql => HISTORIAN_MSSQL_PORT,
+            HistorianDbKind::Demo => 0,
         }
     }
 
@@ -37,6 +41,7 @@ impl HistorianDbKind {
             HistorianDbKind::Postgres => "PostgreSQL",
             HistorianDbKind::Mysql => "MySQL / MariaDB",
             HistorianDbKind::Mssql => "SQL Server",
+            HistorianDbKind::Demo => "Demo historian",
         }
     }
 }
@@ -283,8 +288,22 @@ pub enum HistorianRequest {
     },
     /// The picked tags' latest values now.
     Latest,
-    /// Stops read `id` on the server.
+    /// Stops read or export `id` on the server.
     Cancel { id: u64 },
+    /// A read streamed to a CSV file (RFC 4180, UTF-8, ISO-8601 UTC times) under the app's `id`:
+    /// `Progress`, then `Exported` or `Failed`. The file is written next to `path` and renamed into place
+    /// when complete. `zone` adds a time column in that zone: `local` or an IANA name. Runs in the read
+    /// slot: a new read or export cancels it.
+    Export {
+        id: u64,
+        tags: Vec<HistorianTag>,
+        start_ms: i64,
+        end_ms: i64,
+        mode: HistorianReadMode,
+        path: String,
+        #[serde(default)]
+        zone: Option<String>,
+    },
 }
 
 /// Part of a read's result for one tag.
@@ -341,6 +360,20 @@ pub enum HistorianEvent {
     Failed {
         id: u64,
         error: String,
+    },
+    /// Export `id` has written `rows` so far; `done` of `total` steps.
+    Progress {
+        id: u64,
+        rows: u64,
+        done: u32,
+        total: u32,
+    },
+    /// Export `id` is complete at `path`.
+    Exported {
+        id: u64,
+        path: String,
+        rows: u64,
+        truncated: bool,
     },
 }
 
@@ -422,6 +455,18 @@ mod tests {
                 mode: HistorianReadMode::Buckets { max: 4000 },
             },
             HistorianRequest::Cancel { id: 7 },
+            HistorianRequest::Export {
+                id: 8,
+                tags: Vec::new(),
+                start_ms: 0,
+                end_ms: 1,
+                mode: HistorianReadMode::Raw {
+                    seed: false,
+                    row_cap: None,
+                },
+                path: "/tmp/x.csv".into(),
+                zone: Some("Asia/Jakarta".into()),
+            },
         ];
         for r in requests {
             let text = serde_json::to_string(&r).expect("json");
@@ -452,6 +497,18 @@ mod tests {
             HistorianEvent::Failed {
                 id: 7,
                 error: "timeout".into(),
+            },
+            HistorianEvent::Progress {
+                id: 8,
+                rows: 5000,
+                done: 1,
+                total: 4,
+            },
+            HistorianEvent::Exported {
+                id: 8,
+                path: "/tmp/x.csv".into(),
+                rows: 5000,
+                truncated: false,
             },
         ];
         for e in events {

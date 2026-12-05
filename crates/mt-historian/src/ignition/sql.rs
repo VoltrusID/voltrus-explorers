@@ -35,7 +35,7 @@ pub fn checked_table(name: &str) -> Option<&str> {
 
 fn limit(d: Dialect, n: Option<u64>) -> String {
     match (d, n) {
-        (Dialect::Postgres | Dialect::Mysql, Some(n)) => format!("\nLIMIT {n}"),
+        (Dialect::Postgres | Dialect::Mysql | Dialect::Sqlite, Some(n)) => format!("\nLIMIT {n}"),
         // After the ORDER BY every limited template has; it limits a whole UNION, unlike TOP.
         (Dialect::Mssql, Some(n)) => format!("\nOFFSET 0 ROWS FETCH NEXT {n} ROWS ONLY"),
         (_, None) => String::new(),
@@ -234,7 +234,7 @@ pub fn last_before(
             "SELECT DISTINCT ON (tag) {case} AS tag, tagid, {VALUE_COLUMNS}\nFROM {table}\n\
              WHERE tagid IN ({list}){cond}\nORDER BY tag, t_stamp DESC"
         ),
-        Dialect::Mysql | Dialect::Mssql => format!(
+        Dialect::Mysql | Dialect::Mssql | Dialect::Sqlite => format!(
             "SELECT tag, tagid, {VALUE_COLUMNS}\nFROM (\n  SELECT {case} AS tag, tagid, {VALUE_COLUMNS},\n    \
              ROW_NUMBER() OVER (PARTITION BY {case} ORDER BY t_stamp DESC) AS rn\n  FROM {table}\n  \
              WHERE tagid IN ({list}){cond}\n) newest\nWHERE rn = 1\nORDER BY tag"
@@ -317,6 +317,10 @@ pub fn tables_exist(d: Dialect, names: &[&str]) -> Statement {
             .iter()
             .map(|n| format!("CASE WHEN OBJECT_ID(N'{n}', N'U') IS NULL THEN 0 ELSE 1 END"))
             .collect(),
+        Dialect::Sqlite => names
+            .iter()
+            .map(|n| format!("EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '{n}')"))
+            .collect(),
     };
     let sql = format!("SELECT {}", cols.join(", "));
     Statement::new("SELECT · Ignition tables", sql, Vec::new())
@@ -357,7 +361,10 @@ mod tests {
     const MS: Dialect = Dialect::Mssql;
 
     fn all_templates() -> Vec<Statement> {
-        [PG, MY, MS].into_iter().flat_map(templates).collect()
+        [PG, MY, MS, Dialect::Sqlite]
+            .into_iter()
+            .flat_map(templates)
+            .collect()
     }
 
     fn templates(d: Dialect) -> Vec<Statement> {

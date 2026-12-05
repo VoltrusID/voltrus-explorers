@@ -5,6 +5,9 @@
 //! - [`ignition`]: the Ignition SQL historian (8.1 and 8.3), on PostgreSQL for now. MySQL/MariaDB and
 //!   SQL Server plug in as further [`db::Db`] implementations and [`db::Dialect`] variants.
 //! - [`timeseries`]: TimescaleDB or plain PostgreSQL tables the user maps (narrow or wide).
+//! - [`demo`]: a generated Ignition historian in SQLite for the in-app demo.
+//!
+//! [`export`] writes a read's rows as CSV.
 //!
 //! Every driver talks SQL through [`db::Db`], which refuses anything but `SELECT` / `WITH` and runs on a
 //! read-only session where the database has one. Times are UTC epoch milliseconds throughout.
@@ -13,6 +16,8 @@
 
 pub mod bucket;
 pub mod db;
+pub mod demo;
+pub mod export;
 pub mod ignition;
 pub mod timeseries;
 pub mod types;
