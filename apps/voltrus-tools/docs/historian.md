@@ -818,6 +818,17 @@ Phase 1, as built so far (no screens yet; nothing appears in any release build):
 - `crates/mt-historian`: the `Historian` trait, a read-only SQL layer (`db::Db`: PostgreSQL over
   tokio-postgres, MySQL 8 / MariaDB 10.2+ over mysql_async, SQL Server 2012+ over tiberius 0.13, all
   with rustls), the Ignition driver on all three, and the Timescale / PostgreSQL mapping driver.
+- The demo historian (`mt_historian::demo`): an Ignition database generated in a SQLite file
+  (rusqlite, bundled) on first use, 30 days of seven tag ids (pressure, running, level, mode,
+  temperature, and a flow tag renamed half-way) with a gap and a stretch of Bad quality. Values are
+  functions of time plus deterministic noise, so one end time always gives the same file (stable
+  screenshots). The engine opens it for `HistorianDbKind::Demo`, in the spec's `database` folder or a
+  folder in the system's temporary directory.
+- CSV export (`mt_historian::export`, `HistorianRequest::Export`): RFC 4180 (CRLF, quoting), UTF-8 without
+  a BOM, one row per sample (`tag, time_utc, [time_<zone>], value, good, quality`) or per bucket. The
+  engine streams the read straight into `.<name>.part` next to the chosen path and renames it when
+  complete; a failed or cancelled export leaves nothing behind. Display zone: `local` or an IANA name
+  (chrono-tz). Exports run in the read slot, so a new read cancels an export and the reverse.
 - vt-protocol and vt-engine: the session (`SessionSpec::HistorianClient`, `Command::Historian`,
   `EventKind::Historian`), behind a Cargo feature, `historian`, on both crates. The app does not
   enable it; the screens' PR turns it on in vt-app once phase 1 is complete. `Protocol::Historian`
@@ -826,7 +837,7 @@ Phase 1, as built so far (no screens yet; nothing appears in any release build):
   `.github/workflows/historian.yml` (Linux). The Ignition cases (`tests/common/ignition.rs`) run
   unchanged on every database: PostgreSQL 16, MySQL 8.4, MariaDB 11.4 and SQL Server 2022.
 
-Left for phase 1: export, the SQLite demo historian, the vault secret, and every screen (editor, tag
+Left for phase 1: the vault secret, and every screen (editor, tag
 picker, range trend, table, device view, compare with live, licence split).
 
 Differences from this note, decided while building:

@@ -17,6 +17,7 @@ use crate::db::DbConfig;
 use crate::db::mssql::MssqlDb;
 use crate::db::mysql::MysqlDb;
 use crate::db::pg::{PgConfig, PgDb};
+use crate::db::sqlite::SqliteDb;
 use crate::db::{Cell, Db, Statement, StatementObserver, query_all};
 use crate::types::*;
 use crate::{BROWSE_LIMIT, CHUNK_SAMPLES, CancelHandle, ChunkSink, Error, Historian, Result};
@@ -81,6 +82,24 @@ impl Ignition {
         Ok(Ignition::new(
             Box::new(MssqlDb::connect(config, observer).await?),
             options,
+        ))
+    }
+
+    /// The demo historian ([`crate::demo`]) in `dir`, for the 30 days ending at `end_ms`; generated on
+    /// first use.
+    pub async fn open_demo(
+        dir: &std::path::Path,
+        end_ms: i64,
+        statement_timeout: std::time::Duration,
+        observer: Option<StatementObserver>,
+    ) -> Result<Self> {
+        let dir = dir.to_path_buf();
+        let path = tokio::task::spawn_blocking(move || crate::demo::create(&dir, end_ms))
+            .await
+            .map_err(|e| Error::Connect(e.to_string()))??;
+        Ok(Ignition::new(
+            Box::new(SqliteDb::open(&path, statement_timeout, observer)?),
+            IgnitionOptions::default(),
         ))
     }
 
