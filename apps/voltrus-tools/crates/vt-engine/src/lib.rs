@@ -492,3 +492,4 @@ async fn run_session(spec: SessionSpec, control: mpsc::UnboundedReceiver<Control
         SessionSpec::CanSimulator(spec) => can::simulator::run(spec, control, &out).await,
     }
 }
+// CI scope test
