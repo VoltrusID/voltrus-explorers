@@ -16,6 +16,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Release notes (changes/, see changes/README.md): an app change brings a note, a version bump brings
+  # changes/released/<app>/<version>.md. The console's What's new page is built from them.
+  release-notes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Release tooling tests
+        run: bun test scripts/release
+      - name: Release notes
+        if: github.event_name == 'pull_request'
+        run: bun scripts/release/check-changes.ts "${{ github.event.pull_request.base.sha }}"
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30

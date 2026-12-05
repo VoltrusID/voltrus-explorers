@@ -1,7 +1,7 @@
 #!/bin/bash
 # Publish the notarized Developer ID DMG of a direct-download app to its download worker: R2 bucket + D1 releases.
 #
-#   scripts/publish-direct.sh <app> <version> [--run <run-id> | <path-to.dmg>] [--notes "text" | --notes-file f] [--dry-run]
+#   scripts/publish-direct.sh <app> <version> [--run <run-id> | <path-to.dmg>] [--notes "text" | --notes-file f] [--dry-run] [--no-console]
 #
 # <app> is serial-monitor, ble-inspector, cnc-explorer, secsgem-explorer, can-explorer, logic-analyzer, mc-fins-explorer, ethercat-explorer, mqtt-explorer, nats-explorer, opcua-explorer, s7-explorer or voltrus-tools: they are not on GitHub Releases or the App Store; the console
 # (console.voltrus.id) and voltrus.id link https://dl-<app>.voltrus.id/latest, which this script feeds.
@@ -18,30 +18,42 @@
 # Apps that update themselves (src-tauri/tauri.updater.conf.json, docs/updates.md) also get their signed update package
 # (<Name>-<version>-universal.app.tar.gz + .sig, next to the DMG) uploaded and recorded as darwin-aarch64-update and
 # darwin-x86_64-update rows with the signature, which the worker's /update/darwin/<arch>/<version> feed serves; the
-# script refuses to publish such an app without it. The release notes (--notes) are what the app shows as "What's new".
+# script refuses to publish such an app without it. The release notes are what the app shows as "What's new"; they default
+# to changes/released/<app>/<version>.md (bun run release:prepare <app>, changes/README.md), which the script also records
+# in the Voltrus console (app_releases: console.voltrus.id/app/whats-new and the Licenses page) once the worker serves the
+# new file. --no-console skips that; --notes overrides the text the app shows, not the console's.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO="${REPO:-VoltrusID/voltrus-explorers}"
 ACCOUNT_ID="b7e6f8457bd39fa37a7eea5249799754"
-usage() { sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 1; }
+usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 1; }
 
 APP="${1:-}"; VERSION="${2:-}"
 [[ -n "$APP" && -n "$VERSION" ]] || usage
 shift 2
-RUN=""; SRC=""; NOTES="Bug fixes and improvements."; DRY=0
+RUN=""; SRC=""; NOTES=""; DRY=0; CONSOLE=1
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --run)     RUN="${2:?--run needs a run id}"; shift 2 ;;
     --notes)   NOTES="${2:?--notes needs text}"; shift 2 ;;
     --notes-file) NOTES="$(cat "${2:?--notes-file needs a file}")"; shift 2 ;;
     --dry-run) DRY=1; shift ;;
+    --no-console) CONSOLE=0; shift ;;
     -*)        echo "unknown option: $1" >&2; usage ;;
     *)         [[ -z "$SRC" ]] || usage; SRC="$1"; shift ;;
   esac
 done
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "version must look like 1.6.0: $VERSION" >&2; exit 1; }
 [[ -z "$RUN" || -z "$SRC" ]] || { echo "give --run or a path, not both" >&2; exit 1; }
+RELEASED="$ROOT/changes/released/$APP/$VERSION.md"
+if (( CONSOLE )) && [[ ! -f "$RELEASED" ]]; then
+  echo "changes/released/$APP/$VERSION.md is missing: run \`bun run release:prepare $APP\` (changes/README.md), or pass --no-console" >&2
+  exit 1
+fi
+if [[ -z "$NOTES" ]]; then
+  if [[ -f "$RELEASED" ]]; then NOTES="$(grep -v '^#' "$RELEASED" | sed '/^[[:space:]]*$/d')"; else NOTES="Bug fixes and improvements."; fi
+fi
 
 case "$APP" in
   serial-monitor)
@@ -224,6 +236,7 @@ if (( DRY )); then
   [[ -z "$UPD" ]] || echo "+ wrangler r2 object put $BUCKET/$UKEY --file $UPD --content-type application/gzip --remote"
   echo "+ wrangler d1 execute $DB --remote --file publish.sql:"
   cat "$SQL"
+  if (( CONSOLE )); then bun "$ROOT/scripts/release/console.ts" publish "$APP" "$VERSION" --dry-run; fi
   exit 0
 fi
 
@@ -261,3 +274,7 @@ assert f.get("signature") == want_sig, "feed signature differs from the .sig"
   done
 fi
 echo "published: $BASE/latest -> $KEY"
+if (( CONSOLE )); then
+  step "recording $PRODUCT $VERSION in the Voltrus console"
+  bun "$ROOT/scripts/release/console.ts" publish "$APP" "$VERSION"
+fi
