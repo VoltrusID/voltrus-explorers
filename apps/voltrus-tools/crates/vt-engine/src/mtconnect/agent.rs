@@ -180,7 +180,9 @@ async fn start(
 }
 
 fn in_use(error: &MtConnectError) -> bool {
-    error.to_string().contains("in use")
+    let text = error.to_string();
+    // Windows says "Only one usage of each socket address ... (os error 10048)".
+    text.contains("in use") || text.contains("os error 10048")
 }
 
 fn bind_error(spec: &MtconnectAgentSpec, error: &MtConnectError) -> String {

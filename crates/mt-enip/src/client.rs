@@ -405,7 +405,11 @@ impl EthernetIpClient {
             reqs.push(build_read_tag_request(&tags[i].name, tags[i].element_count.max(1))?);
         }
         let msp = build_multiple_service_packet(&reqs);
-        let parts = match self.send_cip(msp).await.and_then(|resp| {
+        // A request that got no answer (or a socket that failed) is not a
+        // target refusing Multiple_Service_Packet: reading the tags one by
+        // one would only wait out the same silence again, per tag.
+        let resp = self.send_cip(msp).await?;
+        let parsed = (|| {
             // Status 0x1E ("embedded service error") still carries every reply.
             let reply = CipReply::parse(&resp)?;
             if reply.service != CIP_MULTIPLE_SERVICE_PACKET | 0x80 {
@@ -415,7 +419,8 @@ impl EthernetIpClient {
                 return Err(reply.error().into());
             }
             split_multiple_service_data(&reply.data)
-        }) {
+        })();
+        let parts = match parsed {
             Ok(p) if p.len() == idxs.len() => p,
             // Target without Multiple_Service_Packet support: read one by one.
             _ => {

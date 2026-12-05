@@ -64,7 +64,8 @@ pub struct StreamOptions {
     pub count: Option<u32>,
     /// Try `multipart` streaming before polling.
     pub prefer_streaming: bool,
-    /// A streaming connection that delivers nothing for this long is considered dead.
+    /// A streaming connection that delivers nothing for this long is considered dead. The agent
+    /// is asked for a heartbeat (an empty document) three times as often.
     pub stall_timeout: Duration,
 }
 
@@ -356,6 +357,9 @@ const T_POLLING: u8 = 2;
 struct StreamState {
     next: Option<u64>,
     instance: Option<u64>,
+    /// The agent has streamed to this client before: a stream it then cannot open again means
+    /// the agent is gone, not that it does not stream.
+    streamed: bool,
 }
 
 enum Flow {
@@ -368,6 +372,8 @@ enum Flow {
 enum StreamOutcome {
     /// The connection ended (or never produced data); `delivered` is true if documents arrived.
     Closed { delivered: bool },
+    /// The streaming request failed or got no answer within the client's timeout.
+    Failed(MtConnectError),
     Unsupported,
     Stopped,
 }
@@ -445,9 +451,19 @@ impl Ctx<'_> {
     async fn stream_once(&self, state: &mut StreamState, transport: &AtomicU8) -> StreamOutcome {
         let mut q = sample_params(self.opts.path.as_deref(), state.next, self.opts.count);
         q.push(("interval", self.opts.interval.as_millis().max(1).to_string()));
+        q.push(("heartbeat", (self.opts.stall_timeout / 3).as_millis().max(1).to_string()));
         let url = self.client.url("sample", &q);
-        let Ok(mut resp) = self.client.http.get(url).send().await else {
-            return StreamOutcome::Closed { delivered: false };
+        // The request is bounded like any other: an agent that accepts the connection and never
+        // answers must not hold the stream forever.
+        let mut resp = match tokio::time::timeout(self.client.timeout, self.client.http.get(url).send()).await {
+            Ok(Ok(resp)) => resp,
+            Ok(Err(e)) => return StreamOutcome::Failed(AgentClient::map_http(e)),
+            Err(_) => {
+                return StreamOutcome::Failed(MtConnectError::Timeout(format!(
+                    "no answer to the stream request within {} ms",
+                    self.client.timeout.as_millis()
+                )));
+            }
         };
         let boundary = resp
             .headers()
@@ -456,7 +472,8 @@ impl Ctx<'_> {
             .and_then(boundary_from_content_type);
         let Some(boundary) = boundary else {
             // Either an error document (e.g. OUT_OF_RANGE) or an agent that ignores `interval`.
-            return match resp.text().await.ok().and_then(|b| parse_document(&b).ok()) {
+            let body = tokio::time::timeout(self.client.timeout, resp.text()).await;
+            return match body.ok().and_then(std::result::Result::ok).and_then(|b| parse_document(&b).ok()) {
                 Some(doc @ Document::Error(_)) => match self.handle(state, doc).await {
                     Flow::Continue | Flow::Reconnect => StreamOutcome::Closed { delivered: true },
                     Flow::Stop => StreamOutcome::Stopped,
@@ -466,6 +483,7 @@ impl Ctx<'_> {
         };
 
         transport.store(T_STREAMING, Ordering::Relaxed);
+        state.streamed = true;
         let mut parser = MultipartParser::new(&boundary);
         let mut delivered = false;
         loop {
@@ -529,7 +547,7 @@ async fn run_stream(
     transport: Arc<AtomicU8>,
 ) {
     let ctx = Ctx { client: &client, opts: &opts, tx: &tx };
-    let mut state = StreamState { next: opts.from, instance: None };
+    let mut state = StreamState { next: opts.from, instance: None, streamed: false };
 
     if opts.from.is_none() {
         match client.current(opts.path.as_deref()).await {
@@ -557,7 +575,14 @@ async fn run_stream(
             match ctx.stream_once(&mut state, &transport).await {
                 StreamOutcome::Stopped => return,
                 StreamOutcome::Unsupported => streaming = false,
-                StreamOutcome::Closed { delivered } => {
+                // It streamed before and now cannot reconnect: the agent is down or not
+                // answering. Say so rather than retrying (and polling) in silence.
+                StreamOutcome::Failed(e) if state.streamed => {
+                    ctx.send(Err(e)).await;
+                    return;
+                }
+                outcome @ (StreamOutcome::Failed(_) | StreamOutcome::Closed { .. }) => {
+                    let delivered = matches!(outcome, StreamOutcome::Closed { delivered: true });
                     failures = if delivered { 0 } else { failures + 1 };
                     if failures >= STREAM_CONNECT_ATTEMPTS {
                         streaming = false;

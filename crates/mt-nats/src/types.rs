@@ -81,6 +81,11 @@ pub struct NatsClientConfig {
     /// Connection timeout in milliseconds.
     #[serde(default = "default_connect_timeout_ms")]
     pub connect_timeout_ms: u64,
+    /// How often the client pings the server, in milliseconds; a server that
+    /// misses two pings in a row counts as lost. `None` keeps the client's
+    /// default (a minute).
+    #[serde(default)]
+    pub ping_interval_ms: Option<u64>,
 }
 
 impl Default for NatsClientConfig {
@@ -95,6 +100,7 @@ impl Default for NatsClientConfig {
             token: None,
             tls: NatsClientTlsConfig::default(),
             connect_timeout_ms: default_connect_timeout_ms(),
+            ping_interval_ms: None,
         }
     }
 }

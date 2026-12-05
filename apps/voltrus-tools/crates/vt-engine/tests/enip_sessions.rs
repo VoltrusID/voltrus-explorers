@@ -3,6 +3,9 @@
 //! the input assembly, writes that the adapter holds, explicit messages, a
 //! browse-everything client, and a port that is taken.
 
+mod common;
+use common::free_port;
+
 use std::time::{Duration, Instant};
 
 use vt_engine::templates;
@@ -11,20 +14,6 @@ use vt_protocol::{
     EnipDiscoverSpec, EnipPoint, Event, EventKind, PointInfo, Quality, Reading, SessionId,
     SessionSpec, SessionState,
 };
-
-/// A port free for both TCP (sessions) and UDP (ListIdentity), away from
-/// 44818 so an EtherNet/IP application on the test machine can't interfere.
-fn free_port() -> u16 {
-    loop {
-        let port = std::net::TcpListener::bind("0.0.0.0:0")
-            .and_then(|listener| listener.local_addr())
-            .map(|address| address.port())
-            .expect("a free TCP port");
-        if std::net::UdpSocket::bind(("0.0.0.0", port)).is_ok() {
-            return port;
-        }
-    }
-}
 
 /// The engine's events, kept until a test asks for them: two sessions talk at
 /// once, and waiting for one must not lose the other's.

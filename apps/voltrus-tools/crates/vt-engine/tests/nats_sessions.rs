@@ -2,6 +2,9 @@
 //! client talking over loopback through the engine, the way the app drives
 //! them.
 
+mod common;
+use common::free_port;
+
 use std::time::{Duration, Instant};
 
 use vt_protocol::{
@@ -9,13 +12,6 @@ use vt_protocol::{
     NatsStoredMessage, NatsStream, NatsStreamDetail, NatsSubscription, PointInfo, Quality, Reading,
     SessionId, SessionSpec, SessionState,
 };
-
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .map(|address| address.port())
-        .expect("a free loopback port")
-}
 
 /// What one session has reported so far.
 #[derive(Default)]

@@ -19,6 +19,9 @@ use crate::emit::{Emitter, now_ms};
 
 /// The fastest the stream is asked to deliver.
 const MIN_INTERVAL: Duration = Duration::from_millis(50);
+/// Bounds of how long a stream may bring nothing before it counts as lost.
+const STALL_MIN: Duration = Duration::from_secs(3);
+const STALL_MAX: Duration = Duration::from_secs(30);
 /// How often the app is told the session is alive while the machine is quiet.
 pub(crate) const TICK: Duration = Duration::from_secs(1);
 
@@ -115,7 +118,12 @@ pub(crate) async fn run(
 
         let mut texts = Texts::new(layout.infos.len());
         let mut latest: Vec<Option<Observation>> = vec![None; layout.infos.len()];
-        let mut stream = client.stream_sample_with(StreamOptions::new(interval));
+        // A stream that brings nothing, not even the heartbeat asked for, is lost after the
+        // request timeout (bounded so the agent's heartbeats stay reasonable).
+        let mut stream = client.stream_sample_with(StreamOptions {
+            stall_timeout: Duration::from_millis(spec.timeout_ms).clamp(STALL_MIN, STALL_MAX),
+            ..StreamOptions::new(interval)
+        });
         let mut transport = StreamTransport::Connecting;
         let mut quiet = tokio::time::interval(TICK);
         quiet.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

@@ -170,7 +170,9 @@ impl IoFailure {
     fn into_read(self, what: &str) -> ProtocolError {
         match self {
             IoFailure::Timeout(d) => ProtocolError::Timeout(format!("{what}: no response within {} ms", d.as_millis())),
-            IoFailure::Transport(e) => ProtocolError::ReadFailed(format!("{what}: {e}")),
+            // The link itself failed (reset, broken pipe, a confused peer):
+            // callers should drop it and connect again.
+            IoFailure::Transport(e) => ProtocolError::ConnectionFailed(format!("{what}: {e}")),
             IoFailure::Closed => ProtocolError::NotConnected,
         }
     }
@@ -178,7 +180,7 @@ impl IoFailure {
     fn into_write(self, what: &str) -> ProtocolError {
         match self {
             IoFailure::Timeout(d) => ProtocolError::Timeout(format!("{what}: no response within {} ms", d.as_millis())),
-            IoFailure::Transport(e) => ProtocolError::WriteFailed(format!("{what}: {e}")),
+            IoFailure::Transport(e) => ProtocolError::ConnectionFailed(format!("{what}: {e}")),
             IoFailure::Closed => ProtocolError::NotConnected,
         }
     }
@@ -842,7 +844,7 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(100)).await;
         let err = client.read(&tags).await.unwrap_err();
         assert!(
-            matches!(err, ProtocolError::ReadFailed(_) | ProtocolError::Timeout(_)),
+            matches!(err, ProtocolError::ConnectionFailed(_) | ProtocolError::Timeout(_)),
             "expected a transport error, got {err:?}"
         );
     }

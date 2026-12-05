@@ -3,6 +3,9 @@
 //! polls, flags as quality, controls (select-before-operate and direct
 //! operate) whose feedback comes back as events, time sync and a restart.
 
+mod common;
+use common::free_port;
+
 use std::time::{Duration, Instant};
 
 use vt_engine::templates;
@@ -11,14 +14,6 @@ use vt_protocol::{
     Dnp3OutstationSpec, Event, EventKind, PointInfo, Quality, Reading, SessionId, SessionSpec,
     SessionState,
 };
-
-/// A TCP port nothing on this machine listens on.
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .map(|address| address.port())
-        .expect("a free TCP port")
-}
 
 /// The engine's events, kept until a test asks for them: two sessions talk at
 /// once, and waiting for one must not lose the other's.

@@ -22,6 +22,7 @@ on:
       - crates/mt-ble/**
       - crates/mt-can/**
       - crates/mt-connect-core/**
+      - crates/mt-mtconnect/**
       - .github/workflows/voltrus-tools.yml
   pull_request:
     paths:
@@ -39,6 +40,7 @@ on:
       - crates/mt-ble/**
       - crates/mt-can/**
       - crates/mt-connect-core/**
+      - crates/mt-mtconnect/**
       - .github/workflows/voltrus-tools.yml
   workflow_dispatch:
 
@@ -97,7 +99,7 @@ jobs:
       # in the repository's workspace (the root CI runs them only on main).
       - name: Test shared protocol crates
         working-directory: .
-        run: cargo test --locked -p mt-dnp3 -p mt-enip -p mt-serial -p mt-s7 -p mt-nats -p mt-ble -p mt-opcua
+        run: cargo test --locked -p mt-modbus -p mt-dnp3 -p mt-enip -p mt-serial -p mt-s7 -p mt-nats -p mt-ble -p mt-opcua -p mt-mtconnect
 
       - name: Build release
         run: cargo build --locked --release -p vt-app

@@ -361,10 +361,15 @@ pub fn confirmed_request_detailed(
                 }
             }
             Ok(_) => continue,
+            // Windows reports an ICMP "port unreachable" for an earlier datagram as a reset
+            // (os error 10054) on the next receive. It is not this request's answer: keep
+            // waiting, so a device that is gone times out the same way on every system.
             Err(e)
                 if matches!(
                     e.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::ConnectionReset
                 ) =>
             {
                 continue
