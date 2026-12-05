@@ -1,9 +1,12 @@
 //! Every simulator started on a port another program holds must stop with a
 //! clear reason, soon, and never claim to be listening.
 
+mod common;
+
 use std::net::{TcpListener, UdpSocket};
 use std::time::{Duration, Instant};
 
+use common::free_port;
 use vt_protocol::{
     BacnetDeviceSpec, Command, Dnp3OutstationSpec, EnipAdapterSpec, EventKind, FocasSimulatorSpec,
     ModbusSlaveSpec, MqttBrokerSpec, MtconnectAgentSpec, NatsServerSpec, OpcuaServerSpec,
@@ -177,9 +180,7 @@ fn every_simulator_on_a_taken_port_says_so() {
 
     // Once the other program lets go, the same port serves.
     drop(holder);
-    let free = TcpListener::bind((LOOPBACK, 0)).expect("a port");
-    let port = free.local_addr().expect("its address").port();
-    drop(free);
+    let port = free_port();
     let (_, spec) = tcp_simulators(port).swap_remove(1);
     assert!(engine.send(Command::Open {
         session: SessionId(200),

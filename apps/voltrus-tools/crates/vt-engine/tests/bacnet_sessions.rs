@@ -2,6 +2,9 @@
 //! engine, the way the app drives them: discovery, the object list, COV and
 //! polling, priority writes and relinquish.
 
+mod common;
+use common::free_port;
+
 use std::time::{Duration, Instant};
 
 use vt_engine::templates;
@@ -9,15 +12,6 @@ use vt_protocol::{
     BacnetClientSpec, BacnetDeviceSpec, BacnetDiscoverSpec, Command, Direction, Event, EventKind,
     PointInfo, Quality, Reading, SessionId, SessionSpec, SessionState,
 };
-
-/// A UDP port nothing on this machine uses, away from 47808 so a BACnet
-/// application on the test machine can't interfere.
-fn free_port() -> u16 {
-    std::net::UdpSocket::bind("0.0.0.0:0")
-        .and_then(|socket| socket.local_addr())
-        .map(|address| address.port())
-        .expect("a free UDP port")
-}
 
 /// The engine's events, kept until a test asks for them: two sessions talk at
 /// once, and waiting for one must not lose the other's.

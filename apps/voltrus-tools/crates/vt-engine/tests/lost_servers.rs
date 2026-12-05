@@ -13,6 +13,9 @@
 //! on each tick never sees either failure and stays "Connected" (the MQTT bug
 //! fixed in 1.1); these tests catch that for every protocol.
 
+mod common;
+use common::free_port;
+
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -35,13 +38,6 @@ const CLIENT: SessionId = SessionId(2);
 /// Longest any one step may take before the test fails. Generous: the
 /// bounds that matter are asserted separately, and CI machines are slow.
 const STEP: Duration = Duration::from_secs(60);
-
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .map(|address| address.port())
-        .expect("a free loopback port")
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
@@ -90,7 +86,9 @@ impl Proxy {
     }
 
     fn start_with(upstream: u16, announce: bool) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("a proxy listener");
+        // A port from the tests' range: while the proxy is down, a socket the
+        // system numbers itself could otherwise take its port.
+        let listener = TcpListener::bind(("127.0.0.1", free_port())).expect("a proxy listener");
         let port = listener.local_addr().expect("its address").port();
         listener.set_nonblocking(true).expect("non-blocking");
         let rewrite = announce.then(|| {
