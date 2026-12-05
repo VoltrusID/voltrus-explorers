@@ -436,7 +436,8 @@ fn bind_error(spec: &SecsGemSimulatorSpec, error: &std::io::Error) -> String {
             spec.port
         ),
         ErrorKind::PermissionDenied => format!(
-            "This Mac does not let the app listen on TCP port {}. Use a port above 1023, e.g. 5600",
+            "{} does not let the app listen on TCP port {}. Use a port above 1023, e.g. 5600",
+            vt_protocol::THIS_COMPUTER_TITLE,
             spec.port
         ),
         ErrorKind::AddrNotAvailable => format!("{} is not an address of this computer", spec.bind),

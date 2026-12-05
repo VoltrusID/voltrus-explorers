@@ -74,5 +74,7 @@
     <Capability Name="internetClient" />
     <Capability Name="privateNetworkClientServer" />
     <rescap:Capability Name="runFullTrust" />
+    <!-- Bluetooth LE scanning and GATT (btleplug over WinRT). -->
+    <DeviceCapability Name="bluetooth" />
   </Capabilities>
 </Package>

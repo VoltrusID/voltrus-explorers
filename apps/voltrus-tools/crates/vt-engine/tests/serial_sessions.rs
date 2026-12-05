@@ -1,13 +1,15 @@
-//! Serial monitors and the virtual serial device talking over real
-//! pseudo-terminal pairs through the engine, the way the app drives them.
+//! Serial monitors and the virtual serial device talking through the
+//! engine, the way the app drives them: over real pseudo-terminal pairs on
+//! macOS and Linux, and over in-app ports (what Windows uses) everywhere.
 //! There is no serial hardware on CI: a pty is the same line discipline a
 //! USB adapter's tty uses, minus the wire.
-#![cfg(unix)]
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
 use mt_serial::pty::VirtualPort;
+#[cfg(unix)]
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use vt_protocol::{
     Command, Direction, Event, EventKind, LineParser, PointInfo, Quality, Reading,
@@ -167,6 +169,7 @@ fn monitor_of(port: &str, parser: LineParser) -> SessionSpec {
 }
 
 /// Read from the device's end until `want` bytes arrived (or 5 s passed).
+#[cfg(unix)]
 fn read_device(
     runtime: &tokio::runtime::Runtime,
     device: &mut VirtualPort,
@@ -187,12 +190,14 @@ fn read_device(
     })
 }
 
+#[cfg(unix)]
 fn write_device(runtime: &tokio::runtime::Runtime, device: &mut VirtualPort, bytes: &[u8]) {
     runtime
         .block_on(device.stream.write_all(bytes))
         .expect("the device end takes the bytes");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_monitor_parses_lines_sends_and_logs_over_a_pty() {
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -323,10 +328,17 @@ fn a_monitor_waits_for_a_port_and_reads_the_virtual_device() {
     engine.until("the device to listen", |engine| {
         matches!(engine.a.state(), Some(SessionState::Listening { .. }))
     });
-    assert!(
-        std::fs::symlink_metadata(&link).is_ok_and(|meta| meta.file_type().is_symlink()),
-        "a link at {link}"
-    );
+    if cfg!(unix) {
+        assert!(
+            std::fs::symlink_metadata(&link).is_ok_and(|meta| meta.file_type().is_symlink()),
+            "a link at {link}"
+        );
+    } else {
+        assert!(
+            vt_engine::in_app_serial::list().contains(&link),
+            "an in-app port {link}"
+        );
+    }
     engine.until("the monitor to find the device", |engine| {
         engine.b.state() == Some(&SessionState::Connected)
     });
@@ -376,6 +388,7 @@ fn a_monitor_waits_for_a_port_and_reads_the_virtual_device() {
         std::fs::symlink_metadata(&link).is_err(),
         "the link is gone"
     );
+    assert!(!vt_engine::in_app_serial::list().contains(&link));
     engine.until("the monitor to lose the port", |engine| {
         matches!(engine.b.state(), Some(SessionState::Reconnecting { .. }))
     });
@@ -385,6 +398,7 @@ fn a_monitor_waits_for_a_port_and_reads_the_virtual_device() {
     });
 }
 
+#[cfg(unix)]
 #[test]
 fn bad_settings_close_with_a_reason() {
     let mut engine = Engine::start();
@@ -445,4 +459,96 @@ fn the_port_list_answers_under_its_request() {
         ports.windows(2).all(|pair| pair[0].path < pair[1].path),
         "{ports:?}"
     );
+}
+
+/// What Windows does for the serial demo, on every OS: a monitor on an
+/// in-app port waits for it, reads what the device end prints, sends to it
+/// and is refused as busy while another monitor has the port.
+#[test]
+fn a_monitor_reads_and_sends_over_an_in_app_port() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    let name = vt_protocol::in_app_port(&unique_alias());
+    let mut engine = Engine::start();
+    engine.send(Command::Open {
+        session: A,
+        spec: monitor_of(&name, LineParser::KeyValue),
+    });
+    engine.until("the monitor to wait for the port", |engine| {
+        matches!(engine.a.state(), Some(SessionState::Reconnecting { reason, .. }) if reason.contains("no simulator"))
+    });
+
+    let mut device = vt_engine::in_app_serial::Listener::bind(&name).expect("the port");
+    engine.until("the monitor to open the port", |engine| {
+        engine.a.state() == Some(&SessionState::Connected)
+    });
+    runtime
+        .block_on(device.write_all(b"T=21.5C RH=40%\r\n"))
+        .expect("printed");
+    engine.until("both values", |engine| {
+        engine.a.value("T") == Some(21.5) && engine.a.value("RH") == Some(40.0)
+    });
+
+    let sent = b"PING\r\n\x00\xFF".to_vec();
+    engine.send(Command::SerialSend {
+        session: A,
+        bytes: sent.clone(),
+    });
+    engine.until("the send to complete", |engine| !engine.a.sent.is_empty());
+    assert_eq!(engine.a.sent[0], Ok(8));
+    let got = runtime.block_on(async {
+        let mut got = Vec::new();
+        let mut buffer = [0u8; 64];
+        while got.len() < sent.len() {
+            let count = tokio::time::timeout(Duration::from_secs(5), device.read(&mut buffer))
+                .await
+                .expect("in time")
+                .expect("read");
+            got.extend_from_slice(&buffer[..count]);
+        }
+        got
+    });
+    assert_eq!(got, sent);
+
+    // A second monitor on the same port waits: the first one has it.
+    engine.send(Command::Open {
+        session: B,
+        spec: monitor_of(&name, LineParser::KeyValue),
+    });
+    engine.until("the second monitor to be refused", |engine| {
+        matches!(engine.b.state(), Some(SessionState::Reconnecting { reason, .. }) if reason.contains("another monitor"))
+    });
+
+    // Bad line settings are refused on an in-app port too.
+    engine.send(Command::Close { session: B });
+    engine.until("the second monitor to close", |engine| {
+        engine.b.state() == Some(&SessionState::Closed { error: None })
+    });
+    engine.b = Seen::default();
+    engine.send(Command::Open {
+        session: B,
+        spec: SessionSpec::SerialMonitor(SerialMonitorSpec {
+            link: SerialLink {
+                port: name.clone(),
+                data_bits: 9,
+                ..SerialLink::default()
+            },
+            ..SerialMonitorSpec::default()
+        }),
+    });
+    engine.until("the bad settings refused", |engine| {
+        matches!(engine.b.state(), Some(SessionState::Closed { error: Some(error) }) if error.contains("data bits"))
+    });
+
+    // Stopping the device: the monitor loses the port and waits again.
+    drop(device);
+    engine.until("the monitor to lose the port", |engine| {
+        matches!(engine.a.state(), Some(SessionState::Reconnecting { .. }))
+    });
+    engine.send(Command::Close { session: A });
+    engine.until("the monitor to close", |engine| {
+        engine.a.state() == Some(&SessionState::Closed { error: None })
+    });
 }

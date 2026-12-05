@@ -1194,7 +1194,11 @@ fn key_buttons(
         ),
         (_, Licence::Unlocked) => (
             vec![remove.into_any_element(), spacer(), done.into_any_element()],
-            Some("Removing the key frees it to activate on another Mac."),
+            Some(if cfg!(target_os = "macos") {
+                "Removing the key frees it to activate on another Mac."
+            } else {
+                "Removing the key frees it to activate on another computer."
+            }),
         ),
         _ => (vec![spacer(), done.into_any_element()], None),
     }

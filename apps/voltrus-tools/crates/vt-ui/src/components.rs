@@ -85,8 +85,9 @@ impl Button {
         self
     }
 
+    /// Shortcuts in it (`⌘B`) are spelled for the platform (`Ctrl+B`).
     pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
-        self.tooltip = Some(text.into());
+        self.tooltip = Some(crate::shortcut(&text.into()).into());
         self
     }
 
@@ -216,8 +217,9 @@ impl IconButton {
         self
     }
 
+    /// Shortcuts in it (`⌘B`) are spelled for the platform (`Ctrl+B`).
     pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
-        self.tooltip = Some(text.into());
+        self.tooltip = Some(crate::shortcut(&text.into()).into());
         self
     }
 
@@ -567,8 +569,9 @@ pub fn section_label(text: impl Into<SharedString>, cx: &App) -> impl IntoElemen
         .child(text.into().to_uppercase())
 }
 
-/// A keyboard shortcut hint, e.g. `⌘K`.
+/// A keyboard shortcut hint, e.g. `⌘K` (`Ctrl+K` off macOS).
 pub fn kbd(keys: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+    let keys: SharedString = crate::shortcut(&keys.into()).into();
     let theme = theme(cx);
     div()
         .flex_none()
@@ -580,7 +583,7 @@ pub fn kbd(keys: impl Into<SharedString>, cx: &App) -> impl IntoElement {
         .text_size(FONT_CAPTION)
         .text_color(theme.fg_muted)
         .font_family(MONO)
-        .child(keys.into())
+        .child(keys)
 }
 
 /// A labelled form row: the label above, the control below.

@@ -300,7 +300,13 @@ pub fn client(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                     ),
             )
             .child(hint(
-                "candleLight firmware (CANable in gs_usb mode, CANtact, Geschwister Schneider), driven over USB without a driver.",
+                if cfg!(windows) {
+                    "candleLight firmware (CANable in gs_usb mode, CANtact, Geschwister Schneider) over WinUSB, \
+                     which Windows installs by itself for candleLight. A clone that shows no adapter needs WinUSB \
+                     from Zadig: see the Windows notes. SLCAN needs no driver at all."
+                } else {
+                    "candleLight firmware (CANable in gs_usb mode, CANtact, Geschwister Schneider), driven over USB without a driver."
+                },
                 cx,
             ))
             .into_any_element(),
@@ -435,7 +441,18 @@ pub fn client(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
         .flex_col()
         .gap(SPACE_7)
         .child(field("Name", editor.name.clone(), cx))
-        .child(group("Adapter", cx).child(kinds).child(settings))
+        .child(
+            group("Adapter", cx)
+                .child(kinds)
+                // SocketCAN is a Linux kernel interface: not offered here.
+                .when(!cfg!(target_os = "linux"), |this| {
+                    this.child(hint(
+                        "SocketCAN is Linux only. Here, use SLCAN (no driver needed) or gs_usb.",
+                        cx,
+                    ))
+                })
+                .child(settings),
+        )
         .child(adapter_picker(editor, cx))
         .children(rates)
         .child(checkbox(

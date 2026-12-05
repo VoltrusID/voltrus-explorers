@@ -48,6 +48,8 @@ compile_error!(
 
 pub mod account;
 pub mod app_store;
+#[cfg(any(test, all(windows, any(feature = "license", feature = "connect"))))]
+mod credentials;
 pub mod license;
 pub mod pricing;
 #[cfg(feature = "connect")]
@@ -626,10 +628,16 @@ pub trait MarkStore {
     fn write(&self, marks: Marks) -> io::Result<()>;
 }
 
-/// The Keychain in store and licence builds for macOS; elsewhere nothing is
-/// sold, so nothing is kept.
+/// The Keychain in store and licence builds for macOS, Windows Credential
+/// Manager in licence builds for Windows; elsewhere nothing is sold, so
+/// nothing is kept.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemMarks;
+
+#[cfg(all(feature = "license", windows))]
+fn windows_marks() -> credentials::CredentialStore<credentials::WindowsCredentials> {
+    credentials::CredentialStore::new(credentials::MARKS_SERVICE, credentials::WindowsCredentials)
+}
 
 impl MarkStore for SystemMarks {
     fn read(&self) -> Option<Marks> {
@@ -637,7 +645,14 @@ impl MarkStore for SystemMarks {
         {
             keychain::read()
         }
-        #[cfg(not(all(any(feature = "store", feature = "license"), target_os = "macos")))]
+        #[cfg(all(feature = "license", windows))]
+        {
+            windows_marks().read()
+        }
+        #[cfg(not(any(
+            all(any(feature = "store", feature = "license"), target_os = "macos"),
+            all(feature = "license", windows)
+        )))]
         {
             None
         }
@@ -648,7 +663,14 @@ impl MarkStore for SystemMarks {
         {
             keychain::write(marks)
         }
-        #[cfg(not(all(any(feature = "store", feature = "license"), target_os = "macos")))]
+        #[cfg(all(feature = "license", windows))]
+        {
+            windows_marks().write(marks)
+        }
+        #[cfg(not(any(
+            all(any(feature = "store", feature = "license"), target_os = "macos"),
+            all(feature = "license", windows)
+        )))]
         {
             let _ = marks;
             Ok(())

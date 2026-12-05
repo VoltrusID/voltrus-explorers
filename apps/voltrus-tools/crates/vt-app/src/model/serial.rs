@@ -446,11 +446,20 @@ impl AppModel {
                         .get(&saved.id)
                         .is_some_and(|live| live.state.is_live()) =>
                 {
-                    Some(SerialPortInfo {
-                        path: device.path(),
-                        kind: "Simulator".into(),
-                        description: saved.name.clone(),
-                    })
+                    {
+                        let path = device.path();
+                        // Windows: an in-app port, which only this app opens.
+                        let kind = if vt_protocol::is_in_app_port(&path) {
+                            "Virtual port"
+                        } else {
+                            "Simulator"
+                        };
+                        Some(SerialPortInfo {
+                            path,
+                            kind: kind.into(),
+                            description: saved.name.clone(),
+                        })
+                    }
                 }
                 _ => None,
             })
@@ -547,6 +556,11 @@ impl AppModel {
         device: &SerialDeviceSpec,
         cx: &mut Context<Self>,
     ) {
+        // A Windows device on a COM port has it open itself: its monitor
+        // opens the other end of the com0com pair, which only the user knows.
+        if vt_protocol::is_com_port(&device.path()) {
+            return;
+        }
         let monitor = self.workspace.add_connection(
             format!("{name} monitor"),
             SessionSpec::SerialMonitor(device.monitor()),

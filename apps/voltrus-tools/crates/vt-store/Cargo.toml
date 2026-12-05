@@ -21,9 +21,11 @@ store = ["dep:security-framework", "connect"]
 # activated against the download worker (src/license.rs). Exclusive with
 # `store`.
 license = ["dep:security-framework", "dep:reqwest", "dep:tokio", "dep:uuid", "connect"]
+# On Windows both sold builds keep their secrets (the trial's marks, a licence
+# key, the sign-in) in Credential Manager (src/credentials.rs).
 # Sign in with Voltrus and read the account's Pro subscription (src/account.rs),
 # through mt-connect-core. Both sold builds turn it on.
-connect = ["dep:mt-connect-core", "dep:tokio", "dep:ed25519-dalek", "dep:base64"]
+connect = ["dep:mt-connect-core", "dep:tokio", "dep:ed25519-dalek", "dep:base64", "dep:keyring"]
 
 [dependencies]
 serde.workspace = true
@@ -40,6 +42,10 @@ raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = { version = "3", optional = true }
+
+# Windows Credential Manager (generic credentials), the Keychain's place there.
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", optional = true, default-features = false, features = ["windows-native"] }
 
 [build-dependencies]
 serde_json.workspace = true

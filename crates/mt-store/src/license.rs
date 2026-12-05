@@ -560,7 +560,7 @@ mod tests {
 
     #[tokio::test]
     async fn seat_limit_text_is_kept_and_relocate_uses_the_move_endpoint() {
-        let text = "This licence is active on another Mac. Move licence here to use it on this one.";
+        let text = "This licence is already active on another device (Studio PC). Move licence here to use it on this one.";
         let server = MockServer::start(move |r| match r.path.as_str() {
             "/license/move" => ok_activation(r),
             _ => (200, format!(r#"{{"valid":false,"code":"seat_limit","error":"{text}"}}"#)),

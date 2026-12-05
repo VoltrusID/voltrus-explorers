@@ -195,7 +195,10 @@ fn bind_error(spec: &MtconnectAgentSpec, error: &MtConnectError) -> String {
             "TCP port {port} is in use by another program. Stop it, or give the simulator another port"
         )
     } else if text.contains("ermission denied") {
-        "This Mac does not let the app listen on that port. Use a port above 1023, e.g. 5100".into()
+        format!(
+            "{} does not let the app listen on that port. Use a port above 1023, e.g. 5100",
+            vt_protocol::THIS_COMPUTER_TITLE
+        )
     } else {
         text
     }

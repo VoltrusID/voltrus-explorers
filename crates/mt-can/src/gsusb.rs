@@ -354,6 +354,40 @@ fn usb_err(what: &str, e: impl std::fmt::Display) -> CanError {
     CanError::Adapter(format!("{what}: {e}"))
 }
 
+/// Where the Windows driver setup for gs_usb adapters is explained.
+pub const WINDOWS_DRIVER_HELP: &str =
+    "https://github.com/VoltrusID/voltrus-explorers/blob/main/apps/voltrus-tools/docs/windows.md#usb-can-adapters-gs_usb";
+
+/// What to tell the user when the adapter can't be claimed. On Windows nusb talks to the device
+/// through WinUSB: an adapter bound to another driver (or none) is `Unsupported` (or its interface
+/// `NotFound`), which Zadig fixes. candleLight firmware asks Windows for WinUSB itself, so this
+/// mostly means a clone or a driver someone installed by hand.
+fn claim_failure(kind: nusb::ErrorKind, detail: &str, windows: bool) -> String {
+    use nusb::ErrorKind as K;
+    if !windows {
+        return format!("cannot claim the adapter (is another program, or the Linux gs_usb driver, using it?): {detail}");
+    }
+    match kind {
+        K::Unsupported | K::NotFound => format!(
+            "Windows has not given the adapter the WinUSB driver ({detail}). Install WinUSB for it with Zadig \
+             (interface 0), then plug it in again: {WINDOWS_DRIVER_HELP}"
+        ),
+        K::Busy | K::PermissionDenied => {
+            format!("another program has the adapter open ({detail}); close it and try again")
+        }
+        _ => format!("cannot claim the adapter: {detail}"),
+    }
+}
+
+/// A note for the adapter picker when Windows has bound a device to a driver nusb can't use.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn windows_driver_note(driver: Option<&str>) -> &'static str {
+    match driver {
+        Some(d) if d.eq_ignore_ascii_case("winusb") || d.eq_ignore_ascii_case("usbccgp") => "",
+        _ => " (needs the WinUSB driver: see the Windows notes)",
+    }
+}
+
 fn device_key(d: &nusb::DeviceInfo) -> String {
     d.serial_number().map(str::to_string).unwrap_or_else(|| format!("{:04X}:{:04X}@{:?}", d.vendor_id(), d.product_id(), d.id()))
 }
@@ -366,7 +400,11 @@ pub async fn list_devices() -> Result<Vec<GsUsbDevice>, CanError> {
         .map(|d| {
             let name = d.product_string().or(d.manufacturer_string()).unwrap_or("gs_usb adapter").to_string();
             let serial = d.serial_number().map(|s| format!(" {s}")).unwrap_or_default();
-            GsUsbDevice { id: device_key(&d), description: format!("{name}{serial}"), vid: d.vendor_id(), pid: d.product_id() }
+            #[cfg(windows)]
+            let note = windows_driver_note(d.driver());
+            #[cfg(not(windows))]
+            let note = "";
+            GsUsbDevice { id: device_key(&d), description: format!("{name}{serial}{note}"), vid: d.vendor_id(), pid: d.product_id() }
         })
         .collect())
 }
@@ -409,11 +447,20 @@ async fn open_device(id: Option<&str>, channel: u8) -> Result<Opened, CanError> 
     }
     .ok_or_else(|| CanError::Adapter("the gs_usb adapter is not plugged in (or another app has it open)".into()))?;
     let product = info.product_string().unwrap_or("gs_usb adapter").to_string();
-    let device = info.open().await.map_err(|e| usb_err("cannot open the adapter", e))?;
-    // Interface 0 carries the CAN channels; on Linux the kernel's gs_usb driver has it, so detach it.
-    let iface = device.detach_and_claim_interface(0).await.map_err(|e| {
-        usb_err("cannot claim the adapter (is another program, or the Linux gs_usb driver, using it?)", e)
+    let device = info.open().await.map_err(|e| {
+        if cfg!(windows) {
+            CanError::Adapter(claim_failure(e.kind(), &e.to_string(), true))
+        } else {
+            usb_err("cannot open the adapter", e)
+        }
     })?;
+    // Interface 0 carries the CAN channels; on Linux the kernel's gs_usb driver has it, so detach it.
+    // On Windows it is a WinUSB interface (the whole device, or a child of the composite device
+    // when candleLight also offers DFU on interface 1); nusb finds either.
+    let iface = device
+        .detach_and_claim_interface(0)
+        .await
+        .map_err(|e| CanError::Adapter(claim_failure(e.kind(), &e.to_string(), cfg!(windows))))?;
     let desc = iface.descriptor().ok_or_else(|| CanError::Adapter("the adapter has no interface descriptor".into()))?;
     let mut ep_in = None;
     let mut ep_out = None;
@@ -637,6 +684,22 @@ pub(crate) async fn open(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_claim_failures_point_at_the_winusb_driver() {
+        use nusb::ErrorKind as K;
+        let driver = claim_failure(K::Unsupported, "incompatible driver is installed for this device", true);
+        assert!(driver.contains("WinUSB") && driver.contains("Zadig"), "{driver}");
+        assert!(driver.ends_with(WINDOWS_DRIVER_HELP), "{driver}");
+        assert!(claim_failure(K::NotFound, "Interface not found", true).contains("Zadig"));
+        assert!(claim_failure(K::Busy, "in use", true).contains("another program"));
+        // Elsewhere the message stays what it was.
+        assert!(claim_failure(K::Unsupported, "x", false).starts_with("cannot claim the adapter (is another program"));
+        assert_eq!(windows_driver_note(Some("WinUSB")), "");
+        assert_eq!(windows_driver_note(Some("usbccgp")), "");
+        assert!(windows_driver_note(Some("usbser")).contains("WinUSB"));
+        assert!(windows_driver_note(None).contains("WinUSB"));
+    }
 
     /// STM32F072 candleLight: 48 MHz, bxCAN limits.
     const F0: TimingConst = TimingConst { tseg1_min: 1, tseg1_max: 16, tseg2_min: 1, tseg2_max: 8, sjw_max: 4, brp_min: 1, brp_max: 1024, brp_inc: 1 };
