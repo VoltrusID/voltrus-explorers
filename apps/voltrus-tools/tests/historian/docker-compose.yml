@@ -1,0 +1,32 @@
+# Databases for the historian integration tests (crates/mt-historian/tests, run with HISTORIAN_IT=1).
+#
+#   docker compose -f apps/voltrus-tools/tests/historian/docker-compose.yml up -d --wait
+#   HISTORIAN_IT=1 cargo test -p mt-historian
+#   docker compose -f apps/voltrus-tools/tests/historian/docker-compose.yml down -v
+#
+# Ports are on 127.0.0.1 only. See apps/voltrus-tools/docs/historian.md, "Test setup".
+name: voltrus-historian-it
+
+services:
+  # The Ignition SQL historian's tables with hand-written rows (ignition/pg-fixture.sql). TLS on, with
+  # the image's self-signed certificate, so the tests cover both plain and TLS connections.
+  ignition-pg:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: test
+      POSTGRES_DB: ignition
+    command:
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem
+      - -c
+      - ssl_key_file=/etc/ssl/private/ssl-cert-snakeoil.key
+    ports: ["127.0.0.1:55432:5432"]
+    volumes: [./ignition/pg-fixture.sql:/docker-entrypoint-initdb.d/init.sql:ro]
+    healthcheck:
+      # Over TCP: while the init script runs, the server listens on its socket only.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d ignition"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
