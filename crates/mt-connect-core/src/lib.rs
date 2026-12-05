@@ -6,8 +6,11 @@
 //! app opens the system browser and hands the `voltrus-<slug>://connect` deep link to
 //! [`session::Session::complete_sign_in`].
 //!
+//! [`ai`] is the Connect AI assistant client (register maps, diagnosis, ...).
+//!
 //! Used by `mt-connect` (the Tauri explorer apps) and by Voltrus Tools (GPUI).
 
+pub mod ai;
 pub mod api;
 pub mod error;
 pub mod model;

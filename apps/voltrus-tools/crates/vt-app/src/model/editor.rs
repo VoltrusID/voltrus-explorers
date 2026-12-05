@@ -161,7 +161,9 @@ pub struct BlockRow {
     pub count: Entity<TextInput>,
     pub area: Area,
     pub data_type: DataType,
-    unit: String,
+    pub unit: String,
+    /// From a register map; 1 for none.
+    pub scale: f64,
 }
 
 pub struct Editor {
@@ -207,6 +209,9 @@ pub struct Editor {
     pub cnc: CncFields,
     pub secsgem: SecsGemFields,
     pub can: CanFields,
+    /// "Find register map…": the AI register-map panel, shown in place of
+    /// the Modbus form while open.
+    pub register_map: Option<Box<super::register_map::RegisterMapPanel>>,
 }
 
 fn input(
@@ -437,6 +442,7 @@ impl Editor {
             cnc,
             secsgem,
             can,
+            register_map: None,
         };
         for block in master.blocks {
             editor.push_block(block, window, cx);
@@ -527,11 +533,22 @@ impl Editor {
             area: block.area,
             data_type: block.data_type,
             unit: block.unit,
+            scale: block.scale,
         };
         for field in [row.name.clone(), row.start.clone(), row.count.clone()] {
             self.watch(&field, window, cx);
         }
         self.blocks.push(row);
+    }
+
+    /// A block from a register map, after the others.
+    pub fn push_mapped_block(
+        &mut self,
+        block: BlockForm,
+        window: &mut Window,
+        cx: &mut Context<AppModel>,
+    ) {
+        self.push_block(block, window, cx);
     }
 
     pub fn add_block(&mut self, window: &mut Window, cx: &mut Context<AppModel>) {
@@ -549,6 +566,7 @@ impl Editor {
                 count: row.count.read(cx).value().to_owned(),
                 data_type: row.data_type,
                 unit: row.unit.clone(),
+                scale: row.scale,
             })
             .collect()
     }

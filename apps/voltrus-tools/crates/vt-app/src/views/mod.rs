@@ -24,6 +24,7 @@ mod palette;
 pub mod pane;
 mod points;
 mod publish;
+mod register_map;
 mod s7;
 pub mod sidebar;
 mod splits;

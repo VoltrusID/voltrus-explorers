@@ -31,6 +31,7 @@ impl Default for ModbusMasterSpec {
                 count: 10,
                 data_type: DataType::U16,
                 unit: String::new(),
+                scale: 1.0,
             }],
         }
     }
@@ -114,7 +115,7 @@ impl Parity {
 }
 
 /// A run of consecutive values of one type in one area.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RegisterBlock {
     pub name: String,
     pub area: Area,
@@ -126,6 +127,19 @@ pub struct RegisterBlock {
     /// Engineering unit of every value, e.g. from a device template.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub unit: String,
+    /// Engineering value = register value x `scale` (registers only; 1 for
+    /// none), e.g. 0.1 from a register map.
+    #[serde(default = "unit_scale", skip_serializing_if = "is_unit_scale")]
+    pub scale: f64,
+}
+
+fn unit_scale() -> f64 {
+    1.0
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref, clippy::float_cmp)]
+fn is_unit_scale(scale: &f64) -> bool {
+    *scale == 1.0
 }
 
 impl RegisterBlock {
@@ -335,6 +349,7 @@ mod tests {
             count,
             data_type,
             unit: String::new(),
+            scale: 1.0,
         }
     }
 
@@ -356,6 +371,22 @@ mod tests {
             block(Area::Holding, 65_535, 1, DataType::U16).end_address(),
             Some(65_535)
         );
+    }
+
+    #[test]
+    fn a_scale_of_one_is_not_saved_and_old_blocks_read_as_unscaled() {
+        let plain = block(Area::Holding, 0, 1, DataType::U16);
+        let json = serde_json::to_value(&plain).unwrap();
+        assert!(json.get("scale").is_none());
+        let back: RegisterBlock = serde_json::from_value(json).unwrap();
+        assert!((back.scale - 1.0).abs() < f64::EPSILON);
+        let scaled = RegisterBlock {
+            scale: 0.01,
+            ..plain
+        };
+        let back: RegisterBlock =
+            serde_json::from_value(serde_json::to_value(&scaled).unwrap()).unwrap();
+        assert_eq!(back, scaled);
     }
 
     #[test]

@@ -112,6 +112,7 @@ pub fn master_for(
                 DataType::F32
             },
             unit: register.unit.clone(),
+            scale: 1.0,
         });
         address += if register.is_counter { 4 } else { 2 };
     }

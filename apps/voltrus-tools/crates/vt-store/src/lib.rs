@@ -47,6 +47,7 @@ compile_error!(
 );
 
 pub mod account;
+pub mod ai;
 pub mod app_store;
 pub mod cloud;
 pub mod connection_vault;

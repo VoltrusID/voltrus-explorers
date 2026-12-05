@@ -1,0 +1,101 @@
+{
+  "task": "register_map_lookup",
+  "model": "@cf/qwen/qwen3-30b-a3b-fp8",
+  "result": {
+    "status": "found",
+    "blocks": [
+      {
+        "name": "Voltage L1-N",
+        "area": "holding",
+        "address": 3027,
+        "quantity": 6,
+        "type": "float32",
+        "word_order": "big",
+        "unit": "V",
+        "documented_address": "3028",
+        "note": "L1-N, L2-N and L3-N in a row.",
+        "confidence": "high",
+        "source": {
+          "origin": "user",
+          "title": "Supplied by you",
+          "vendor": false,
+          "page": "4",
+          "quote": "3028 Voltage L1-N float32 V"
+        }
+      },
+      {
+        "name": "Frequency",
+        "area": "holding",
+        "address": 3109,
+        "quantity": 1,
+        "type": "uint16",
+        "word_order": "big",
+        "scale": 0.01,
+        "unit": "Hz",
+        "documented_address": "3110",
+        "confidence": "medium",
+        "source": {
+          "origin": "user",
+          "title": "Supplied by you",
+          "vendor": false,
+          "quote": "3110 Frequency uint16 x0.01 Hz"
+        }
+      },
+      {
+        "name": "Active energy",
+        "area": "input",
+        "address": 2699,
+        "quantity": 2,
+        "type": "int32",
+        "word_order": "little",
+        "scale": 0.1,
+        "unit": "kWh",
+        "documented_address": "2700",
+        "confidence": "low",
+        "note": "Word order not stated; low word first is common on this meter family.",
+        "source": {
+          "origin": "user",
+          "title": "Supplied by you",
+          "vendor": false,
+          "quote": "2700 Active energy int32 kWh"
+        }
+      },
+      {
+        "name": "Relay",
+        "area": "coil",
+        "address": 0,
+        "quantity": 4,
+        "type": "uint16",
+        "word_order": "big",
+        "documented_address": "00001",
+        "confidence": "medium",
+        "source": {
+          "origin": "user",
+          "title": "Supplied by you",
+          "vendor": false,
+          "quote": "00001 Relay 1 to 4"
+        }
+      },
+      {
+        "name": "Energy counter",
+        "area": "holding",
+        "address": 3203,
+        "quantity": 4,
+        "type": "int64",
+        "word_order": "big",
+        "confidence": "high"
+      }
+    ],
+    "sources": [
+      { "title": "Supplied by you", "vendor": false }
+    ],
+    "notes": "Table is 1-based."
+  },
+  "usage": { "prompt_tokens": 812, "completion_tokens": 344 },
+  "quota": {
+    "period": "2026-12",
+    "resets_at": 1798761600000,
+    "text": { "used": 1, "limit": 300, "remaining": 299 },
+    "image": { "used": 0, "limit": 30, "remaining": 30 }
+  }
+}
