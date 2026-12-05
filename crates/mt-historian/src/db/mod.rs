@@ -4,6 +4,7 @@
 //! [`pg::PgDb`], MySQL/MariaDB [`mysql::MysqlDb`]. SQL Server (`tiberius`) and the SQLite demo
 //! historian (`rusqlite`) slot in as further implementations.
 
+pub mod mssql;
 pub mod mysql;
 pub mod pg;
 
@@ -194,6 +195,8 @@ pub enum Dialect {
     Postgres,
     /// MySQL 8 and MariaDB 10.2+ (window functions).
     Mysql,
+    /// SQL Server 2012+ (`OFFSET … FETCH`).
+    Mssql,
 }
 
 impl Dialect {
@@ -202,6 +205,7 @@ impl Dialect {
         match self {
             Dialect::Postgres => format!("\"{}\"", ident.replace('"', "\"\"")),
             Dialect::Mysql => format!("`{}`", ident.replace('`', "``")),
+            Dialect::Mssql => format!("[{}]", ident.replace(']', "]]")),
         }
     }
 
@@ -211,21 +215,23 @@ impl Dialect {
     pub fn param(self, n: usize) -> String {
         match self {
             Dialect::Postgres | Dialect::Mysql => format!("${n}"),
+            Dialect::Mssql => format!("@P{n}"),
         }
     }
 
     /// `LIKE` with `\` as the escape character (what [`crate::SearchQuery::contains`] writes). PostgreSQL
-    /// and MySQL escape with `\` by default.
+    /// and MySQL escape with `\` by default; SQL Server has no default.
     pub fn like(self, left: &str, right: &str) -> String {
         match self {
             Dialect::Postgres | Dialect::Mysql => format!("{left} LIKE {right}"),
+            Dialect::Mssql => format!("{left} LIKE {right} ESCAPE '\\'"),
         }
     }
 
     /// Integer division of two integer expressions.
     pub fn int_div(self, left: &str, right: &str) -> String {
         match self {
-            Dialect::Postgres => format!("{left} / {right}"),
+            Dialect::Postgres | Dialect::Mssql => format!("{left} / {right}"),
             Dialect::Mysql => format!("{left} DIV {right}"),
         }
     }
@@ -391,6 +397,9 @@ mod tests {
             Dialect::Mysql.int_div("t_stamp", "60000"),
             "t_stamp DIV 60000"
         );
+        assert_eq!(Dialect::Mssql.quote("odd]name"), "[odd]]name]");
+        assert_eq!(Dialect::Mssql.param(2), "@P2");
+        assert_eq!(Dialect::Mssql.like("a", "b"), "a LIKE b ESCAPE '\\'");
     }
 
     #[test]

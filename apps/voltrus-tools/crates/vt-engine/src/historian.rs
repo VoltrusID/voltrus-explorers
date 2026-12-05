@@ -159,6 +159,9 @@ async fn open(
                 HistorianDbKind::Mysql => {
                     Ignition::connect_mysql(&config, options, Some(observer)).await
                 }
+                HistorianDbKind::Mssql => {
+                    Ignition::connect_mssql(&config, options, Some(observer)).await
+                }
             };
             Arc::new(ignition.map_err(|e| e.to_string())?)
         }

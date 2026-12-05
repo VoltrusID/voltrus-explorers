@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 pub const HISTORIAN_PG_PORT: u16 = 5432;
 /// Default MySQL / MariaDB port.
 pub const HISTORIAN_MYSQL_PORT: u16 = 3306;
+/// Default SQL Server port.
+pub const HISTORIAN_MSSQL_PORT: u16 = 1433;
 
 /// Which database the historian lives in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,6 +19,8 @@ pub enum HistorianDbKind {
     Postgres,
     /// MySQL 8 or MariaDB 10.2+ (the Ignition historian only).
     Mysql,
+    /// SQL Server 2012+ with a SQL login (the Ignition historian only).
+    Mssql,
 }
 
 impl HistorianDbKind {
@@ -24,6 +28,7 @@ impl HistorianDbKind {
         match self {
             HistorianDbKind::Postgres => HISTORIAN_PG_PORT,
             HistorianDbKind::Mysql => HISTORIAN_MYSQL_PORT,
+            HistorianDbKind::Mssql => HISTORIAN_MSSQL_PORT,
         }
     }
 
@@ -31,6 +36,7 @@ impl HistorianDbKind {
         match self {
             HistorianDbKind::Postgres => "PostgreSQL",
             HistorianDbKind::Mysql => "MySQL / MariaDB",
+            HistorianDbKind::Mssql => "SQL Server",
         }
     }
 }
@@ -357,6 +363,7 @@ mod tests {
         let text = serde_json::to_string(&my).expect("json");
         assert!(text.contains("\"kind\":\"mysql\""), "{text}");
         assert_eq!(HistorianDbKind::Mysql.default_port(), 3306);
+        assert_eq!(HistorianDbKind::Mssql.default_port(), 1433);
 
         let ts = HistorianSpec {
             backend: HistorianBackend::TimeSeries {

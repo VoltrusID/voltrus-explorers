@@ -816,17 +816,17 @@ In developer-days for one developer who knows the codebase:
 Phase 1, as built so far (no screens yet; nothing appears in any release build):
 
 - `crates/mt-historian`: the `Historian` trait, a read-only SQL layer (`db::Db`: PostgreSQL over
-  tokio-postgres, MySQL 8 / MariaDB 10.2+ over mysql_async, both with rustls), the Ignition driver on
-  PostgreSQL and MySQL/MariaDB, and the Timescale / PostgreSQL mapping driver.
+  tokio-postgres, MySQL 8 / MariaDB 10.2+ over mysql_async, SQL Server 2012+ over tiberius 0.13, all
+  with rustls), the Ignition driver on all three, and the Timescale / PostgreSQL mapping driver.
 - vt-protocol and vt-engine: the session (`SessionSpec::HistorianClient`, `Command::Historian`,
   `EventKind::Historian`), behind a Cargo feature, `historian`, on both crates. The app does not
   enable it; the screens' PR turns it on in vt-app once phase 1 is complete. `Protocol::Historian`
   is not in `Protocol::ALL` until then.
 - Tests: unit tests in ci.yml; the Docker integration tests and the feature build in
   `.github/workflows/historian.yml` (Linux). The Ignition cases (`tests/common/ignition.rs`) run
-  unchanged on every database: PostgreSQL 16, MySQL 8.4 and MariaDB 11.4 so far.
+  unchanged on every database: PostgreSQL 16, MySQL 8.4, MariaDB 11.4 and SQL Server 2022.
 
-Left for phase 1: Ignition on SQL Server, export, the SQLite demo historian, the vault secret, and every screen (editor, tag
+Left for phase 1: export, the SQLite demo historian, the vault secret, and every screen (editor, tag
 picker, range trend, table, device view, compare with live, licence split).
 
 Differences from this note, decided while building:
@@ -851,6 +851,18 @@ Differences from this note, decided while building:
   short-lived second connection with the same login (a user may kill their own statements).
   MySQL 5.7 is not supported: the seed and latest-value queries need window functions.
 - TLS on MySQL trusts the system store plus the webpki roots and the CA file.
+- SQL Server: tiberius 0.13 has a cancel call after all (`cancel_query`, a TDS Attention), so cancel
+  and the client-side query timeout stop the batch on the server; only when the Attention is not
+  acknowledged within 5 s is the connection dropped (and reopened by the next statement). A statement
+  whose future was dropped (the engine aborts a read's task before cancelling) leaves the connection
+  marked dirty: the cancel handle, or else the next statement, sends the Attention first. The session
+  asks for read-only application intent (followed once if an availability group routes it), runs at
+  `READ COMMITTED`, and placeholders are `@Pn`; limits are `OFFSET 0 ROWS FETCH NEXT n ROWS ONLY`,
+  which also limits a whole `UNION`. TLS "off" still encrypts the login, as SQL Server requires.
+- SQL Server logins only. Windows (NTLM) and Kerberos logins are **not supported yet**: tiberius has
+  them (`winauth` on Windows, `sspi-rs` NTLM on Unix, `integrated-auth-gssapi`), but there is no
+  domain-joined SQL Server to test against. This is the main gap for plants that allow only Windows
+  logins (see Risks).
 - The Ignition fixture is hand-written. Nothing has been recorded from a real 8.1 or 8.3 gateway
   yet, so 8.3 rests on the 8.1 schema docs.
 
