@@ -1,18 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- EtherCAT Explorer: one frame running out through a line of devices and back through them (processing on the
-       fly), in the MacTools line-art style (black square, one green). -->
-  <rect width="1024" height="1024" fill="#000"/>
-  <g fill="none" stroke="#04DD3C" stroke-width="24" stroke-linecap="round" stroke-linejoin="round">
-    <!-- devices -->
-    <rect x="150" y="560" width="170" height="250" rx="22"/>
-    <rect x="427" y="560" width="170" height="250" rx="22"/>
-    <rect x="704" y="560" width="170" height="250" rx="22"/>
-    <!-- outgoing path through every device -->
-    <path d="M96 640 H900"/>
-    <!-- turn-around at the last device and the way back -->
-    <path d="M900 640 Q960 640 960 685 Q960 730 900 730 H96" stroke-width="14"/>
-    <!-- the frame riding the line -->
-    <rect x="236" y="606" width="96" height="68" rx="10" fill="#04DD3C"/>
-  </g>
-  <text x="512" y="400" font-family="Plus Jakarta Sans, DejaVu Sans, sans-serif" font-weight="800" font-size="190" fill="#04DD3C" text-anchor="middle">ECAT</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"><defs><linearGradient id="vi-ethercat-explorer-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#00e676"/><stop offset="1" stop-color="#00b8a9"/></linearGradient><radialGradient id="vi-ethercat-explorer-s" cx="0.15" cy="0.1" r="0.9"><stop offset="0" stop-color="#fff" stop-opacity="0.22"/><stop offset="0.6" stop-color="#fff" stop-opacity="0"/></radialGradient><clipPath id="vi-ethercat-explorer-c"><rect width="128" height="128" rx="26"/></clipPath></defs><g clip-path="url(#vi-ethercat-explorer-c)"><rect width="128" height="128" fill="url(#vi-ethercat-explorer-g)"/><rect width="128" height="128" fill="url(#vi-ethercat-explorer-s)"/><path d="M18 -2 L64 50 L110 -2 Z" fill="#000" fill-opacity="0.16"/><path d="M20.5 22 L64 71 L107.5 22" fill="none" stroke="#000" stroke-opacity="0.30" stroke-width="5"/><circle cx="15" cy="16" r="6.5" fill="none" stroke="#000" stroke-opacity="0.30" stroke-width="4.5"/><circle cx="113" cy="16" r="6.5" fill="none" stroke="#000" stroke-opacity="0.30" stroke-width="4.5"/></g><rect x="22" y="34" width="84" height="72" rx="6" fill="#08080a"/><path d="M33.66 95.0V67.64H51.519999999999996V72.46600000000001H38.828V78.318H49.239999999999995V83.144H38.828V90.174H51.519999999999996V95.0Z M67.442 95.57Q63.338 95.57 60.3645 93.78399999999999Q57.391 91.998 55.7855 88.787Q54.18 85.576 54.18 81.32Q54.18 77.064 55.7855 73.853Q57.391 70.642 60.3645 68.856Q63.338 67.07 67.442 67.07Q72.154 67.07 75.3555 69.407Q78.557 71.744 79.868 75.73400000000001L74.662 77.178Q73.902 74.689 72.09700000000001 73.3115Q70.292 71.934 67.442 71.934Q64.839 71.934 63.1005 73.09299999999999Q61.361999999999995 74.252 60.488 76.36099999999999Q59.614 78.47 59.614 81.32Q59.614 84.17 60.488 86.279Q61.361999999999995 88.388 63.1005 89.547Q64.839 90.706 67.442 90.706Q70.292 90.706 72.09700000000001 89.319Q73.902 87.932 74.662 85.462L79.868 86.906Q78.557 90.896 75.3555 93.233Q72.154 95.57 67.442 95.57Z" fill="#ffffff"/><circle cx="35" cy="47" r="4.2" fill="none" stroke="#00e676" stroke-width="3"/><path d="M39.2 47 H58" stroke="#00e676" stroke-width="3" stroke-linecap="round"/></svg>

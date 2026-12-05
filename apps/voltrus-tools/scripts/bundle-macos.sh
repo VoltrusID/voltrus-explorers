@@ -15,10 +15,13 @@ cp "$binary" "$app/Contents/MacOS/voltrus-tools"
 
 iconset="$(mktemp -d)/AppIcon.iconset"
 mkdir -p "$iconset"
+# 16 and 32 pt (Finder lists, sidebars) use the small variant: bigger plate, no V-cut detail.
 for size in 16 32 128 256 512; do
-  sips -z "$size" "$size" "$here/packaging/AppIcon.png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+  src="$here/packaging/AppIcon.png"
+  [ "$size" -le 32 ] && src="$here/packaging/AppIcon-small-macos.png"
+  sips -z "$size" "$size" "$src" --out "$iconset/icon_${size}x${size}.png" >/dev/null
   double=$((size * 2))
-  sips -z "$double" "$double" "$here/packaging/AppIcon.png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+  sips -z "$double" "$double" "$src" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 

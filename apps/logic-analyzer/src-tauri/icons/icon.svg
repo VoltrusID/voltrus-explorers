@@ -1,18 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- Voltrus Logic Analyzer: three logic traces and a cursor pair over an 8-pin probe header, in
-       the MacTools line-art style (black square, one green). -->
-  <rect width="1024" height="1024" fill="#000"/>
-  <g fill="none" stroke="#04DD3C" stroke-width="24" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M130 380 H230 V320 H330 V380 H380 V320 H560 V380 H640 V320 H700 V380 H894"/>
-    <path d="M130 520 H180 V460 H230 V520 H280 V460 H330 V520 H380 V460 H430 V520 H480 V460 H530 V520 H580 V460 H630 V520 H680 V460 H730 V520 H894"/>
-    <path d="M130 660 H300 V600 H760 V660 H894"/>
-    <line x1="230" y1="250" x2="230" y2="720" stroke-width="10" stroke-dasharray="18 22"/>
-    <line x1="640" y1="250" x2="640" y2="720" stroke-width="10" stroke-dasharray="18 22"/>
-    <rect x="240" y="790" width="544" height="110" rx="20"/>
-  </g>
-  <g fill="#04DD3C">
-    <circle cx="300" cy="845" r="18"/><circle cx="369" cy="845" r="18"/><circle cx="438" cy="845" r="18"/><circle cx="507" cy="845" r="18"/>
-    <circle cx="576" cy="845" r="18"/><circle cx="645" cy="845" r="18"/><circle cx="714" cy="845" r="18"/>
-  </g>
-  <text x="512" y="210" font-family="Plus Jakarta Sans, DejaVu Sans, sans-serif" font-weight="800" font-size="150" fill="#04DD3C" text-anchor="middle">LOGIC</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"><defs><linearGradient id="vi-logic-analyzer-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#00e676"/><stop offset="1" stop-color="#00b8a9"/></linearGradient><radialGradient id="vi-logic-analyzer-s" cx="0.15" cy="0.1" r="0.9"><stop offset="0" stop-color="#fff" stop-opacity="0.22"/><stop offset="0.6" stop-color="#fff" stop-opacity="0"/></radialGradient><clipPath id="vi-logic-analyzer-c"><rect width="128" height="128" rx="26"/></clipPath></defs><g clip-path="url(#vi-logic-analyzer-c)"><rect width="128" height="128" fill="url(#vi-logic-analyzer-g)"/><rect width="128" height="128" fill="url(#vi-logic-analyzer-s)"/><path d="M18 -2 L64 50 L110 -2 Z" fill="#000" fill-opacity="0.16"/><path d="M20.5 22 L64 71 L107.5 22" fill="none" stroke="#000" stroke-opacity="0.30" stroke-width="5"/><circle cx="15" cy="16" r="6.5" fill="none" stroke="#000" stroke-opacity="0.30" stroke-width="4.5"/><circle cx="113" cy="16" r="6.5" fill="none" stroke="#000" stroke-opacity="0.30" stroke-width="4.5"/></g><rect x="22" y="34" width="84" height="72" rx="6" fill="#08080a"/><path d="M34.04 95.0V67.64H39.208V90.174H50.988V95.0Z M51.937999999999995 95.0 60.297999999999995 67.64H68.012L76.372 95.0H71.05199999999999L63.604 70.87H64.592L57.257999999999996 95.0ZM56.95399999999999 89.3V84.474H71.394V89.3Z" fill="#ffffff"/><circle cx="35" cy="47" r="4.2" fill="none" stroke="#00e676" stroke-width="3"/><path d="M39.2 47 H58" stroke="#00e676" stroke-width="3" stroke-linecap="round"/></svg>

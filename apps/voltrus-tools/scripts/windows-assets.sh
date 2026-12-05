@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Render the MSIX logos and the exe's icon from packaging/AppIcon.svg into
+# Render the MSIX logos and the exe's icon from packaging/AppIcon.svg (and
+# AppIcon-small.svg for 32 px and below) into
 # packaging/windows (committed; re-run after changing the icon).
 # Needs rsvg-convert (librsvg) and ImageMagick 7 (`magick`).
 # Usage: scripts/windows-assets.sh
@@ -19,6 +20,17 @@ sed 's|viewBox="0 0 1024 1024"|viewBox="84 84 856 856"|' "$src" >"$work/tile.svg
 
 tile() { # size file
   rsvg-convert -w "$1" -h "$1" "$work/tile.svg" -o "$2"
+}
+
+# 32 px and below: the small variant (bigger plate and code, no V-cut detail),
+# which stays legible in the taskbar and title bar.
+small="$here/packaging/AppIcon-small.svg"
+icon() { # size file
+  if [ "$1" -le 32 ] && [ -f "$small" ]; then
+    rsvg-convert -w "$1" -h "$1" "$small" -o "$2"
+  else
+    tile "$1" "$2"
+  fi
 }
 
 # A tile centred on a transparent canvas (`BackgroundColor="transparent"`).
@@ -42,7 +54,7 @@ done
 
 # Taskbar, Start list and title bar sizes, plated and unplated.
 for size in 16 20 24 30 32 36 40 48 60 64 72 80 96 256; do
-  tile "$size" "$assets/Square44x44Logo.targetsize-$size.png"
+  icon "$size" "$assets/Square44x44Logo.targetsize-$size.png"
   cp "$assets/Square44x44Logo.targetsize-$size.png" \
     "$assets/Square44x44Logo.targetsize-${size}_altform-unplated.png"
   cp "$assets/Square44x44Logo.targetsize-$size.png" \
@@ -51,7 +63,7 @@ done
 
 # The exe's own icon (resource 1, which gpui loads for its windows).
 for size in 16 20 24 32 40 48 64 256; do
-  tile "$size" "$work/icon-$size.png"
+  icon "$size" "$work/icon-$size.png"
 done
 magick "$work"/icon-{16,20,24,32,40,48,64,256}.png "$out/voltrus-tools.ico"
 
