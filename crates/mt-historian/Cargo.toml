@@ -1,6 +1,6 @@
 [package]
 name = "mt-historian"
-description = "Read-only clients for SQL-backed process historians (Ignition SQL historian, TimescaleDB / PostgreSQL)"
+description = "Read-only clients for SQL-backed process historians (Ignition SQL historian on PostgreSQL or MySQL/MariaDB, TimescaleDB / PostgreSQL)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -19,6 +19,8 @@ tokio-postgres-rustls = { version = "0.14", features = ["ring"] }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-native-certs = "0.8"
 rustls-pemfile = "2"
+# MySQL / MariaDB, with rustls (ring, as above) and the pure-Rust zlib.
+mysql_async = { version = "0.37.1", default-features = false, features = ["minimal-rust", "rustls-tls", "tls12", "ring"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

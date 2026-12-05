@@ -35,7 +35,7 @@ pub fn checked_table(name: &str) -> Option<&str> {
 
 fn limit(d: Dialect, n: Option<u64>) -> String {
     match (d, n) {
-        (Dialect::Postgres, Some(n)) => format!("\nLIMIT {n}"),
+        (Dialect::Postgres | Dialect::Mysql, Some(n)) => format!("\nLIMIT {n}"),
         (_, None) => String::new(),
     }
 }
@@ -68,10 +68,8 @@ pub fn search(
     if let Some(p) = provider {
         params.push(Param::Text(p.to_string()));
     }
-    sql.push_str(&format!(
-        "\n  AND lower(te.tagpath) LIKE lower({})",
-        d.param(1)
-    ));
+    sql.push_str("\n  AND ");
+    sql.push_str(&d.like("lower(te.tagpath)", &format!("lower({})", d.param(1))));
     if !include_retired {
         sql.push_str("\n  AND te.retired IS NULL");
     }
@@ -110,26 +108,24 @@ pub fn browse(d: Dialect, provider: Option<&str>, include_retired: bool) -> Stat
 }
 
 /// Every id of these paths on one driver whose life overlaps `[start, end)`. Columns: `id`, `tagpath`,
-/// `datatype`.
+/// `datatype`. The paths are bind parameters, one each (a read has a handful of tags).
 pub fn ids(d: Dialect, drvid: i64, paths: &[String], start_ms: i64, end_ms: i64) -> Statement {
+    let list: Vec<String> = (0..paths.len()).map(|i| d.param(4 + i)).collect();
     let sql = format!(
         "SELECT te.id, te.tagpath, te.datatype\nFROM sqlth_te te\nJOIN sqlth_scinfo sc ON sc.id = te.scid\n\
-         WHERE sc.drvid = {p1} AND te.tagpath = ANY({p2})\n  AND (te.created IS NULL OR te.created < {p4}) AND (te.retired IS NULL OR te.retired >= {p3})\n\
+         WHERE sc.drvid = {p1} AND te.tagpath IN ({list})\n  AND (te.created IS NULL OR te.created < {p3}) AND (te.retired IS NULL OR te.retired >= {p2})\n\
          ORDER BY te.id",
         p1 = d.param(1),
         p2 = d.param(2),
         p3 = d.param(3),
-        p4 = d.param(4),
+        list = list.join(", "),
     );
+    let mut params = vec![Param::Int(drvid), Param::Int(start_ms), Param::Int(end_ms)];
+    params.extend(paths.iter().cloned().map(Param::Text));
     Statement::new(
         format!("SELECT sqlth_te · ids of {} tags", paths.len()),
         sql,
-        vec![
-            Param::Int(drvid),
-            Param::TextList(paths.to_vec()),
-            Param::Int(start_ms),
-            Param::Int(end_ms),
-        ],
+        params,
     )
 }
 
@@ -236,6 +232,11 @@ pub fn last_before(
             "SELECT DISTINCT ON (tag) {case} AS tag, tagid, {VALUE_COLUMNS}\nFROM {table}\n\
              WHERE tagid IN ({list}){cond}\nORDER BY tag, t_stamp DESC"
         ),
+        Dialect::Mysql => format!(
+            "SELECT tag, tagid, {VALUE_COLUMNS}\nFROM (\n  SELECT {case} AS tag, tagid, {VALUE_COLUMNS},\n    \
+             ROW_NUMBER() OVER (PARTITION BY {case} ORDER BY t_stamp DESC) AS rn\n  FROM {table}\n  \
+             WHERE tagid IN ({list}){cond}\n) newest\nWHERE rn = 1\nORDER BY tag"
+        ),
     };
     let what = if before_ms.is_some() {
         "seed"
@@ -272,9 +273,10 @@ pub fn buckets(
             )
         })
         .collect();
-    let div = match d {
-        Dialect::Postgres => format!("(t_stamp / {bucket_ms}) * {bucket_ms}"),
-    };
+    let div = format!(
+        "({}) * {bucket_ms}",
+        d.int_div("t_stamp", &bucket_ms.to_string())
+    );
     let sql = format!(
         "SELECT tag, {div} AS bucket,\n       MIN(v) AS lo, MAX(v) AS hi, AVG(v) AS mean, COUNT(*) AS n,\n       \
          SUM(CASE WHEN dataintegrity = {GOOD} THEN 0 ELSE 1 END) AS not_good,\n       MIN(t_stamp) AS first_at, MAX(t_stamp) AS last_at\n\
@@ -293,17 +295,24 @@ pub fn buckets(
     )
 }
 
-/// Which tables exist. Columns: one boolean per name.
+/// Which tables exist. Columns: one boolean (or 0/1) per name.
 pub fn tables_exist(d: Dialect, names: &[&str]) -> Statement {
-    let sql = match d {
-        Dialect::Postgres => {
-            let cols: Vec<String> = names
-                .iter()
-                .map(|n| format!("to_regclass('{n}') IS NOT NULL"))
-                .collect();
-            format!("SELECT {}", cols.join(", "))
-        }
+    // The names are the driver's own constants and checked partition names: no quote can occur.
+    let cols: Vec<String> = match d {
+        Dialect::Postgres => names
+            .iter()
+            .map(|n| format!("to_regclass('{n}') IS NOT NULL"))
+            .collect(),
+        Dialect::Mysql => names
+            .iter()
+            .map(|n| {
+                format!(
+                    "EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND lower(table_name) = '{n}')"
+                )
+            })
+            .collect(),
     };
+    let sql = format!("SELECT {}", cols.join(", "));
     Statement::new("SELECT · Ignition tables", sql, Vec::new())
 }
 
@@ -338,32 +347,37 @@ mod tests {
     use crate::db::check_read_only;
 
     const PG: Dialect = Dialect::Postgres;
+    const MY: Dialect = Dialect::Mysql;
 
     fn all_templates() -> Vec<Statement> {
+        [PG, MY].into_iter().flat_map(templates).collect()
+    }
+
+    fn templates(d: Dialect) -> Vec<Statement> {
         let ids = [(12, 0), (13, 0), (57, 1)];
         vec![
-            search(PG, "%pump%", Some("default"), false, 200),
-            search(PG, "%", None, true, 10),
-            count_tags(PG, None, false),
-            browse(PG, Some("default"), true),
-            self::ids(PG, 1, &["line1/pump3/pressure".into()], 0, 10),
-            partitions(PG, 1, 0, 10),
-            partitions_before(PG, 1, 10, 2),
-            partition_count(PG, 1),
+            search(d, "%pump%", Some("default"), false, 200),
+            search(d, "%", None, true, 10),
+            count_tags(d, None, false),
+            browse(d, Some("default"), true),
+            self::ids(d, 1, &["line1/pump3/pressure".into()], 0, 10),
+            partitions(d, 1, 0, 10),
+            partitions_before(d, 1, 10, 2),
+            partition_count(d, 1),
             raw(
-                PG,
+                d,
                 &["sqlt_data_1_2026_11", "sqlt_data_1_2026_12"],
                 &ids,
                 0,
                 10,
                 Some(100),
             ),
-            last_before(PG, "sqlt_data_1_2026_11", &ids, Some(5)),
-            last_before(PG, "sqlt_data_1_2026_11", &ids, None),
-            buckets(PG, &["sqlt_data_1_2026_12"], &ids, 0, 10, 60_000),
-            tables_exist(PG, &["sqlth_te", "sqlth_partitions"]),
-            drivers(PG),
-            partition_span(PG),
+            last_before(d, "sqlt_data_1_2026_11", &ids, Some(5)),
+            last_before(d, "sqlt_data_1_2026_11", &ids, None),
+            buckets(d, &["sqlt_data_1_2026_12"], &ids, 0, 10, 60_000),
+            tables_exist(d, &["sqlth_te", "sqlth_partitions"]),
+            drivers(d),
+            partition_span(d),
         ]
     }
 
@@ -398,12 +412,24 @@ mod tests {
 
     #[test]
     fn ids_overlap_the_range() {
-        let s = ids(PG, 1, &["a".into()], 100, 200);
-        assert!(s.sql.contains(
-            "(te.created IS NULL OR te.created < $4) AND (te.retired IS NULL OR te.retired >= $3)"
-        ));
-        assert_eq!(s.params[2], Param::Int(100));
-        assert_eq!(s.params[3], Param::Int(200));
+        let s = ids(PG, 1, &["a".into(), "b'c".into()], 100, 200);
+        assert_eq!(
+            s.sql,
+            "SELECT te.id, te.tagpath, te.datatype\nFROM sqlth_te te\nJOIN sqlth_scinfo sc ON sc.id = te.scid\n\
+             WHERE sc.drvid = $1 AND te.tagpath IN ($4, $5)\n  \
+             AND (te.created IS NULL OR te.created < $3) AND (te.retired IS NULL OR te.retired >= $2)\n\
+             ORDER BY te.id"
+        );
+        assert_eq!(
+            s.params,
+            vec![
+                Param::Int(1),
+                Param::Int(100),
+                Param::Int(200),
+                Param::Text("a".into()),
+                Param::Text("b'c".into())
+            ]
+        );
     }
 
     #[test]
@@ -463,6 +489,41 @@ mod tests {
                 .contains("GROUP BY tag, (t_stamp / 60000) * 60000\nORDER BY tag, bucket")
         );
         assert!(s.sql.contains("COALESCE(floatvalue, intvalue) AS v"));
+    }
+
+    #[test]
+    fn mysql_dialect() {
+        let s = last_before(MY, "sqlt_data_1_2026_11", &[(12, 0), (57, 1)], Some(99));
+        assert_eq!(
+            s.sql,
+            "SELECT tag, tagid, t_stamp, intvalue, floatvalue, stringvalue, datevalue, dataintegrity\nFROM (\n  \
+             SELECT CASE tagid WHEN 12 THEN 0 WHEN 57 THEN 1 END AS tag, tagid, \
+             t_stamp, intvalue, floatvalue, stringvalue, datevalue, dataintegrity,\n    \
+             ROW_NUMBER() OVER (PARTITION BY CASE tagid WHEN 12 THEN 0 WHEN 57 THEN 1 END ORDER BY t_stamp DESC) AS rn\n  \
+             FROM sqlt_data_1_2026_11\n  WHERE tagid IN (12, 57) AND t_stamp < $1\n) newest\nWHERE rn = 1\nORDER BY tag"
+        );
+        let b = buckets(MY, &["sqlt_data_1_2026_12"], &[(12, 0)], 0, 10, 60_000);
+        assert!(
+            b.sql
+                .starts_with("SELECT tag, (t_stamp DIV 60000) * 60000 AS bucket,")
+        );
+        assert!(
+            b.sql
+                .contains("GROUP BY tag, (t_stamp DIV 60000) * 60000\n")
+        );
+        let r = raw(MY, &["a", "b"], &[(1, 0)], 0, 10, Some(5));
+        assert!(r.sql.ends_with("ORDER BY tag, t_stamp\nLIMIT 5"));
+        let t = tables_exist(MY, &["sqlth_te"]);
+        assert_eq!(
+            t.sql,
+            "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() \
+             AND lower(table_name) = 'sqlth_te')"
+        );
+        assert!(
+            search(MY, "%a%", None, false, 3)
+                .sql
+                .contains("lower(te.tagpath) LIKE lower($1)")
+        );
     }
 
     #[test]
