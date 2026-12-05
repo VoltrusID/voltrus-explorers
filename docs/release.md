@@ -316,3 +316,4 @@ gh api -X PUT repos/VoltrusID/voltrus-explorers/environments/release --input - <
 {"reviewers":[{"type":"User","id":<your user id>}],"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}
 EOF
 ```
+
