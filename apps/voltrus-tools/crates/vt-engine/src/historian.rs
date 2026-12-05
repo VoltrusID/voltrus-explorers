@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mt_historian::db::StatementReport;
-use mt_historian::db::pg::{PgConfig, TlsMode};
+use mt_historian::db::{DbConfig, TlsMode};
 use mt_historian::ignition::{Ignition, IgnitionOptions};
 use mt_historian::timeseries::{
     EpochUnit, Mapping, QualityMapping, Shape, TableRef, TagTable, TimeSeries,
@@ -19,10 +19,10 @@ use mt_historian::{Historian, StatementObserver};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use vt_protocol::{
-    Direction, HistorianBackend, HistorianBucket, HistorianEvent, HistorianInfo, HistorianReadMode,
-    HistorianRequest, HistorianRows, HistorianSample, HistorianShape, HistorianSpec, HistorianTag,
-    HistorianTags, HistorianTls, HistorianType, HistorianValue, LogLevel, PointInfo, PointText,
-    Quality, Reading, SessionState, TrafficFrame, ValueFrame,
+    Direction, HistorianBackend, HistorianBucket, HistorianDbKind, HistorianEvent, HistorianInfo,
+    HistorianReadMode, HistorianRequest, HistorianRows, HistorianSample, HistorianShape,
+    HistorianSpec, HistorianTag, HistorianTags, HistorianTls, HistorianType, HistorianValue,
+    LogLevel, PointInfo, PointText, Quality, Reading, SessionState, TrafficFrame, ValueFrame,
 };
 
 use crate::Control;
@@ -88,9 +88,9 @@ async fn closed(control: &mut mpsc::UnboundedReceiver<Control>) {
     }
 }
 
-fn pg_config(spec: &HistorianSpec) -> PgConfig {
+fn db_config(spec: &HistorianSpec) -> DbConfig {
     let db = &spec.db;
-    let mut c = PgConfig::new(db.host.trim(), db.database.trim(), db.user.trim());
+    let mut c = DbConfig::new(db.host.trim(), db.database.trim(), db.user.trim());
     c.port = db.port;
     c.password = db.password.clone();
     c.tls = match db.tls {
@@ -146,24 +146,35 @@ async fn open(
     spec: &HistorianSpec,
     observer: StatementObserver,
 ) -> Result<Arc<dyn Historian>, String> {
-    let config = pg_config(spec);
+    let config = db_config(spec);
     let historian: Arc<dyn Historian> = match &spec.backend {
-        HistorianBackend::Ignition { provider } => Arc::new(
-            Ignition::connect_pg(
-                &config,
-                IgnitionOptions {
-                    provider: provider.clone().filter(|p| !p.trim().is_empty()),
-                },
-                Some(observer),
+        HistorianBackend::Ignition { provider } => {
+            let options = IgnitionOptions {
+                provider: provider.clone().filter(|p| !p.trim().is_empty()),
+            };
+            let ignition = match spec.db.kind {
+                HistorianDbKind::Postgres => {
+                    Ignition::connect_pg(&config, options, Some(observer)).await
+                }
+                HistorianDbKind::Mysql => {
+                    Ignition::connect_mysql(&config, options, Some(observer)).await
+                }
+            };
+            Arc::new(ignition.map_err(|e| e.to_string())?)
+        }
+        HistorianBackend::TimeSeries { mapping: m } => {
+            if spec.db.kind != HistorianDbKind::Postgres {
+                return Err(format!(
+                    "Mapped tables need TimescaleDB or PostgreSQL, not {}",
+                    spec.db.kind.label()
+                ));
+            }
+            Arc::new(
+                TimeSeries::connect_pg(&config, mapping(m), Some(observer))
+                    .await
+                    .map_err(|e| e.to_string())?,
             )
-            .await
-            .map_err(|e| e.to_string())?,
-        ),
-        HistorianBackend::TimeSeries { mapping: m } => Arc::new(
-            TimeSeries::connect_pg(&config, mapping(m), Some(observer))
-                .await
-                .map_err(|e| e.to_string())?,
-        ),
+        }
     };
     Ok(historian)
 }
@@ -1039,7 +1050,7 @@ mod tests {
         let tag = pressure();
         assert_eq!(tag_of(tag_ref(&tag)), tag);
         let spec = HistorianSpec::ignition("db", "ignition", "ro");
-        let c = pg_config(&spec);
+        let c = db_config(&spec);
         assert_eq!(
             (c.port, c.tls, c.statement_timeout),
             (5432, TlsMode::Verify, Duration::from_secs(30))

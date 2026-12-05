@@ -9,7 +9,7 @@ use std::error::Error as StdError;
 use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use async_trait::async_trait;
 use bytes::BytesMut;
@@ -28,93 +28,26 @@ use super::{
 };
 use crate::{Error, Result};
 
-/// Transport security.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TlsMode {
-    /// Plain TCP.
-    Off,
-    /// Encrypted; the server certificate is not checked (libpq's `sslmode=require`).
-    Required,
-    /// Encrypted, with the certificate chain and host name checked against the system's trust store
-    /// (plus [`PgConfig::ca_file`]).
-    #[default]
-    Verify,
-}
+pub use super::{DbConfig as PgConfig, TlsMode};
 
-/// Where and how to connect.
-#[derive(Clone)]
-pub struct PgConfig {
-    pub host: String,
-    pub port: u16,
-    pub database: String,
-    pub user: String,
-    pub password: Option<String>,
-    pub tls: TlsMode,
-    /// Accept any server certificate even with [`TlsMode::Verify`].
-    pub trust_server_certificate: bool,
-    /// Extra CA certificates (PEM) for [`TlsMode::Verify`], e.g. a plant's own CA.
-    pub ca_file: Option<PathBuf>,
-    pub connect_timeout: Duration,
-    /// The server stops any statement that runs longer (`statement_timeout`).
-    pub statement_timeout: Duration,
-    pub application_name: String,
-}
-
-impl std::fmt::Debug for PgConfig {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PgConfig")
-            .field("host", &self.host)
-            .field("port", &self.port)
-            .field("database", &self.database)
-            .field("user", &self.user)
-            .field("password", &self.password.as_ref().map(|_| "…"))
-            .field("tls", &self.tls)
-            .field("trust_server_certificate", &self.trust_server_certificate)
-            .field("ca_file", &self.ca_file)
-            .finish_non_exhaustive()
+fn tokio_config(config: &PgConfig) -> tokio_postgres::Config {
+    let mut c = tokio_postgres::Config::new();
+    c.host(&config.host)
+        .port(config.port)
+        .dbname(&config.database)
+        .user(&config.user)
+        .application_name(&config.application_name)
+        .connect_timeout(config.connect_timeout)
+        .keepalives(true)
+        .ssl_mode(if config.tls == TlsMode::Off {
+            SslMode::Disable
+        } else {
+            SslMode::Require
+        });
+    if let Some(p) = &config.password {
+        c.password(p);
     }
-}
-
-impl PgConfig {
-    pub fn new(
-        host: impl Into<String>,
-        database: impl Into<String>,
-        user: impl Into<String>,
-    ) -> Self {
-        PgConfig {
-            host: host.into(),
-            port: 5432,
-            database: database.into(),
-            user: user.into(),
-            password: None,
-            tls: TlsMode::default(),
-            trust_server_certificate: false,
-            ca_file: None,
-            connect_timeout: Duration::from_secs(10),
-            statement_timeout: Duration::from_secs(30),
-            application_name: "Voltrus Tools".into(),
-        }
-    }
-
-    fn tokio_config(&self) -> tokio_postgres::Config {
-        let mut c = tokio_postgres::Config::new();
-        c.host(&self.host)
-            .port(self.port)
-            .dbname(&self.database)
-            .user(&self.user)
-            .application_name(&self.application_name)
-            .connect_timeout(self.connect_timeout)
-            .keepalives(true)
-            .ssl_mode(if self.tls == TlsMode::Off {
-                SslMode::Disable
-            } else {
-                SslMode::Require
-            });
-        if let Some(p) = &self.password {
-            c.password(p);
-        }
-        c
-    }
+    c
 }
 
 #[derive(Clone)]
@@ -142,7 +75,7 @@ impl PgDb {
                 config.ca_file.as_ref(),
             )?)),
         };
-        let tc = config.tokio_config();
+        let tc = tokio_config(config);
         let client = match &tls {
             Tls::Off => {
                 let (client, conn) = tc.connect(NoTls).await.map_err(connect_error)?;

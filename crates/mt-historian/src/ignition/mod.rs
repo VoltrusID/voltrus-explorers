@@ -1,4 +1,4 @@
-//! The Ignition SQL historian (8.1 and 8.3), on any [`Db`].
+//! The Ignition SQL historian (8.1 and 8.3), on any [`Db`]: PostgreSQL and MySQL/MariaDB so far.
 //!
 //! Tags are keyed `<drvid>:<tagpath>`: one path on one gateway/provider, whatever ids it had over time.
 //! A read resolves the ids alive in the range, finds the raw partitions, and reads up to three partitions
@@ -13,6 +13,8 @@ use std::ops::ControlFlow;
 use async_trait::async_trait;
 
 use crate::bucket::BucketMerger;
+use crate::db::DbConfig;
+use crate::db::mysql::MysqlDb;
 use crate::db::pg::{PgConfig, PgDb};
 use crate::db::{Cell, Db, Statement, StatementObserver, query_all};
 use crate::types::*;
@@ -53,6 +55,18 @@ impl Ignition {
     ) -> Result<Self> {
         Ok(Ignition::new(
             Box::new(PgDb::connect(config, observer).await?),
+            options,
+        ))
+    }
+
+    /// Ignition on MySQL 8 or MariaDB 10.2+.
+    pub async fn connect_mysql(
+        config: &DbConfig,
+        options: IgnitionOptions,
+        observer: Option<StatementObserver>,
+    ) -> Result<Self> {
+        Ok(Ignition::new(
+            Box::new(MysqlDb::connect(config, observer).await?),
             options,
         ))
     }
@@ -152,7 +166,7 @@ impl Ignition {
             .rows(&sql::tables_exist(d, &[UNPARTITIONED_TABLE]))
             .await?;
         Ok(match exists.first().map(|r| &r[0]) {
-            Some(Cell::Bool(true)) => vec![UNPARTITIONED_TABLE.to_string()],
+            Some(c) if c.truthy() => vec![UNPARTITIONED_TABLE.to_string()],
             _ => Vec::new(),
         })
     }
@@ -208,7 +222,7 @@ impl Historian for Ignition {
         let missing: Vec<&str> = TABLES
             .iter()
             .zip(exists.first().map(Vec::as_slice).unwrap_or(&[]))
-            .filter(|(_, c)| !matches!(c, Cell::Bool(true)))
+            .filter(|(_, c)| !c.truthy())
             .map(|(t, _)| *t)
             .collect();
         if !missing.is_empty() || exists.is_empty() {

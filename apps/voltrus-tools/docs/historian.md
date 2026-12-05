@@ -815,18 +815,18 @@ In developer-days for one developer who knows the codebase:
 
 Phase 1, as built so far (no screens yet; nothing appears in any release build):
 
-- `crates/mt-historian`: the `Historian` trait, a read-only SQL layer (`db::Db`, PostgreSQL over
-  tokio-postgres and rustls), the Ignition driver on PostgreSQL, and the Timescale / PostgreSQL
-  mapping driver.
+- `crates/mt-historian`: the `Historian` trait, a read-only SQL layer (`db::Db`: PostgreSQL over
+  tokio-postgres, MySQL 8 / MariaDB 10.2+ over mysql_async, both with rustls), the Ignition driver on
+  PostgreSQL and MySQL/MariaDB, and the Timescale / PostgreSQL mapping driver.
 - vt-protocol and vt-engine: the session (`SessionSpec::HistorianClient`, `Command::Historian`,
   `EventKind::Historian`), behind a Cargo feature, `historian`, on both crates. The app does not
   enable it; the screens' PR turns it on in vt-app once phase 1 is complete. `Protocol::Historian`
   is not in `Protocol::ALL` until then.
 - Tests: unit tests in ci.yml; the Docker integration tests and the feature build in
-  `.github/workflows/historian.yml` (Linux).
+  `.github/workflows/historian.yml` (Linux). The Ignition cases (`tests/common/ignition.rs`) run
+  unchanged on every database: PostgreSQL 16, MySQL 8.4 and MariaDB 11.4 so far.
 
-Left for phase 1: Ignition on MySQL/MariaDB and SQL Server (`db::Db` implementations and `Dialect`
-variants), export, the SQLite demo historian, the vault secret, and every screen (editor, tag
+Left for phase 1: Ignition on SQL Server, export, the SQLite demo historian, the vault secret, and every screen (editor, tag
 picker, range trend, table, device view, compare with live, licence split).
 
 Differences from this note, decided while building:
@@ -841,6 +841,16 @@ Differences from this note, decided while building:
 - `time_bucket` gets an explicit epoch origin: its default origin (2000-01-03) shifts buckets
   that don't divide a week.
 - One read runs per session; a new read or `Cancel` aborts it and cancels the statement.
+- One connection settings type, `db::DbConfig`, for every database (`PgConfig` is its old name).
+- MySQL has only positional `?` parameters: the templates keep `$n` and `MysqlDb` rewrites them,
+  repeating a parameter a template uses twice. The ids of a read bind each path (`IN ($4, $5, …)`)
+  instead of a PostgreSQL array, so the template is the same everywhere.
+- MySQL's read-only session is `SET SESSION TRANSACTION READ ONLY`; the timeout is
+  `max_execution_time` on MySQL and `max_statement_time` on MariaDB (told apart by `VERSION()`); the
+  session time zone is UTC, so `DATETIME` values read as UTC. Cancel is `KILL QUERY <id>` from a
+  short-lived second connection with the same login (a user may kill their own statements).
+  MySQL 5.7 is not supported: the seed and latest-value queries need window functions.
+- TLS on MySQL trusts the system store plus the webpki roots and the CA file.
 - The Ignition fixture is hand-written. Nothing has been recorded from a real 8.1 or 8.3 gateway
   yet, so 8.3 rests on the 8.1 schema docs.
 

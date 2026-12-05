@@ -46,3 +46,33 @@ services:
       interval: 2s
       timeout: 5s
       retries: 90
+
+  # The same Ignition tables and rows on MySQL 8.4 LTS (ignition/mysql-fixture.sql). The image makes
+  # a self-signed certificate on first start, so TLS is on.
+  ignition-mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: test
+      MYSQL_DATABASE: ignition
+    ports: ["127.0.0.1:53306:3306"]
+    volumes: [./ignition/mysql-fixture.sql:/docker-entrypoint-initdb.d/init.sql:ro]
+    healthcheck:
+      # Over TCP: while the init script runs, the server has networking off.
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -ptest --silent"]
+      interval: 2s
+      timeout: 5s
+      retries: 90
+
+  # And on MariaDB 11.4 LTS.
+  ignition-mariadb:
+    image: mariadb:11.4
+    environment:
+      MARIADB_ROOT_PASSWORD: test
+      MARIADB_DATABASE: ignition
+    ports: ["127.0.0.1:53307:3306"]
+    volumes: [./ignition/mysql-fixture.sql:/docker-entrypoint-initdb.d/init.sql:ro]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      timeout: 5s
+      retries: 90

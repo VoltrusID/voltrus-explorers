@@ -1,18 +1,91 @@
 //! The SQL layer under the drivers: one [`Db`] per database client, rows as [`Cell`]s.
 //!
-//! A driver (Ignition, Timescale) is written once against [`Db`] and [`Dialect`]; PostgreSQL is
-//! [`pg::PgDb`]. MySQL/MariaDB (`mysql_async`), SQL Server (`tiberius`) and the SQLite demo historian
-//! (`rusqlite`) slot in as further implementations.
+//! A driver (Ignition, Timescale) is written once against [`Db`] and [`Dialect`]. PostgreSQL is
+//! [`pg::PgDb`], MySQL/MariaDB [`mysql::MysqlDb`]. SQL Server (`tiberius`) and the SQLite demo
+//! historian (`rusqlite`) slot in as further implementations.
 
+pub mod mysql;
 pub mod pg;
 
 use std::ops::ControlFlow;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 
 use crate::{Error, Result};
+
+/// Transport security.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TlsMode {
+    /// Plain TCP.
+    Off,
+    /// Encrypted; the server certificate is not checked (libpq's `sslmode=require`).
+    Required,
+    /// Encrypted, with the certificate chain and host name checked against the system's trust store
+    /// (plus [`DbConfig::ca_file`]).
+    #[default]
+    Verify,
+}
+
+/// Where and how to connect: the same for every database client ([`pg`], [`mysql`]).
+#[derive(Clone)]
+pub struct DbConfig {
+    pub host: String,
+    pub port: u16,
+    pub database: String,
+    pub user: String,
+    pub password: Option<String>,
+    pub tls: TlsMode,
+    /// Accept any server certificate even with [`TlsMode::Verify`].
+    pub trust_server_certificate: bool,
+    /// Extra CA certificates (PEM) for [`TlsMode::Verify`], e.g. a plant's own CA.
+    pub ca_file: Option<PathBuf>,
+    pub connect_timeout: Duration,
+    /// The server stops any statement that runs longer (PostgreSQL `statement_timeout`, MySQL
+    /// `max_execution_time`, MariaDB `max_statement_time`).
+    pub statement_timeout: Duration,
+    pub application_name: String,
+}
+
+impl std::fmt::Debug for DbConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DbConfig")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("database", &self.database)
+            .field("user", &self.user)
+            .field("password", &self.password.as_ref().map(|_| "…"))
+            .field("tls", &self.tls)
+            .field("trust_server_certificate", &self.trust_server_certificate)
+            .field("ca_file", &self.ca_file)
+            .finish_non_exhaustive()
+    }
+}
+
+impl DbConfig {
+    /// A connection on PostgreSQL's port; set [`DbConfig::port`] for other databases.
+    pub fn new(
+        host: impl Into<String>,
+        database: impl Into<String>,
+        user: impl Into<String>,
+    ) -> Self {
+        DbConfig {
+            host: host.into(),
+            port: 5432,
+            database: database.into(),
+            user: user.into(),
+            password: None,
+            tls: TlsMode::default(),
+            trust_server_certificate: false,
+            ca_file: None,
+            connect_timeout: Duration::from_secs(10),
+            statement_timeout: Duration::from_secs(30),
+            application_name: "Voltrus Tools".into(),
+        }
+    }
+}
 
 /// One value of a result row, mapped from the database's own type.
 #[derive(Debug, Clone, PartialEq)]
@@ -58,6 +131,15 @@ impl Cell {
 
     pub fn is_null(&self) -> bool {
         matches!(self, Cell::Null)
+    }
+
+    /// A boolean result: `true`, or a non-zero integer (MySQL and SQL Server have no boolean column).
+    pub fn truthy(&self) -> bool {
+        match self {
+            Cell::Bool(b) => *b,
+            Cell::Int(n) => *n != 0,
+            _ => false,
+        }
     }
 }
 
@@ -110,6 +192,8 @@ pub type StatementObserver = Arc<dyn Fn(StatementReport) + Send + Sync>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dialect {
     Postgres,
+    /// MySQL 8 and MariaDB 10.2+ (window functions).
+    Mysql,
 }
 
 impl Dialect {
@@ -117,13 +201,32 @@ impl Dialect {
     pub fn quote(self, ident: &str) -> String {
         match self {
             Dialect::Postgres => format!("\"{}\"", ident.replace('"', "\"\"")),
+            Dialect::Mysql => format!("`{}`", ident.replace('`', "``")),
         }
     }
 
-    /// The placeholder of the `n`th (1-based) bind parameter.
+    /// The placeholder of the `n`th (1-based) bind parameter. Templates may use one placeholder more
+    /// than once. MySQL has only positional `?`, so [`mysql::MysqlDb`] rewrites `$n` to `?` and repeats
+    /// the parameter as needed.
     pub fn param(self, n: usize) -> String {
         match self {
-            Dialect::Postgres => format!("${n}"),
+            Dialect::Postgres | Dialect::Mysql => format!("${n}"),
+        }
+    }
+
+    /// `LIKE` with `\` as the escape character (what [`crate::SearchQuery::contains`] writes). PostgreSQL
+    /// and MySQL escape with `\` by default.
+    pub fn like(self, left: &str, right: &str) -> String {
+        match self {
+            Dialect::Postgres | Dialect::Mysql => format!("{left} LIKE {right}"),
+        }
+    }
+
+    /// Integer division of two integer expressions.
+    pub fn int_div(self, left: &str, right: &str) -> String {
+        match self {
+            Dialect::Postgres => format!("{left} / {right}"),
+            Dialect::Mysql => format!("{left} DIV {right}"),
         }
     }
 }
@@ -233,6 +336,17 @@ fn strip_literals(sql: &str) -> String {
     out
 }
 
+/// Installs ring as the process's default rustls provider unless one is installed. Database clients
+/// that build their TLS config with `ClientConfig::builder()` (mysql_async, tiberius) need a default,
+/// and rustls refuses to pick one when the build has both ring and aws-lc-rs.
+pub(crate) fn ensure_crypto_provider() {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        // ring, as db/pg.rs uses. Losing a race to another installer is fine.
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+}
+
 /// A table or column name the engine may put into a statement: ASCII letters, digits and `_`, at most
 /// 63 characters, not starting with a digit.
 pub fn valid_ident(name: &str) -> bool {
@@ -272,6 +386,11 @@ mod tests {
         assert!(!valid_ident(&"a".repeat(64)));
         assert_eq!(Dialect::Postgres.quote("Weird\"Name"), "\"Weird\"\"Name\"");
         assert_eq!(Dialect::Postgres.param(3), "$3");
+        assert_eq!(Dialect::Mysql.quote("odd`name"), "`odd``name`");
+        assert_eq!(
+            Dialect::Mysql.int_div("t_stamp", "60000"),
+            "t_stamp DIV 60000"
+        );
     }
 
     #[test]
@@ -283,5 +402,7 @@ mod tests {
         assert_eq!(Cell::Bool(true).as_i64(), Some(1));
         assert_eq!(Cell::Null.as_f64(), None);
         assert_eq!(Cell::Time(5).as_i64(), None);
+        assert!(Cell::Bool(true).truthy() && Cell::Int(1).truthy());
+        assert!(!Cell::Int(0).truthy() && !Cell::Null.truthy() && !Cell::Text("1".into()).truthy());
     }
 }
