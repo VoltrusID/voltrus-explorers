@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Check, ExternalLink, KeyRound, Sparkles } from "lucide-react";
+import { appAccountToken } from "./accountToken";
 import { openExternal } from "./links";
 import { Badge, Button, Callout, Dialog, Field } from "./primitives";
 
@@ -179,7 +180,10 @@ export function ProProvider({ appName, features, children }: ProProviderProps) {
     setError(null);
     setNotice(null);
     try {
-      const next = await invoke<StoreStatus>(kind === "purchase" ? "store_purchase" : "store_restore");
+      const next = await invoke<StoreStatus>(
+        kind === "purchase" ? "store_purchase" : "store_restore",
+        kind === "purchase" ? { appAccountToken: appAccountToken() } : undefined,
+      );
       setStatus(next);
       if (next.pro) setUpsell(null);
       else if (kind === "restore") setNotice("No previous Pro purchase was found for this Apple ID.");
