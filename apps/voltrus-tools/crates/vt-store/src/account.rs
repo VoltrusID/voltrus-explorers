@@ -100,6 +100,33 @@ pub struct AccountState {
     /// trusted ([`AccountState::trusted`]).
     #[serde(default)]
     pub signed: Option<String>,
+    /// The account's user id, to tell the connections it created from the
+    /// ones its teams share.
+    #[serde(default)]
+    pub user_id: String,
+    /// The teams the account is in (`/me`), listed whatever the
+    /// entitlement. Shown and offered for sharing only: the server checks
+    /// membership and the entitlement on every write.
+    #[serde(default)]
+    pub teams: Vec<Team>,
+}
+
+/// A team the account is in.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Team {
+    pub id: String,
+    pub name: String,
+    /// `owner`, `member` or `billing_admin`.
+    #[serde(default)]
+    pub role: String,
+}
+
+impl Team {
+    /// Whether the account sees and shares this team's connections: billing
+    /// admins hold no seat and never do.
+    pub fn shares(&self) -> bool {
+        self.role != "billing_admin"
+    }
 }
 
 #[cfg(feature = "connect")]
@@ -120,6 +147,16 @@ impl AccountState {
             },
             app_account_token: me.app_account_token.clone(),
             signed: me.signed_entitlement.clone(),
+            user_id: me.user.id.clone(),
+            teams: me
+                .teams
+                .iter()
+                .map(|team| Team {
+                    id: team.id.clone(),
+                    name: team.name.clone(),
+                    role: team.role.clone().unwrap_or_default(),
+                })
+                .collect(),
         }
     }
 
@@ -402,6 +439,29 @@ impl Account {
         #[cfg(not(feature = "connect"))]
         {
             None
+        }
+    }
+
+    /// One sync pass of the saved connections (see [`crate::cloud`]). Asks
+    /// the server nothing unless `entitlements` allow cloud services at
+    /// `now`: an active subscription or Team seat.
+    pub fn sync_profiles(
+        &self,
+        entitlements: &crate::Entitlements,
+        now: i64,
+        request: crate::cloud::SyncRequest,
+    ) -> Result<crate::cloud::SyncResult, crate::cloud::SyncError> {
+        if !entitlements.cloud_services(now) {
+            return Err(crate::cloud::SyncError::NotEntitled);
+        }
+        #[cfg(feature = "connect")]
+        {
+            self.runtime.block_on(self.inner.sync_profiles(request))
+        }
+        #[cfg(not(feature = "connect"))]
+        {
+            let _ = request;
+            Err(crate::cloud::SyncError::SignedOut)
         }
     }
 
@@ -694,6 +754,26 @@ mod client {
                 }
             }
             report
+        }
+
+        pub async fn sync_profiles(
+            &self,
+            request: crate::cloud::SyncRequest,
+        ) -> Result<crate::cloud::SyncResult, crate::cloud::SyncError> {
+            use crate::cloud::SyncError;
+            // The plain types mirror the Connect engine's field for field.
+            let request: mt_connect_core::sync::SyncRequest = serde_json::to_value(request)
+                .and_then(serde_json::from_value)
+                .map_err(|e| SyncError::Unreachable(e.to_string()))?;
+            let result = mt_connect_core::sync::run(&self.session, CLIENT_ID, request)
+                .await
+                .map_err(|e| match e {
+                    ConnectError::NotSignedIn => SyncError::SignedOut,
+                    e => SyncError::Unreachable(e.to_string()),
+                })?;
+            serde_json::to_value(result)
+                .and_then(serde_json::from_value)
+                .map_err(|e| SyncError::Unreachable(e.to_string()))
         }
 
         pub async fn sign_out(&self) {
@@ -1282,5 +1362,271 @@ mod trust_tests {
         let got = lapsed.trusted_with(&public()).entitlement;
         assert_eq!(got.pro, None);
         assert_eq!(got.fallback_cutoff, Some(1_767_225_600));
+    }
+}
+
+/// Synced connections through the account, against a mock console.
+#[cfg(test)]
+#[cfg(feature = "connect")]
+mod sync_tests {
+    use std::sync::{Arc, Mutex};
+
+    use mt_connect_core::testutil::{MockServer, Req, json};
+    use mt_connect_core::vault::MemoryVault;
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::cloud::{Link, LocalProfile, Op, SyncError, SyncRequest};
+    use crate::{Entitlements, Pro, ProSource};
+
+    const NOW: i64 = 1_780_000_000;
+
+    /// Server rows, with the console's version rules.
+    #[derive(Default)]
+    struct Rows {
+        rows: Vec<Value>,
+        seq: i64,
+    }
+
+    impl Rows {
+        fn put(&mut self, id: &str, name: &str, team: Option<&str>, data: Value, version: i64) {
+            self.seq += 1;
+            self.rows.retain(|r| r["id"] != id);
+            self.rows.push(
+                json!({ "id": id, "app": CLIENT_ID, "name": name, "team_id": team,
+                "owner_id": "u2", "data": data, "version": version, "seq": self.seq,
+                "deleted": false, "can_edit": team.is_none() }),
+            );
+        }
+        fn tombstone(&mut self, id: &str) {
+            self.seq += 1;
+            let version = self
+                .rows
+                .iter()
+                .find(|r| r["id"] == id)
+                .and_then(|r| r["version"].as_i64())
+                .unwrap_or(0)
+                + 1;
+            self.rows.retain(|r| r["id"] != id);
+            self.rows
+                .push(json!({ "id": id, "app": CLIENT_ID, "deleted": true,
+                "version": version, "seq": self.seq }));
+        }
+    }
+
+    fn handle(rows: &Mutex<Rows>, r: &Req) -> mt_connect_core::testutil::Reply {
+        let mut f = rows.lock().unwrap();
+        let (path, query) = r.path.split_once('?').unwrap_or((r.path.as_str(), ""));
+        match (r.method.as_str(), path) {
+            ("GET", "/api/connect/profiles") => {
+                assert!(query.contains("app=voltrus-tools"), "{query}");
+                let since = query
+                    .split('&')
+                    .find_map(|kv| kv.strip_prefix("since="))
+                    .and_then(|s| s.parse::<i64>().ok());
+                let items: Vec<&Value> = f
+                    .rows
+                    .iter()
+                    .filter(|row| match since {
+                        Some(s) => row["seq"].as_i64().unwrap_or(0) > s,
+                        None => row["deleted"] != true,
+                    })
+                    .collect();
+                json(200, json!({ "items": items, "cursor": f.seq }))
+            }
+            ("PUT", p) => {
+                let id = p.rsplit('/').next().unwrap_or_default().to_owned();
+                let body = r.json();
+                let base = body["base_version"].as_i64().unwrap_or(0);
+                let existing = f.rows.iter().find(|row| row["id"] == id.as_str()).cloned();
+                match existing {
+                    Some(row) if row["version"].as_i64() != Some(base) => json(
+                        409,
+                        json!({ "error": "version_conflict", "message": "stale", "current": row }),
+                    ),
+                    other => {
+                        let version =
+                            other.map_or(1, |row| row["version"].as_i64().unwrap_or(0) + 1);
+                        f.put(
+                            &id,
+                            body["name"].as_str().unwrap_or_default(),
+                            body["team_id"].as_str(),
+                            body["data"].clone(),
+                            version,
+                        );
+                        let row = f.rows.iter().find(|row| row["id"] == id.as_str()).cloned();
+                        json(200, row.unwrap_or_default())
+                    }
+                }
+            }
+            ("DELETE", p) => {
+                let id = p.rsplit('/').next().unwrap_or_default().to_owned();
+                f.tombstone(&id);
+                json(200, json!({ "id": id, "deleted": true }))
+            }
+            _ => json(404, json!({ "error": "not_found", "message": "route" })),
+        }
+    }
+
+    fn setup() -> (
+        tokio::runtime::Runtime,
+        MockServer,
+        Arc<Mutex<Rows>>,
+        Account,
+    ) {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let rows = Arc::new(Mutex::new(Rows::default()));
+        let shared = rows.clone();
+        let server = rt.block_on(MockServer::start(move |r| handle(&shared, r)));
+        let account = Account::with(&server.base, Box::new(MemoryVault::default())).unwrap();
+        let far = mt_connect_core::session::system_now() + 3600;
+        account
+            .inner
+            .session_for_test()
+            .seed_tokens_for_test("a1", "r1", far);
+        (rt, server, rows, account)
+    }
+
+    fn subscribed() -> Entitlements {
+        Entitlements {
+            account: AccountEntitlement {
+                pro: Some(Pro {
+                    expires_at: Some(NOW + 86_400),
+                    source: ProSource::Console,
+                }),
+                ..AccountEntitlement::default()
+            },
+            ..Entitlements::default()
+        }
+    }
+
+    fn local(key: &str, data: Value, link: Option<(&str, i64)>, dirty: bool) -> LocalProfile {
+        LocalProfile {
+            key: key.into(),
+            name: key.into(),
+            data,
+            team_id: None,
+            link: link.map(|(id, version)| Link {
+                id: id.into(),
+                version,
+            }),
+            dirty,
+        }
+    }
+
+    #[test]
+    fn without_cloud_services_nothing_reaches_the_server() {
+        let (_rt, server, _rows, account) = setup();
+        let lapsed = Entitlements {
+            account: AccountEntitlement {
+                pro: Some(Pro {
+                    expires_at: Some(NOW - 30 * 86_400),
+                    source: ProSource::Console,
+                }),
+                ..AccountEntitlement::default()
+            },
+            ..Entitlements::default()
+        };
+        let cases = [
+            ("Community", Entitlements::default()),
+            (
+                "trial",
+                Entitlements {
+                    trial_started: Some(NOW - 86_400),
+                    ..Entitlements::default()
+                },
+            ),
+            (
+                "old unlock",
+                Entitlements {
+                    unlocked: true,
+                    ..Entitlements::default()
+                },
+            ),
+            (
+                "fallback licence",
+                Entitlements {
+                    account: AccountEntitlement {
+                        fallback_cutoff: Some(NOW),
+                        ..AccountEntitlement::default()
+                    },
+                    ..Entitlements::default()
+                },
+            ),
+            ("lapsed subscription", lapsed),
+        ];
+        for (name, entitlements) in cases {
+            let request = SyncRequest {
+                locals: vec![local("PLC", json!({}), None, true)],
+                deleted: vec!["11111111-1111-4111-8111-111111111111".into()],
+                cursor: None,
+                full: true,
+            };
+            assert_eq!(
+                account.sync_profiles(&entitlements, NOW, request),
+                Err(SyncError::NotEntitled),
+                "{name}"
+            );
+        }
+        assert!(server.requests.lock().is_empty(), "no request at all");
+    }
+
+    #[test]
+    fn a_subscriber_uploads_downloads_and_conflicts() {
+        let (_rt, server, rows, account) = setup();
+        let team = "22222222-2222-4222-8222-222222222222";
+        let stale = "33333333-3333-4333-8333-333333333333";
+        {
+            let mut rows = rows.lock().unwrap();
+            rows.put(team, "Line 3 PLC", Some("t1"), json!({ "v": 1 }), 1);
+            rows.put(stale, "Boiler", None, json!({ "v": "theirs" }), 4);
+        }
+        let request = SyncRequest {
+            locals: vec![
+                local("1", json!({ "v": "new" }), None, true),
+                local("2", json!({ "v": "mine" }), Some((stale, 3)), true),
+            ],
+            deleted: vec![],
+            cursor: None,
+            full: true,
+        };
+        let result = account.sync_profiles(&subscribed(), NOW, request).unwrap();
+        let Op::Saved { key, profile } = &result.ops[0] else {
+            panic!("{:?}", result.ops)
+        };
+        assert_eq!((key.as_str(), profile.version), ("1", 1));
+        let uploaded = profile.id.clone();
+        assert!(
+            matches!(&result.ops[1], Op::Conflict { key, server: Some(server) } if key == "2" && server.version == 4)
+        );
+        assert!(
+            matches!(&result.ops[2], Op::Added { profile } if profile.id == team && !profile.can_edit && profile.team_id.as_deref() == Some("t1"))
+        );
+        let listed = result.listed.unwrap();
+        assert!(listed.contains(&team.to_owned()) && listed.contains(&stale.to_owned()));
+        let put = server
+            .requests
+            .lock()
+            .iter()
+            .find(|r| r.method == "PUT")
+            .cloned()
+            .unwrap();
+        assert_eq!(put.json()["app"], CLIENT_ID);
+
+        // A tombstone deletes the untouched copy on the next pass.
+        let cursor = result.cursor;
+        rows.lock().unwrap().tombstone(team);
+        let request = SyncRequest {
+            locals: vec![
+                local("1", json!({ "v": "new" }), Some((&uploaded, 1)), false),
+                local("3", json!({ "v": 1 }), Some((team, 1)), false),
+            ],
+            deleted: vec![],
+            cursor,
+            full: false,
+        };
+        let result = account.sync_profiles(&subscribed(), NOW, request).unwrap();
+        assert_eq!(result.ops, vec![Op::Removed { key: "3".into() }]);
+        assert_eq!(result.listed, None);
     }
 }

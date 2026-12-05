@@ -10,13 +10,11 @@
 mod account;
 mod ai;
 mod commands;
-mod profiles;
 mod store;
-mod sync;
 
 // The framework-free half lives in `mt-connect-core` (shared with Voltrus Tools); these aliases keep the
 // `crate::session::...` paths of the modules above.
-use mt_connect_core::{api, error, model, session};
+use mt_connect_core::{api, error, model, profiles, session, sync};
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use mt_connect_core::web_auth;
 #[cfg(test)]

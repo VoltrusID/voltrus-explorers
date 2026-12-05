@@ -71,6 +71,10 @@ pub enum Op {
 pub struct SyncResult {
     pub ops: Vec<Op>,
     pub cursor: Option<i64>,
+    /// Ids in the full visible list, when this pass fetched it. A linked profile missing from it is not deleted;
+    /// the app may show it as no longer shared with it (left the team, or the team owner's entitlement lapsed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listed: Option<Vec<String>>,
 }
 
 pub async fn run(session: &Session, app: &str, req: SyncRequest) -> Result<SyncResult, ConnectError> {
@@ -91,11 +95,13 @@ pub async fn run(session: &Session, app: &str, req: SyncRequest) -> Result<SyncR
             }
         }
     }
+    let mut listed = None;
     if req.full || req.cursor.is_none() {
         let page = profiles::list(session, app, None).await?;
         if req.cursor.is_none() {
             cursor = page.cursor;
         }
+        listed = Some(page.items.iter().map(|p| p.id.clone()).collect());
         for p in page.items {
             remote.insert(p.id.clone(), p);
         }
@@ -144,7 +150,7 @@ pub async fn run(session: &Session, app: &str, req: SyncRequest) -> Result<SyncR
     added.sort_by(|a, b| a.seq.cmp(&b.seq).then_with(|| a.id.cmp(&b.id)));
     ops.extend(added.into_iter().map(|p| Op::Added { profile: p.clone() }));
 
-    Ok(SyncResult { ops, cursor })
+    Ok(SyncResult { ops, cursor, listed })
 }
 
 /// Saves one local profile. `link: None` creates it under a fresh id.
@@ -404,6 +410,7 @@ mod tests {
         fake.lock().hidden.push(id.into());
         let res = run(&s, "modbus-poll", req(vec![local("Shared", json!({}), Some((id, 1)), false)], None, true)).await.unwrap();
         assert!(res.ops.is_empty(), "{:?}", res.ops);
+        assert_eq!(res.listed, Some(vec![]), "the app learns it is no longer listed");
     }
 
     #[tokio::test]

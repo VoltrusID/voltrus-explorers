@@ -1,6 +1,6 @@
 //! The connection editor sheet: text fields bound to a validated form.
 
-use gpui::{App, AppContext as _, Context, Entity, Subscription, Window};
+use gpui::{App, AppContext as _, Context, Entity, SharedString, Subscription, Window};
 use vt_app_core::ConnectionId;
 use vt_app_core::forms::{BlockForm, FormError, MasterForm, SlaveForm, Transport, next_block};
 use vt_protocol::{
@@ -188,6 +188,11 @@ pub struct Editor {
     pub add_client: bool,
     /// The first Delete press arms it; the second deletes.
     pub confirm_delete: bool,
+    /// A team connection this account may not edit: saving keeps only the
+    /// secrets entered, on this computer.
+    pub locked: bool,
+    /// A note above the buttons (a secret to enter, a team connection).
+    pub notice: Option<SharedString>,
     pub bacnet: BacnetFields,
     pub error: Option<FormError>,
     subscriptions: Vec<Subscription>,
@@ -205,7 +210,7 @@ pub struct Editor {
 }
 
 fn input(
-    text: impl Into<gpui::SharedString>,
+    text: impl Into<SharedString>,
     placeholder: &'static str,
     kind: InputKind,
     mono: bool,
@@ -416,6 +421,8 @@ impl Editor {
             template: slave.template,
             add_client: id.is_none(),
             confirm_delete: false,
+            locked: false,
+            notice: None,
             bacnet,
             error: None,
             subscriptions: Vec::new(),

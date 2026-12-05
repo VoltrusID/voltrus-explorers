@@ -34,8 +34,8 @@ use vt_store::account::{
 use vt_store::license::{ActivateError, Keys, LicenseConfig};
 use vt_store::pricing::Plans;
 use vt_store::{
-    AccountEntitlement, Cache, Feature, Licence, Outcome, PRO_MONTHLY, PRO_YEARLY, Prices, Pro,
-    ProSource, Snapshot, StoreError, TRIAL_PRODUCT, app_store,
+    AccountEntitlement, Cache, Entitlements, Feature, Licence, Outcome, PRO_MONTHLY, PRO_YEARLY,
+    Prices, Pro, ProSource, Snapshot, StoreError, TRIAL_PRODUCT, app_store,
 };
 use vt_ui::text_input::{InputEvent, TextInput};
 
@@ -492,6 +492,30 @@ impl Licensing {
     pub fn demo_locked(&self) -> bool {
         !self.licence.allows(Feature::DemoPlant)
     }
+
+    /// The account client and what it is entitled to now, when a sync pass
+    /// may run: a live sold build, signed in, with cloud services.
+    pub(crate) fn cloud_account(&self) -> Option<(Arc<Account>, Entitlements, i64, String)> {
+        if !self.live() || !self.cloud {
+            return None;
+        }
+        let user = self.user.as_ref()?;
+        let account = self.account.clone()?;
+        Some((
+            account,
+            self.cache.entitlements,
+            self.cache.high_water,
+            user.user_id.clone(),
+        ))
+    }
+
+    /// Show cloud services for `user` without asking anyone (demo
+    /// screenshots): `cloud` on, or lapsed.
+    pub(crate) fn preview_cloud(&mut self, user: AccountState, cloud: bool) {
+        self.preview = true;
+        self.user = Some(user);
+        self.cloud = cloud;
+    }
 }
 
 fn unix_now() -> i64 {
@@ -504,7 +528,7 @@ fn unix_now() -> i64 {
 
 /// Run a blocking App Store call on its own thread and hand the answer to the
 /// model.
-fn off_thread<T: Send + 'static>(
+pub(super) fn off_thread<T: Send + 'static>(
     cx: &mut Context<AppModel>,
     job: impl FnOnce() -> T + Send + 'static,
     done: impl FnOnce(&mut AppModel, T, &mut Context<AppModel>) + 'static,
@@ -1184,6 +1208,9 @@ impl AppModel {
                 self.licensing.cache.set_account(entitlement);
                 self.licensing.user = Some(state);
                 self.recheck_licence(cx);
+                // At launch, after a sign-in and daily: the teams or the
+                // entitlement may have changed, so read the full list.
+                self.request_sync(true, cx);
             }
             Refresh::SignedOut => {
                 if self.licensing.user.take().is_some() {
@@ -1568,11 +1595,18 @@ impl AppModel {
             return;
         }
         let licence = self.licensing.cache.licence(unix_now());
+        let had_cloud = self.licensing.cloud;
         self.licensing.cloud = self
             .licensing
             .cache
             .entitlements
             .cloud_services(self.licensing.cache.high_water);
+        if had_cloud != self.licensing.cloud {
+            // Renewed: sync resumes with the full list. Lapsed: the sidebar
+            // shows sync off and team connections read-only.
+            self.request_sync(true, cx);
+            cx.notify();
+        }
         if let Some(path) = &self.licensing.cache_path {
             // Unsaved, the licence is still right this session; the next
             // check tries again.

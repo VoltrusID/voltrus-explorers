@@ -7,6 +7,7 @@
 pub mod bacnet;
 pub mod ble;
 pub mod can;
+pub mod cloud;
 pub mod cnc;
 pub mod dnp3;
 pub mod editor;
@@ -77,6 +78,12 @@ pub enum Overlay {
     /// its button was clicked.
     PaneMenu {
         pane: PaneId,
+        at: Point<Pixels>,
+    },
+    /// A saved connection's context menu: connect, edit, share with a team,
+    /// make private, delete.
+    ConnectionMenu {
+        connection: ConnectionId,
         at: Point<Pixels>,
     },
 }
@@ -165,6 +172,8 @@ pub struct AppModel {
     pub can_send: can::CanSendForm,
     /// The App Store trial and unlock, and their sheets.
     pub licensing: licence::Licensing,
+    /// Synced connections (Pro cloud services).
+    pub sync: cloud::CloudSync,
     /// BLE: the inspector's characteristic tools and the adapter new
     /// connections start on.
     pub ble: ble::BleState,
@@ -276,6 +285,7 @@ impl AppModel {
             cip: enip::CipForm::new(window, cx),
             can_send: can::CanSendForm::new(window, cx),
             licensing,
+            sync: cloud::CloudSync::default(),
             ble: ble::BleState::new(window, cx),
             review,
             launched: Instant::now(),
@@ -389,13 +399,23 @@ impl AppModel {
     }
 
     pub fn connect(&mut self, connection: ConnectionId, cx: &mut Context<Self>) {
-        let Some(spec) = self
+        let Some((spec, needs_secret, name)) = self
             .workspace
             .connection(connection)
-            .map(|connection| connection.spec.clone())
+            .map(|saved| (saved.spec.clone(), saved.needs_secret, saved.name.clone()))
         else {
             return;
         };
+        // Synced from another computer: its password, token or key stays
+        // there and is asked for once here.
+        if needs_secret {
+            self.show_toast(
+                format!("“{name}” needs its password on this computer: edit it to enter it."),
+                true,
+                cx,
+            );
+            return;
+        }
         if !self.session_allowed(spec.protocol(), spec.role(), cx) {
             return;
         }
@@ -571,6 +591,13 @@ impl AppModel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self
+            .workspace
+            .connection(connection)
+            .is_some_and(|saved| self.connection_locked(saved))
+        {
+            return;
+        }
         self.stop(connection);
         self.live.remove(&connection);
         self.workspace.remove_connection(connection);
@@ -953,7 +980,37 @@ impl AppModel {
         let discover = kind == EditorKind::BacnetClient && existing.is_none();
         let discover_enip = kind == EditorKind::EnipClient && existing.is_none();
         let scan = kind == EditorKind::BleClient && existing.is_none();
-        self.overlay = Overlay::Editor(Box::new(Editor::new(kind, existing, window, cx)));
+        let mut editor = Editor::new(kind, existing, window, cx);
+        if let Some(saved) = editing.and_then(|id| self.workspace.connection(id)) {
+            editor.locked = self.connection_locked(saved);
+            let team = saved.team.as_deref().map(|team| {
+                self.team_name(team)
+                    .unwrap_or_else(|| "your team".to_owned())
+            });
+            editor.notice = match (editor.locked, saved.needs_secret, team) {
+                (true, true, Some(team)) => Some(
+                    format!(
+                        "Shared by {team}. Enter its password: it is kept on this computer only; \
+                         other changes are not saved."
+                    )
+                    .into(),
+                ),
+                (true, false, Some(team)) => Some(
+                    format!(
+                        "Shared by {team}: only its creator can change it. A password you \
+                         enter is kept on this computer only."
+                    )
+                    .into(),
+                ),
+                (_, true, _) => Some(
+                    "Synced from another computer. Enter its password: passwords, tokens and \
+                     keys stay on each computer and are never synced."
+                        .into(),
+                ),
+                _ => None,
+            };
+        }
+        self.overlay = Overlay::Editor(Box::new(editor));
         self.prepare_serial_editor(cx);
         self.prepare_can_editor(cx);
         // A new BACnet client starts by looking for devices.
@@ -988,10 +1045,32 @@ impl AppModel {
         };
         let editing = editor.editing;
         let add_client = editor.add_client;
+        if editor.locked
+            && let Some(id) = editing
+        {
+            // A team connection this account can't edit: keep the secrets.
+            self.workspace.enter_secrets(id, &spec);
+            self.overlay = Overlay::None;
+            window.focus(&self.focus);
+            self.save(cx);
+            if self.is_running(id) {
+                self.connect(id, cx);
+            }
+            cx.notify();
+            return;
+        }
         let saved = match editing {
             Some(id) => {
                 self.workspace
                     .update_connection(id, name.clone(), spec.clone());
+                if let Some(saved) = self
+                    .workspace
+                    .connections
+                    .iter_mut()
+                    .find(|saved| saved.id == id)
+                {
+                    saved.needs_secret = false;
+                }
                 if self.is_running(id) {
                     self.connect(id, cx);
                 }
@@ -1488,7 +1567,15 @@ impl AppModel {
 
     // ── Persistence and toasts ────────────────────────────────────────────
 
+    /// Save the workspace and, when a connection changed, sync it soon.
     fn save(&mut self, cx: &mut Context<Self>) {
+        self.save_without_sync(cx);
+        if self.licensing.cloud_account().is_some() && self.workspace.has_unsynced() {
+            self.request_sync(false, cx);
+        }
+    }
+
+    fn save_without_sync(&mut self, cx: &mut Context<Self>) {
         let Some(path) = &self.store else {
             return;
         };

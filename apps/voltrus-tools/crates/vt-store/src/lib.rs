@@ -48,6 +48,7 @@ compile_error!(
 
 pub mod account;
 pub mod app_store;
+pub mod cloud;
 #[cfg(any(test, all(windows, any(feature = "license", feature = "connect"))))]
 mod credentials;
 pub mod license;

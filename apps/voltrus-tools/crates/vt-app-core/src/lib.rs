@@ -1,6 +1,7 @@
 //! The app model shared by every front end, with no UI: saved connections,
 //! tabs, how panes split inside a tab, and where it is all stored.
 
+pub mod cloud;
 pub mod forms;
 mod layout;
 pub mod search;
