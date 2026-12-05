@@ -1,6 +1,6 @@
 # Historian client: design note
 
-Status: approved by the owner, 2026-12-05 (decisions below). No code yet; the build starts after Voltrus Tools 1.1.3 ships, on the owner's go.
+Status: approved by the owner, 2026-12-05 (decisions below). Phase 1 in progress: see [Build status](#build-status).
 
 A Historian connection in Voltrus Tools reads tag history from a SQL-backed
 historian. You connect, pick tags, choose a time range, see a trend and a
@@ -810,6 +810,39 @@ In developer-days for one developer who knows the codebase:
 - **Clock and timestamp semantics in compare.** Live samples carry Tools'
   receive time, and historian rows carry the source's or the gateway's time.
   The lag figure shows the skew but does not remove it.
+
+## Build status
+
+Phase 1, as built so far (no screens yet; nothing appears in any release build):
+
+- `crates/mt-historian`: the `Historian` trait, a read-only SQL layer (`db::Db`, PostgreSQL over
+  tokio-postgres and rustls), the Ignition driver on PostgreSQL, and the Timescale / PostgreSQL
+  mapping driver.
+- vt-protocol and vt-engine: the session (`SessionSpec::HistorianClient`, `Command::Historian`,
+  `EventKind::Historian`), behind a Cargo feature, `historian`, on both crates. The app does not
+  enable it; the screens' PR turns it on in vt-app once phase 1 is complete. `Protocol::Historian`
+  is not in `Protocol::ALL` until then.
+- Tests: unit tests in ci.yml; the Docker integration tests and the feature build in
+  `.github/workflows/historian.yml` (Linux).
+
+Left for phase 1: Ignition on MySQL/MariaDB and SQL Server (`db::Db` implementations and `Dialect`
+variants), export, the SQLite demo historian, the vault secret, and every screen (editor, tag
+picker, range trend, table, device view, compare with live, licence split).
+
+Differences from this note, decided while building:
+
+- Integration tests are gated by `HISTORIAN_IT=1`, not a cargo feature `it`.
+- Read-only and the statement timeout are set with `SET` after connecting, not the startup
+  `options` (some connection poolers refuse them).
+- The Ignition templates are one dialect-parameterised module (`ignition/sql.rs`), not one file per
+  database.
+- Partition tables are inlined unquoted after validation, so PostgreSQL folds them to lower case
+  as Ignition creates them.
+- `time_bucket` gets an explicit epoch origin: its default origin (2000-01-03) shifts buckets
+  that don't divide a week.
+- One read runs per session; a new read or `Cancel` aborts it and cancels the statement.
+- The Ignition fixture is hand-written. Nothing has been recorded from a real 8.1 or 8.3 gateway
+  yet, so 8.3 rests on the 8.1 schema docs.
 
 ## Room for later backends
 
