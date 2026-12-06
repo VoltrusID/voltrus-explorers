@@ -29,7 +29,8 @@ for scenario in welcome points trend traffic simulator editor palette light \
   sync-team sync-lapsed remote-sites remote-lapsed register-map register-map-lapsed \
   library library-preview library-applied library-community word-orders \
   historian-points historian-trend historian-compare historian-editor historian-upsell \
-  new-simulator-small new-connection-ai settings about ai-community ai-pro palette-ai; do
+  new-simulator-small new-connection-ai settings about ai-community ai-pro palette-ai \
+  assistant-review-dbc assistant-review-eds assistant-review-csv; do
   "$binary" --demo "$scenario" &
   pid=$!
   id=""

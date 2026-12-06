@@ -4,6 +4,9 @@
 //!   its first bytes.
 //! - [`parse`]: deterministic parsers for DBC, EDS, OPC UA NodeSet, BACnet
 //!   EDE, GSDML and register tables (CSV, spreadsheets), offline and free.
+//! - [`apply`]: a reviewed proposal into connections, through the editors'
+//!   own form validation.
+//! - [`history`]: the local record of every assistant action.
 //! - [`proposal`]: what the assistant suggests (connections, points,
 //!   simulators, read-only device summaries), each item with a confidence
 //!   and the place in the document it came from.
@@ -12,7 +15,9 @@
 //!
 //! See `docs/ai-assistant.md`.
 
+pub mod apply;
 pub mod detect;
+pub mod history;
 pub mod parse;
 pub mod proposal;
 pub mod verify;
