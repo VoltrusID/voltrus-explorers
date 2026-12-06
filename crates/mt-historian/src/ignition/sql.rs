@@ -131,13 +131,13 @@ pub fn ids(d: Dialect, drvid: i64, paths: &[String], start_ms: i64, end_ms: i64)
     )
 }
 
-/// The drivers whose partitions hold a driver's rows: every `sqlth_drv` row with the same gateway name.
-/// A real 8.3 gateway keys `sqlth_partitions` by a row of its own with no provider (`NULL` or `''`),
-/// while the tags' tag group points at the `<gateway>/<provider>` row. Tag ids are unique across the
-/// database, so a table of another provider of the same gateway only costs a lookup.
+/// The drivers whose partitions hold a driver's rows: the driver itself, and the gateway's own
+/// `sqlth_drv` row with no provider (`NULL` or `''`). A real 8.3 gateway keys `sqlth_partitions` by
+/// that row, while the tags' tag group points at the `<gateway>/<provider>` row.
 fn partition_owners(d: Dialect, n: usize) -> String {
     format!(
-        "drvid IN (SELECT o.id FROM sqlth_drv o JOIN sqlth_drv t ON o.name = t.name WHERE t.id = {})",
+        "drvid IN (SELECT o.id FROM sqlth_drv o JOIN sqlth_drv t ON o.name = t.name\n  \
+         WHERE t.id = {} AND (o.id = t.id OR o.provider IS NULL OR o.provider = ''))",
         d.param(n)
     )
 }
@@ -605,11 +605,12 @@ mod tests {
     #[test]
     fn partitions_belong_to_every_row_of_the_gateway() {
         // 8.3 keys sqlth_partitions by the gateway's provider-less sqlth_drv row, not the tag's.
-        let owners = "drvid IN (SELECT o.id FROM sqlth_drv o JOIN sqlth_drv t ON o.name = t.name WHERE t.id = $1)";
+        let owners = "drvid IN (SELECT o.id FROM sqlth_drv o JOIN sqlth_drv t ON o.name = t.name\n  \
+                      WHERE t.id = $1 AND (o.id = t.id OR o.provider IS NULL OR o.provider = ''))";
         assert!(partitions(PG, 2, 0, 10).sql.contains(owners));
         assert!(partitions_before(PG, 2, 10, 2).sql.contains(owners));
         assert!(partition_count(PG, 2).sql.contains(owners));
-        assert!(partitions(MS, 2, 0, 10).sql.contains("WHERE t.id = @P1)"));
+        assert!(partitions(MS, 2, 0, 10).sql.contains("WHERE t.id = @P1 AND"));
         assert!(
             newest_partition(MS)
                 .sql

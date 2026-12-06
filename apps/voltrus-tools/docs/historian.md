@@ -121,7 +121,8 @@ WHERE sc.drvid = $1 AND te.tagpath = $2
 
 ```sql
 SELECT pname, start_time, end_time FROM sqlth_partitions
-WHERE drvid IN (SELECT o.id FROM sqlth_drv o JOIN sqlth_drv t ON o.name = t.name WHERE t.id = $1)
+WHERE drvid IN (SELECT o.id FROM sqlth_drv o JOIN sqlth_drv t ON o.name = t.name
+                WHERE t.id = $1 AND (o.id = t.id OR o.provider IS NULL OR o.provider = ''))
   AND COALESCE(blocksize, 0) = 0
   AND start_time < $3 AND end_time > $2
 ORDER BY start_time;
@@ -130,9 +131,7 @@ ORDER BY start_time;
 A real 8.3 gateway files its partitions under a `sqlth_drv` row of its own
 with no provider (`''` on PostgreSQL, `NULL` on MariaDB), while the tags'
 tag group points at the `<gateway>/<provider>` row; so the partitions of a
-tag are those of every `sqlth_drv` row with the tag's gateway name. Tag ids
-are unique across the database, so a table of another provider of the same
-gateway only costs a lookup.
+tag are those of its own driver row and of its gateway's provider-less row.
 
 Before a `pname` is used as an identifier, it must match
 `^[A-Za-z0-9_]{1,64}$`. If no partition rows exist, the provider is
@@ -896,7 +895,7 @@ lab, `products/ignition/NOTES.md` ("SQL tag history for Voltrus Tools").
 | CSV export (engine writer on the real rows) | ✓ | ✓ |
 
 What broke and was fixed: every read came back empty (Points showed each tag Bad with no value)
-because the driver looked for partitions under the tag provider's `sqlth_drv` id; 8.3 keeps them
+because the driver looked for partitions under the tag provider's `sqlth_drv` id only; 8.3 keeps them
 under the gateway's provider-less row (above). Test connection also showed the newest partition's
 planned end as the newest stored time; it now reads the newest row. And the chart dropped the seed
 (the row in force at the range's start, which lies before it): Ignition logs on change, so a pump
