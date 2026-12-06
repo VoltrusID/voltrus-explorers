@@ -29,6 +29,11 @@ pub const COMMUNITY_TAGS: usize = 3;
 pub const PRO_TAGS: usize = 16;
 /// How far back Community reads.
 pub const COMMUNITY_SPAN_MS: i64 = 7 * DAY;
+/// Slack on Community's week: a "7 d" range starts a week before the clock
+/// reading it was made from, and the check reads the clock again a moment
+/// later (or the read runs minutes later), so a start just past the week
+/// still counts as the last week.
+const COMMUNITY_GRACE_MS: i64 = 10 * 60 * 1000;
 /// Raw rows per read for the table.
 pub const COMMUNITY_ROWS: u64 = 20_000;
 pub const PRO_ROWS: u64 = 100_000;
@@ -67,11 +72,16 @@ impl HistorianLimit {
     }
 }
 
+/// Whether a range starting at `start_ms` lies in Community's last week.
+fn within_community_week(start_ms: i64, now_ms: i64) -> bool {
+    start_ms >= now_ms - COMMUNITY_SPAN_MS - COMMUNITY_GRACE_MS
+}
+
 /// The first Community limit a read breaks, if any. `now_ms` is the wall clock.
 pub fn read_limit(tags: usize, start_ms: i64, now_ms: i64) -> Option<HistorianLimit> {
     if tags > COMMUNITY_TAGS {
         Some(HistorianLimit::Tags)
-    } else if start_ms < now_ms - COMMUNITY_SPAN_MS {
+    } else if !within_community_week(start_ms, now_ms) {
         Some(HistorianLimit::Range)
     } else {
         None
@@ -1247,7 +1257,7 @@ impl AppModel {
         let Some(state) = self.historian.states.get_mut(&connection) else {
             return;
         };
-        if !pro && start_ms < wall_ms() - COMMUNITY_SPAN_MS {
+        if !pro && !within_community_week(start_ms, wall_ms()) {
             self.historian_allows(HistorianLimit::Range, cx);
             return;
         }
@@ -2055,8 +2065,14 @@ mod tests {
         let now = 1_796_428_800_000;
         assert_eq!(read_limit(3, now - COMMUNITY_SPAN_MS, now), None);
         assert_eq!(read_limit(4, now - HOUR, now), Some(HistorianLimit::Tags));
+        // The "7 d" preset made a moment before the check still passes.
+        assert_eq!(read_limit(1, now - COMMUNITY_SPAN_MS - 2_000, now), None);
         assert_eq!(
-            read_limit(1, now - COMMUNITY_SPAN_MS - 1, now),
+            read_limit(1, now - COMMUNITY_SPAN_MS - COMMUNITY_GRACE_MS - 1, now),
+            Some(HistorianLimit::Range)
+        );
+        assert_eq!(
+            read_limit(1, now - 8 * DAY, now),
             Some(HistorianLimit::Range)
         );
     }
