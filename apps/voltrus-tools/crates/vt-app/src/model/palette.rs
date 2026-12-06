@@ -1,5 +1,6 @@
-//! The command palette (⌘K) and the theme picker, which is the palette
-//! listing themes.
+//! The command palette (⌘K), the new-tab picker (⌘T, the tab strip's "+":
+//! saved connections to open and new ones to start) and the theme picker,
+//! which are the palette listing fewer entries.
 
 use gpui::{
     AppContext as _, Context, Entity, SharedString, Subscription, UniformListScrollHandle, Window,
@@ -85,6 +86,15 @@ pub enum Command {
     ShowPro,
     /// Quit: ⌘Q and the app menu on macOS.
     Quit,
+    /// Settings (⌘,).
+    Settings,
+    /// The community forum, in the browser.
+    OpenForum,
+    /// The new-tab picker (⌘T).
+    NewTab,
+    /// AI register mapping: the focused Modbus connection's editor on the
+    /// register map, or a new Modbus connection's.
+    FindRegisterMap,
 }
 
 /// What a command needs from the licence, for its Pro badge.
@@ -159,6 +169,9 @@ pub struct Entry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Commands,
+    /// A new tab: saved connections to open, new connections, simulators
+    /// and demos to start.
+    Open,
     Themes,
 }
 
@@ -181,6 +194,7 @@ impl Palette {
     ) -> Self {
         let placeholder = match mode {
             Mode::Commands => "Search connections and commands…",
+            Mode::Open => "Open a connection, or start a new one…",
             Mode::Themes => "Search themes…",
         };
         let input = cx.new(|cx| TextInput::new(cx).placeholder(placeholder).bare());
@@ -220,6 +234,10 @@ impl Palette {
 pub fn entries(model: &AppModel, mode: Mode, query: &str) -> Vec<Entry> {
     let mut entries = match mode {
         Mode::Commands => commands(model),
+        Mode::Open => commands(model)
+            .into_iter()
+            .filter(|entry| opens_a_tab(&entry.command))
+            .collect(),
         Mode::Themes => model
             .catalog
             .names()
@@ -238,13 +256,46 @@ pub fn entries(model: &AppModel, mode: Mode, query: &str) -> Vec<Entry> {
     }
     let mut scored: Vec<(i32, Entry)> = entries
         .drain(..)
-        .filter_map(|entry| {
-            let haystack = format!("{} {}", entry.title, entry.detail);
-            search::score(query, &haystack).map(|score| (score, entry))
-        })
+        .filter_map(|entry| score_entry(&entry, query).map(|score| (score, entry)))
         .collect();
     scored.sort_by_key(|a| std::cmp::Reverse(a.0));
     scored.into_iter().map(|(_, entry)| entry).collect()
+}
+
+/// How well `query` matches an entry: its title counts most, then its
+/// keywords, then its description.
+fn score_entry(entry: &Entry, query: &str) -> Option<i32> {
+    search::score_fields(
+        query,
+        &[
+            (&entry.title, 3),
+            (keywords(&entry.command), 2),
+            (&entry.detail, 1),
+        ],
+    )
+}
+
+/// Words a command is also found by, beyond its title and description.
+pub fn keywords(command: &Command) -> &'static str {
+    match command {
+        Command::FindRegisterMap => {
+            "ai assistant map mapping register registers datasheet manual modbus lookup"
+        }
+        Command::Settings => "settings preferences options appearance privacy ping data folder",
+        Command::NewTab => "tab open connection",
+        Command::ChooseTheme => "appearance colours colors dark light",
+        Command::About => "version licence license",
+        Command::ReportProblem => "feedback bug support help",
+        Command::OpenForum => "forum community help ask questions",
+        Command::Quit => "exit close",
+        _ => "",
+    }
+}
+
+/// What the new-tab picker lists: saved connections to open and whatever
+/// starts a new one.
+pub fn opens_a_tab(command: &Command) -> bool {
+    matches!(command, Command::Open(_)) || section(command) == Section::New
 }
 
 /// The group an entry is listed under while the query is empty.
@@ -275,7 +326,9 @@ pub fn section(command: &Command) -> Section {
         Open(_) | Toggle(_) | Edit(_) => Section::Connections,
         Dnp3(..) | SerialMacro(..) | ReadS7Plc(_) | NatsRequest | NatsJetStream => Section::Actions,
         SplitRight | SplitDown | ClosePane | ToggleSidebar | ToggleInspector | View(_)
-        | ChooseTheme | About | ReportProblem | ShowPro | Quit => Section::View,
+        | ChooseTheme | About | ReportProblem | ShowPro | Quit | Settings | NewTab | OpenForum => {
+            Section::View
+        }
         Theme(_) => Section::Themes,
         NewMaster | NewSlave | QuickStart | NewMqttClient | NewMqttBroker | MqttDemo
         | NewBacnetClient | NewBacnetDevice | BacnetDemo | NewOpcuaClient | NewOpcuaServer
@@ -285,7 +338,7 @@ pub fn section(command: &Command) -> Section {
         | MtconnectDemo | NewFocasClient | NewFocasSimulator | FocasDemo | NewSecsGemClient
         | NewSecsGemSimulator | SecsGemDemo | NewCanClient | NewCanSimulator | CanDemo
         | NewNatsClient | NewNatsServer | NatsDemo | NewBleClient | BleDemo
-        | NewHistorianClient | HistorianDemo => Section::New,
+        | NewHistorianClient | HistorianDemo | FindRegisterMap => Section::New,
     }
 }
 
@@ -300,7 +353,7 @@ pub enum Row {
 /// The list's lines: section labels between groups while browsing (empty
 /// query, commands), plain ranked entries while searching.
 pub fn rows(entries: &[Entry], mode: Mode, query: &str) -> Vec<Row> {
-    let grouped = mode == Mode::Commands && query.trim().is_empty();
+    let grouped = mode != Mode::Themes && query.trim().is_empty();
     let mut rows = Vec::with_capacity(entries.len() + 6);
     let mut current = None;
     for (index, entry) in entries.iter().enumerate() {
@@ -608,6 +661,38 @@ fn commands(model: &AppModel) -> Vec<Entry> {
         });
     }
     entries.extend(app_menu_entries());
+    entries.push(Entry {
+        title: "Community forum…".into(),
+        detail: "Ask and answer questions at forum.voltrus.id".into(),
+        icon: Icon::Info,
+        command: Command::OpenForum,
+    });
+    entries.push(Entry {
+        title: "Settings…".into(),
+        detail: format!(
+            "Theme, usage ping, account, data folder · {}",
+            vt_ui::shortcut("⌘,")
+        )
+        .into(),
+        icon: Icon::Cog,
+        command: Command::Settings,
+    });
+    entries.push(Entry {
+        title: "New tab…".into(),
+        detail: format!("Open a connection or start one · {}", vt_ui::shortcut("⌘T")).into(),
+        icon: Icon::Plus,
+        command: Command::NewTab,
+    });
+    // Every sold copy lists it, whatever the licence: the entry says what
+    // running it needs (Pro, a sign-in, a renewal).
+    if model.ai_access() != super::register_map::AiAccess::Hidden {
+        entries.push(Entry {
+            title: "Map registers with AI…".into(),
+            detail: "Find a Modbus device's register map in its manual".into(),
+            icon: Icon::Sparkles,
+            command: Command::FindRegisterMap,
+        });
+    }
     // In the Help menu on macOS, and here on every system.
     entries.push(Entry {
         title: "Report a problem or suggest something…".into(),
@@ -730,6 +815,110 @@ mod tests {
         assert_eq!(row_of(&rows, 3), 6);
         // Searching ranks entries without labels.
         assert_eq!(rows_len(&entries, "modbus"), entries.len());
+    }
+
+    #[test]
+    fn the_new_tab_picker_lists_connections_to_open_and_new_ones() {
+        assert!(opens_a_tab(&Command::Open(ConnectionId(1))));
+        assert!(opens_a_tab(&Command::NewMaster));
+        assert!(opens_a_tab(&Command::NewSlave));
+        assert!(opens_a_tab(&Command::QuickStart));
+        assert!(opens_a_tab(&Command::FindRegisterMap));
+        assert!(!opens_a_tab(&Command::Toggle(ConnectionId(1))));
+        assert!(!opens_a_tab(&Command::Edit(ConnectionId(1))));
+        assert!(!opens_a_tab(&Command::SplitRight));
+        assert!(!opens_a_tab(&Command::Settings));
+        assert!(!opens_a_tab(&Command::NewTab));
+        // Grouped under their labels while browsing, like the palette.
+        let entries = [
+            entry(Command::Open(ConnectionId(1))),
+            entry(Command::NewMaster),
+        ];
+        assert_eq!(
+            rows(&entries, Mode::Open, ""),
+            vec![
+                Row::Header(Section::Connections),
+                Row::Entry(0),
+                Row::Header(Section::New),
+                Row::Entry(1),
+            ]
+        );
+    }
+
+    fn titled(title: &'static str, detail: &'static str, command: Command) -> Entry {
+        Entry {
+            title: title.into(),
+            detail: detail.into(),
+            icon: Icon::Plus,
+            command,
+        }
+    }
+
+    /// The palette's search over a few real entries: words, not scattered
+    /// letters, and every word of the query.
+    #[test]
+    fn searching_finds_ai_by_its_words_and_lists_no_noise() {
+        let all = vec![
+            titled(
+                "New BACnet device simulator…",
+                "Play an air handler, chiller or VAV box on this computer",
+                Command::NewBacnetDevice,
+            ),
+            titled(
+                "Send NATS request",
+                "The inspector's subject and payload, from the focused connection",
+                Command::NatsRequest,
+            ),
+            titled(
+                "Map registers with AI…",
+                "Find a Modbus device's register map in its manual",
+                Command::FindRegisterMap,
+            ),
+            titled(
+                "New Modbus connection…",
+                "Poll a device over TCP or RTU",
+                Command::NewMaster,
+            ),
+            titled(
+                "Split right",
+                "Show another connection beside this one",
+                Command::SplitRight,
+            ),
+            titled(
+                "Choose theme…",
+                "Colour schemes, previewed live",
+                Command::ChooseTheme,
+            ),
+            titled(
+                "New OPC UA connection…",
+                "Sign in to a server, browse its address space, monitor and write",
+                Command::NewOpcuaClient,
+            ),
+        ];
+        let first = |query: &str| {
+            ranked(&all, query)
+                .first()
+                .map(|entry| entry.command.clone())
+        };
+        assert_eq!(first("ai"), Some(Command::FindRegisterMap));
+        assert_eq!(first("AI"), Some(Command::FindRegisterMap));
+        assert_eq!(first("register"), Some(Command::FindRegisterMap));
+        assert_eq!(first("datasheet"), Some(Command::FindRegisterMap));
+        assert!(ranked(&all, "ai capa").is_empty(), "nothing unrelated");
+        assert_eq!(first("modbus"), Some(Command::NewMaster));
+        assert_eq!(first("split"), Some(Command::SplitRight));
+        assert_eq!(first("theme"), Some(Command::ChooseTheme));
+        assert_eq!(first("opc"), Some(Command::NewOpcuaClient));
+        assert_eq!(first("nats req"), Some(Command::NatsRequest));
+    }
+
+    fn ranked<'a>(entries: &'a [Entry], query: &str) -> Vec<&'a Entry> {
+        let mut scored: Vec<(i32, &Entry)> = entries
+            .iter()
+            .filter_map(|entry| score_entry(entry, query).map(|score| (score, entry)))
+            .collect();
+        scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        scored.into_iter().map(|(_, entry)| entry).collect()
     }
 
     fn rows_len(entries: &[Entry], query: &str) -> usize {

@@ -38,6 +38,12 @@ gpui = "0.2.2"
 gpui = { version = "0.2.2", features = ["test-support"] }
 tempfile = "3"
 
+# The title bar's double-click reads macOS's setting (src/views/caption.rs);
+# core-foundation 0.10.0 is the version gpui pins.
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10.0"
+core-foundation-sys = "0.8"
+
 # The single-instance pipe (src/deep_link.rs).
 [target.'cfg(windows)'.dependencies]
 tokio = { workspace = true, features = ["io-util"] }

@@ -691,6 +691,10 @@ fn master(
                                 ),
                         ),
                 )
+                .when(
+                    !editor.locked && access.suggest_in_editor(&editor.master_form(cx).blocks),
+                    |this| this.child(map_hint(access, cx)),
+                )
                 .children(blocks),
         )
         .into_any_element()
@@ -788,6 +792,56 @@ fn serial_link(editor: &Editor, data_bits_choice: bool, cx: &mut Context<AppMode
                     cx,
                 )),
         )
+        .into_any_element()
+}
+
+/// Above a Modbus connection's blocks while it has none of its own: the AI
+/// register map, with what it needs (Pro, a sign-in, a renewal).
+fn map_hint(
+    access: crate::model::register_map::AiAccess,
+    cx: &mut Context<AppModel>,
+) -> AnyElement {
+    let theme = theme(cx).clone();
+    let unavailable = access == crate::model::register_map::AiAccess::Unavailable;
+    div()
+        .id("register-map-hint")
+        .flex()
+        .items_center()
+        .gap(SPACE_4)
+        .px(SPACE_6)
+        .py(SPACE_4)
+        .rounded(RADIUS_MD)
+        .bg(theme.accent.alpha(0.08))
+        .border_1()
+        .border_color(theme.accent.alpha(0.25))
+        .text_size(FONT_SMALL)
+        .when(!unavailable, |this| {
+            this.cursor_pointer()
+                .hover(|style| style.bg(theme.accent.alpha(0.14)))
+                .on_click(cx.listener(|model, _, window, cx| model.open_register_map(window, cx)))
+        })
+        .child(vt_ui::icon(Icon::Sparkles, ICON_MD, theme.accent))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(4.0))
+                .flex_1()
+                .min_w_0()
+                .text_color(theme.fg_muted)
+                .child("Don't know the registers?")
+                .child(
+                    div()
+                        .text_color(theme.fg)
+                        .font_weight(FontWeight::MEDIUM)
+                        .child("Find the register map with AI"),
+                ),
+        )
+        .children(super::register_map::access_note(
+            "register-map-hint-note",
+            access,
+            cx,
+        ))
         .into_any_element()
 }
 

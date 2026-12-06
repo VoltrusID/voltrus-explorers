@@ -42,6 +42,20 @@ pub enum AiAccess {
 }
 
 impl AiAccess {
+    /// Whether the entry points show at all: in every sold copy, whatever
+    /// the licence (they say what running needs). Only builds that sell
+    /// nothing, and so have no cloud services, leave them out.
+    pub fn shown(self) -> bool {
+        self != Self::Hidden
+    }
+
+    /// Whether the Modbus editor suggests the map: it is shown, and the
+    /// connection has no blocks of its own yet (none, or a new connection's
+    /// untouched default).
+    pub fn suggest_in_editor(self, blocks: &[BlockForm]) -> bool {
+        self.shown() && (blocks.is_empty() || is_untouched_default(blocks))
+    }
+
     /// The short note beside the button, when it can't run.
     pub fn note(self) -> Option<&'static str> {
         match self {
@@ -319,6 +333,27 @@ impl AppModel {
     ) {
         if self.ai_access() == AiAccess::Ready {
             self.open_editor(EditorKind::Master, Some(connection), window, cx);
+        }
+        self.open_register_map(window, cx);
+    }
+
+    /// "Find Modbus register map…" from the palette, the new-connection
+    /// menu or the welcome screen: the focused Modbus connection's editor on
+    /// the map, else a new Modbus connection's. Without the subscription it
+    /// asks for what is missing (Pro, a sign-in, a renewal), as the buttons do.
+    pub fn find_register_map_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = self.focused_connection().filter(|id| {
+            self.workspace.connection(*id).is_some_and(|connection| {
+                matches!(connection.spec, vt_protocol::SessionSpec::ModbusMaster(_))
+                    && !self.connection_locked(connection)
+            })
+        });
+        if let Some(connection) = focused {
+            self.find_register_map(connection, window, cx);
+            return;
+        }
+        if self.ai_access() == AiAccess::Ready {
+            self.open_editor(EditorKind::Master, None, window, cx);
         }
         self.open_register_map(window, cx);
     }
@@ -668,5 +703,70 @@ mod tests {
             AiAccess::Unavailable
         );
         assert_eq!(AiAccess::Renew.note(), Some("Renew to use"));
+    }
+
+    /// Every sold copy shows the entry points, each licence state with what
+    /// it needs: Community and the trial "Pro" (the upsell), a lapsed
+    /// subscription "Renew to use", Pro from the App Store signed out "Sign
+    /// in to use". Only source builds leave them out.
+    #[test]
+    fn every_sold_licence_state_shows_the_entry_points() {
+        let pro = L::Pro {
+            expires_at: None,
+            source: ProSource::AppStore,
+            grace: false,
+        };
+        let trial = L::Trial {
+            ends: 1,
+            days_left: 3,
+        };
+        let licences = [
+            L::NotStarted,
+            trial,
+            L::Expired,
+            L::Unlocked,
+            L::Fallback { cutoff: 1 },
+            pro,
+        ];
+        for licence in &licences {
+            for (cloud, signed_in) in [(false, false), (false, true), (true, false), (true, true)] {
+                for available in [None, Some(true), Some(false)] {
+                    let access = access_for(true, available, cloud, signed_in, licence);
+                    assert!(
+                        access.shown(),
+                        "{licence:?} cloud {cloud} signed in {signed_in}"
+                    );
+                    assert_eq!(access.note().is_none(), access == AiAccess::Ready);
+                }
+            }
+        }
+        assert_eq!(
+            access_for(true, None, false, false, &L::Expired).note(),
+            Some("Pro")
+        );
+        assert_eq!(
+            access_for(true, None, false, true, &trial).note(),
+            Some("Pro")
+        );
+        assert_eq!(
+            access_for(true, None, false, true, &L::Expired).note(),
+            Some("Renew to use")
+        );
+        assert_eq!(
+            access_for(true, None, true, false, &pro).note(),
+            Some("Sign in to use")
+        );
+        assert!(!access_for(false, None, false, false, &L::Unrestricted).shown());
+    }
+
+    #[test]
+    fn the_editor_suggests_the_map_until_the_connection_has_blocks() {
+        let default = MasterForm::from_spec("", &ModbusMasterSpec::default()).blocks;
+        assert!(AiAccess::Upsell.suggest_in_editor(&default));
+        assert!(AiAccess::Ready.suggest_in_editor(&[]));
+        let mut edited = default.clone();
+        edited[0].count = "20".into();
+        assert!(!AiAccess::Ready.suggest_in_editor(&edited));
+        assert!(!AiAccess::Hidden.suggest_in_editor(&default));
     }
 }

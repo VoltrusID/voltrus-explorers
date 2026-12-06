@@ -27,7 +27,8 @@ for scenario in welcome points trend traffic simulator editor palette light \
   mtconnect-points mtconnect-editor fanuc-points fanuc-editor \
   secsgem-points secsgem-editor \
   sync-team sync-lapsed register-map register-map-lapsed \
-  historian-points historian-trend historian-compare historian-editor historian-upsell; do
+  historian-points historian-trend historian-compare historian-editor historian-upsell \
+  new-simulator-small new-connection-ai settings about ai-community ai-pro palette-ai; do
   "$binary" --demo "$scenario" &
   pid=$!
   id=""

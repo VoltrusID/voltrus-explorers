@@ -1,4 +1,4 @@
-//! Embeds `assets/{fonts,icons,themes}` into the binary as a table sorted by
+//! Embeds `assets/{brand,fonts,icons,themes}` into the binary as a table sorted by
 //! path, so lookups can binary-search it.
 
 use std::env;
@@ -11,7 +11,7 @@ fn main() -> io::Result<()> {
     let output = env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("OUT_DIR is missing"))?;
     let mut source = String::from("static ASSETS: &[(&str, &[u8])] = &[\n");
     // Directory order matches the byte order of the keys: the table stays sorted.
-    for directory in ["fonts", "icons", "themes"] {
+    for directory in ["brand", "fonts", "icons", "themes"] {
         let mut names = Vec::new();
         for entry in fs::read_dir(format!("assets/{directory}"))? {
             let entry = entry?;

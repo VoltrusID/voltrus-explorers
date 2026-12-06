@@ -14,6 +14,7 @@ use vt_ui::components::{
 use vt_ui::theme::*;
 
 use super::{caption, resize_handle, state_color};
+use crate::actions::{NewConnection, NewSimulator, tip};
 use crate::model::editor::EditorKind;
 use crate::model::palette::Mode;
 use crate::model::{AppModel, Drag};
@@ -73,7 +74,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
                 .h(TITLE_BAR_HEIGHT)
                 .pl(top_pad)
                 .pr(SPACE_4)
-                .when(caption::DRAWN, |this| this.child(caption::drag_area()))
+                .child(caption::drag_area())
                 .child(
                     IconButton::new("hide-sidebar", Icon::PanelLeft)
                         .tooltip("Hide sidebar  ⌘B")
@@ -118,7 +119,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
                 .child(section(
                     "Devices",
                     "new-device",
-                    "New connection  ⌘N",
+                    tip("New connection", &NewConnection),
                     Role::Client,
                     cx,
                 ))
@@ -132,7 +133,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
                 .child(section(
                     "Simulators",
                     "new-simulator",
-                    "New simulator  ⇧⌘N",
+                    tip("New simulator", &NewSimulator),
                     Role::Simulator,
                     cx,
                 ))
@@ -207,7 +208,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
 fn section(
     title: &'static str,
     id: &'static str,
-    tooltip: &'static str,
+    tooltip: String,
     role: Role,
     cx: &mut Context<AppModel>,
 ) -> impl IntoElement {

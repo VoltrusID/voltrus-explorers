@@ -628,3 +628,97 @@ fn community_compare_opens_the_upsell(cx: &mut TestAppContext) {
         Some(Sheet::Upsell(Upsell::Historian(HistorianLimit::Compare)))
     );
 }
+
+/// The palette's mode while it is open.
+fn palette_mode(
+    model: &Entity<AppModel>,
+    cx: &VisualTestContext,
+) -> Option<crate::model::palette::Mode> {
+    model.read_with(cx, |model, _| match &model.overlay {
+        crate::model::Overlay::Palette(palette) => Some(palette.mode),
+        _ => None,
+    })
+}
+
+fn new_menu_role(model: &Entity<AppModel>, cx: &VisualTestContext) -> Option<vt_protocol::Role> {
+    model.read_with(cx, |model, _| match model.overlay {
+        crate::model::Overlay::NewMenu { role, .. } => Some(role),
+        _ => None,
+    })
+}
+
+/// File › New Tab (⌘T) and the tab strip's "+" are one command, the new-tab
+/// picker; ⌘N and ⇧⌘N open the sidebar's protocol menus, ⌘K the palette
+/// and ⌘, Settings (Ctrl off macOS).
+#[gpui::test]
+fn the_plus_button_and_the_shortcuts_run_the_menu_commands(cx: &mut TestAppContext) {
+    use crate::model::palette::Mode;
+    use vt_protocol::Role;
+
+    let (model, cx) = open(cx);
+    let primary = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
+    let close = |model: &Entity<AppModel>, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| model.update(cx, |model, cx| model.close_overlay(window, cx)));
+        cx.run_until_parked();
+    };
+
+    click(cx, "open".into());
+    assert_eq!(
+        palette_mode(&model, cx),
+        Some(Mode::Open),
+        "the + opens the new-tab picker"
+    );
+    close(&model, cx);
+
+    cx.simulate_keystrokes(&format!("{primary}-t"));
+    cx.run_until_parked();
+    assert_eq!(palette_mode(&model, cx), Some(Mode::Open), "so does ⌘T");
+    close(&model, cx);
+
+    cx.simulate_keystrokes(&format!("{primary}-k"));
+    cx.run_until_parked();
+    assert_eq!(palette_mode(&model, cx), Some(Mode::Commands));
+    close(&model, cx);
+
+    cx.simulate_keystrokes(&format!("{primary}-n"));
+    cx.run_until_parked();
+    assert_eq!(new_menu_role(&model, cx), Some(Role::Client));
+    close(&model, cx);
+
+    click(cx, "new-simulator".into());
+    assert_eq!(
+        new_menu_role(&model, cx),
+        Some(Role::Simulator),
+        "the sidebar's +"
+    );
+    close(&model, cx);
+    cx.simulate_keystrokes(&format!("{primary}-shift-n"));
+    cx.run_until_parked();
+    assert_eq!(new_menu_role(&model, cx), Some(Role::Simulator), "and ⇧⌘N");
+    close(&model, cx);
+
+    cx.simulate_keystrokes(&format!("{primary}-,"));
+    cx.run_until_parked();
+    assert_eq!(sheet(&model, cx), Some(Sheet::Settings));
+}
+
+/// The simulator menu lists every simulator, and in the smallest window it
+/// stays inside the window: its list scrolls.
+#[gpui::test]
+fn the_new_simulator_menu_fits_the_smallest_window(cx: &mut TestAppContext) {
+    let (_model, cx) = open(cx);
+    cx.simulate_resize(gpui::size(gpui::px(960.0), gpui::px(600.0)));
+    cx.run_until_parked();
+    click(cx, "new-simulator".into());
+    let menu = bounds(cx, "new-menu".into());
+    assert!(
+        menu.bottom() <= gpui::px(600.0),
+        "menu ends at {:?}",
+        menu.bottom()
+    );
+    assert!(menu.top() >= gpui::px(0.0));
+}

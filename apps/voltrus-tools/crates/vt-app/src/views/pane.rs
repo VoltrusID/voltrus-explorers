@@ -2,8 +2,8 @@
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, ClickEvent, Context, Corner, ElementId, FontWeight, HighlightStyle, MouseButton,
-    StyledText, anchored, canvas, div, point, px,
+    AnyElement, ClickEvent, Context, ElementId, FontWeight, HighlightStyle, MouseButton,
+    StyledText, Window, anchored, canvas, div, point, px,
 };
 use vt_app_core::{Layout, PaneId, PaneView};
 use vt_protocol::{Role, SessionSpec, SessionState};
@@ -475,7 +475,7 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
 
 /// The menu a narrow pane's overflow button opens: its views and its
 /// session, where the toolbar would be.
-pub fn menu(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
+pub fn menu(model: &AppModel, window: &Window, cx: &mut Context<AppModel>) -> AnyElement {
     let theme = theme(cx).clone();
     let Overlay::PaneMenu { pane: pane_id, at } = model.overlay else {
         return div().into_any_element();
@@ -538,6 +538,7 @@ pub fn menu(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         })
         .collect::<Vec<_>>();
     let (session_label, session_icon) = session_action(running, simulator);
+    let fit = vt_ui::popover::fit(at.y, SPACE_5, window.viewport_size().height, SPACE_4);
 
     div()
         .absolute()
@@ -550,8 +551,8 @@ pub fn menu(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         .child(
             anchored()
                 .position(at)
-                .anchor(Corner::TopRight)
-                .offset(point(px(0.0), SPACE_5))
+                .anchor(fit.corner(true))
+                .offset(point(px(0.0), fit.offset_y(SPACE_5)))
                 .snap_to_window_with_margin(SPACE_4)
                 .child(
                     div()
@@ -560,6 +561,8 @@ pub fn menu(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                         .flex_col()
                         .gap(SPACE_1)
                         .w(px(200.0))
+                        .max_h(fit.max_height)
+                        .overflow_y_scroll()
                         .p(SPACE_3)
                         .rounded(RADIUS_LG)
                         .bg(theme.elevated)
@@ -568,9 +571,10 @@ pub fn menu(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                         .shadow(theme.shadow(Elevation::Popover))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .children(views)
-                        .child(div().my(SPACE_2).h(px(1.0)).bg(theme.border))
+                        .child(div().flex_none().my(SPACE_2).h(px(1.0)).bg(theme.border))
                         .child(
                             item("pane-menu-session", 0, session_icon, session_label, false)
+                                .flex_none()
                                 .on_click(cx.listener(move |model, _, window, cx| {
                                     model.toggle_session(connection_id, cx);
                                     model.close_overlay(window, cx);

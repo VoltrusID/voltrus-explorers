@@ -1261,6 +1261,12 @@ impl AppModel {
         cx.notify();
     }
 
+    /// A new tab (⌘T, File › New Tab, the tab strip's "+"): the picker of
+    /// saved connections to open and new ones to start.
+    pub fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_palette(Mode::Open, window, cx);
+    }
+
     pub fn open_palette(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         self.restore_previewed_theme(cx);
         let original = (mode == Mode::Themes).then(|| theme::theme(cx).name.clone());
@@ -1464,7 +1470,11 @@ impl AppModel {
             Command::About => self.open_licence_sheet(licence::Sheet::About, cx),
             Command::ShowPro => self.open_licence_sheet(licence::Sheet::Unlock, cx),
             Command::Quit => cx.quit(),
+            Command::Settings => self.open_licence_sheet(licence::Sheet::Settings, cx),
+            Command::NewTab => self.new_tab(window, cx),
+            Command::FindRegisterMap => self.find_register_map_here(window, cx),
             Command::ReportProblem => cx.open_url(&crate::feedback::mailto_here()),
+            Command::OpenForum => cx.open_url(crate::actions::FORUM_URL),
             Command::Theme(name) => self.choose_theme(&name, window, cx),
             Command::NewOpcuaClient => self.open_editor(EditorKind::OpcuaClient, None, window, cx),
             Command::NewOpcuaServer => self.open_editor(EditorKind::OpcuaServer, None, window, cx),
@@ -1553,6 +1563,28 @@ impl AppModel {
     pub fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let theme = self.resolve_theme(window);
         theme::set_theme(theme, cx);
+    }
+
+    /// The folder the workspace is saved in; `None` when this session
+    /// isn't saved.
+    pub fn data_folder(&self) -> Option<PathBuf> {
+        self.store
+            .as_deref()
+            .and_then(std::path::Path::parent)
+            .map(std::path::Path::to_path_buf)
+    }
+
+    /// Settings › Appearance: follow the system, or keep light or dark.
+    pub fn set_appearance(
+        &mut self,
+        appearance: Appearance,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.workspace.ui.appearance = appearance;
+        self.apply_theme(window, cx);
+        self.save(cx);
+        cx.notify();
     }
 
     /// Use `name` from now on: it fills the slot of its brightness, and the

@@ -9,6 +9,7 @@ pub mod chart;
 pub mod components;
 pub mod icon;
 pub mod keys;
+pub mod popover;
 pub mod text_input;
 pub mod theme;
 
