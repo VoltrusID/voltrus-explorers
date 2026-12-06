@@ -99,6 +99,7 @@ pub(crate) fn safe_id(id: &str) -> bool {
 
 /// A server refusal as a [`RemoteError`]: `402` is the console's
 /// "entitlement required", `401` a session it ended.
+#[cfg_attr(not(feature = "connect"), allow(dead_code))]
 pub(crate) fn from_status(status: u16, message: String) -> RemoteError {
     match status {
         401 => RemoteError::SignedOut,
