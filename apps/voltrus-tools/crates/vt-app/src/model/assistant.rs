@@ -845,7 +845,10 @@ impl AppModel {
                 }
                 if let Some(reading) = live.and_then(|live| live.readings.get(*point as usize)) {
                     let unit = info.map(|info| info.unit.as_str()).unwrap_or_default();
-                    lines.push(("Current value", format!("{} {unit}", reading.value)));
+                    lines.push((
+                        "Current value",
+                        format!("{} {unit}", short_number(reading.value)),
+                    ));
                 }
                 lines.push(("Requested value", value.to_string()));
                 if let (Some(saved), Some(info)) = (saved, info)
@@ -1681,5 +1684,16 @@ impl AppModel {
             format!("Asked to write {value} to {label} on {name}"),
             json!({ "ok": true, "status": "waiting for the user to confirm it in Voltrus Tools; nothing was sent yet" }),
         )
+    }
+}
+
+/// A reading for the confirmation sheet: at most four decimals, no trailing zeros.
+fn short_number(value: f64) -> String {
+    let text = format!("{value:.4}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if text.is_empty() || text == "-" {
+        "0".to_owned()
+    } else {
+        text.to_owned()
     }
 }
