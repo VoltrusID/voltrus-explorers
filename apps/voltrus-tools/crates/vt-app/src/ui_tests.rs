@@ -723,6 +723,83 @@ fn the_new_simulator_menu_fits_the_smallest_window(cx: &mut TestAppContext) {
     assert!(menu.top() >= gpui::px(0.0));
 }
 
+fn demo(model: &Entity<AppModel>, scenario: &str, cx: &mut VisualTestContext) {
+    let scenario = crate::demo::Scenario::parse(scenario).expect("a scenario");
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| {
+            crate::demo::apply(model, scenario, window, cx)
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// Remote sites: the join card shows the console's steps; "I've joined"
+/// marks the site and connects nothing; "New connection here" opens the
+/// editor on the site's network, unsaved.
+#[gpui::test]
+fn joining_a_remote_site_connects_nothing(cx: &mut TestAppContext) {
+    let (model, cx) = open(cx);
+    demo(&model, "remote-sites", cx);
+    bounds(cx, "remote-card".into());
+    let address = |cx: &VisualTestContext| {
+        model.read_with(cx, |model, _| {
+            model
+                .workspace
+                .connections
+                .iter()
+                .map(|c| c.spec.address())
+                .collect::<Vec<_>>()
+        })
+    };
+    model.read_with(cx, |model, _| {
+        let plc = model.workspace.connections[0].spec.address();
+        assert_eq!(
+            model.remote_site_for(&plc).map(|s| s.name.as_str()),
+            Some("Plant A gateway")
+        );
+        assert!(model.remote_site_for("127.0.0.1:502").is_none());
+    });
+    let before = address(cx);
+
+    click(cx, "remote-joined".into());
+    model.read_with(cx, |model, _| {
+        assert!(model.remote_joined("site-line-3"));
+        assert!(
+            model
+                .workspace
+                .connections
+                .iter()
+                .all(|c| !model.is_running(c.id)),
+            "joining never connects"
+        );
+        assert_eq!(model.remote.join, vt_app_core::remote::Join::Idle);
+    });
+
+    click(cx, "remote-new".into());
+    model.read_with(cx, |model, cx| {
+        let crate::model::Overlay::Editor(editor) = &model.overlay else {
+            panic!("the editor opens");
+        };
+        assert_eq!(editor.host.read(cx).value(), "10.20.30.");
+        assert!(editor.editing.is_none());
+    });
+    assert_eq!(address(cx), before, "nothing is saved until the user saves");
+}
+
+/// A lapsed subscriber sees what Remote sites do and "Renew to use", no list.
+#[gpui::test]
+fn lapsed_remote_sites_say_renew(cx: &mut TestAppContext) {
+    let (model, cx) = open(cx);
+    demo(&model, "remote-lapsed", cx);
+    bounds(cx, "remote-locked".into());
+    model.read_with(cx, |model, _| {
+        assert!(model.cloud_lapsed());
+        // A device behind a joined site still says so: the tunnel is Tailscale's.
+        let plc = model.workspace.connections[0].spec.address();
+        assert!(model.remote_site_for(&plc).is_some());
+    });
+}
+
 /// A Voltrus Commissioning link opens the new-connection editor filled in from the link, and
 /// nothing is saved or connected until Save and connect; then the point is selected.
 #[gpui::test]
