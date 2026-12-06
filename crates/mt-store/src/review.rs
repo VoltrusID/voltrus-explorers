@@ -37,7 +37,9 @@ mod imp {
         use objc2_store_kit::SKStoreReviewController;
         use objc2_ui_kit::{UIApplication, UISceneActivationState, UIWindowScene};
 
-        let Some(mtm) = MainThreadMarker::new() else { return false };
+        let Some(mtm) = MainThreadMarker::new() else {
+            return false;
+        };
         let scene = UIApplication::sharedApplication(mtm)
             .connectedScenes()
             .iter()

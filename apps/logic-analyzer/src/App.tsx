@@ -11,6 +11,7 @@ import {
   Field,
   LogPanel,
   ProAboutRow,
+  ReportProblemButton,
   ProBadge,
   Section,
   Segmented,
@@ -748,6 +749,9 @@ function App() {
           </p>
           <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, marginBottom: 12 }}>
             <ProAboutRow />
+            <div style={{ marginTop: 8 }}>
+              <ReportProblemButton />
+            </div>
           </div>
           <p style={{ margin: "0 0 12px", fontSize: "var(--fs-xs)", color: "var(--text-muted)" }}>
             FX2 boards run fx2lafw, sigrok's open firmware (GPL-2.0-or-later). The app ships its unmodified images and uploads them to the board; its source is offered under

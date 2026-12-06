@@ -24,6 +24,7 @@ import {
   usePhoneShell,
   ProBadge,
   ProAboutRow,
+  ReportProblemButton,
   ConnectButton,
   useAssistantAccess,
   useProStatus,
@@ -1130,6 +1131,9 @@ function App() {
             Part of the <strong style={{ color: "var(--text)" }}>Voltrus</strong> suite by JoyoDigitama
           </p>
           <ProAboutRow />
+          <div style={{ marginTop: 8 }}>
+            <ReportProblemButton />
+          </div>
         </div>
       </Dialog>
 

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Play, Plus, Square, X } from "lucide-react";
-import { Button, Dialog, Field, IconButton, type LogEntry, ProAboutRow, ProBadge, Section, StatusDot, Toolbar, useProStatus } from "@mactools/ui";
+import { Button, Dialog, Field, IconButton, type LogEntry, ProAboutRow, ReportProblemButton, ProBadge, Section, StatusDot, Toolbar, useProStatus } from "@mactools/ui";
 import appIcon from "../src-tauri/icons/128x128.png";
 import { useStore } from "./store";
 import { uid } from "./helpers";
@@ -265,6 +265,9 @@ function App() {
             Corporation; OMRON, SYSMAC and FINS are trademarks of OMRON Corporation. MC & FINS Explorer is an independent tool and is not affiliated with or endorsed by either.
           </p>
           <ProAboutRow />
+          <div style={{ marginTop: 8 }}>
+            <ReportProblemButton />
+          </div>
         </div>
       </Dialog>
     </div>

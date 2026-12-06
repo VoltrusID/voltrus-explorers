@@ -16,27 +16,33 @@
 //! `store_purchase`, `store_restore`, `request_review` (App Store builds only do anything) and, in `keys` and `license` builds, `store_activate` and `store_deactivate`.
 //! Builds that sell Pro also send the anonymous daily ping (see [`ping`]); its commands `usage_ping_state`,
 //! `usage_ping_set` and `usage_limit_hit` are registered in every build.
+//! Every build also registers `report_problem` and `report_problem_link` (see [`feedback`]): the About dialog's
+//! "Report a problem or suggest something…", also in the Help menu on macOS.
 
 #[cfg(any(
     all(feature = "store", feature = "keys"),
     all(feature = "store", feature = "license"),
     all(feature = "keys", feature = "license")
 ))]
-compile_error!("the `store`, `keys` and `license` features are different ways to sell Pro; enable one");
+compile_error!(
+    "the `store`, `keys` and `license` features are different ways to sell Pro; enable one"
+);
 
+#[cfg_attr(not(feature = "store"), allow(dead_code))]
+mod app_transaction;
+pub mod feedback;
 #[cfg(feature = "keys")]
 pub mod key;
 #[cfg(feature = "license")]
 pub mod license;
 #[cfg(feature = "ping")]
 pub mod ping;
-#[cfg_attr(not(feature = "store"), allow(dead_code))]
-mod app_transaction;
 mod receipt;
 mod review;
 
 use serde::{Deserialize, Serialize};
 
+pub use feedback::{report_problem, report_problem_link};
 pub use receipt::{InstalledReceipt, installed_receipt, original_application_version};
 pub use review::request_review;
 
@@ -98,7 +104,9 @@ pub fn parse_rfc3339(s: &str) -> Option<i64> {
     let b = s.trim().as_bytes();
     let num = |from: usize, len: usize| -> Option<i64> {
         let d = b.get(from..from + len)?;
-        d.iter().all(u8::is_ascii_digit).then(|| d.iter().fold(0i64, |a, c| a * 10 + i64::from(c - b'0')))
+        d.iter()
+            .all(u8::is_ascii_digit)
+            .then(|| d.iter().fold(0i64, |a, c| a * 10 + i64::from(c - b'0')))
     };
     let sep = |at: usize, c: &[u8]| b.get(at).is_some_and(|x| c.contains(x));
     if !(sep(4, b"-") && sep(7, b"-") && sep(10, b"Tt") && sep(13, b":") && sep(16, b":")) {
@@ -176,10 +184,18 @@ pub struct StoreStatus {
 
 /// Dotted numeric comparison ("1.10" > "1.9"); missing or non-numeric components count as 0.
 pub fn version_lt(a: &str, b: &str) -> bool {
-    let parse = |s: &str| s.trim().split('.').map(|p| p.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    let parse = |s: &str| {
+        s.trim()
+            .split('.')
+            .map(|p| p.parse::<u64>().unwrap_or(0))
+            .collect::<Vec<_>>()
+    };
     let (a, b) = (parse(a), parse(b));
     for i in 0..a.len().max(b.len()) {
-        let (x, y) = (a.get(i).copied().unwrap_or(0), b.get(i).copied().unwrap_or(0));
+        let (x, y) = (
+            a.get(i).copied().unwrap_or(0),
+            b.get(i).copied().unwrap_or(0),
+        );
         if x != y {
             return x < y;
         }
@@ -193,7 +209,9 @@ pub fn grandfathered(free_since: &FreeSince, original: Option<&str>, ios: bool) 
     if ios {
         match free_since.ios_build {
             None => true,
-            Some(cut) => original.and_then(|v| v.trim().parse::<u64>().ok()).is_some_and(|b| b < cut),
+            Some(cut) => original
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .is_some_and(|b| b < cut),
         }
     } else {
         match &free_since.macos_version {
@@ -206,8 +224,14 @@ pub fn grandfathered(free_since: &FreeSince, original: Option<&str>, ios: bool) 
 /// Whether the app was acquired on or after the paid switch. Without `paid_since` nobody qualifies; a missing or
 /// unreadable purchase date or a malformed cut-off proves nothing. Sandbox installs (App Review, TestFlight, Xcode)
 /// carry a synthetic purchase date, so for a paid app they count as bought: reviewers see everything unlocked.
-pub fn bought_while_paid(paid_since: Option<&PaidSince>, original_purchase: Option<i64>, sandbox: bool) -> bool {
-    let Some(cutoff) = paid_since.and_then(PaidSince::cutoff) else { return false };
+pub fn bought_while_paid(
+    paid_since: Option<&PaidSince>,
+    original_purchase: Option<i64>,
+    sandbox: bool,
+) -> bool {
+    let Some(cutoff) = paid_since.and_then(PaidSince::cutoff) else {
+        return false;
+    };
     sandbox || original_purchase.is_some_and(|d| d >= cutoff)
 }
 
@@ -237,24 +261,44 @@ pub fn entitlement(
 pub const STATUS_EVENT: &str = "store-status";
 
 /// Registers the store configuration (the StoreKit plugin in store builds, the licence client in licence builds).
-pub fn setup<R: tauri::Runtime>(builder: tauri::Builder<R>, config_json: &str) -> tauri::Builder<R> {
+pub fn setup<R: tauri::Runtime>(
+    builder: tauri::Builder<R>,
+    config_json: &str,
+) -> tauri::Builder<R> {
     let config: StoreConfig = serde_json::from_str(config_json).expect("invalid store.json");
     if let Some(paid) = &config.paid_since {
-        assert!(paid.cutoff().is_some(), "store.json paid_since.date must be RFC 3339, got {:?}", paid.date);
+        assert!(
+            paid.cutoff().is_some(),
+            "store.json paid_since.date must be RFC 3339, got {:?}",
+            paid.date
+        );
     }
     #[cfg(feature = "license")]
     let builder = builder.manage(license::Slot::new(
-        config.license.clone().expect("store.json needs a `license` section in licence builds"),
+        config
+            .license
+            .clone()
+            .expect("store.json needs a `license` section in licence builds"),
     ));
     let builder = builder.manage(config);
     #[cfg(feature = "store")]
     let builder = builder.plugin(tauri_plugin_iap::init());
+    // Help → "Report a problem or suggest something…" (macOS; elsewhere the About dialog has it).
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(feedback::menu).on_menu_event(|app, event| {
+        if event.id().0 == feedback::MENU_ID {
+            let _ = feedback::open(app);
+        }
+    });
     builder
 }
 
 /// Registers the licence-key configuration (`keys.json`) of a direct-sale build.
 #[cfg(feature = "keys")]
-pub fn setup_keys<R: tauri::Runtime>(builder: tauri::Builder<R>, config_json: &str) -> tauri::Builder<R> {
+pub fn setup_keys<R: tauri::Runtime>(
+    builder: tauri::Builder<R>,
+    config_json: &str,
+) -> tauri::Builder<R> {
     builder.manage(serde_json::from_str::<key::KeyConfig>(config_json).expect("invalid keys.json"))
 }
 
@@ -266,7 +310,14 @@ mod commands {
 
     #[tauri::command]
     pub async fn store_status() -> Result<StoreStatus, String> {
-        Ok(StoreStatus { store: false, pro: true, reason: ProReason::Build, price: None, activation: false, buy_url: None })
+        Ok(StoreStatus {
+            store: false,
+            pro: true,
+            reason: ProReason::Build,
+            price: None,
+            activation: false,
+            buy_url: None,
+        })
     }
 
     #[tauri::command]
@@ -300,7 +351,9 @@ mod commands {
     fn status(app: &AppHandle, cfg: &KeyConfig) -> Result<StoreStatus, String> {
         let activation = key::read_activation(&key::license_dir(app)?);
         // No readable machine id (never on Windows) means no unlock: the stored file cannot be tied to this PC.
-        let device = key::machine_id().map(|m| key::device_id(&cfg.app, &m)).unwrap_or_default();
+        let device = key::machine_id()
+            .map(|m| key::device_id(&cfg.app, &m))
+            .unwrap_or_default();
         let pro = key::unlocks(activation.as_ref(), &device);
         Ok(StoreStatus {
             store: true,
@@ -320,7 +373,10 @@ mod commands {
     static CHECKED: AtomicBool = AtomicBool::new(false);
 
     #[tauri::command]
-    pub async fn store_status(app: AppHandle, cfg: State<'_, KeyConfig>) -> Result<StoreStatus, String> {
+    pub async fn store_status(
+        app: AppHandle,
+        cfg: State<'_, KeyConfig>,
+    ) -> Result<StoreStatus, String> {
         let dir = key::license_dir(&app)?;
         if !CHECKED.swap(true, Ordering::Relaxed) {
             if let Some(activation) = key::read_activation(&dir) {
@@ -328,7 +384,8 @@ mod commands {
                 tauri::async_runtime::spawn(async move {
                     let cfg = handle.state::<KeyConfig>();
                     let version = handle.package_info().version.to_string();
-                    if let key::Standing::Gone(_) = key::validate(&cfg, &activation, &version).await {
+                    if let key::Standing::Gone(_) = key::validate(&cfg, &activation, &version).await
+                    {
                         // A key activated while the server was asked is a different activation: keep it.
                         if key::read_activation(&dir).as_ref() != Some(&activation) {
                             return;
@@ -368,14 +425,24 @@ mod commands {
         relocate: Option<bool>,
     ) -> Result<StoreStatus, String> {
         let dir = key::license_dir(&app)?;
-        key::activate(&cfg, &dir, &key, &app.package_info().version.to_string(), relocate.unwrap_or(false)).await?;
+        key::activate(
+            &cfg,
+            &dir,
+            &key,
+            &app.package_info().version.to_string(),
+            relocate.unwrap_or(false),
+        )
+        .await?;
         status(&app, &cfg)
     }
 
     /// Removes the key from this PC (Pro locks again). The server keeps the device until it is released on the
     /// Licenses page of the console or the licence is moved to another device.
     #[tauri::command]
-    pub async fn store_deactivate(app: AppHandle, cfg: State<'_, KeyConfig>) -> Result<StoreStatus, String> {
+    pub async fn store_deactivate(
+        app: AppHandle,
+        cfg: State<'_, KeyConfig>,
+    ) -> Result<StoreStatus, String> {
         key::remove_activation(&key::license_dir(&app)?)?;
         status(&app, &cfg)
     }
@@ -383,21 +450,33 @@ mod commands {
 
 #[cfg(feature = "store")]
 mod commands {
-    use super::{ProReason, StoreConfig, StoreStatus, app_transaction, entitlement, installed_receipt};
+    use super::{
+        ProReason, StoreConfig, StoreStatus, app_transaction, entitlement, installed_receipt,
+    };
     use tauri::{AppHandle, State};
     use tauri_plugin_iap::{IapExt, PurchaseOptions, PurchaseRequest, PurchaseStateValue};
 
     const INAPP: &str = "inapp";
 
     fn pro(reason: ProReason) -> StoreStatus {
-        StoreStatus { store: true, pro: true, reason, price: None, activation: false, buy_url: None }
+        StoreStatus {
+            store: true,
+            pro: true,
+            reason,
+            price: None,
+            activation: false,
+            buy_url: None,
+        }
     }
 
     async fn status(app: &AppHandle, config: &StoreConfig) -> Result<StoreStatus, String> {
         let receipt = installed_receipt();
         // The original purchase date is only needed (and only asked of StoreKit) for a paid-since app.
         let transaction = if config.paid_since.is_some() {
-            tauri::async_runtime::spawn_blocking(app_transaction::fetch).await.ok().flatten()
+            tauri::async_runtime::spawn_blocking(app_transaction::fetch)
+                .await
+                .ok()
+                .flatten()
         } else {
             None
         };
@@ -429,11 +508,21 @@ mod commands {
             .ok()
             .and_then(|r| r.products.into_iter().next())
             .and_then(|p| p.formatted_price);
-        Ok(StoreStatus { store: true, pro: false, reason: ProReason::None, price, activation: false, buy_url: None })
+        Ok(StoreStatus {
+            store: true,
+            pro: false,
+            reason: ProReason::None,
+            price,
+            activation: false,
+            buy_url: None,
+        })
     }
 
     #[tauri::command]
-    pub async fn store_status(app: AppHandle, config: State<'_, StoreConfig>) -> Result<StoreStatus, String> {
+    pub async fn store_status(
+        app: AppHandle,
+        config: State<'_, StoreConfig>,
+    ) -> Result<StoreStatus, String> {
         let s = status(&app, &config).await?;
         crate::ping::on_status(&app, s.pro);
         Ok(s)
@@ -447,14 +536,15 @@ mod commands {
     ) -> Result<StoreStatus, String> {
         // Signed in to a Voltrus account: name it on the purchase (StoreKit appAccountToken = the console user
         // id) so the console can link this App Store buyer to the account.
-        let options = super::account_token(app_account_token.as_deref()).map(|token| PurchaseOptions {
-            offer_token: None,
-            obfuscated_account_id: None,
-            obfuscated_profile_id: None,
-            app_account_token: Some(token),
-            old_purchase_token: None,
-            subscription_replacement_mode: None,
-        });
+        let options =
+            super::account_token(app_account_token.as_deref()).map(|token| PurchaseOptions {
+                offer_token: None,
+                obfuscated_account_id: None,
+                obfuscated_profile_id: None,
+                app_account_token: Some(token),
+                old_purchase_token: None,
+                subscription_replacement_mode: None,
+            });
         app.iap()
             .purchase(PurchaseRequest {
                 product_id: config.pro_product_id.clone(),
@@ -468,8 +558,14 @@ mod commands {
     }
 
     #[tauri::command]
-    pub async fn store_restore(app: AppHandle, config: State<'_, StoreConfig>) -> Result<StoreStatus, String> {
-        app.iap().restore_purchases(INAPP.into()).await.map_err(|e| e.to_string())?;
+    pub async fn store_restore(
+        app: AppHandle,
+        config: State<'_, StoreConfig>,
+    ) -> Result<StoreStatus, String> {
+        app.iap()
+            .restore_purchases(INAPP.into())
+            .await
+            .map_err(|e| e.to_string())?;
         status(&app, &config).await
     }
 
@@ -496,7 +592,11 @@ mod commands {
         StoreStatus {
             store: false,
             pro: e.pro,
-            reason: if e.pro { ProReason::Key } else { ProReason::None },
+            reason: if e.pro {
+                ProReason::Key
+            } else {
+                ProReason::None
+            },
             price: slot.config.price.clone(),
             activation: true,
             buy_url: Some(slot.config.buy_url.clone()),
@@ -506,12 +606,17 @@ mod commands {
     /// Answers from the saved key at once and checks it with the server in the background (once per launch). When
     /// the server refuses it, the new status goes out as the `store-status` event.
     #[tauri::command]
-    pub async fn store_status(app: AppHandle, slot: State<'_, Slot>) -> Result<StoreStatus, String> {
+    pub async fn store_status(
+        app: AppHandle,
+        slot: State<'_, Slot>,
+    ) -> Result<StoreStatus, String> {
         let e = slot.licence(&app).await?.status().await;
         let handle = app.clone();
         tauri::async_runtime::spawn(async move {
             let slot = handle.state::<Slot>();
-            let Ok(licence) = slot.licence(&handle).await else { return };
+            let Ok(licence) = slot.licence(&handle).await else {
+                return;
+            };
             if let Some(e) = licence.revalidate().await {
                 let _ = handle.emit(super::STATUS_EVENT, status_of(&slot, e));
             }
@@ -540,13 +645,20 @@ mod commands {
         key: String,
         relocate: Option<bool>,
     ) -> Result<StoreStatus, String> {
-        let e = slot.licence(&app).await?.activate(&key, relocate.unwrap_or(false)).await?;
+        let e = slot
+            .licence(&app)
+            .await?
+            .activate(&key, relocate.unwrap_or(false))
+            .await?;
         Ok(status_of(&slot, e))
     }
 
     /// Forgets the licence key on this device; Pro locks again.
     #[tauri::command]
-    pub async fn store_deactivate(app: AppHandle, slot: State<'_, Slot>) -> Result<StoreStatus, String> {
+    pub async fn store_deactivate(
+        app: AppHandle,
+        slot: State<'_, Slot>,
+    ) -> Result<StoreStatus, String> {
         let e = slot.licence(&app).await?.remove().await?;
         Ok(status_of(&slot, e))
     }
@@ -560,7 +672,10 @@ fn account_token(raw: Option<&str>) -> Option<String> {
     let groups: Vec<&str> = token.split('-').collect();
     let lengths = [8, 4, 4, 4, 12];
     (groups.len() == 5
-        && groups.iter().zip(lengths).all(|(g, n)| g.len() == n && g.bytes().all(|b| b.is_ascii_hexdigit())))
+        && groups
+            .iter()
+            .zip(lengths)
+            .all(|(g, n)| g.len() == n && g.bytes().all(|b| b.is_ascii_hexdigit())))
     .then_some(token)
 }
 
@@ -577,7 +692,10 @@ mod account_token_tests {
         assert_eq!(account_token(None), None);
         assert_eq!(account_token(Some("")), None);
         assert_eq!(account_token(Some("not-a-uuid")), None);
-        assert_eq!(account_token(Some("0f8fad5b-d9cb-469f-a165-70867728950")), None);
+        assert_eq!(
+            account_token(Some("0f8fad5b-d9cb-469f-a165-70867728950")),
+            None
+        );
     }
 }
 
@@ -619,12 +737,18 @@ mod ping_commands {
 
     #[tauri::command]
     pub fn usage_ping_state() -> PingSetting {
-        PingSetting { available: false, enabled: false }
+        PingSetting {
+            available: false,
+            enabled: false,
+        }
     }
 
     #[tauri::command]
     pub fn usage_ping_set(_enabled: bool) -> PingSetting {
-        PingSetting { available: false, enabled: false }
+        PingSetting {
+            available: false,
+            enabled: false,
+        }
     }
 
     #[tauri::command]
@@ -655,20 +779,32 @@ mod tests {
 
     #[test]
     fn macos_cutover_uses_the_marketing_version() {
-        let fs = FreeSince { macos_version: Some("1.4.0".into()), ios_build: None };
+        let fs = FreeSince {
+            macos_version: Some("1.4.0".into()),
+            ios_build: None,
+        };
         assert!(grandfathered(&fs, Some("1.3.4"), false));
         assert!(grandfathered(&fs, Some("1.0"), false));
         assert!(!grandfathered(&fs, Some("1.4.0"), false));
         assert!(!grandfathered(&fs, Some("1.5"), false));
-        assert!(!grandfathered(&fs, None, false), "no receipt proves nothing");
+        assert!(
+            !grandfathered(&fs, None, false),
+            "no receipt proves nothing"
+        );
     }
 
     #[test]
     fn ios_cutover_uses_the_build_number() {
-        let fs = FreeSince { macos_version: Some("1.4.0".into()), ios_build: Some(1_800_000_000) };
+        let fs = FreeSince {
+            macos_version: Some("1.4.0".into()),
+            ios_build: Some(1_800_000_000),
+        };
         assert!(grandfathered(&fs, Some("1792556911"), true));
         assert!(!grandfathered(&fs, Some("1800000001"), true));
-        assert!(!grandfathered(&fs, Some("1.3.5"), true), "a version string is not a build number");
+        assert!(
+            !grandfathered(&fs, Some("1.3.5"), true),
+            "a version string is not a build number"
+        );
         assert!(!grandfathered(&fs, None, true));
     }
 
@@ -690,7 +826,10 @@ mod tests {
         )
         .unwrap();
         let l = c.license.unwrap();
-        assert_eq!((l.server.as_str(), l.price.as_deref()), ("https://dl.example", Some("$4.99")));
+        assert_eq!(
+            (l.server.as_str(), l.price.as_deref()),
+            ("https://dl.example", Some("$4.99"))
+        );
         assert_eq!(serde_json::to_value(ProReason::Key).unwrap(), "key");
     }
 
@@ -703,7 +842,13 @@ mod tests {
         .unwrap()
     }
 
-    fn rule(c: &StoreConfig, original: Option<&str>, purchase: Option<i64>, sandbox: bool, iap: bool) -> ProReason {
+    fn rule(
+        c: &StoreConfig,
+        original: Option<&str>,
+        purchase: Option<i64>,
+        sandbox: bool,
+        iap: bool,
+    ) -> ProReason {
         entitlement(c, original, false, purchase, sandbox, iap)
     }
 
@@ -718,7 +863,17 @@ mod tests {
 
     #[test]
     fn rfc3339_rejects_malformed_input() {
-        for bad in ["", "2026-10-28", "2026-10-28T00:00:00", "2026-13-01T00:00:00Z", "2026-02-30T00:00:00Z", "2026-10-28T24:00:00Z", "yesterday", "2026-10-28T00:00:00.Z", "2026-10-28T00:00:00+0700"] {
+        for bad in [
+            "",
+            "2026-10-28",
+            "2026-10-28T00:00:00",
+            "2026-13-01T00:00:00Z",
+            "2026-02-30T00:00:00Z",
+            "2026-10-28T24:00:00Z",
+            "yesterday",
+            "2026-10-28T00:00:00.Z",
+            "2026-10-28T00:00:00+0700",
+        ] {
             assert_eq!(parse_rfc3339(bad), None, "{bad}");
         }
     }
@@ -733,23 +888,49 @@ mod tests {
     #[test]
     fn bought_before_the_free_window_is_grandfathered() {
         let c = bacnet_like();
-        assert_eq!(rule(&c, Some("1.2.0"), Some(CUTOVER - 400 * 86_400), false, false), ProReason::Grandfathered);
+        assert_eq!(
+            rule(
+                &c,
+                Some("1.2.0"),
+                Some(CUTOVER - 400 * 86_400),
+                false,
+                false
+            ),
+            ProReason::Grandfathered
+        );
     }
 
     #[test]
     fn free_window_download_needs_the_iap() {
         let c = bacnet_like();
         let during = Some(CUTOVER - 86_400);
-        assert_eq!(rule(&c, Some("1.2.3"), during, false, false), ProReason::None);
-        assert_eq!(rule(&c, Some("1.2.3"), during, false, true), ProReason::Purchased);
+        assert_eq!(
+            rule(&c, Some("1.2.3"), during, false, false),
+            ProReason::None
+        );
+        assert_eq!(
+            rule(&c, Some("1.2.3"), during, false, true),
+            ProReason::Purchased
+        );
     }
 
     #[test]
     fn purchase_on_or_after_the_paid_switch_is_pro() {
         let c = bacnet_like();
-        assert_eq!(rule(&c, Some("1.2.3"), Some(CUTOVER), false, false), ProReason::Paid, "exactly at the cut-off");
-        assert_eq!(rule(&c, Some("1.2.4"), Some(CUTOVER + 30 * 86_400), false, false), ProReason::Paid);
-        assert_eq!(rule(&c, Some("1.2.3"), Some(CUTOVER - 1), false, false), ProReason::None, "one second early");
+        assert_eq!(
+            rule(&c, Some("1.2.3"), Some(CUTOVER), false, false),
+            ProReason::Paid,
+            "exactly at the cut-off"
+        );
+        assert_eq!(
+            rule(&c, Some("1.2.4"), Some(CUTOVER + 30 * 86_400), false, false),
+            ProReason::Paid
+        );
+        assert_eq!(
+            rule(&c, Some("1.2.3"), Some(CUTOVER - 1), false, false),
+            ProReason::None,
+            "one second early"
+        );
     }
 
     #[test]
@@ -759,10 +940,24 @@ mod tests {
         let bad: StoreConfig =
             serde_json::from_str(r#"{"pro_product_id":"x.pro","free_since":{"macos_version":"1.2.1"},"paid_since":{"date":"soon"}}"#).unwrap();
         assert_eq!(bad.paid_since.as_ref().unwrap().cutoff(), None);
-        assert_eq!(rule(&bad, Some("1.2.3"), Some(CUTOVER + 1), false, false), ProReason::None);
-        assert_eq!(rule(&bad, Some("1.2.3"), Some(CUTOVER + 1), true, false), ProReason::None, "bad cut-off also beats sandbox");
-        let unset: StoreConfig = serde_json::from_str(r#"{"pro_product_id":"x.pro","free_since":{"macos_version":"1.2.1"}}"#).unwrap();
-        assert_eq!(rule(&unset, Some("1.2.3"), Some(CUTOVER + 1), false, false), ProReason::None, "no paid_since: free-with-IAP app");
+        assert_eq!(
+            rule(&bad, Some("1.2.3"), Some(CUTOVER + 1), false, false),
+            ProReason::None
+        );
+        assert_eq!(
+            rule(&bad, Some("1.2.3"), Some(CUTOVER + 1), true, false),
+            ProReason::None,
+            "bad cut-off also beats sandbox"
+        );
+        let unset: StoreConfig = serde_json::from_str(
+            r#"{"pro_product_id":"x.pro","free_since":{"macos_version":"1.2.1"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            rule(&unset, Some("1.2.3"), Some(CUTOVER + 1), false, false),
+            ProReason::None,
+            "no paid_since: free-with-IAP app"
+        );
     }
 
     #[test]
@@ -772,7 +967,10 @@ mod tests {
         assert_eq!(rule(&c, Some("1.0"), None, true, false), ProReason::Paid);
         assert_eq!(rule(&c, Some("1.0"), Some(0), true, false), ProReason::Paid);
         // Before paid_since is configured the sandbox keeps showing the paywall so reviewers can test the IAP.
-        let free: StoreConfig = serde_json::from_str(r#"{"pro_product_id":"x.pro","free_since":{"macos_version":"1.2.1"}}"#).unwrap();
+        let free: StoreConfig = serde_json::from_str(
+            r#"{"pro_product_id":"x.pro","free_since":{"macos_version":"1.2.1"}}"#,
+        )
+        .unwrap();
         assert_eq!(rule(&free, Some("1.0"), None, true, false), ProReason::None);
     }
 
@@ -780,6 +978,10 @@ mod tests {
     fn paid_app_without_free_since_stays_grandfathered() {
         let c: StoreConfig = serde_json::from_str(r#"{"pro_product_id":"x.pro"}"#).unwrap();
         assert_eq!(rule(&c, None, None, false, false), ProReason::Grandfathered);
-        assert_eq!(rule(&c, None, None, true, false), ProReason::Grandfathered, "App Review sees everything");
+        assert_eq!(
+            rule(&c, None, None, true, false),
+            ProReason::Grandfathered,
+            "App Review sees everything"
+        );
     }
 }

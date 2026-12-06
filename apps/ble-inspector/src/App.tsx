@@ -5,6 +5,7 @@ import {
   Badge,
   Button,
   ProAboutRow,
+  ReportProblemButton,
   ProBadge,
   useProStatus,
   Dialog,
@@ -841,6 +842,9 @@ function App() {
           </p>
           <div style={{ marginTop: 12 }}>
             <ProAboutRow />
+            <div style={{ marginTop: 8 }}>
+              <ReportProblemButton />
+            </div>
           </div>
         </div>
       </Dialog>

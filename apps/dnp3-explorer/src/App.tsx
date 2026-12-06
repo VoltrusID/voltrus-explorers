@@ -12,6 +12,7 @@ import {
   IconButton,
   LogPanel,
   ProAboutRow,
+  ReportProblemButton,
   ProBadge,
   Section,
   Segmented,
@@ -1052,6 +1053,9 @@ function App() {
           <p style={{ margin: "0 0 12px" }}>Run a DNP3 outstation server to simulate a device. Load device templates, auto-simulate live data.</p>
           <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, marginBottom: 12 }}>
             <ProAboutRow />
+            <div style={{ marginTop: 8 }}>
+              <ReportProblemButton />
+            </div>
           </div>
           <span style={{ color: "var(--text-muted)" }}>Part of the </span>
           <strong style={{ color: "var(--accent-text)" }}>Voltrus</strong>

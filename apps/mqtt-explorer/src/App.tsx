@@ -19,6 +19,7 @@ import {
   Dialog,
   ProBadge,
   ProAboutRow,
+  ReportProblemButton,
   useProStatus,
   saveTextFile,
   SheetSelect,
@@ -1920,6 +1921,9 @@ function App() {
             Part of the <strong style={{ color: "var(--text)" }}>Voltrus</strong> suite by JoyoDigitama
           </p>
           <ProAboutRow />
+          <div style={{ marginTop: 8 }}>
+            <ReportProblemButton />
+          </div>
         </div>
       </Dialog>
       {inspecting && (
