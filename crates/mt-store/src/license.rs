@@ -66,7 +66,8 @@ impl Secrets for FileSecrets {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).map_err(fail)?;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+                .map_err(fail)?;
         }
         Ok(())
     }
@@ -83,7 +84,9 @@ impl Secrets for FileSecrets {
 #[cfg(target_os = "macos")]
 mod keychain {
     use super::Secrets;
-    use security_framework::passwords::{delete_generic_password, get_generic_password, set_generic_password};
+    use security_framework::passwords::{
+        delete_generic_password, get_generic_password, set_generic_password,
+    };
 
     /// `errSecItemNotFound`
     const NOT_FOUND: i32 = -25300;
@@ -95,7 +98,9 @@ mod keychain {
 
     impl KeychainSecrets {
         pub fn new(service: impl Into<String>) -> Self {
-            Self { service: service.into() }
+            Self {
+                service: service.into(),
+            }
         }
     }
 
@@ -195,7 +200,10 @@ impl Licence {
             server: server.trim_end_matches('/').to_string(),
             app_version: app_version.to_string(),
             secrets,
-            http: reqwest::Client::builder().timeout(REQUEST_TIMEOUT).build().expect("reqwest client"),
+            http: reqwest::Client::builder()
+                .timeout(REQUEST_TIMEOUT)
+                .build()
+                .expect("reqwest client"),
             state: Mutex::new(State::default()),
         }
     }
@@ -254,9 +262,22 @@ impl Licence {
         let mut state = self.state.lock().await;
         let device_id = self.device_id()?;
         let body = json!({ "key": key, "device_id": device_id, "app_version": self.app_version, "platform": platform() });
-        match self.ask(if relocate { "/license/move" } else { "/license/activate" }, &body).await {
+        match self
+            .ask(
+                if relocate {
+                    "/license/move"
+                } else {
+                    "/license/activate"
+                },
+                &body,
+            )
+            .await
+        {
             Answer::Valid(Some(activation_id)) => {
-                let saved = Saved { key: key.to_string(), activation_id };
+                let saved = Saved {
+                    key: key.to_string(),
+                    activation_id,
+                };
                 self.store(&saved)?;
                 state.saved = Some(saved);
                 state.checked = true;
@@ -264,9 +285,13 @@ impl Licence {
                 state.revalidating = true;
                 Ok(entitlement(&state))
             }
-            Answer::Valid(None) => Err("The licence server sent an incomplete answer. Try again.".into()),
+            Answer::Valid(None) => {
+                Err("The licence server sent an incomplete answer. Try again.".into())
+            }
             Answer::Invalid(reason) => Err(reason),
-            Answer::Unreachable => Err("Could not reach the licence server. Check your internet connection.".into()),
+            Answer::Unreachable => {
+                Err("Could not reach the licence server. Check your internet connection.".into())
+            }
         }
     }
 
@@ -301,11 +326,20 @@ impl Licence {
             "app_version": self.app_version,
             "platform": platform(),
         });
-        !matches!(self.ask("/license/validate", &body).await, Answer::Invalid(_))
+        !matches!(
+            self.ask("/license/validate", &body).await,
+            Answer::Invalid(_)
+        )
     }
 
     async fn ask(&self, path: &str, body: &Value) -> Answer {
-        let res = match self.http.post(format!("{}{}", self.server, path)).json(body).send().await {
+        let res = match self
+            .http
+            .post(format!("{}{}", self.server, path))
+            .json(body)
+            .send()
+            .await
+        {
             Ok(res) => res,
             Err(_) => return Answer::Unreachable,
         };
@@ -314,26 +348,44 @@ impl Licence {
             return Answer::Unreachable;
         }
         match res.json::<Reply>().await {
-            Ok(Reply { valid: true, activation_id, .. }) => Answer::Valid(activation_id),
+            Ok(Reply {
+                valid: true,
+                activation_id,
+                ..
+            }) => Answer::Valid(activation_id),
             // The seat-limit text names the device holding the licence and says how to move it: keep it whole.
-            Ok(Reply { error: Some(e), code: Some(c), .. }) if c == "seat_limit" => Answer::Invalid(e),
+            Ok(Reply {
+                error: Some(e),
+                code: Some(c),
+                ..
+            }) if c == "seat_limit" => Answer::Invalid(e),
             Ok(Reply { error, .. }) => Answer::Invalid(friendly(error.as_deref().unwrap_or(""))),
             Err(_) => Answer::Unreachable,
         }
     }
 
     fn load(&self) -> Result<Option<Saved>, String> {
-        Ok(self.secrets.get(KEY_ITEM)?.and_then(|raw| serde_json::from_str(&raw).ok()))
+        Ok(self
+            .secrets
+            .get(KEY_ITEM)?
+            .and_then(|raw| serde_json::from_str(&raw).ok()))
     }
 
     fn store(&self, saved: &Saved) -> Result<(), String> {
-        self.secrets.set(KEY_ITEM, &serde_json::to_string(saved).map_err(|e| e.to_string())?)
+        self.secrets.set(
+            KEY_ITEM,
+            &serde_json::to_string(saved).map_err(|e| e.to_string())?,
+        )
     }
 
     /// Stable per-device id. A new id would use up another activation seat, so it is created once and kept
     /// even when the key is removed.
     fn device_id(&self) -> Result<String, String> {
-        if let Some(id) = self.secrets.get(DEVICE_ITEM)?.filter(|id| !id.trim().is_empty()) {
+        if let Some(id) = self
+            .secrets
+            .get(DEVICE_ITEM)?
+            .filter(|id| !id.trim().is_empty())
+        {
             return Ok(id);
         }
         let id = uuid::Uuid::new_v4().to_string();
@@ -343,7 +395,9 @@ impl Licence {
 }
 
 fn entitlement(state: &State) -> Entitlement {
-    Entitlement { pro: state.saved.is_some() }
+    Entitlement {
+        pro: state.saved.is_some(),
+    }
 }
 
 /// `macos-aarch64`: the platform names the download workers use.
@@ -355,7 +409,11 @@ fn platform() -> String {
 fn friendly(raw: &str) -> String {
     let text = serde_json::from_str::<Value>(raw)
         .ok()
-        .and_then(|v| ["detail", "message", "error"].iter().find_map(|k| v.get(*k)?.as_str().map(str::to_owned)))
+        .and_then(|v| {
+            ["detail", "message", "error"]
+                .iter()
+                .find_map(|k| v.get(*k)?.as_str().map(str::to_owned))
+        })
         .unwrap_or_else(|| raw.trim().to_string());
     match text.as_str() {
         "" | "ResourceNotFound" | "Not found" => "That licence key was not recognised.".into(),
@@ -374,16 +432,26 @@ pub struct Slot {
 
 impl Slot {
     pub fn new(config: LicenseConfig) -> Self {
-        Self { config, client: tokio::sync::OnceCell::new() }
+        Self {
+            config,
+            client: tokio::sync::OnceCell::new(),
+        }
     }
 
-    pub async fn licence<R: tauri::Runtime>(&self, app: &tauri::AppHandle<R>) -> Result<&Licence, String> {
+    pub async fn licence<R: tauri::Runtime>(
+        &self,
+        app: &tauri::AppHandle<R>,
+    ) -> Result<&Licence, String> {
         use tauri::Manager;
         self.client
             .get_or_try_init(|| async {
                 let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
                 let secrets = platform_secrets(&app.config().identifier, data_dir);
-                Ok(Licence::new(&self.config.server, &app.package_info().version.to_string(), secrets))
+                Ok(Licence::new(
+                    &self.config.server,
+                    &app.package_info().version.to_string(),
+                    secrets,
+                ))
             })
             .await
     }
@@ -426,14 +494,18 @@ mod tests {
     }
 
     impl MockServer {
-        async fn start(handler: impl Fn(&Request) -> (u16, String) + Send + Sync + 'static) -> Self {
+        async fn start(
+            handler: impl Fn(&Request) -> (u16, String) + Send + Sync + 'static,
+        ) -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
             let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
             let (handler, log) = (Arc::new(handler), requests.clone());
             tokio::spawn(async move {
                 loop {
-                    let Ok((mut sock, _)) = listener.accept().await else { return };
+                    let Ok((mut sock, _)) = listener.accept().await else {
+                        return;
+                    };
                     let (handler, log) = (handler.clone(), log.clone());
                     tokio::spawn(async move {
                         let mut buf = Vec::new();
@@ -445,10 +517,14 @@ mod tests {
                             }
                             buf.extend_from_slice(&chunk[..n]);
                             if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                                let head = String::from_utf8_lossy(&buf[..pos]).to_ascii_lowercase();
+                                let head =
+                                    String::from_utf8_lossy(&buf[..pos]).to_ascii_lowercase();
                                 let len = head
                                     .lines()
-                                    .find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse().unwrap_or(0)))
+                                    .find_map(|l| {
+                                        l.strip_prefix("content-length:")
+                                            .map(|v| v.trim().parse().unwrap_or(0))
+                                    })
                                     .unwrap_or(0);
                                 break (pos + 4, len);
                             }
@@ -479,7 +555,12 @@ mod tests {
         }
 
         fn count(&self, path: &str) -> usize {
-            self.requests.lock().unwrap().iter().filter(|r| r.path == path).count()
+            self.requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|r| r.path == path)
+                .count()
         }
 
         fn last_body(&self) -> Value {
@@ -500,7 +581,12 @@ mod tests {
 
     /// A process that already holds an activated key (as after an earlier launch).
     fn with_saved_key(secrets: &MemorySecrets) {
-        secrets.set(KEY_ITEM, r#"{"key":"VLT-AAAAA-BBBBB-CCCCC","activation_id":"act-1"}"#).unwrap();
+        secrets
+            .set(
+                KEY_ITEM,
+                r#"{"key":"VLT-AAAAA-BBBBB-CCCCC","activation_id":"act-1"}"#,
+            )
+            .unwrap();
         secrets.set(DEVICE_ITEM, "device-1").unwrap();
     }
 
@@ -511,7 +597,10 @@ mod tests {
         let licence = client(&server.base, &secrets);
 
         assert_eq!(licence.status().await, Entitlement { pro: false });
-        let got = licence.activate("  VLT-AAAAA-BBBBB-CCCCC ", false).await.unwrap();
+        let got = licence
+            .activate("  VLT-AAAAA-BBBBB-CCCCC ", false)
+            .await
+            .unwrap();
         assert_eq!(got, Entitlement { pro: true });
 
         let body = server.last_body();
@@ -523,7 +612,11 @@ mod tests {
         // A fresh process finds the key in the secret store.
         let relaunched = client(&server.base, &secrets);
         assert!(relaunched.status().await.pro);
-        assert_eq!(server.count("/license/validate"), 0, "the status does not wait for the server");
+        assert_eq!(
+            server.count("/license/validate"),
+            0,
+            "the status does not wait for the server"
+        );
         assert_eq!(relaunched.revalidate().await, None);
         assert_eq!(server.count("/license/validate"), 1);
     }
@@ -537,7 +630,11 @@ mod tests {
         let first = server.last_body()["device_id"].clone();
         licence.remove().await.unwrap();
         licence.activate("K2", false).await.unwrap();
-        assert_eq!(server.last_body()["device_id"], first, "removing a key keeps the device id");
+        assert_eq!(
+            server.last_body()["device_id"],
+            first,
+            "removing a key keeps the device id"
+        );
     }
 
     #[tokio::test]
@@ -553,9 +650,14 @@ mod tests {
 
     #[tokio::test]
     async fn unknown_key_gets_a_plain_message() {
-        let server = MockServer::start(|_| (200, r#"{"valid":false,"error":"ResourceNotFound"}"#.into())).await;
+        let server =
+            MockServer::start(|_| (200, r#"{"valid":false,"error":"ResourceNotFound"}"#.into()))
+                .await;
         let licence = client(&server.base, &MemorySecrets::default());
-        assert_eq!(licence.activate("nope", false).await.unwrap_err(), "That licence key was not recognised.");
+        assert_eq!(
+            licence.activate("nope", false).await.unwrap_err(),
+            "That licence key was not recognised."
+        );
     }
 
     #[tokio::test]
@@ -563,7 +665,10 @@ mod tests {
         let text = "This licence is already active on another device (Studio PC). Move licence here to use it on this one.";
         let server = MockServer::start(move |r| match r.path.as_str() {
             "/license/move" => ok_activation(r),
-            _ => (200, format!(r#"{{"valid":false,"code":"seat_limit","error":"{text}"}}"#)),
+            _ => (
+                200,
+                format!(r#"{{"valid":false,"code":"seat_limit","error":"{text}"}}"#),
+            ),
         })
         .await;
         let secrets = MemorySecrets::default();
@@ -603,18 +708,32 @@ mod tests {
             licence.activate("K", false).await.unwrap_err(),
             "Could not reach the licence server. Check your internet connection."
         );
-        assert_eq!(licence.activate("   ", false).await.unwrap_err(), "Enter your licence key.");
+        assert_eq!(
+            licence.activate("   ", false).await.unwrap_err(),
+            "Enter your licence key."
+        );
         assert!(secrets.get(KEY_ITEM).unwrap().is_none());
 
         let broken = MockServer::start(|_| (503, "down".into())).await;
-        assert!(client(&broken.base, &secrets).activate("K", false).await.unwrap_err().starts_with("Could not reach"));
+        assert!(
+            client(&broken.base, &secrets)
+                .activate("K", false)
+                .await
+                .unwrap_err()
+                .starts_with("Could not reach")
+        );
     }
 
     #[tokio::test]
     async fn valid_answer_without_activation_id_is_not_trusted() {
         let server = MockServer::start(|_| (200, r#"{"valid":true}"#.into())).await;
         let secrets = MemorySecrets::default();
-        assert!(client(&server.base, &secrets).activate("K", false).await.is_err());
+        assert!(
+            client(&server.base, &secrets)
+                .activate("K", false)
+                .await
+                .is_err()
+        );
         assert!(secrets.get(KEY_ITEM).unwrap().is_none());
     }
 
@@ -638,13 +757,25 @@ mod tests {
 
     #[tokio::test]
     async fn status_answers_from_the_saved_key_without_asking_the_server() {
-        let server = MockServer::start(|_| (200, r#"{"valid":false,"error":"License key is revoked"}"#.into())).await;
+        let server = MockServer::start(|_| {
+            (
+                200,
+                r#"{"valid":false,"error":"License key is revoked"}"#.into(),
+            )
+        })
+        .await;
         let secrets = MemorySecrets::default();
         with_saved_key(&secrets);
         let licence = client(&server.base, &secrets);
-        assert!(licence.status().await.pro, "Pro shows at once for a saved activation");
+        assert!(
+            licence.status().await.pro,
+            "Pro shows at once for a saved activation"
+        );
         assert!(licence.status().await.pro);
-        assert!(server.requests.lock().unwrap().is_empty(), "the server is only asked by the background check");
+        assert!(
+            server.requests.lock().unwrap().is_empty(),
+            "the server is only asked by the background check"
+        );
         // Before the first status, the check has nothing to compare against and does nothing.
         let fresh = client(&server.base, &secrets);
         assert_eq!(fresh.revalidate().await, None);
@@ -653,7 +784,13 @@ mod tests {
 
     #[tokio::test]
     async fn explicit_invalid_drops_pro_and_the_saved_key() {
-        let server = MockServer::start(|_| (200, r#"{"valid":false,"error":"License key is revoked"}"#.into())).await;
+        let server = MockServer::start(|_| {
+            (
+                200,
+                r#"{"valid":false,"error":"License key is revoked"}"#.into(),
+            )
+        })
+        .await;
         let secrets = MemorySecrets::default();
         with_saved_key(&secrets);
         let licence = client(&server.base, &secrets);
@@ -661,13 +798,23 @@ mod tests {
         assert_eq!(licence.revalidate().await, Some(Entitlement { pro: false }));
         assert!(!licence.status().await.pro);
         assert!(secrets.get(KEY_ITEM).unwrap().is_none());
-        assert!(!client(&server.base, &secrets).status().await.pro, "stays dropped after a relaunch");
+        assert!(
+            !client(&server.base, &secrets).status().await.pro,
+            "stays dropped after a relaunch"
+        );
     }
 
     #[tokio::test]
     async fn a_key_activated_in_this_process_is_not_checked_again() {
         let server = MockServer::start(|r| {
-            if r.path == "/license/validate" { (200, r#"{"valid":false,"error":"License key is revoked"}"#.into()) } else { ok_activation(r) }
+            if r.path == "/license/validate" {
+                (
+                    200,
+                    r#"{"valid":false,"error":"License key is revoked"}"#.into(),
+                )
+            } else {
+                ok_activation(r)
+            }
         })
         .await;
         let secrets = MemorySecrets::default();
@@ -687,12 +834,23 @@ mod tests {
         assert!(licence.status().await.pro);
         assert_eq!(licence.revalidate().await, None);
         assert!(licence.status().await.pro);
-        assert!(secrets.get(KEY_ITEM).unwrap().is_some(), "the key survives for the next launch");
+        assert!(
+            secrets.get(KEY_ITEM).unwrap().is_some(),
+            "the key survives for the next launch"
+        );
     }
 
     #[tokio::test]
     async fn server_errors_and_garbage_keep_pro() {
-        for (status, body) in [(500, r#"{"valid":false,"error":"License server not configured"}"#), (502, "bad gateway"), (404, "Not found"), (200, "<html>")] {
+        for (status, body) in [
+            (
+                500,
+                r#"{"valid":false,"error":"License server not configured"}"#,
+            ),
+            (502, "bad gateway"),
+            (404, "Not found"),
+            (200, "<html>"),
+        ] {
             let server = MockServer::start(move |_| (status, body.into())).await;
             let secrets = MemorySecrets::default();
             with_saved_key(&secrets);
@@ -726,7 +884,10 @@ mod tests {
 
     #[test]
     fn polar_errors_are_unwrapped() {
-        assert_eq!(friendly(r#"{"detail":"Too many activations"}"#), "Too many activations");
+        assert_eq!(
+            friendly(r#"{"detail":"Too many activations"}"#),
+            "Too many activations"
+        );
         assert_eq!(friendly(r#"{"error":"Expired"}"#), "Expired");
         assert_eq!(friendly("License is expired"), "License is expired");
         assert_eq!(friendly(""), "That licence key was not recognised.");
@@ -747,7 +908,8 @@ mod tests {
 
     #[test]
     fn license_section_parses() {
-        let c: LicenseConfig = serde_json::from_str(r#"{"server":"https://x","buy_url":"https://y"}"#).unwrap();
+        let c: LicenseConfig =
+            serde_json::from_str(r#"{"server":"https://x","buy_url":"https://y"}"#).unwrap();
         assert_eq!(c.price, None);
     }
 }

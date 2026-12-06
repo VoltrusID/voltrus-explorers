@@ -52,7 +52,12 @@ pub fn utc_day(unix_secs: u64) -> u64 {
 }
 
 fn today() -> u64 {
-    utc_day(SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0))
+    utc_day(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
+    )
 }
 
 /// `VOLTRUS_NO_PING=1` (or any value but empty and "0") turns the ping off.
@@ -94,10 +99,23 @@ pub fn due(state: &PingState, today: u64) -> bool {
 
 /// The ping URL. `base` is the `ping` entry of store.json.
 pub fn ping_url(base: &str, version: &str, os: &str, state: &PingState, pro: bool) -> String {
-    let version: String = version.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-').take(32).collect();
+    let version: String = version
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-')
+        .take(32)
+        .collect();
     let hits: u64 = state.limits.values().map(|&n| u64::from(n)).sum();
-    let limits = state.limits.iter().map(|(k, n)| format!("{k}:{n}")).collect::<Vec<_>>().join(",");
-    let mut url = format!("{base}?v={version}&os={os}&id={}&pro={}&hits={hits}", state.install_id, u8::from(pro));
+    let limits = state
+        .limits
+        .iter()
+        .map(|(k, n)| format!("{k}:{n}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut url = format!(
+        "{base}?v={version}&os={os}&id={}&pro={}&hits={hits}",
+        state.install_id,
+        u8::from(pro)
+    );
     if !limits.is_empty() {
         url.push_str("&limits=");
         url.push_str(&limits);
@@ -126,7 +144,10 @@ pub fn mark_sent(state: &mut PingState, day: u64, sent: &BTreeMap<String, u32>) 
 }
 
 pub fn load(path: &Path) -> PingState {
-    std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
 }
 
 fn save(path: &Path, state: &PingState) {
@@ -156,7 +177,8 @@ fn update<R: Runtime, T>(app: &AppHandle<R>, f: impl FnOnce(&mut PingState) -> T
 }
 
 fn ping_base<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
-    app.try_state::<crate::StoreConfig>().and_then(|c| c.ping.clone())
+    app.try_state::<crate::StoreConfig>()
+        .and_then(|c| c.ping.clone())
 }
 
 fn available<R: Runtime>(app: &AppHandle<R>) -> bool {
@@ -183,10 +205,23 @@ pub fn on_status<R: Runtime>(app: &AppHandle<R>, pro: bool) {
         }) else {
             return;
         };
-        let url = ping_url(&base, &app.package_info().version.to_string(), platform(), &state, pro);
-        let Ok(client) = reqwest::Client::builder().timeout(TIMEOUT).build() else { return };
+        let url = ping_url(
+            &base,
+            &app.package_info().version.to_string(),
+            platform(),
+            &state,
+            pro,
+        );
+        let Ok(client) = reqwest::Client::builder().timeout(TIMEOUT).build() else {
+            return;
+        };
         // Any answer from the worker counts; offline or a timeout leaves the day open for a later launch.
-        if client.get(&url).send().await.is_ok_and(|r| r.status().as_u16() < 500) {
+        if client
+            .get(&url)
+            .send()
+            .await
+            .is_ok_and(|r| r.status().as_u16() < 500)
+        {
             update(&app, |s| mark_sent(s, day, &state.limits));
         }
     });
@@ -203,7 +238,10 @@ pub struct PingSetting {
 pub fn setting<R: Runtime>(app: &AppHandle<R>) -> PingSetting {
     let available = available(app);
     let opt_out = file(app).map(|p| load(&p).opt_out).unwrap_or(false);
-    PingSetting { available, enabled: available && !opt_out }
+    PingSetting {
+        available,
+        enabled: available && !opt_out,
+    }
 }
 
 /// Turning the ping off forgets the install id and the counted hits; turning it on again makes a new id.
@@ -249,7 +287,10 @@ mod tests {
     #[test]
     fn limit_names_are_short_slugs() {
         assert_eq!(limit_name("values").as_deref(), Some("values"));
-        assert_eq!(limit_name("More than 20 polled values").as_deref(), Some("more-than-20-polled-valu"));
+        assert_eq!(
+            limit_name("More than 20 polled values").as_deref(),
+            Some("more-than-20-polled-valu")
+        );
         assert_eq!(limit_name("  SDO writes ").as_deref(), Some("sdo-writes"));
         assert_eq!(limit_name("pcap export!").as_deref(), Some("pcap-export"));
         assert_eq!(limit_name("--").as_deref(), None);
@@ -257,7 +298,10 @@ mod tests {
     }
 
     fn state() -> PingState {
-        PingState { install_id: "0b0e4a3c-6f1d-4c55-9a51-3c1b2d4e5f60".into(), ..Default::default() }
+        PingState {
+            install_id: "0b0e4a3c-6f1d-4c55-9a51-3c1b2d4e5f60".into(),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -267,11 +311,23 @@ mod tests {
         add_hit(&mut s, "values".into());
         add_hit(&mut s, "profiles".into());
         assert_eq!(
-            ping_url("https://dl-modbus-poll.voltrus.id/ping", "1.4.0", "mac", &s, false),
+            ping_url(
+                "https://dl-modbus-poll.voltrus.id/ping",
+                "1.4.0",
+                "mac",
+                &s,
+                false
+            ),
             "https://dl-modbus-poll.voltrus.id/ping?v=1.4.0&os=mac&id=0b0e4a3c-6f1d-4c55-9a51-3c1b2d4e5f60&pro=0&hits=3&limits=profiles:1,values:2"
         );
         assert_eq!(
-            ping_url("https://dl-x.voltrus.id/ping", "2.0.0+build&x=1", "windows", &state(), true),
+            ping_url(
+                "https://dl-x.voltrus.id/ping",
+                "2.0.0+build&x=1",
+                "windows",
+                &state(),
+                true
+            ),
             "https://dl-x.voltrus.id/ping?v=2.0.0buildx1&os=windows&id=0b0e4a3c-6f1d-4c55-9a51-3c1b2d4e5f60&pro=1&hits=0"
         );
     }
@@ -295,7 +351,10 @@ mod tests {
         add_hit(&mut s, "tags".into());
         add_hit(&mut s, "devices".into());
         mark_sent(&mut s, 5, &sent);
-        assert_eq!(s.limits, BTreeMap::from([("devices".to_string(), 1), ("tags".to_string(), 1)]));
+        assert_eq!(
+            s.limits,
+            BTreeMap::from([("devices".to_string(), 1), ("tags".to_string(), 1)])
+        );
         let rest = s.limits.clone();
         mark_sent(&mut s, 6, &rest);
         assert!(s.limits.is_empty());

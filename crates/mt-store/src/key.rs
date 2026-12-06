@@ -55,7 +55,9 @@ pub fn normalize_key(raw: &str) -> Result<String, String> {
     let groups: Vec<&str> = key.split('-').collect();
     let vlt = groups.len() == 4
         && groups[0] == "VLT"
-        && groups[1..].iter().all(|g| g.chars().count() == 5 && g.chars().all(|c| CODE_ALPHABET.contains(c)));
+        && groups[1..]
+            .iter()
+            .all(|g| g.chars().count() == 5 && g.chars().all(|c| CODE_ALPHABET.contains(c)));
     let hex = |g: &str, n: usize| g.len() == n && g.chars().all(|c| c.is_ascii_hexdigit());
     let mac = groups.len() == 7
         && groups[0] == "VOLTRUS"
@@ -74,13 +76,19 @@ pub fn normalize_key(raw: &str) -> Result<String, String> {
 
 /// Stable id of this PC for the licence server and the local file: a hash, never the raw machine id.
 pub fn device_id(app: &str, machine: &str) -> String {
-    let digest = Sha256::digest(format!("voltrus:{app}:{}", machine.trim().to_lowercase()).as_bytes());
+    let digest =
+        Sha256::digest(format!("voltrus:{app}:{}", machine.trim().to_lowercase()).as_bytes());
     digest.iter().take(16).map(|b| format!("{b:02x}")).collect()
 }
 
 /// `MachineGuid` out of `reg query HKLM\SOFTWARE\Microsoft\Cryptography /v MachineGuid`.
 pub fn parse_machine_guid(reg_output: &str) -> Option<String> {
-    reg_output.lines().find(|l| l.contains("MachineGuid")).and_then(|l| l.split_whitespace().last()).filter(|g| g.len() >= 16 && *g != "MachineGuid").map(str::to_string)
+    reg_output
+        .lines()
+        .find(|l| l.contains("MachineGuid"))
+        .and_then(|l| l.split_whitespace().last())
+        .filter(|g| g.len() >= 16 && *g != "MachineGuid")
+        .map(str::to_string)
 }
 
 /// The OS's machine id: the Windows `MachineGuid`, or `/etc/machine-id` on Linux (so the logic runs in tests).
@@ -91,11 +99,17 @@ pub fn machine_id() -> Result<String, String> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
         let out = std::process::Command::new(format!(r"{root}\System32\reg.exe"))
-            .args(["query", r"HKLM\SOFTWARE\Microsoft\Cryptography", "/v", "MachineGuid"])
+            .args([
+                "query",
+                r"HKLM\SOFTWARE\Microsoft\Cryptography",
+                "/v",
+                "MachineGuid",
+            ])
             .creation_flags(CREATE_NO_WINDOW)
             .output()
             .map_err(|e| format!("Could not read this PC's id: {e}"))?;
-        parse_machine_guid(&String::from_utf8_lossy(&out.stdout)).ok_or_else(|| "Could not read this PC's id (MachineGuid).".to_string())
+        parse_machine_guid(&String::from_utf8_lossy(&out.stdout))
+            .ok_or_else(|| "Could not read this PC's id (MachineGuid).".to_string())
     }
     #[cfg(not(windows))]
     {
@@ -114,7 +128,8 @@ pub fn read_activation(dir: &Path) -> Option<Activation> {
 pub fn write_activation(dir: &Path, activation: &Activation) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("Could not save the licence: {e}"))?;
     let json = serde_json::to_vec_pretty(activation).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join(LICENSE_FILE), json).map_err(|e| format!("Could not save the licence: {e}"))
+    std::fs::write(dir.join(LICENSE_FILE), json)
+        .map_err(|e| format!("Could not save the licence: {e}"))
 }
 
 pub fn remove_activation(dir: &Path) -> Result<(), String> {
@@ -127,7 +142,8 @@ pub fn remove_activation(dir: &Path) -> Result<(), String> {
 
 /// Whether the stored activation unlocks Pro on the PC with device id `device`.
 pub fn unlocks(activation: Option<&Activation>, device: &str) -> bool {
-    activation.is_some_and(|a| !a.key.is_empty() && !a.activation_id.is_empty() && a.device == device)
+    activation
+        .is_some_and(|a| !a.key.is_empty() && !a.activation_id.is_empty() && a.device == device)
 }
 
 #[derive(Deserialize)]
@@ -143,12 +159,24 @@ struct ServerAnswer {
 pub fn read_answer(http_status: u16, body: &str) -> Result<String, String> {
     let answer: Option<ServerAnswer> = serde_json::from_str(body).ok();
     match answer {
-        Some(ServerAnswer { valid: true, activation_id: Some(id), .. }) if !id.is_empty() => Ok(id),
+        Some(ServerAnswer {
+            valid: true,
+            activation_id: Some(id),
+            ..
+        }) if !id.is_empty() => Ok(id),
         // The server's own text names the device holding the licence and says how to move it.
-        Some(ServerAnswer { error: Some(e), code: Some(c), .. }) if c == "seat_limit" => Err(e),
+        Some(ServerAnswer {
+            error: Some(e),
+            code: Some(c),
+            ..
+        }) if c == "seat_limit" => Err(e),
         Some(ServerAnswer { error: Some(e), .. }) => Err(explain(&e)),
-        _ if http_status >= 500 => Err("The licence server is not available right now. Try again in a few minutes.".into()),
-        _ => Err(format!("Unexpected answer from the licence server (HTTP {http_status}).")),
+        _ if http_status >= 500 => {
+            Err("The licence server is not available right now. Try again in a few minutes.".into())
+        }
+        _ => Err(format!(
+            "Unexpected answer from the licence server (HTTP {http_status})."
+        )),
     }
 }
 
@@ -182,8 +210,16 @@ pub fn read_standing(http_status: u16, body: &str) -> Standing {
     let answer: Option<ServerAnswer> = serde_json::from_str(body).ok();
     match answer {
         Some(ServerAnswer { valid: true, .. }) if http_status < 300 => Standing::Active,
-        Some(ServerAnswer { valid: false, code: Some(c), error, .. })
-            if http_status < 500 && matches!(c.as_str(), "not_found" | "inactive" | "expired" | "not_activated") =>
+        Some(ServerAnswer {
+            valid: false,
+            code: Some(c),
+            error,
+            ..
+        }) if http_status < 500
+            && matches!(
+                c.as_str(),
+                "not_found" | "inactive" | "expired" | "not_activated"
+            ) =>
         {
             Standing::Gone(error.unwrap_or_default())
         }
@@ -192,14 +228,22 @@ pub fn read_standing(http_status: u16, body: &str) -> Standing {
 }
 
 fn client(timeout_secs: u64) -> Result<reqwest::Client, String> {
-    reqwest::Client::builder().timeout(std::time::Duration::from_secs(timeout_secs)).build().map_err(|e| e.to_string())
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(timeout_secs))
+        .build()
+        .map_err(|e| e.to_string())
 }
 
 /// Asks the server whether `activation` still holds the licence. Never errors: no answer is [`Standing::Unknown`].
 pub async fn validate(config: &KeyConfig, activation: &Activation, app_version: &str) -> Standing {
-    let Ok(client) = client(4) else { return Standing::Unknown };
+    let Ok(client) = client(4) else {
+        return Standing::Unknown;
+    };
     let sent = client
-        .post(format!("{}/license/validate", config.server.trim_end_matches('/')))
+        .post(format!(
+            "{}/license/validate",
+            config.server.trim_end_matches('/')
+        ))
         .json(&serde_json::json!({
             "key": activation.key,
             "app": config.app,
@@ -221,12 +265,22 @@ pub async fn validate(config: &KeyConfig, activation: &Activation, app_version: 
 
 /// Activates `key` for this PC and stores the result in `dir`. With `relocate` the licence is moved here: the
 /// server releases the device that holds it first (it loses Pro at its next online check).
-pub async fn activate(config: &KeyConfig, dir: &Path, raw_key: &str, app_version: &str, relocate: bool) -> Result<Activation, String> {
+pub async fn activate(
+    config: &KeyConfig,
+    dir: &Path,
+    raw_key: &str,
+    app_version: &str,
+    relocate: bool,
+) -> Result<Activation, String> {
     let key = normalize_key(raw_key)?;
     let device = device_id(&config.app, &machine_id()?);
     let client = client(20)?;
     let response = client
-        .post(format!("{}/license/{}", config.server.trim_end_matches('/'), if relocate { "move" } else { "activate" }))
+        .post(format!(
+            "{}/license/{}",
+            config.server.trim_end_matches('/'),
+            if relocate { "move" } else { "activate" }
+        ))
         .json(&serde_json::json!({
             "key": key,
             "app": config.app,
@@ -236,7 +290,10 @@ pub async fn activate(config: &KeyConfig, dir: &Path, raw_key: &str, app_version
         }))
         .send()
         .await
-        .map_err(|_| "Could not reach the licence server. Check your internet connection and try again.".to_string())?;
+        .map_err(|_| {
+            "Could not reach the licence server. Check your internet connection and try again."
+                .to_string()
+        })?;
     let status = response.status().as_u16();
     let body = response.text().await.unwrap_or_default();
     let activation_id = read_answer(status, &body)?;
@@ -244,7 +301,10 @@ pub async fn activate(config: &KeyConfig, dir: &Path, raw_key: &str, app_version
         key,
         activation_id,
         device,
-        activated_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+        activated_at: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
     };
     write_activation(dir, &activation)?;
     Ok(activation)
@@ -262,15 +322,24 @@ mod tests {
 
     #[test]
     fn keys_are_normalized_and_checked() {
-        assert_eq!(normalize_key("  vlt-abcde-fghjk-23456 \n").unwrap(), "VLT-ABCDE-FGHJK-23456");
+        assert_eq!(
+            normalize_key("  vlt-abcde-fghjk-23456 \n").unwrap(),
+            "VLT-ABCDE-FGHJK-23456"
+        );
         assert!(normalize_key("VLT-ABCDE-FGHJK").is_err());
         assert!(normalize_key("VOLTRUS-ABCDE-FGHJK-23456").is_err());
-        assert!(normalize_key("VLT-ABCDE-FGHJK-2345O").is_err(), "O is not in the alphabet");
+        assert!(
+            normalize_key("VLT-ABCDE-FGHJK-2345O").is_err(),
+            "O is not in the alphabet"
+        );
         assert!(normalize_key("VLT-ABCDE-FGHJK-234567").is_err());
         assert!(normalize_key("").is_err());
         // The Mac direct-sale key (Polar).
         let mac = "VOLTRUS-MODBUS-8A4E5B1C-1111-4C2D-9F00-0123456789AB";
-        assert_eq!(normalize_key(&format!(" {} ", mac.to_lowercase())).unwrap(), mac);
+        assert_eq!(
+            normalize_key(&format!(" {} ", mac.to_lowercase())).unwrap(),
+            mac
+        );
         assert!(normalize_key("VOLTRUS-SCADA-8A4E5B1C-1111-4C2D-9F00-0123456789AB").is_err());
         assert!(normalize_key("VOLTRUS-MODBUS-8A4E5B1C-1111-4C2D-9F00-0123456789A").is_err());
         assert!(normalize_key("VOLTRUS-MODBUS-8A4E5B1G-1111-4C2D-9F00-0123456789AB").is_err());
@@ -279,7 +348,10 @@ mod tests {
     #[test]
     fn device_id_is_a_stable_hash_per_app_and_pc() {
         let a = device_id("modbus-poll-windows", "ABCD-1234-ABCD-1234");
-        assert_eq!(a, device_id("modbus-poll-windows", " abcd-1234-abcd-1234\r\n"));
+        assert_eq!(
+            a,
+            device_id("modbus-poll-windows", " abcd-1234-abcd-1234\r\n")
+        );
         assert_eq!(a.len(), 32);
         assert!(!a.contains("abcd"));
         assert_ne!(a, device_id("other", "ABCD-1234-ABCD-1234"));
@@ -289,24 +361,57 @@ mod tests {
     #[test]
     fn machine_guid_is_read_from_reg_output() {
         let out = "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Cryptography\r\n    MachineGuid    REG_SZ    8a4e5b1c-1111-4c2d-9f00-0123456789ab\r\n\r\n";
-        assert_eq!(parse_machine_guid(out).as_deref(), Some("8a4e5b1c-1111-4c2d-9f00-0123456789ab"));
-        assert_eq!(parse_machine_guid("ERROR: The system was unable to find the specified registry key or value."), None);
+        assert_eq!(
+            parse_machine_guid(out).as_deref(),
+            Some("8a4e5b1c-1111-4c2d-9f00-0123456789ab")
+        );
+        assert_eq!(
+            parse_machine_guid(
+                "ERROR: The system was unable to find the specified registry key or value."
+            ),
+            None
+        );
     }
 
     #[test]
     fn server_answers_become_messages() {
-        assert_eq!(read_answer(200, r#"{"valid":true,"activation_id":"lic:act"}"#).unwrap(), "lic:act");
+        assert_eq!(
+            read_answer(200, r#"{"valid":true,"activation_id":"lic:act"}"#).unwrap(),
+            "lic:act"
+        );
         let nf = read_answer(200, r#"{"valid":false,"error":"ResourceNotFound"}"#).unwrap_err();
         assert!(nf.contains("not found"), "{nf}");
-        let seats = read_answer(200, r#"{"valid":false,"error":"All 1 seat(s) are in use — release a device first"}"#).unwrap_err();
+        let seats = read_answer(
+            200,
+            r#"{"valid":false,"error":"All 1 seat(s) are in use — release a device first"}"#,
+        )
+        .unwrap_err();
         assert!(seats.contains("another PC"), "{seats}");
-        assert!(read_answer(200, r#"{"valid":false,"error":"License is expired"}"#).unwrap_err().contains("expired"));
-        assert!(read_answer(200, r#"{"valid":false,"error":"License is not active"}"#).unwrap_err().contains("not active"));
+        assert!(
+            read_answer(200, r#"{"valid":false,"error":"License is expired"}"#)
+                .unwrap_err()
+                .contains("expired")
+        );
+        assert!(
+            read_answer(200, r#"{"valid":false,"error":"License is not active"}"#)
+                .unwrap_err()
+                .contains("not active")
+        );
         let held = r#"{"valid":false,"code":"seat_limit","error":"This licence is already active on another device (Mac abcd1234). Move it to this device with Move licence here in the app."}"#;
         let held = read_answer(200, held).unwrap_err();
-        assert!(held.contains("Mac abcd1234") && held.contains("Move licence here"), "{held}");
-        assert!(read_answer(503, "upstream").unwrap_err().contains("not available"));
-        assert!(read_answer(200, r#"{"valid":true}"#).is_err(), "valid without an activation id is not an activation");
+        assert!(
+            held.contains("Mac abcd1234") && held.contains("Move licence here"),
+            "{held}"
+        );
+        assert!(
+            read_answer(503, "upstream")
+                .unwrap_err()
+                .contains("not available")
+        );
+        assert!(
+            read_answer(200, r#"{"valid":true}"#).is_err(),
+            "valid without an activation id is not an activation"
+        );
     }
 
     #[test]
@@ -316,29 +421,58 @@ mod tests {
         assert_eq!(read_standing(200, moved), Standing::Gone("moved".into()));
         for code in ["not_found", "inactive", "expired"] {
             let body = format!(r#"{{"valid":false,"code":"{code}","error":"x"}}"#);
-            assert_eq!(read_standing(200, &body), Standing::Gone("x".into()), "{code}");
+            assert_eq!(
+                read_standing(200, &body),
+                Standing::Gone("x".into()),
+                "{code}"
+            );
         }
         // Server trouble, bad requests, unknown shapes and old servers without a code keep Pro.
-        assert_eq!(read_standing(503, r#"{"valid":false,"code":"unavailable","error":"x"}"#), Standing::Unknown);
-        assert_eq!(read_standing(400, r#"{"valid":false,"code":"bad_request","error":"x"}"#), Standing::Unknown);
-        assert_eq!(read_standing(200, r#"{"valid":false,"error":"License is not active"}"#), Standing::Unknown);
+        assert_eq!(
+            read_standing(503, r#"{"valid":false,"code":"unavailable","error":"x"}"#),
+            Standing::Unknown
+        );
+        assert_eq!(
+            read_standing(400, r#"{"valid":false,"code":"bad_request","error":"x"}"#),
+            Standing::Unknown
+        );
+        assert_eq!(
+            read_standing(200, r#"{"valid":false,"error":"License is not active"}"#),
+            Standing::Unknown
+        );
         assert_eq!(read_standing(502, "<html>"), Standing::Unknown);
         assert_eq!(read_standing(200, ""), Standing::Unknown);
     }
 
     #[test]
     fn activation_unlocks_only_on_the_pc_it_was_made_on() {
-        let a = Activation { key: "VLT-ABCDE-FGHJK-23456".into(), activation_id: "x".into(), device: "dev1".into(), activated_at: 1 };
+        let a = Activation {
+            key: "VLT-ABCDE-FGHJK-23456".into(),
+            activation_id: "x".into(),
+            device: "dev1".into(),
+            activated_at: 1,
+        };
         assert!(unlocks(Some(&a), "dev1"));
         assert!(!unlocks(Some(&a), "dev2"));
         assert!(!unlocks(None, "dev1"));
-        assert!(!unlocks(Some(&Activation { activation_id: String::new(), ..a }), "dev1"));
+        assert!(!unlocks(
+            Some(&Activation {
+                activation_id: String::new(),
+                ..a
+            }),
+            "dev1"
+        ));
     }
 
     #[test]
     fn activation_file_round_trips_and_is_removable() {
         let dir = std::env::temp_dir().join(format!("mt-store-key-test-{}", std::process::id()));
-        let a = Activation { key: "VLT-ABCDE-FGHJK-23456".into(), activation_id: "x".into(), device: "dev1".into(), activated_at: 7 };
+        let a = Activation {
+            key: "VLT-ABCDE-FGHJK-23456".into(),
+            activation_id: "x".into(),
+            device: "dev1".into(),
+            activated_at: 7,
+        };
         assert_eq!(read_activation(&dir), None);
         write_activation(&dir, &a).unwrap();
         assert_eq!(read_activation(&dir), Some(a));
@@ -370,12 +504,21 @@ mod tests {
             price: None,
         };
         let dir = std::env::temp_dir().join(format!("mt-store-live-{}", std::process::id()));
-        let activation = activate(&config, &dir, &key, "0.0.0-test", false).await.unwrap();
+        let activation = activate(&config, &dir, &key, "0.0.0-test", false)
+            .await
+            .unwrap();
         assert!(activation.activation_id.contains(':'));
-        assert!(unlocks(read_activation(&dir).as_ref(), &device_id(&config.app, &machine_id().unwrap())));
+        assert!(unlocks(
+            read_activation(&dir).as_ref(),
+            &device_id(&config.app, &machine_id().unwrap())
+        ));
         // The same PC may activate again.
-        activate(&config, &dir, &key, "0.0.0-test", false).await.unwrap();
-        let wrong = activate(&config, &dir, "VLT-AAAAA-BBBBB-CCCCC", "0.0.0-test", false).await.unwrap_err();
+        activate(&config, &dir, &key, "0.0.0-test", false)
+            .await
+            .unwrap();
+        let wrong = activate(&config, &dir, "VLT-AAAAA-BBBBB-CCCCC", "0.0.0-test", false)
+            .await
+            .unwrap_err();
         assert!(wrong.contains("not found"), "{wrong}");
         let _ = std::fs::remove_dir_all(&dir);
     }

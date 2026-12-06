@@ -187,7 +187,7 @@ pub fn run() {
             ecat_write_output, ecat_set_cycle, ecat_cycle, ecat_io, ecat_capture,
             sim_state, sim_action, save_bytes, open_url,
             mt_store::request_review, mt_store::store_status, mt_store::store_purchase, mt_store::store_restore,
-            mt_store::store_activate, mt_store::store_deactivate, mt_store::usage_ping_state, mt_store::usage_ping_set, mt_store::usage_limit_hit,
+            mt_store::store_activate, mt_store::store_deactivate, mt_store::usage_ping_state, mt_store::usage_ping_set, mt_store::usage_limit_hit, mt_store::report_problem, mt_store::report_problem_link,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

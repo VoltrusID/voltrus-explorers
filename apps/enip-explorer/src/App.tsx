@@ -37,6 +37,7 @@ import {
   Segmented,
   Tabs,
   ProAboutRow,
+  ReportProblemButton,
   ProBadge,
   useLimitNotice, useProStatus,
   saveTextFile,
@@ -1090,6 +1091,9 @@ function App() {
               Run an EtherNet/IP server to simulate a PLC. Other clients can browse and read/write tags.
             </div>
             <ProAboutRow />
+            <div style={{ marginTop: 8 }}>
+              <ReportProblemButton />
+            </div>
           </div>
         </Dialog>
       )}

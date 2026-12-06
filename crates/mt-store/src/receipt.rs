@@ -40,7 +40,12 @@ fn read_tlv(buf: &[u8], pos: usize) -> Option<Tlv> {
         let mut p = start;
         loop {
             if buf.get(p)? == &0 && buf.get(p + 1)? == &0 {
-                return Some(Tlv { tag, start, end: p, next: p + 2 });
+                return Some(Tlv {
+                    tag,
+                    start,
+                    end: p,
+                    next: p + 2,
+                });
             }
             p = read_tlv(buf, p)?.next;
         }
@@ -60,7 +65,12 @@ fn read_tlv(buf: &[u8], pos: usize) -> Option<Tlv> {
         len
     };
     let end = start.checked_add(len)?;
-    (end <= buf.len()).then_some(Tlv { tag, start, end, next: end })
+    (end <= buf.len()).then_some(Tlv {
+        tag,
+        start,
+        end,
+        next: end,
+    })
 }
 
 fn children(buf: &[u8], parent: Tlv) -> Option<Vec<Tlv>> {
@@ -92,16 +102,28 @@ fn uint(buf: &[u8], t: Tlv) -> Option<u64> {
     if t.tag != TAG_INTEGER || t.end - t.start > 8 {
         return None;
     }
-    Some(buf[t.start..t.end].iter().fold(0u64, |acc, b| (acc << 8) | u64::from(*b)))
+    Some(
+        buf[t.start..t.end]
+            .iter()
+            .fold(0u64, |acc, b| (acc << 8) | u64::from(*b)),
+    )
 }
 
 /// Receipt payload (the SET of attributes) inside the PKCS#7 container.
 fn payload(receipt: &[u8]) -> Option<Vec<u8>> {
     let content_info = read_tlv(receipt, 0).filter(|t| t.tag == TAG_SEQUENCE)?;
-    let explicit = *children(receipt, content_info)?.get(1).filter(|t| t.tag == TAG_CONTEXT_0)?;
-    let signed_data = *children(receipt, explicit)?.first().filter(|t| t.tag == TAG_SEQUENCE)?;
-    let encap = *children(receipt, signed_data)?.get(2).filter(|t| t.tag == TAG_SEQUENCE)?;
-    let e_content = *children(receipt, encap)?.get(1).filter(|t| t.tag == TAG_CONTEXT_0)?;
+    let explicit = *children(receipt, content_info)?
+        .get(1)
+        .filter(|t| t.tag == TAG_CONTEXT_0)?;
+    let signed_data = *children(receipt, explicit)?
+        .first()
+        .filter(|t| t.tag == TAG_SEQUENCE)?;
+    let encap = *children(receipt, signed_data)?
+        .get(2)
+        .filter(|t| t.tag == TAG_SEQUENCE)?;
+    let e_content = *children(receipt, encap)?
+        .get(1)
+        .filter(|t| t.tag == TAG_CONTEXT_0)?;
     octets(receipt, *children(receipt, e_content)?.first()?)
 }
 
@@ -127,7 +149,9 @@ fn string_attribute(receipt: &[u8], wanted: u64) -> Option<String> {
     let set = read_tlv(&payload, 0).filter(|t| t.tag == TAG_SET)?;
     for attr in children(&payload, set)? {
         let fields = children(&payload, attr)?;
-        let [kind, _version, value] = fields.as_slice() else { continue };
+        let [kind, _version, value] = fields.as_slice() else {
+            continue;
+        };
         if uint(&payload, *kind) != Some(wanted) || value.tag != TAG_OCTET_STRING {
             continue;
         }
@@ -141,7 +165,9 @@ fn string_attribute(receipt: &[u8], wanted: u64) -> Option<String> {
 
 /// Where the App Store puts the receipt for the running app.
 pub fn receipt_paths() -> Vec<PathBuf> {
-    let Ok(exe) = std::env::current_exe() else { return Vec::new() };
+    let Ok(exe) = std::env::current_exe() else {
+        return Vec::new();
+    };
     let mut paths = Vec::new();
     if cfg!(target_os = "ios") {
         // [INFERENCE] Bundle.main.appStoreReceiptURL resolves inside the .app (StoreKit/receipt, or
@@ -170,13 +196,22 @@ pub struct InstalledReceipt {
 }
 
 pub fn installed_receipt() -> InstalledReceipt {
-    let Some(bytes) = receipt_paths().into_iter().find_map(|p| std::fs::read(p).ok()) else {
+    let Some(bytes) = receipt_paths()
+        .into_iter()
+        .find_map(|p| std::fs::read(p).ok())
+    else {
         return InstalledReceipt::default();
     };
     if is_sandbox_receipt(&bytes) {
-        return InstalledReceipt { original_version: None, sandbox: true };
+        return InstalledReceipt {
+            original_version: None,
+            sandbox: true,
+        };
     }
-    InstalledReceipt { original_version: original_application_version(&bytes), sandbox: false }
+    InstalledReceipt {
+        original_version: original_application_version(&bytes),
+        sandbox: false,
+    }
 }
 
 #[cfg(test)]
@@ -226,21 +261,36 @@ mod tests {
         let (a, b) = set.split_at(set.len() / 2);
         let mut chunks = der(TAG_OCTET_STRING, a);
         chunks.extend(der(TAG_OCTET_STRING, b));
-        let oid_data = der(0x06, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01]);
+        let oid_data = der(
+            0x06,
+            &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01],
+        );
         let mut encap = oid_data.clone();
-        encap.extend(indefinite(TAG_CONTEXT_0, &indefinite(TAG_OCTET_STRING_CONSTRUCTED, &chunks)));
+        encap.extend(indefinite(
+            TAG_CONTEXT_0,
+            &indefinite(TAG_OCTET_STRING_CONSTRUCTED, &chunks),
+        ));
         let mut signed = der(TAG_INTEGER, &[1]);
         signed.extend(der(TAG_SET, &[]));
         signed.extend(indefinite(TAG_SEQUENCE, &encap));
         signed.extend(der(TAG_SET, &[])); // signerInfos
-        let mut root = der(0x06, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02]);
-        root.extend(indefinite(TAG_CONTEXT_0, &indefinite(TAG_SEQUENCE, &signed)));
+        let mut root = der(
+            0x06,
+            &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02],
+        );
+        root.extend(indefinite(
+            TAG_CONTEXT_0,
+            &indefinite(TAG_SEQUENCE, &signed),
+        ));
         indefinite(TAG_SEQUENCE, &root)
     }
 
     #[test]
     fn reads_original_version_through_indefinite_and_chunked_encoding() {
-        assert_eq!(original_application_version(&receipt("1.3.4")).as_deref(), Some("1.3.4"));
+        assert_eq!(
+            original_application_version(&receipt("1.3.4")).as_deref(),
+            Some("1.3.4")
+        );
     }
 
     #[test]
@@ -254,10 +304,25 @@ mod tests {
     #[test]
     fn sandbox_receipts_are_recognised() {
         // App Review and TestFlight receipts always say "1.0"; they must not count as a past purchase.
-        assert!(is_sandbox_receipt(&receipt_of("1.0", Some("ProductionSandbox"))));
-        assert!(is_sandbox_receipt(&receipt_of("1.0", Some("ProductionVPPSandbox"))));
-        assert!(!is_sandbox_receipt(&receipt_of("1.3.4", Some("Production"))));
-        assert!(!is_sandbox_receipt(&receipt("1.3.4")), "no type attribute: treated as production");
-        assert_eq!(receipt_type(&receipt_of("1.0", Some("ProductionSandbox"))).as_deref(), Some("ProductionSandbox"));
+        assert!(is_sandbox_receipt(&receipt_of(
+            "1.0",
+            Some("ProductionSandbox")
+        )));
+        assert!(is_sandbox_receipt(&receipt_of(
+            "1.0",
+            Some("ProductionVPPSandbox")
+        )));
+        assert!(!is_sandbox_receipt(&receipt_of(
+            "1.3.4",
+            Some("Production")
+        )));
+        assert!(
+            !is_sandbox_receipt(&receipt("1.3.4")),
+            "no type attribute: treated as production"
+        );
+        assert_eq!(
+            receipt_type(&receipt_of("1.0", Some("ProductionSandbox"))).as_deref(),
+            Some("ProductionSandbox")
+        );
     }
 }

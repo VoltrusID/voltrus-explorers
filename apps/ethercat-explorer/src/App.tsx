@@ -10,6 +10,7 @@ import {
   Field,
   LogPanel,
   ProAboutRow,
+  ReportProblemButton,
   ProBadge,
   Section,
   Segmented,
@@ -581,6 +582,9 @@ function App() {
           </p>
           <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, marginBottom: 12 }}>
             <ProAboutRow />
+            <div style={{ marginTop: 8 }}>
+              <ReportProblemButton />
+            </div>
           </div>
           <p style={{ margin: "0 0 12px", fontSize: "var(--fs-xs)", color: "var(--text-muted)" }}>
             EtherCAT® is a registered trademark and patented technology, licensed by Beckhoff Automation GmbH, Germany. The simulator imitates Beckhoff EK1100,

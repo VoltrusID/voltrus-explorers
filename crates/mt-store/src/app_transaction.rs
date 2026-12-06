@@ -33,7 +33,10 @@ mod native {
         if ok != 1 || !date.is_finite() {
             return None;
         }
-        let info = AppTransactionInfo { original_purchase: date.floor() as i64, sandbox: sandbox != 0 };
+        let info = AppTransactionInfo {
+            original_purchase: date.floor() as i64,
+            sandbox: sandbox != 0,
+        };
         Some(*CACHE.get_or_init(|| info))
     }
 }

@@ -11,6 +11,7 @@ import {
   Field,
   LogPanel,
   ProAboutRow,
+  ReportProblemButton,
   ProBadge,
   Section,
   Segmented,
@@ -665,6 +666,9 @@ function App() {
           <p style={{ margin: "0 0 12px" }}>Identity, status, axis positions, feed, spindle and servo load, program, alarms, macro variables, parameters, diagnosis and PMC. {BETA_EXPLAINER}.</p>
           <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, marginBottom: 12 }}>
             <ProAboutRow />
+            <div style={{ marginTop: 8 }}>
+              <ReportProblemButton />
+            </div>
           </div>
           <p style={{ margin: "0 0 8px", fontSize: "var(--fs-xs)", color: "var(--text-muted)" }}>
             Independent: CNC Explorer is not affiliated with, endorsed by or supported by FANUC CORPORATION. FANUC and FOCAS are trademarks of FANUC CORPORATION and are used only to name the controllers and protocol this app works with.

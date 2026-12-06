@@ -11,6 +11,7 @@ import {
   Field,
   LogPanel,
   ProAboutRow,
+  ReportProblemButton,
   ProBadge,
   Section,
   Segmented,
@@ -616,6 +617,9 @@ function App() {
           <p style={{ margin: "0 0 12px" }}>A wafer chamber with a control state model, process state, constants with ranges and alarms, for trying a host without a tool.</p>
           <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, marginBottom: 12 }}>
             <ProAboutRow />
+            <div style={{ marginTop: 8 }}>
+              <ReportProblemButton />
+            </div>
           </div>
           <p style={{ margin: "0 0 8px", fontSize: "var(--fs-xs)", color: "var(--text-muted)" }}>
             SECS/GEM, SECS-II and HSMS are the SEMI standards E5, E30 and E37. SECS/GEM Explorer is an independent implementation, not affiliated with, endorsed by or certified by SEMI, and it passing its own tests says nothing about SEMI compliance. SEMI is a trademark of SEMI and is used only to name the standards this app works with.

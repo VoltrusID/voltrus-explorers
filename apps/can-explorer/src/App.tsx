@@ -11,6 +11,7 @@ import {
   Field,
   LogPanel,
   ProAboutRow,
+  ReportProblemButton,
   ProBadge,
   Section,
   Segmented,
@@ -888,6 +889,9 @@ function App() {
           <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, marginBottom: 12 }}>
             {appVersion && <div style={{ marginBottom: 8 }}>Version {appVersion}</div>}
             <ProAboutRow />
+            <div style={{ marginTop: 8 }}>
+              <ReportProblemButton />
+            </div>
             <div style={{ marginTop: 8 }}>
               <UpdateAboutRow />
             </div>
