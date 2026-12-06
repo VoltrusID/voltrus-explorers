@@ -259,7 +259,9 @@ operator side; no host message selects it), spooling, SECS-I.
 - **secsgem behaviour, not changed on our side:** its equipment marks an alarm set only after the host
   has answered its S5F1, so an S5F5 sent in that gap still shows it cleared; it ignores the `MDLN` the
   application would set (only a private field holds it); when both sides send S1F13 at once its host logs
-  "unexpected function s01f14" and carries on.
+  "unexpected function s01f14" and carries on; on Python 3.14 its passive equipment closes its listening
+  socket after a client that connects and leaves without selecting (`OSError: Bad file descriptor` in
+  its accept thread), so it accepts nobody after a port probe.
 
 ### Inferred, not from a source I could check
 
