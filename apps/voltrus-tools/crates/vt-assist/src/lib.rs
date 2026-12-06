@@ -6,6 +6,9 @@
 //!   EDE, GSDML and register tables (CSV, spreadsheets), offline and free.
 //! - [`apply`]: a reviewed proposal into connections, through the editors'
 //!   own form validation.
+//! - [`gate`]: what each engine command does to the world, and the
+//!   [`gate::AssistGate`] that parks the assistant's writes and scans until
+//!   the user confirms them.
 //! - [`history`]: the local record of every assistant action.
 //! - [`proposal`]: what the assistant suggests (connections, points,
 //!   simulators, read-only device summaries), each item with a confidence
@@ -17,6 +20,7 @@
 
 pub mod apply;
 pub mod detect;
+pub mod gate;
 pub mod history;
 pub mod parse;
 pub mod proposal;

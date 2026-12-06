@@ -30,7 +30,7 @@ for scenario in welcome points trend traffic simulator editor palette light \
   library library-preview library-applied library-community word-orders \
   historian-points historian-trend historian-compare historian-editor historian-upsell \
   new-simulator-small new-connection-ai settings about ai-community ai-pro palette-ai \
-  assistant-review-dbc assistant-review-eds assistant-review-csv; do
+  assistant-review-dbc assistant-review-eds assistant-review-csv assistant-confirm; do
   "$binary" --demo "$scenario" &
   pid=$!
   id=""

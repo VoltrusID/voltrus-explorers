@@ -7,14 +7,25 @@
 //! no account, no network and no consent: they work in every plan and
 //! offline. Applying never connects: the new connection opens in a tab and
 //! waits for Connect.
+//!
+//! Every assistant action runs through [`AppModel::act_for_assistant`],
+//! inside the gate's `ActingFor` guard: any engine command sent meanwhile,
+//! by whatever model code, is the assistant's. Its writes and scans wait in
+//! the gate until the user confirms them in the confirmation sheet
+//! (`views/confirm.rs`), whose button is the only caller of
+//! [`AppModel::confirm_pending`]. Each decision is logged in the session's
+//! Log view and the history file.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use gpui::{AppContext as _, Context, Entity, Subscription, Window};
+use gpui::{AppContext as _, ClickEvent, Context, Entity, Subscription, Window};
 use vt_app_core::ConnectionId;
+use vt_assist::gate::{AssistGate, CallId, Decision, Edit, Outcome, Pending, target_of};
 use vt_assist::proposal::{Change, ItemId, PointDraft, Proposal, ProposalId};
 use vt_assist::{DocKind, ImportError, apply, history};
+use vt_protocol::{Command as EngineCommand, DataType, LogEntry, LogLevel, SessionSpec, WordOrder};
 use vt_ui::text_input::TextInput;
 
 use super::AppModel;
@@ -36,9 +47,31 @@ pub struct Review {
     pub error: Option<String>,
 }
 
+/// The confirmation sheet's state: the pending command shown and the value
+/// field of a point write.
+pub struct Confirm {
+    pub id: u64,
+    pub value: Entity<TextInput>,
+    pub error: Option<String>,
+}
+
+/// Proof that a confirmation comes from a click in the sheet. Made only
+/// from a click event, which assistant actions never have.
+pub struct UserClick(());
+
+impl UserClick {
+    pub fn from_click(_: &ClickEvent) -> Self {
+        Self(())
+    }
+}
+
 /// Everything the assistant keeps while the app runs.
 #[derive(Default)]
 pub struct Assistant {
+    /// Shared with the engine wrapper (`licence::GatedEngine`).
+    pub gate: Rc<AssistGate>,
+    pub confirm: Option<Confirm>,
+    next_call: u64,
     /// Proposals not applied or dismissed yet, oldest first.
     pub proposals: Vec<Proposal>,
     pub review: Option<Review>,
@@ -402,6 +435,268 @@ impl AppModel {
         self.show_toast(message, false, cx);
         cx.notify();
     }
+}
+
+impl AppModel {
+    /// The targets of every saved connection: the only ones the assistant
+    /// may connect to.
+    pub fn refresh_approved(&self) {
+        self.assistant.gate.set_approved(
+            self.workspace
+                .connections
+                .iter()
+                .map(|connection| target_of(&connection.spec)),
+        );
+    }
+
+    /// Run one assistant action (a tool call named `tool`): every engine
+    /// command `action` sends, however deep in model code, counts as the
+    /// assistant's. Its decisions are logged afterwards.
+    pub fn act_for_assistant<R>(
+        &mut self,
+        tool: &str,
+        action: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) -> R,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> R {
+        self.assistant.next_call += 1;
+        let call = CallId(self.assistant.next_call);
+        let gate = self.assistant.gate.clone();
+        let result = {
+            let _acting = gate.acting_for(call);
+            action(self, window, cx)
+        };
+        self.record_history(&history::Entry::note(now_ms(), tool, format!("{call}")));
+        self.drain_assistant(cx);
+        result
+    }
+
+    /// Log the gate's decisions, and open the sheet for the first command
+    /// waiting for the user.
+    fn drain_assistant(&mut self, cx: &mut Context<Self>) {
+        for decision in self.assistant.gate.take_decisions() {
+            self.log_decision(&decision);
+        }
+        if self.assistant.confirm.is_none()
+            && let Some(first) = self.assistant.gate.pending().first()
+        {
+            self.open_confirm(first.id, cx);
+        }
+        cx.notify();
+    }
+
+    fn log_decision(&mut self, decision: &Decision) {
+        let connection = decision
+            .session
+            .and_then(|session| self.sessions.get(&session).copied());
+        let name = connection
+            .and_then(|id| self.workspace.connection(id))
+            .map(|saved| saved.name.clone());
+        self.record_history(&vt_assist::gate::history_entry(now_ms(), decision, name));
+        let Some(live) = connection.and_then(|id| self.live.get_mut(&id)) else {
+            return;
+        };
+        let point = match &decision.command {
+            EngineCommand::Write { point, .. } => live
+                .points
+                .iter()
+                .find(|info| info.id == *point)
+                .map(|info| format!("{} {}", info.address, info.name)),
+            _ => None,
+        };
+        let level = match decision.outcome {
+            Outcome::Passed | Outcome::Confirmed { .. } => LogLevel::Info,
+            Outcome::Pending { .. } | Outcome::Cancelled { .. } => LogLevel::Warn,
+            Outcome::Refused { .. } => LogLevel::Error,
+        };
+        live.log.push_back(LogEntry {
+            at_ms: now_ms(),
+            level,
+            message: vt_assist::gate::log_line(decision, point.as_deref()),
+        });
+    }
+
+    pub fn open_confirm(&mut self, id: u64, cx: &mut Context<Self>) {
+        let value = self
+            .assistant
+            .gate
+            .pending()
+            .into_iter()
+            .find(|pending| pending.id == id)
+            .and_then(|pending| match pending.command {
+                EngineCommand::Write { value, .. } => Some(value.to_string()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        self.assistant.confirm = Some(Confirm {
+            id,
+            value: cx.new(|cx| TextInput::new(cx).text(value).mono()),
+            error: None,
+        });
+        cx.notify();
+    }
+
+    /// The sheet's send button: release the pending command, exactly as
+    /// shown (with the value typed in the sheet), once.
+    pub fn confirm_pending(
+        &mut self,
+        _click: UserClick,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(confirm) = self.assistant.confirm.as_ref() else {
+            return;
+        };
+        let id = confirm.id;
+        let typed = confirm.value.read(cx).value().trim().to_owned();
+        let pending = self
+            .assistant
+            .gate
+            .pending()
+            .into_iter()
+            .find(|pending| pending.id == id);
+        let edit = match pending.as_ref().map(|pending| &pending.command) {
+            Some(EngineCommand::Write { value, .. }) => match typed.parse::<f64>() {
+                Ok(new) if new.is_finite() => (new != *value).then_some(Edit::Value(new)),
+                _ => {
+                    if let Some(confirm) = self.assistant.confirm.as_mut() {
+                        confirm.error = Some(format!("“{typed}” is not a number"));
+                    }
+                    cx.notify();
+                    return;
+                }
+            },
+            _ => None,
+        };
+        match self.assistant.gate.confirm(id, edit) {
+            Ok(command) => {
+                self.engine.send(command);
+                self.assistant.confirm = None;
+                window.focus(&self.focus);
+            }
+            Err(error) => {
+                if let Some(confirm) = self.assistant.confirm.as_mut() {
+                    confirm.error = Some(error.to_string());
+                }
+            }
+        }
+        self.drain_assistant(cx);
+    }
+
+    /// The sheet's "Don't send": drop the pending command.
+    pub fn cancel_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(confirm) = self.assistant.confirm.take() {
+            self.assistant.gate.cancel(confirm.id);
+        }
+        window.focus(&self.focus);
+        self.drain_assistant(cx);
+    }
+
+    /// What the sheet shows about a pending command: the connection, its
+    /// address, the point, the current and new values and the registers the
+    /// new value encodes to.
+    pub fn describe_pending(&self, pending: &Pending) -> Vec<(&'static str, String)> {
+        let session = vt_assist::gate::session_of(&pending.command);
+        let connection = session.and_then(|session| self.sessions.get(&session).copied());
+        let saved = connection.and_then(|id| self.workspace.connection(id));
+        let live = connection.and_then(|id| self.live.get(&id));
+        let mut lines = Vec::new();
+        if let Some(saved) = saved {
+            lines.push(("Connection", saved.name.clone()));
+            lines.push((
+                "Protocol",
+                format!("{} {:?}", saved.spec.protocol().name(), saved.spec.role()),
+            ));
+            lines.push(("Address", saved.spec.endpoint()));
+        }
+        match &pending.command {
+            EngineCommand::Write { point, value, .. } => {
+                let info = live.and_then(|live| live.points.iter().find(|info| info.id == *point));
+                match info {
+                    Some(info) => {
+                        lines.push(("Point", format!("{} {}", info.address, info.name)));
+                        lines.push(("Data type", info.data_type.clone()));
+                    }
+                    None => lines.push(("Point", format!("point {point}"))),
+                }
+                if let Some(reading) = live.and_then(|live| live.readings.get(*point as usize)) {
+                    let unit = info.map(|info| info.unit.as_str()).unwrap_or_default();
+                    lines.push(("Current value", format!("{} {unit}", reading.value)));
+                }
+                lines.push(("Requested value", value.to_string()));
+                if let (Some(saved), Some(info)) = (saved, info)
+                    && let Some(words) = modbus_words(&saved.spec, &info.data_type, *value)
+                {
+                    lines.push((
+                        "Registers",
+                        words
+                            .iter()
+                            .map(|word| format!("0x{word:04X}"))
+                            .collect::<Vec<_>>()
+                            .join(" "),
+                    ));
+                }
+            }
+            other => {
+                let json = history::command_json(other);
+                lines.push(("Command", history::command_name(other)));
+                lines.push(("Sent as", json));
+            }
+        }
+        lines
+    }
+}
+
+/// The registers a Modbus client writes for `value` as `data_type` (the
+/// point's type name), in the connection's word order.
+fn modbus_words(spec: &SessionSpec, data_type: &str, value: f64) -> Option<Vec<u16>> {
+    let SessionSpec::ModbusMaster(spec) = spec else {
+        return None;
+    };
+    let data_type = DataType::ALL
+        .into_iter()
+        .find(|candidate| candidate.name() == data_type)?;
+    #[allow(clippy::cast_possible_truncation)]
+    let big: Vec<u16> = match data_type {
+        DataType::U16 => vec![value as u16],
+        DataType::I16 => vec![value as i16 as u16],
+        DataType::I32 => {
+            let bits = value as i32 as u32;
+            vec![(bits >> 16) as u16, bits as u16]
+        }
+        DataType::U32 => {
+            let bits = value as u32;
+            vec![(bits >> 16) as u16, bits as u16]
+        }
+        DataType::U64 | DataType::I64 => {
+            let bits = if data_type == DataType::U64 {
+                value as u64
+            } else {
+                value as i64 as u64
+            };
+            (0..4)
+                .rev()
+                .map(|word| (bits >> (word * 16)) as u16)
+                .collect()
+        }
+        DataType::F32 => {
+            let bits = (value as f32).to_bits();
+            vec![(bits >> 16) as u16, bits as u16]
+        }
+        DataType::F64 => {
+            let bits = value.to_bits();
+            (0..4)
+                .rev()
+                .map(|word| (bits >> (word * 16)) as u16)
+                .collect()
+        }
+    };
+    Some(match spec.word_order {
+        WordOrder::Big => big,
+        WordOrder::Little => big.into_iter().rev().collect(),
+        WordOrder::Swapped => big.into_iter().map(u16::swap_bytes).collect(),
+        WordOrder::Reversed => big.into_iter().rev().map(u16::swap_bytes).collect(),
+    })
 }
 
 fn renamable(point: &PointDraft) -> bool {
