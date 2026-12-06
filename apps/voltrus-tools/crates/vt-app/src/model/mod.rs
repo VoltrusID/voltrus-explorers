@@ -323,7 +323,7 @@ impl AppModel {
             model.save_without_sync(cx);
         }
         model.start_licensing(cx);
-        model.start_handoffs(cx);
+        model.start_handoffs(window, cx);
         if let Some(notice) = boot.notice {
             model.show_toast(notice, true, cx);
         }
@@ -1044,7 +1044,7 @@ impl AppModel {
         let existing = editing.and_then(|id| {
             self.workspace
                 .connection(id)
-                .map(|connection| (id, connection.name.clone(), connection.spec.clone()))
+                .map(|connection| (Some(id), connection.name.clone(), connection.spec.clone()))
         });
         let kind = existing
             .as_ref()
@@ -1117,6 +1117,11 @@ impl AppModel {
         };
         let editing = editor.editing;
         let add_client = editor.add_client;
+        let focus = editor
+            .commissioning
+            .as_ref()
+            .and_then(|link| link.prefill.as_ref())
+            .and_then(|prefill| prefill.focus.clone());
         if editor.locked
             && let Some(id) = editing
         {
@@ -1152,6 +1157,10 @@ impl AppModel {
                 let id = self.workspace.add_connection(name.clone(), spec.clone());
                 self.workspace.open(id);
                 self.connect(id, cx);
+                // From a Commissioning link: select its point once listed.
+                if let Some(focus) = focus {
+                    self.live.entry(id).or_default().focus = Some(focus);
+                }
                 id
             }
         };

@@ -344,6 +344,10 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                         .p(SPACE_8)
                         .child(body),
                 )
+                .when_some(
+                    editor.commissioning.as_deref().filter(|_| map.is_none()),
+                    |this, link| this.child(commissioning(link, &theme, cx)),
+                )
                 .when_some(editor.notice.clone().filter(|_| map.is_none()), |this, notice| {
                     this.child(
                         div()
@@ -1024,6 +1028,81 @@ fn slave(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                             .text_size(FONT_BODY)
                             .child("Also add a client that polls it, side by side"),
                     ),
+            )
+        })
+        .into_any_element()
+}
+
+/// "From Voltrus Commissioning": the point a link opened this editor for,
+/// what to check, and the project's page. The connection is not saved
+/// until the user presses Save and connect.
+fn commissioning(
+    link: &vt_app_core::commissioning::CommissioningLink,
+    theme: &Theme,
+    cx: &Context<AppModel>,
+) -> AnyElement {
+    let details = link.details();
+    let point = if details.is_empty() {
+        link.label().to_owned()
+    } else {
+        format!("{} · {details}", link.label())
+    };
+    let mut lines: Vec<String> = Vec::new();
+    if !link.address.is_empty() {
+        lines.push(format!("Address in the I/O list: {}", link.address));
+    }
+    lines.extend(link.notes.iter().cloned());
+    lines.push(
+        "Check the address, then press Save and connect. Posting readings back to \
+         Commissioning (live verify) comes in a later version."
+            .to_owned(),
+    );
+    div()
+        // Interaction tests find the panel by this (a no-op outside them).
+        .debug_selector(|| "editor-commissioning".to_owned())
+        .id("editor-commissioning")
+        .flex()
+        .flex_none()
+        .items_start()
+        .gap(SPACE_4)
+        .mx(SPACE_8)
+        .mb(SPACE_4)
+        .px(SPACE_6)
+        .py(SPACE_4)
+        .rounded(RADIUS_MD)
+        .bg(theme.accent.alpha(0.1))
+        .border_1()
+        .border_color(theme.accent.alpha(0.3))
+        .text_size(FONT_SMALL)
+        .text_color(theme.fg)
+        .child(vt_ui::icon(Icon::Info, ICON_MD, theme.accent))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(SPACE_2)
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(format!("From Voltrus Commissioning: {point}")),
+                )
+                .children(
+                    lines
+                        .into_iter()
+                        .map(|line| div().text_color(theme.fg_muted).child(line)),
+                ),
+        )
+        .when(link.project_url.is_some(), |this| {
+            this.child(
+                Button::new("editor-commissioning-project", "Open project")
+                    .compact()
+                    .ghost()
+                    .tooltip("Open the project in Voltrus Commissioning")
+                    .on_click(cx.listener(|model, _, _, cx| {
+                        model.open_commissioning_project(cx);
+                    })),
             )
         })
         .into_any_element()

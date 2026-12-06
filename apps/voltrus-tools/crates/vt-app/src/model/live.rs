@@ -44,6 +44,10 @@ pub struct Live {
     pub stats: Stats,
     pub last_frame_ms: u64,
     pub selected: Option<u32>,
+    /// The point to select when the session lists its points (by name; the
+    /// only point otherwise): a connection opened from Voltrus
+    /// Commissioning.
+    pub focus: Option<String>,
     /// Points the user put on the trend; empty means "the first few".
     pub trend: BTreeSet<u32>,
     pub trend_window_ms: f64,
@@ -97,6 +101,7 @@ impl Default for Live {
             stats: Stats::default(),
             last_frame_ms: 0,
             selected: None,
+            focus: None,
             trend: BTreeSet::new(),
             trend_window_ms: 60_000.0,
             locked: BTreeSet::new(),
@@ -185,6 +190,15 @@ impl Live {
                 self.locked.retain(|point| *point < limit);
                 if self.selected.is_some_and(|point| point >= limit) {
                     self.selected = None;
+                }
+                if !self.points.is_empty()
+                    && let Some(focus) = self.focus.take()
+                {
+                    let named = self.points.iter().find(|point| point.name == focus);
+                    let only = (self.points.len() == 1).then(|| &self.points[0]);
+                    if let Some(point) = named.or(only) {
+                        self.selected = Some(point.id);
+                    }
                 }
             }
             EventKind::Values(frame) => {
@@ -375,6 +389,46 @@ mod tests {
             boolean: false,
             states: Vec::new(),
         }
+    }
+
+    fn named(id: u32, name: &str) -> PointInfo {
+        PointInfo {
+            name: name.to_owned(),
+            ..point(id)
+        }
+    }
+
+    #[test]
+    fn a_commissioning_point_is_selected_once_listed() {
+        let mut live = Live {
+            focus: Some("LT-1101".into()),
+            ..Live::default()
+        };
+        live.apply(EventKind::Points(Vec::new()));
+        assert_eq!(live.selected, None);
+        live.apply(EventKind::Points(vec![
+            named(0, "Other"),
+            named(1, "LT-1101"),
+        ]));
+        assert_eq!(live.selected, Some(1));
+        assert_eq!(live.focus, None);
+        // Only once: a later list keeps the user's choice.
+        live.selected = Some(0);
+        live.apply(EventKind::Points(vec![
+            named(0, "Other"),
+            named(1, "LT-1101"),
+        ]));
+        assert_eq!(live.selected, Some(0));
+    }
+
+    #[test]
+    fn a_renamed_point_is_still_found_when_it_is_the_only_one() {
+        let mut live = Live {
+            focus: Some("LT-1101".into()),
+            ..Live::default()
+        };
+        live.apply(EventKind::Points(vec![named(0, "LT-1101 [0]")]));
+        assert_eq!(live.selected, Some(0));
     }
 
     #[test]
