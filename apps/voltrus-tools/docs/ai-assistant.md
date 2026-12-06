@@ -1,5 +1,20 @@
 # AI Assistant v1 (design)
 
+> **What's built and live (2026-12-06), superseding the Claude/Anthropic parts below.**
+> The provider is **Cloudflare Workers AI**, model `@cf/deepseek-ai/deepseek-v4.1-flash-1017`
+> (a config value), not Anthropic. PDFs are read by **kerani v0.1.0** inside the `voltrus-ai`
+> Worker (https://ai.voltrus.id), not by Claude's PDF input; scanned and drawing-only pages go to
+> the same model as images. Live endpoints (contracts in the private repo dzulfikar08/voltrus-ai
+> `docs/api.md`, reached through the console's `/api/connect/ai/assist/*` and `/api/connect/ai/kb/*`):
+> `assist/extract` (drop a manual), `assist/turn` (streamed chat with tool calls), knowledge `ask`
+> with pinpoint refs, and `scada/generate` (spec → `voltrus-project/1`). Measured costs: a chat
+> turn ≈ $0.0005, a ~30-page manual ≈ $0.025–0.03, a knowledge answer ≈ $0.006, a SCADA plan
+> ≈ $0.009. AI is the **AI Plus** add-on (console `AI_PLAN_MODE=addon` since 2026-12-06 12:27 UTC):
+> every account gets 3 free AI imports; Pro from before the switch keeps register mapping and
+> drop-a-manual; chat is AI Plus only. The sections below that name Claude, Anthropic, Opus,
+> pdfium or Claude's PDF input record the earlier plan and are kept for history; the safety rules
+> (AssistGate, quote verification, no device writes without a user click) are unchanged and apply.
+
 Status: design; the console-independent parts are being built (see
 [Milestones](#milestones-developer-days)). Owner decisions of 2026-12-06 are
 recorded in [Decisions](#decisions-2026-12-06). Owner vision 2026-12-06: the 1.1.3 register-map
