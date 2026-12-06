@@ -103,6 +103,8 @@ export interface Affected {
   crates: string[];
   apps: string[];
   voltrusTools: boolean;
+  /** Voltrus Tools' packaging or screenshot scripts changed: its release builds, bundles and screenshots run too. */
+  voltrusToolsPackaging: boolean;
   windows: boolean;
   packages: string[];
 }
@@ -137,10 +139,14 @@ export function affected(changed: string[], graph: Graph, all: boolean): Affecte
   const packageSeeds = new Set<string>();
   const apps = new Set<string>();
   let voltrusTools = false;
+  let voltrusToolsPackaging = false;
   let windows = false;
 
   for (const path of changed) {
     if (IGNORED.some((r) => r.test(path))) continue;
+    if (/^apps\/voltrus-tools\/(scripts|packaging)\/|^\.github\/workflows\/voltrus-tools\.yml$/.test(path)) {
+      voltrusToolsPackaging = true;
+    }
     if (GLOBAL.some((r) => r.test(path))) {
       all = true;
       reasons.push(path);
@@ -188,6 +194,7 @@ export function affected(changed: string[], graph: Graph, all: boolean): Affecte
       crates: graph.crates.map((c) => c.name),
       apps: [...BUNDLE_APPS],
       voltrusTools: true,
+      voltrusToolsPackaging,
       windows: true,
       packages: graph.packages.map((p) => p.name),
     };
@@ -199,6 +206,7 @@ export function affected(changed: string[], graph: Graph, all: boolean): Affecte
     crates: rootCrates.map((c) => c.name),
     apps: BUNDLE_APPS.filter((a) => apps.has(a)),
     voltrusTools,
+    voltrusToolsPackaging,
     windows,
     packages: graph.packages.filter((p) => packages.has(p.name)).map((p) => p.name),
   };
@@ -249,6 +257,7 @@ export function outputs(a: Affected, graph: Graph): Record<string, string> {
     oee_edge: String(has("oee-edge")),
     windows: String(a.windows),
     voltrus_tools: String(a.voltrusTools),
+    voltrus_tools_packaging: String(a.voltrusToolsPackaging),
     linux: String(!!linuxTests || a.apps.length > 0 || frontendTests.length > 0),
     macos: String(!!(macosTests || checkLicense || checkStore)),
   };
