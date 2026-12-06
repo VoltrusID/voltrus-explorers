@@ -1,0 +1,14 @@
+source acme-io.gsdml.xml (Gsdml, 4640 bytes)
+group ACME IO-8 (None)
+  [ ] #0 high summary ACME IO-8
+      Vendor: ACME Automation
+      Vendor ID: 0xFDE8
+      Device ID: 0x0102
+      Family: I/O
+      Access point: IO-8 PN (IO8-PN)
+      - DI 8x24VDC: 1 byte in, 0 bytes out
+      - AI 4x U/I: 8 bytes in, 0 bytes out
+      - DO 8x24VDC/0.5A: 0 bytes in, 1 byte out
+      - PROFINET isn't supported in Voltrus Tools. If the device also speaks Modbus TCP, OPC UA or S7, drop its manual or add that connection instead
+      @ DeviceIdentity: ACME Automation ACME IO-8 compact PROFINET I/O station
+      note: 3 modules described

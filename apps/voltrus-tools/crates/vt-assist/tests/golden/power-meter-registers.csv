@@ -1,0 +1,14 @@
+ACME PM-100 power meter: Modbus register list (hand-written for the vt-assist golden tests)
+,,,,,
+Register,Description,Data Type,Units,Scale,Word Order
+,Basic readings,,,,
+40001,Voltage L1-N,FLOAT32,V,1,ABCD
+40003,Voltage L2-N,FLOAT32,V,1,ABCD
+40005,Voltage L3-N,FLOAT32,V,1,ABCD
+40007,Current L1,FLOAT32,A,1,ABCD
+40021,Frequency,UINT16,Hz,/100,
+40022,Power factor,INT16,,0.001,
+40023,"Active power, total",INT32,W,1,CDAB
+40025,Run hours,UINT32,h,1,CDAB
+40027,Active energy import,UINT64,Wh,1,
+40031,Device status,,,,

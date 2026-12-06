@@ -1,0 +1,11 @@
+source pump-skid.xlsx (Spreadsheet, 1761 bytes)
+group pump-skid (Some(Modbus))
+  [x] #0 high connection pump-skid: Modbus Client
+  [x] #1 high point Modbus Tank level | IR 0 | Float32 | % doc=0x0000 scale=1 order=None -> New { item: ItemId(0) }
+      @ Registers row 4: 0x0000 | Tank level | REAL | % | FC04
+  [x] #2 high point Modbus Pump speed | IR 2 | Float32 | rpm doc=0x0002 scale=1 order=None -> New { item: ItemId(0) }
+      @ Registers row 5: 0x0002 | Pump speed | REAL | rpm | FC04
+  [x] #3 high point Modbus Setpoint | HR 16 | Int16 | % doc=0x0010 scale=1 order=None -> New { item: ItemId(0) }
+      @ Registers row 6: 0x0010 | Setpoint | INT16 | % | FC03
+  [x] #4 high point Modbus Pump run | Coil 17 | Bit |  doc=0x0011 scale=1 order=None -> New { item: ItemId(0) }
+      @ Registers row 7: 0x0011 | Pump run | BOOL | FC01

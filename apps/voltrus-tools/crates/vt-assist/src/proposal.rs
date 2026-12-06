@@ -225,6 +225,7 @@ impl PointDraft {
     /// The data type, when the document gives one.
     pub fn data_type(&self) -> Option<String> {
         match self {
+            Self::Modbus { block, .. } if block.area.is_bit() => Some("Bit".to_owned()),
             Self::Modbus { block, .. } => Some(block.data_type.name().to_owned()),
             Self::Opcua { data_type, .. } => data_type.clone(),
             Self::Bacnet { .. } | Self::Can { .. } => None,

@@ -1,0 +1,17 @@
+#Engineering-Data-Exchange - B.I.G.-EU
+PROJECT_NAME;Demo building
+VERSION_OF_REFERENCEFILE;1
+TIMESTAMP_OF_LAST_CHANGE;2026-12-06
+AUTHOR_OF_LAST_CHANGE;Voltrus
+VERSION_OF_LAYOUT;2.3
+#mandatory;mandatory;mandatory;mandatory;mandatory;optional;optional;optional;optional;optional;optional;optional;optional;optional;optional;optional
+# keyname;device obj.-instance;object-name;object-type;object-instance;description;present-value-default;min-present-value;max-present-value;settable;supports COV;hi-limit;low-limit;state-text-reference;unit-code;vendor-specific-address
+AHU1;1001;AHU-1 Controller;8;1001;Air handling unit 1;;;;;;;;;;
+AHU1_SAT;1001;AHU1 Supply Air Temp;0;1;Supply air temperature;;-40;80;N;Y;;;;62;
+AHU1_RAT;1001;AHU1 Return Air Temp;0;2;Return air temperature;;-40;80;N;Y;;;;62;
+AHU1_SAT_SP;1001;AHU1 Supply Air Setpoint;2;1;Supply air setpoint;18;10;30;Y;Y;;;;62;
+AHU1_FAN_CMD;1001;AHU1 Supply Fan Command;4;1;Supply fan start/stop;;;;Y;Y;;;1;;
+AHU1_FAN_SPD;1001;AHU1 Supply Fan Speed;1;1;Fan speed output;;0;100;Y;Y;;;;98;
+AHU1_FILTER;1001;AHU1 Filter Alarm;3;1;Filter differential pressure switch;;;;N;Y;;;2;;
+AHU1_MODE;1001;AHU1 Operating Mode;19;1;Off, Heat, Cool, Fan;;;;Y;Y;;;3;;
+AHU1_FLOW;1001;AHU1 Supply Air Flow;0;3;Supply air flow;;0;20000;N;Y;;;;135;

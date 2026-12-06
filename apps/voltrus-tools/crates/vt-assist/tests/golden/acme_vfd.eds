@@ -1,0 +1,71 @@
+$ Hand-written for the vt-assist golden tests (not a real product).
+$ Follows the EDS layout of CIP Volume 1, chapter 7.
+
+[File]
+        DescText = "ACME VF-200 drive";
+        CreateDate = 06-12-2026;
+        CreateTime = 10:00:00;
+        Revision = 1.0;
+
+[Device]
+        VendCode = 65001;
+        VendName = "ACME Drives";
+        ProdType = 2;
+        ProdTypeStr = "AC Drive";
+        ProdCode = 200;
+        MajRev = 3;
+        MinRev = 1;
+        ProdName = "ACME VF-200";
+        Catalog = "VF200-4A";
+
+[Params]
+        Param1 =
+                0,                      $ reserved
+                6, "20 04 24 64 30 03", $ link path size, link path
+                0x0000,                 $ descriptor
+                0xC7,                   $ UINT
+                2,                      $ data size
+                "Status word",          $ name
+                "",                     $ units
+                "Drive status bits",    $ help
+                0, 65535, 0;
+        Param2 =
+                0, 6, "20 04 24 64 30 03", 0x0000, 0xCA, 4,
+                "Output frequency", "Hz", "Motor frequency",
+                0.0, 400.0, 0.0;
+        Param3 =
+                0, 6, "20 04 24 64 30 03", 0x0000, 0xCA, 4,
+                "Motor current", "A", "",
+                0.0, 100.0, 0.0;
+        Param4 =
+                0, 6, "20 04 24 96 30 03", 0x0000, 0xC7, 2,
+                "Control word", "", "",
+                0, 65535, 0;
+        Param5 =
+                0, 6, "20 04 24 96 30 03", 0x0000, 0xCA, 4,
+                "Frequency reference", "Hz", "",
+                0.0, 400.0, 0.0;
+        Param6 =
+                0, 6, "20 2A 24 01 30 06", 0x0000, 0xC8, 4,
+                "Elapsed run time", "h", "Operating hours",
+                0, 4294967295, 0;
+        Param7 =
+                0, 6, "20 2A 24 01 30 07", 0x0000, 0xDA, 32,
+                "Drive name", "", "A short string Tools can't read",
+                "", "", "";
+        Param8 =
+                0, , "", 0x0000, 0xC6, 1,
+                "Display language", "", "Configuration only",
+                0, 5, 0;
+
+[Assembly]
+        Revision = 2;
+        Assem100 = "Input", "20 04 24 64 30 03", 12, 0x0000, , ,
+                16, Param1,
+                16, ,                   $ padding
+                32, Param2,
+                32, Param3;
+        Assem150 = "Output", "20 04 24 96 30 03", 8, 0x0000, , ,
+                16, Param4,
+                16, ,
+                32, Param5;

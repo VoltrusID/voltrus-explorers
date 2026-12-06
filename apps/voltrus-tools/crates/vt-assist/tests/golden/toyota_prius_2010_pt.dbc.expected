@@ -1,0 +1,160 @@
+source toyota_prius_2010_pt.dbc (Dbc, 7330 bytes)
+group 26 messages · 78 signals (Some(Can))
+  [x] #0 high connection toyota_prius_2010_pt: Can Client dbc=toyota_prius_2010_pt.dbc
+      note: Listens on the in-app virtual bus until you edit it to choose your CAN adapter and bit rate
+  [x] #1 high point Can KINEMATICS.ACCEL_Y | 0x24 |  |  -> New { item: ItemId(0) }
+      @ line 40: SG_ ACCEL_Y : 33|10@0+ (1,-512) [0|65535] "" XXX
+  [x] #2 high point Can KINEMATICS.STEERING_TORQUE | 0x24 |  |  -> New { item: ItemId(0) }
+      @ line 41: SG_ STEERING_TORQUE : 17|10@0+ (1,-512) [0|65535] "" XXX
+  [x] #3 high point Can KINEMATICS.YAW_RATE | 0x24 |  |  -> New { item: ItemId(0) }
+      @ line 42: SG_ YAW_RATE : 1|10@0+ (1,-512) [0|65535] "" XXX
+  [x] #4 high point Can BRAKE.BRAKE_AMOUNT | 0xA6 |  |  -> New { item: ItemId(0) }
+      @ line 45: SG_ BRAKE_AMOUNT : 7|8@0+ (1,0) [0|255] "" XXX
+  [x] #5 high point Can BRAKE.BRAKE_PEDAL | 0xA6 |  |  -> New { item: ItemId(0) }
+      @ line 46: SG_ BRAKE_PEDAL : 23|8@0+ (1,0) [0|255] "" XXX
+  [x] #6 high point Can WHEEL_SPEEDS.WHEEL_SPEED_FR | 0xAA |  | mph -> New { item: ItemId(0) }
+      @ line 49: SG_ WHEEL_SPEED_FR : 7|16@0+ (0.0062,-67.67) [0|250] "mph" XXX
+  [x] #7 high point Can WHEEL_SPEEDS.WHEEL_SPEED_FL | 0xAA |  | mph -> New { item: ItemId(0) }
+      @ line 50: SG_ WHEEL_SPEED_FL : 23|16@0+ (0.0062,-67.67) [0|250] "mph" XXX
+  [x] #8 high point Can WHEEL_SPEEDS.WHEEL_SPEED_RR | 0xAA |  | mph -> New { item: ItemId(0) }
+      @ line 51: SG_ WHEEL_SPEED_RR : 39|16@0+ (0.0062,-67.67) [0|250] "mph" XXX
+  [x] #9 high point Can WHEEL_SPEEDS.WHEEL_SPEED_RL | 0xAA |  | mph -> New { item: ItemId(0) }
+      @ line 52: SG_ WHEEL_SPEED_RL : 55|16@0+ (0.0062,-67.67) [0|250] "mph" XXX
+  [x] #10 high point Can SPEED.CHECKSUM | 0xB4 |  |  -> New { item: ItemId(0) }
+      @ line 55: SG_ CHECKSUM : 63|8@0+ (1,0) [0|255] "" XXX
+  [x] #11 high point Can SPEED.SPEED | 0xB4 |  | mph -> New { item: ItemId(0) }
+      @ line 56: SG_ SPEED : 47|16@0+ (0.0062,0) [0|115] "mph" XXX
+  [x] #12 high point Can SPEED.ENCODER | 0xB4 |  |  -> New { item: ItemId(0) }
+      @ line 57: SG_ ENCODER : 39|8@0+ (1,0) [0|255] "" XXX
+  [x] #13 high point Can GEAR_PACKET.CAR_MOVEMENT | 0x127 |  |  -> New { item: ItemId(0) }
+      @ line 60: SG_ CAR_MOVEMENT : 39|8@0- (1,0) [0|255] "" XXX
+  [x] #14 high point Can GEAR_PACKET.COUNTER | 0x127 |  |  -> New { item: ItemId(0) }
+      @ line 61: SG_ COUNTER : 55|8@0+ (1,0) [0|255] "" XXX
+  [x] #15 high point Can GEAR_PACKET.CHECKSUM | 0x127 |  |  -> New { item: ItemId(0) }
+      @ line 62: SG_ CHECKSUM : 63|8@0+ (1,0) [0|255] "" XXX
+  [x] #16 high point Can GEAR_PACKET.GEAR | 0x127 |  |  -> New { item: ItemId(0) }
+      @ line 63: SG_ GEAR : 47|4@0+ (1,0) [0|15] "" XXX
+  [x] #17 high point Can PCM_CRUISE.GAS_RELEASED | 0x1D2 |  |  -> New { item: ItemId(0) }
+      @ line 66: SG_ GAS_RELEASED : 4|1@0+ (1,0) [0|1] "" XXX
+  [x] #18 high point Can PCM_CRUISE.ACCEL_NET | 0x1D2 |  | m/s2 -> New { item: ItemId(0) }
+      @ line 67: SG_ ACCEL_NET : 23|16@0- (0.001,0) [-20|20] "m/s2" XXX
+  [x] #19 high point Can PCM_CRUISE.CRUISE_STATE | 0x1D2 |  |  -> New { item: ItemId(0) }
+      @ line 68: SG_ CRUISE_STATE : 55|4@0+ (1,0) [0|15] "" XXX
+  [x] #20 high point Can PCM_CRUISE.CHECKSUM | 0x1D2 |  |  -> New { item: ItemId(0) }
+      @ line 69: SG_ CHECKSUM : 63|8@0+ (1,0) [0|255] "" XXX
+  [x] #21 high point Can BRAKE_MODULE.BRAKE_PRESSURE | 0x226 |  |  -> New { item: ItemId(0) }
+      @ line 72: SG_ BRAKE_PRESSURE : 0|9@0+ (1,0) [0|511] "" XXX
+  [x] #22 high point Can BRAKE_MODULE.BRAKE_POSITION | 0x226 |  |  -> New { item: ItemId(0) }
+      @ line 73: SG_ BRAKE_POSITION : 16|9@0+ (1,0) [0|511] "" XXX
+  [x] #23 high point Can BRAKE_MODULE.BRAKE_PRESSED | 0x226 |  |  -> New { item: ItemId(0) }
+      @ line 74: SG_ BRAKE_PRESSED : 37|1@0+ (1,0) [0|1] "" XXX
+  [x] #24 high point Can ACCELEROMETER.ACCEL_Z | 0x228 |  |  -> New { item: ItemId(0) }
+      @ line 77: SG_ ACCEL_Z : 22|15@0- (1,0) [0|32767] "" XXX
+  [x] #25 high point Can ACCELEROMETER.ACCEL_X | 0x228 |  | m/s2 -> New { item: ItemId(0) }
+      @ line 78: SG_ ACCEL_X : 6|15@0- (0.001,0) [-20|20] "m/s2" XXX
+  [x] #26 high point Can BRAKE_MODULE2.BRAKE_LIGHTS | 0x230 |  |  -> New { item: ItemId(0) }
+      @ line 81: SG_ BRAKE_LIGHTS : 26|1@0+ (1,0) [0|1] "" XXX
+  [x] #27 high point Can GAS_PEDAL.GAS_PEDAL | 0x245 |  |  -> New { item: ItemId(0) }
+      @ line 84: SG_ GAS_PEDAL : 23|8@0+ (0.005,0) [0|1] "" XXX
+  [x] #28 high point Can STEER_TORQUE_SENSOR.STEER_TORQUE_EPS | 0x260 |  |  -> New { item: ItemId(0) }
+      @ line 87: SG_ STEER_TORQUE_EPS : 47|16@0- (0.66,0) [-20000|20000] "" XXX
+  [x] #29 high point Can STEER_TORQUE_SENSOR.STEER_TORQUE_DRIVER | 0x260 |  |  -> New { item: ItemId(0) }
+      @ line 88: SG_ STEER_TORQUE_DRIVER : 15|16@0- (1,0) [-32768|32767] "" XXX
+  [x] #30 high point Can STEER_TORQUE_SENSOR.STEER_OVERRIDE | 0x260 |  |  -> New { item: ItemId(0) }
+      @ line 89: SG_ STEER_OVERRIDE : 0|1@0+ (1,0) [0|1] "" XXX
+  [x] #31 high point Can STEER_TORQUE_SENSOR.CHECKSUM | 0x260 |  |  -> New { item: ItemId(0) }
+      @ line 90: SG_ CHECKSUM : 63|8@0+ (1,0) [0|255] "" XXX
+  [x] #32 high point Can EPS_STATUS.STATE | 0x262 |  |  -> New { item: ItemId(0) }
+      @ line 93: SG_ STATE : 3|4@0+ (1,0) [0|15] "" XXX
+  [x] #33 high point Can EPS_STATUS.LKA_STATE | 0x262 |  |  -> New { item: ItemId(0) }
+      @ line 94: SG_ LKA_STATE : 31|8@0+ (1,0) [0|255] "" XXX
+  [x] #34 high point Can EPS_STATUS.CHECKSUM | 0x262 |  |  -> New { item: ItemId(0) }
+      @ line 95: SG_ CHECKSUM : 39|8@0+ (1,0) [0|255] "" XXX
+  [x] #35 high point Can STEERING_IPAS.STATE | 0x266 |  |  -> New { item: ItemId(0) }
+      @ line 98: SG_ STATE : 7|4@0+ (1,0) [0|15] "" XXX
+  [x] #36 high point Can STEERING_IPAS.ANGLE | 0x266 |  |  -> New { item: ItemId(0) }
+      @ line 99: SG_ ANGLE : 3|12@0- (1,0) [0|16777215] "" XXX
+  [x] #37 high point Can STEERING_IPAS.SET_ME_X10 | 0x266 |  |  -> New { item: ItemId(0) }
+      @ line 100: SG_ SET_ME_X10 : 23|8@0+ (1,0) [0|255] "" XXX
+  [x] #38 high point Can STEERING_IPAS.SET_ME_X00_1 | 0x266 |  |  -> New { item: ItemId(0) }
+      @ line 101: SG_ SET_ME_X00_1 : 55|8@0+ (1,0) [0|255] "" XXX
+  [x] #39 high point Can STEERING_IPAS.DIRECTION_CMD | 0x266 |  |  -> New { item: ItemId(0) }
+      @ line 102: SG_ DIRECTION_CMD : 38|2@0+ (1,0) [0|3] "" XXX
+  [x] #40 high point Can STEERING_IPAS.CHECKSUM | 0x266 |  |  -> New { item: ItemId(0) }
+      @ line 103: SG_ CHECKSUM : 63|8@0+ (1,0) [0|255] "" XXX
+  [x] #41 high point Can STEERING_LKA.LKA_STATE | 0x2E4 |  |  -> New { item: ItemId(0) }
+      @ line 108: SG_ LKA_STATE : 31|8@0+ (1,0) [0|255] "" XXX
+  [x] #42 high point Can STEERING_LKA.CHECKSUM | 0x2E4 |  |  -> New { item: ItemId(0) }
+      @ line 109: SG_ CHECKSUM : 39|8@0+ (1,0) [0|255] "" XXX
+  [x] #43 high point Can STEERING_LKA.STEER_REQUEST | 0x2E4 |  |  -> New { item: ItemId(0) }
+      @ line 110: SG_ STEER_REQUEST : 0|1@0+ (1,0) [0|1] "" XXX
+  [x] #44 high point Can STEERING_LKA.COUNTER | 0x2E4 |  |  -> New { item: ItemId(0) }
+      @ line 111: SG_ COUNTER : 6|6@0+ (1,0) [0|63] "" XXX
+  [x] #45 high point Can STEERING_LKA.SET_ME_1 | 0x2E4 |  |  -> New { item: ItemId(0) }
+      @ line 112: SG_ SET_ME_1 : 7|1@0+ (1,0) [0|1] "" XXX
+  [x] #46 high point Can STEERING_LKA.STEER_TORQUE_CMD | 0x2E4 |  |  -> New { item: ItemId(0) }
+      @ line 113: SG_ STEER_TORQUE_CMD : 15|16@0- (1,0) [0|65535] "" XXX
+  [x] #47 high point Can LEAD_INFO.CHECKSUM | 0x2E6 |  |  -> New { item: ItemId(0) }
+      @ line 116: SG_ CHECKSUM : 63|8@0+ (1,0) [0|255] "" HCU
+  [x] #48 high point Can LEAD_INFO.LEAD_REL_SPEED | 0x2E6 |  | m/s -> New { item: ItemId(0) }
+      @ line 117: SG_ LEAD_REL_SPEED : 23|12@0- (0.025,0) [-100|100] "m/s" HCU
+  [x] #49 high point Can LEAD_INFO.LEAD_LONG_DIST | 0x2E6 |  | m -> New { item: ItemId(0) }
+      @ line 118: SG_ LEAD_LONG_DIST : 7|13@0+ (0.05,0) [0|300] "m" HCU
+  [x] #50 high point Can ACC_CONTROL.ACCEL_CMD | 0x343 |  | m/s2 -> New { item: ItemId(0) }
+      @ line 121: SG_ ACCEL_CMD : 7|16@0- (0.001,0) [-20|20] "m/s2" HCU
+  [x] #51 high point Can STEERING_LEVERS.TURN_SIGNALS | 0x614 |  |  -> New { item: ItemId(0) }
+      @ line 124: SG_ TURN_SIGNALS : 29|2@0+ (1,0) [0|3] "" XXX
+  [x] #52 high point Can STEER_ANGLE_SENSOR.STEER_ANGLE | 0x25 |  | deg -> New { item: ItemId(0) }
+      @ line 127: SG_ STEER_ANGLE : 3|12@0- (1.5,0) [-500|500] "deg" XXX
+  [x] #53 high point Can STEER_ANGLE_SENSOR.STEER_FRACTION | 0x25 |  | deg -> New { item: ItemId(0) }
+      @ line 128: SG_ STEER_FRACTION : 39|4@0- (0.1,0) [-0.7|0.7] "deg" XXX
+  [x] #54 high point Can STEER_ANGLE_SENSOR.STEER_RATE | 0x25 |  | deg/s -> New { item: ItemId(0) }
+      @ line 129: SG_ STEER_RATE : 35|12@0- (1,0) [-2000|2000] "deg/s" XXX
+  [x] #55 high point Can PCM_CRUISE_2.MAIN_ON | 0x1D3 |  |  -> New { item: ItemId(0) }
+      @ line 132: SG_ MAIN_ON : 15|1@0+ (1,0) [0|1] "" XXX
+  [x] #56 high point Can PCM_CRUISE_2.LOW_SPEED_LOCKOUT | 0x1D3 |  | kph -> New { item: ItemId(0) }
+      @ line 133: SG_ LOW_SPEED_LOCKOUT : 14|2@0+ (1,0) [0|3] "kph" XXX
+  [x] #57 high point Can PCM_CRUISE_2.SET_SPEED | 0x1D3 |  | kph -> New { item: ItemId(0) }
+      @ line 134: SG_ SET_SPEED : 23|8@0+ (1,0) [0|255] "kph" XXX
+  [x] #58 high point Can PCM_CRUISE_2.CHECKSUM | 0x1D3 |  |  -> New { item: ItemId(0) }
+      @ line 135: SG_ CHECKSUM : 63|8@0+ (1,0) [0|255] "" XXX
+  [x] #59 high point Can PCM_CRUISE_SM.MAIN_ON | 0x399 |  |  -> New { item: ItemId(0) }
+      @ line 138: SG_ MAIN_ON : 4|1@0+ (1,0) [0|1] "" XXX
+  [x] #60 high point Can PCM_CRUISE_SM.CRUISE_CONTROL_STATE | 0x399 |  |  -> New { item: ItemId(0) }
+      @ line 139: SG_ CRUISE_CONTROL_STATE : 11|4@0+ (1,0) [0|15] "" XXX
+  [x] #61 high point Can PCM_CRUISE_SM.UI_SET_SPEED | 0x399 |  |  -> New { item: ItemId(0) }
+      @ line 140: SG_ UI_SET_SPEED : 31|8@0+ (1,0) [0|255] "" XXX
+  [x] #62 high point Can ESP_CONTROL.TC_DISABLED | 0x3B7 |  |  -> New { item: ItemId(0) }
+      @ line 143: SG_ TC_DISABLED : 13|1@0+ (1,0) [0|1] "" XXX
+  [x] #63 high point Can LKAS_HUD.BARRIERS | 0x412 |  |  -> New { item: ItemId(0) }
+      @ line 146: SG_ BARRIERS : 1|2@0+ (1,0) [0|3] "" XXX
+  [x] #64 high point Can LKAS_HUD.RIGHT_LINE | 0x412 |  |  -> New { item: ItemId(0) }
+      @ line 147: SG_ RIGHT_LINE : 3|2@0+ (1,0) [0|3] "" XXX
+  [x] #65 high point Can LKAS_HUD.LEFT_LINE | 0x412 |  |  -> New { item: ItemId(0) }
+      @ line 148: SG_ LEFT_LINE : 5|2@0+ (1,0) [0|3] "" XXX
+  [x] #66 high point Can LKAS_HUD.SET_ME_1 | 0x412 |  |  -> New { item: ItemId(0) }
+      @ line 149: SG_ SET_ME_1 : 7|2@0+ (1,0) [0|3] "" XXX
+  [x] #67 high point Can LKAS_HUD.LDA_ALERT | 0x412 |  |  -> New { item: ItemId(0) }
+      @ line 150: SG_ LDA_ALERT : 9|2@0+ (1,0) [0|3] "" XXX
+  [x] #68 high point Can LKAS_HUD.TWO_BEEPS | 0x412 |  |  -> New { item: ItemId(0) }
+      @ line 151: SG_ TWO_BEEPS : 12|1@0+ (1,0) [0|1] "" XXX
+  [x] #69 high point Can LKAS_HUD.ADJUSTING_CAMERA | 0x412 |  |  -> New { item: ItemId(0) }
+      @ line 152: SG_ ADJUSTING_CAMERA : 13|1@0+ (1,0) [0|1] "" XXX
+  [x] #70 high point Can LKAS_HUD.LDA_MALFUNCTION | 0x412 |  |  -> New { item: ItemId(0) }
+      @ line 153: SG_ LDA_MALFUNCTION : 15|1@0+ (1,0) [0|1] "" XXX
+  [x] #71 high point Can UI_SEETING.UNITS | 0x611 |  |  -> New { item: ItemId(0) }
+      @ line 156: SG_ UNITS : 26|2@0+ (1,0) [0|3] "" XXX
+  [x] #72 high point Can SEATS_DOORS.SEATBELT_DRIVER_UNLATCHED | 0x620 |  |  -> New { item: ItemId(0) }
+      @ line 159: SG_ SEATBELT_DRIVER_UNLATCHED : 62|1@0+ (1,0) [0|1] "" XXX
+  [x] #73 high point Can SEATS_DOORS.DOOR_OPEN_FL | 0x620 |  |  -> New { item: ItemId(0) }
+      @ line 160: SG_ DOOR_OPEN_FL : 45|1@0+ (1,0) [0|1] "" XXX
+  [x] #74 high point Can SEATS_DOORS.DOOR_OPEN_RL | 0x620 |  |  -> New { item: ItemId(0) }
+      @ line 161: SG_ DOOR_OPEN_RL : 42|1@0+ (1,0) [0|1] "" XXX
+  [x] #75 high point Can SEATS_DOORS.DOOR_OPEN_RR | 0x620 |  |  -> New { item: ItemId(0) }
+      @ line 162: SG_ DOOR_OPEN_RR : 43|1@0+ (1,0) [0|1] "" XXX
+  [x] #76 high point Can SEATS_DOORS.DOOR_OPEN_FR | 0x620 |  |  -> New { item: ItemId(0) }
+      @ line 163: SG_ DOOR_OPEN_FR : 44|1@0+ (1,0) [0|1] "" XXX
+  [x] #77 high point Can POWERTRAIN.ENGINE_RPM | 0x1C4 |  | rpm -> New { item: ItemId(0) }
+      @ line 166: SG_ ENGINE_RPM : 7|16@0+ (1,0) [0|65535] "rpm" XXX
+  [x] #78 high point Can POWERTRAIN.CHECKSUM | 0x1C4 |  |  -> New { item: ItemId(0) }
+      @ line 167: SG_ CHECKSUM : 63|8@0+ (1,0) [0|255] "" XXX

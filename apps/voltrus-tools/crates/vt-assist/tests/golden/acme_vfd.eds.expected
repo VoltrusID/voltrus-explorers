@@ -1,0 +1,25 @@
+source acme_vfd.eds (Eds, 2476 bytes)
+note Skipped 2 entries (parameters or assembly members) without a readable type or place
+group ACME VF-200 (Some(Enip))
+  [x] #0 high connection ACME VF-200: Enip Client
+      @ [Device]: ACME Drives ACME VF-200
+  [x] #1 high point Enip Status word | @0x04/100/3:UINT | UINT |  -> New { item: ItemId(0) }
+      @ [Assembly] Assem100 (Input): Param1 = 0, 6, "20 04 24 64 30 03", 0x0000, 0xC7, 2, "Status word", "", "Drive status bits", 0, 65535, 0;
+  [x] #2 high point Enip Output frequency | @0x04/100/3+4:REAL | REAL | Hz -> New { item: ItemId(0) }
+      @ [Assembly] Assem100 (Input): Param2 = 0, 6, "20 04 24 64 30 03", 0x0000, 0xCA, 4, "Output frequency", "Hz", "Motor frequency", 0.0, 400.0, 0.0;
+  [x] #3 high point Enip Motor current | @0x04/100/3+8:REAL | REAL | A -> New { item: ItemId(0) }
+      @ [Assembly] Assem100 (Input): Param3 = 0, 6, "20 04 24 64 30 03", 0x0000, 0xCA, 4, "Motor current", "A", "", 0.0, 100.0, 0.0;
+  [x] #4 high point Enip Control word | @0x04/150/3:UINT | UINT |  -> New { item: ItemId(0) }
+      @ [Assembly] Assem150 (Output): Param4 = 0, 6, "20 04 24 96 30 03", 0x0000, 0xC7, 2, "Control word", "", "", 0, 65535, 0;
+  [x] #5 high point Enip Frequency reference | @0x04/150/3+4:REAL | REAL | Hz -> New { item: ItemId(0) }
+      @ [Assembly] Assem150 (Output): Param5 = 0, 6, "20 04 24 96 30 03", 0x0000, 0xCA, 4, "Frequency reference", "Hz", "", 0.0, 400.0, 0.0;
+  [x] #6 high point Enip Elapsed run time | @0x2A/1/6:UDINT | UDINT | h -> New { item: ItemId(0) }
+      @ [Params] Param6: Param6 = 0, 6, "20 2A 24 01 30 06", 0x0000, 0xC8, 4, "Elapsed run time", "h", "Operating hours", 0, 4294967295, 0;
+  [ ] #7 high summary ACME VF-200
+      Vendor: ACME Drives
+      Vendor code: 65001
+      Product type: AC Drive
+      Product code: 200
+      Catalog: VF200-4A
+      Revision: 3.1
+      - 2 assemblies in the file
