@@ -174,6 +174,7 @@ pub fn master_for(
             },
             unit: register.unit.clone(),
             scale: 1.0,
+            offset: 0.0,
         });
         address += if register.is_counter { 4 } else { 2 };
     }

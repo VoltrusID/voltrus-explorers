@@ -522,6 +522,7 @@ mod tests {
                     data_type: DataType::F32,
                     unit: "V".into(),
                     scale: 1.0,
+                    offset: 0.0,
                 },
                 documented_address: Some(format!("4{:04}", start + 1)),
                 word_order: None,

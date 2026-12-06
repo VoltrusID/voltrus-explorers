@@ -128,6 +128,15 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                 .on_click(cx.listener(|model, event: &ClickEvent, _, cx| {
                                     model.open_new_menu(Role::Simulator, event.position(), cx);
                                 })),
+                        )
+                        .child(
+                            Button::new("welcome-library", "Register library")
+                                .icon(Icon::Table)
+                                .ghost()
+                                .tooltip("Modbus maps of meters, drives and inverters, checked against their manuals")
+                                .on_click(cx.listener(|model, _, window, cx| {
+                                    model.open_register_library(window, cx);
+                                })),
                         ),
                 )
                 .child(

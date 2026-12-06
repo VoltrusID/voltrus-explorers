@@ -53,7 +53,7 @@ pub use message::{
 };
 pub use modbus::{
     Area, DataType, ModbusLink, ModbusMasterSpec, ModbusSlaveSpec, Parity, RegisterBlock,
-    SerialLink, WordOrder,
+    SerialLink, WordOrder, decode_registers, encode_registers,
 };
 pub use mqtt::{
     MqttBrokerSpec, MqttClientSpec, MqttQos, MqttSubscription, PathStep, SPARKPLUG_GROUP,

@@ -10,7 +10,10 @@ pub(crate) fn register_type(data_type: DataType) -> RegisterType {
     match data_type {
         DataType::U16 => RegisterType::Uint16,
         DataType::I16 => RegisterType::Int16,
+        DataType::U32 => RegisterType::Uint32,
         DataType::I32 => RegisterType::Int32,
+        DataType::U64 => RegisterType::Uint64,
+        DataType::I64 => RegisterType::Int64,
         DataType::F32 => RegisterType::Float32,
         DataType::F64 => RegisterType::Float64,
     }
@@ -21,6 +24,7 @@ pub(crate) fn endianness(order: WordOrder) -> Endianness {
         WordOrder::Big => Endianness::Big,
         WordOrder::Little => Endianness::Little,
         WordOrder::Swapped => Endianness::Swapped,
+        WordOrder::Reversed => Endianness::Reversed,
     }
 }
 

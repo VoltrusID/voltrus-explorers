@@ -93,6 +93,8 @@ pub enum Upsell {
     Demo,
     /// A historian beyond Community's limits.
     Historian(super::historian::HistorianLimit),
+    /// Adding a map from the register library.
+    RegisterLibrary,
     /// Another Pro action.
     Pro,
 }
@@ -2109,6 +2111,14 @@ mod tests {
                 "{licence:?}"
             );
             assert_eq!(licence.allows(Feature::HistorianPro), pro, "{licence:?}");
+            // Browsing the register library is free; adding from it needs an
+            // active subscription or the trial (a cloud feature: not the
+            // fallback licence or the old unlock).
+            assert_eq!(
+                licence.allows(Feature::RegisterLibrary),
+                pro && !matches!(licence, Licence::Fallback { .. } | Licence::Unlocked),
+                "{licence:?}"
+            );
         }
     }
 

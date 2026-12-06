@@ -129,6 +129,10 @@ pub enum RegisterType {
     Uint32,
     Float32,
     Float64,
+    /// 64-bit integers over four registers (energy counters). Read as f64:
+    /// exact up to 2^53.
+    Int64,
+    Uint64,
 }
 
 impl RegisterType {
@@ -137,7 +141,7 @@ impl RegisterType {
         match self {
             RegisterType::Int16 | RegisterType::Uint16 => 1,
             RegisterType::Int32 | RegisterType::Uint32 | RegisterType::Float32 => 2,
-            RegisterType::Float64 => 4,
+            RegisterType::Float64 | RegisterType::Int64 | RegisterType::Uint64 => 4,
         }
     }
 }
@@ -227,6 +231,8 @@ pub fn parse_register(words: &[u16], reg_type: &RegisterType, endianness: &Endia
         RegisterType::Float64 => {
             f64::from_bits(join64(wire_to_canonical::<4>(words, endianness)))
         }
+        RegisterType::Int64 => join64(wire_to_canonical::<4>(words, endianness)) as i64 as f64,
+        RegisterType::Uint64 => join64(wire_to_canonical::<4>(words, endianness)) as f64,
     }
 }
 
@@ -258,6 +264,9 @@ pub fn check_writable(value: f64, reg_type: &RegisterType) -> Result<(), String>
             }
         }
         RegisterType::Float64 => Ok(()),
+        // Whole numbers an f64 holds exactly.
+        RegisterType::Int64 => integer_in(-9_007_199_254_740_992.0, 9_007_199_254_740_992.0, "int64"),
+        RegisterType::Uint64 => integer_in(0.0, 9_007_199_254_740_992.0, "uint64"),
     }
 }
 
@@ -271,6 +280,8 @@ pub fn value_to_words(value: f64, reg_type: &RegisterType, endianness: &Endianne
         RegisterType::Uint32 => canonical_to_wire(split32(value as u32), endianness),
         RegisterType::Float32 => canonical_to_wire(split32((value as f32).to_bits()), endianness),
         RegisterType::Float64 => canonical_to_wire(split64(value.to_bits()), endianness),
+        RegisterType::Int64 => canonical_to_wire(split64((value as i64) as u64), endianness),
+        RegisterType::Uint64 => canonical_to_wire(split64(value as u64), endianness),
     }
 }
 
@@ -531,6 +542,29 @@ mod tests {
         let words = registers_from_pdu(&[0x03, 0x08, 0x04, 0xC0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(parse_register(&words, &RegisterType::Float64, &Endianness::Swapped), -2.5);
         assert_eq!(value_to_words(-2.5, &RegisterType::Float64, &Endianness::Swapped), words);
+    }
+
+    #[test]
+    fn int64_and_uint64_round_trip_in_every_order() {
+        // An energy counter past 2^32 and a negative 64-bit integer.
+        for (value, reg_type) in [
+            (5_000_000_123.0, RegisterType::Uint64),
+            (-5_000_000_123.0, RegisterType::Int64),
+            (9_007_199_254_740_992.0, RegisterType::Uint64),
+        ] {
+            for e in [Endianness::Big, Endianness::Little, Endianness::Swapped, Endianness::Reversed] {
+                let words = value_to_words(value, &reg_type, &e);
+                assert_eq!(words.len(), 4);
+                assert_eq!(parse_register(&words, &reg_type, &e), value, "{reg_type:?} {e:?}");
+            }
+        }
+        // 0x0000_0001_2A05_F27B big-endian.
+        let words = [0x0000, 0x0001, 0x2A05, 0xF27B];
+        assert_eq!(parse_register(&words, &RegisterType::Uint64, &Endianness::Big), 5_000_000_123.0);
+        assert_eq!(serde_json::to_string(&RegisterType::Uint64).unwrap(), "\"uint64\"");
+        assert!(check_writable(1.5, &RegisterType::Int64).is_err());
+        assert!(check_writable(-1.0, &RegisterType::Uint64).is_err());
+        assert!(check_writable(-1.0, &RegisterType::Int64).is_ok());
     }
 
     // ── short input ──

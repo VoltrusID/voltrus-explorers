@@ -1,0 +1,9 @@
+device,unit_id,name,description,area,function_code,offset,manual_number,data_type,word_order,scale,value_offset,unit,access,poll_ms,verified_with,verified_value,notes
+meter-01,1,MTR01_V_L1N,Voltage L1-N,input,4,0,30001,f32,ABCD,1,0,V,r,1000,local display,229.8,"Manual prints 30001 and hex 0x0000; both mean offset 0"
+meter-01,1,MTR01_F,Frequency,input,4,70,30071,f32,ABCD,1,0,Hz,r,1000,local display,49.98,"Read this one first to prove word order: neither word is zero"
+meter-01,1,MTR01_P_TOT,Total active power,input,4,52,30053,f32,ABCD,1,0,W,r,1000,clamp meter,-1250,"Negative means export"
+meter-01,1,MTR01_E_IMP,Import energy,input,4,72,30073,f32,ABCD,1,0,kWh,r,60000,local display,18342.6,"Slow-changing: poll once a minute"
+vfd-03,3,VFD03_F_OUT,Output frequency,holding,3,3202,43203,u16,n/a,0.01,0,Hz,r,500,keypad,45.00,"Raw 4500; manual table is 1-based"
+vfd-03,3,VFD03_I_OUT,Output current,holding,3,3203,43204,u16,n/a,0.1,0,A,r,500,keypad,12.4,
+vfd-03,3,VFD03_SP_SPEED,Speed setpoint,holding,3,8501,48502,u16,n/a,0.1,0,%,rw,500,wrote 50.0 then read back,50.0,"Read FC03, write FC06; check the drive is in fieldbus control first"
+vfd-03,3,VFD03_RUNTIME,Run hours,holding,3,3220,43221,u32,CDAB,1,0,h,r,60000,keypad,12877,"Low word first on this drive"

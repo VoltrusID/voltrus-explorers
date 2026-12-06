@@ -322,6 +322,30 @@ fn point_detail(
         );
     }
 
+    // A 32 or 64-bit Modbus value: what its registers read as in each word
+    // order, to find the order a manual doesn't confirm.
+    if good
+        && let Some(SessionSpec::ModbusMaster(master)) = spec
+        && let Some(block) = master
+            .block_of_point(point)
+            .filter(|block| block.multi_word())
+        && words.len() >= usize::from(block.data_type.words())
+    {
+        let locked = model
+            .workspace
+            .connection(connection)
+            .is_some_and(|saved| model.connection_locked(saved));
+        content = content.child(word_orders(
+            connection,
+            master.word_order,
+            block,
+            words,
+            &info.unit,
+            locked,
+            cx,
+        ));
+    }
+
     if let Some(payload) = payload {
         content = content.child(
             div()
@@ -582,6 +606,105 @@ fn point_detail(
             .child(super::nats::card(model, connection, live, client, cx));
     }
     content.into_any_element()
+}
+
+/// "Decode in all orders": the value in each of the four word orders, the
+/// connection's marked, with "Use" to switch the connection to another.
+fn word_orders(
+    connection: vt_app_core::ConnectionId,
+    current: vt_protocol::WordOrder,
+    block: &vt_protocol::RegisterBlock,
+    words: &[u16],
+    unit: &str,
+    locked: bool,
+    cx: &mut Context<AppModel>,
+) -> AnyElement {
+    let theme = theme(cx).clone();
+    let rows = block
+        .decode_all(words)
+        .into_iter()
+        .map(|(order, value)| {
+            let in_use = order == current;
+            div()
+                .flex()
+                .items_center()
+                .gap(SPACE_4)
+                .h(px(30.0))
+                .px(SPACE_5)
+                .border_b_1()
+                .border_color(theme.border)
+                .when(in_use, |this| this.bg(theme.accent.alpha(0.08)))
+                .child(
+                    div()
+                        .w(px(52.0))
+                        .flex_none()
+                        .font_family(MONO)
+                        .text_size(FONT_SMALL)
+                        .text_color(theme.fg_muted)
+                        .child(order.name()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .font_family(MONO)
+                        .text_size(FONT_SMALL)
+                        .text_color(theme.fg)
+                        .child(truncated(SharedString::from(if value.is_finite() {
+                            if unit.is_empty() {
+                                format_value(value)
+                            } else {
+                                format!("{} {unit}", format_value(value))
+                            }
+                        } else {
+                            "not a number".to_owned()
+                        }))),
+                )
+                .child(if in_use {
+                    pill("IN USE", theme.accent).into_any_element()
+                } else if locked {
+                    div().into_any_element()
+                } else {
+                    Button::new(
+                        gpui::ElementId::NamedInteger("use-word-order".into(), order as u64),
+                        "Use",
+                    )
+                    .ghost()
+                    .compact()
+                    .tooltip(format!("Read this connection's values as {}", order.name()))
+                    .on_click(cx.listener(move |model, _, _, cx| {
+                        model.set_modbus_word_order(connection, order, cx);
+                    }))
+                    .into_any_element()
+                })
+        })
+        .collect::<Vec<_>>();
+    div()
+        .flex()
+        .flex_col()
+        .gap(SPACE_4)
+        .child(section_label("Decode in all orders", cx))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .rounded(RADIUS_MD)
+                .border_1()
+                .border_color(theme.border)
+                .overflow_hidden()
+                .children(rows),
+        )
+        .child(
+            div()
+                .text_size(FONT_CAPTION)
+                .text_color(theme.fg_dim)
+                .child(
+                    "Not sure of the word order? Compare with a value you know (the device's \
+                     display, a clamp meter): the right order reads it. Use sets it for the \
+                     whole connection.",
+                ),
+        )
+        .into_any_element()
 }
 
 fn session_summary(
