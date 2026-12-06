@@ -4,5 +4,10 @@
     "macos_version": null,
     "ios_build": null
   },
+  "license": {
+    "server": "https://dl-modbus-poll.voltrus.id",
+    "buy_url": "https://console.voltrus.id/checkout/p/b884c5cc-ffa2-47a0-96fa-23556ba0b49a",
+    "price": "$19.99"
+  },
   "ping": "https://dl-modbus-poll.voltrus.id/ping"
 }

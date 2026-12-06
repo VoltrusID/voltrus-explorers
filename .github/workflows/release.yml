@@ -6,6 +6,8 @@
 #
 #   appstore  universal .pkg signed for the Mac App Store; uploaded to App Store Connect when `upload` is ticked
 #   dmg       universal Developer ID .dmg, notarized and stapled; attached to a GitHub Release when `github_release`.
+#             Modbus Poll, BACnet, DNP3 and EtherNet/IP Explorer (on the Mac App Store) also have a licence-key DMG with in-app
+#             updates for direct buyers: published with scripts/publish-direct.sh, served at dl-<app>/latest?channel=direct.
 #             Serial Monitor, BLE Inspector, CNC Explorer, SECS/GEM Explorer, MQTT, NATS, OPC UA and S7 Explorer (the apps with a `license` feature) are built with it and are never
 #             put on GitHub: download the artifact and run scripts/publish-direct.sh (docs/release.md).
 #   ios       iPhone/iPad App Store IPA of the selected app (apps/<app>/scripts/build-ios.sh); uploaded when `upload` is ticked
@@ -77,7 +79,7 @@ jobs:
 
       # Apps that sell Pro by licence key are distributed from the Voltrus console and landing page only.
       - name: Refuse GitHub release of direct-licence apps
-        if: inputs.github_release && (inputs.app == 'serial-monitor' || inputs.app == 'ble-inspector' || inputs.app == 'cnc-explorer' || inputs.app == 'secsgem-explorer' || inputs.app == 'can-explorer' || inputs.app == 'logic-analyzer' || inputs.app == 'mc-fins-explorer' || inputs.app == 'ethercat-explorer' || inputs.app == 'mqtt-explorer' || inputs.app == 'nats-explorer' || inputs.app == 'opcua-explorer' || inputs.app == 's7-explorer')
+        if: inputs.github_release && (inputs.app == 'serial-monitor' || inputs.app == 'ble-inspector' || inputs.app == 'cnc-explorer' || inputs.app == 'secsgem-explorer' || inputs.app == 'can-explorer' || inputs.app == 'logic-analyzer' || inputs.app == 'mc-fins-explorer' || inputs.app == 'ethercat-explorer' || inputs.app == 'mqtt-explorer' || inputs.app == 'nats-explorer' || inputs.app == 'opcua-explorer' || inputs.app == 's7-explorer' || inputs.app == 'modbus-poll' || inputs.app == 'bacnet-explorer' || inputs.app == 'dnp3-explorer' || inputs.app == 'enip-explorer')
         run: |
           echo "::error::$APP is distributed through the Voltrus console and voltrus.id, not GitHub Releases. Untick github_release; publish the DMG with scripts/publish-direct.sh (docs/release.md)."
           exit 1
@@ -131,7 +133,7 @@ jobs:
         run: find build -name '*.pkg' -o -name '*.dmg' -o -name '*.app.tar.gz' | xargs shasum -a 256 | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Direct-download publish command
-        if: inputs.dmg && (inputs.app == 'serial-monitor' || inputs.app == 'ble-inspector' || inputs.app == 'cnc-explorer' || inputs.app == 'secsgem-explorer' || inputs.app == 'can-explorer' || inputs.app == 'logic-analyzer' || inputs.app == 'mc-fins-explorer' || inputs.app == 'ethercat-explorer' || inputs.app == 'mqtt-explorer' || inputs.app == 'nats-explorer' || inputs.app == 'opcua-explorer' || inputs.app == 's7-explorer')
+        if: inputs.dmg && (inputs.app == 'serial-monitor' || inputs.app == 'ble-inspector' || inputs.app == 'cnc-explorer' || inputs.app == 'secsgem-explorer' || inputs.app == 'can-explorer' || inputs.app == 'logic-analyzer' || inputs.app == 'mc-fins-explorer' || inputs.app == 'ethercat-explorer' || inputs.app == 'mqtt-explorer' || inputs.app == 'nats-explorer' || inputs.app == 'opcua-explorer' || inputs.app == 's7-explorer' || inputs.app == 'modbus-poll' || inputs.app == 'bacnet-explorer' || inputs.app == 'dnp3-explorer' || inputs.app == 'enip-explorer')
         run: |
           version="$(python3 -c "import json; print(json.load(open('apps/$APP/src-tauri/tauri.conf.json'))['version'])")"
           echo "Publish to the download worker (run locally, with your Cloudflare login): \`scripts/publish-direct.sh $APP $version --run $GITHUB_RUN_ID\`" | tee -a "$GITHUB_STEP_SUMMARY"
