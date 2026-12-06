@@ -3,6 +3,7 @@
 #![allow(dead_code, unused_macros)]
 
 pub mod ignition;
+pub mod real;
 
 pub fn enabled() -> bool {
     std::env::var("HISTORIAN_IT").is_ok_and(|v| v == "1")

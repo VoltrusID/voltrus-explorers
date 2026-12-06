@@ -58,7 +58,7 @@ pub(super) fn client(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement 
         .child(group("Historian", cx).child(kinds).child(hint(
             match kind {
                 HistorianKind::Ignition => {
-                    "The Ignition SQL historian (8.1 and 8.3) on PostgreSQL, SQL Server or MySQL / MariaDB: its sqlth_* tables and monthly partitions."
+                    "The Ignition SQL historian (8.1 and 8.3) on PostgreSQL, SQL Server or MySQL / MariaDB: its sqlth_* tables and data partitions."
                 }
                 HistorianKind::TimeSeries => {
                     "A TimescaleDB hypertable or a plain PostgreSQL table: one row per sample (narrow) or one column per tag (wide)."
