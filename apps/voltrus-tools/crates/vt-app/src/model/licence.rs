@@ -1996,13 +1996,8 @@ mod tests {
         })
     }
 
-    /// Every protocol, the historian too while it is hidden from the "+" menu.
     fn every_protocol() -> Vec<Protocol> {
-        let mut all = Protocol::ALL.to_vec();
-        if !all.contains(&Protocol::Historian) {
-            all.push(Protocol::Historian);
-        }
-        all
+        Protocol::ALL.to_vec()
     }
 
     /// Community keeps exactly the Modbus, MQTT and OPC UA clients; every

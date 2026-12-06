@@ -235,6 +235,17 @@ standalone Tauri apps in this repository.
 - **FANUC CNC simulator** (`focas-proto`'s): plays a 31i-B or 0i-F mill running a
   demo program. Its control points act as an operator would: cycle start and
   hold, emergency stop, a P/S 100 alarm, and the part counter.
+- **Historian** (on `mt-historian`): reads stored tag history, read-only,
+  from the Ignition SQL historian (8.1 and 8.3) on PostgreSQL, SQL Server or
+  MySQL / MariaDB, or from TimescaleDB / PostgreSQL tables you map (narrow or
+  wide), or a built-in demo historian. A tag picker (search, folder tree,
+  retired tags) beside the picked tags' latest values; a trend over any range
+  (presets, a custom range, Follow, a cursor, drag to zoom) with a table of
+  raw rows or steps below; compare with a live point of any open connection
+  (scale, offset, tolerance, max and mean |Δ|, stored changes, lag); CSV
+  export and saved tag sets. Every SQL statement shows in the traffic view.
+  Community reads 3 tags at a time from the last 7 days; Pro lifts both and
+  adds export, compare and tag sets. SQL logins only (no Windows auth yet).
 - **SECS/GEM host** (beta, on `mt-secsgem`): the GEM host of semiconductor
   and electronics equipment over HSMS (TCP, default port 5000, any device id).
   It selects the session, establishes communications (S1F13) and names the

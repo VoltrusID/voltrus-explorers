@@ -142,7 +142,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                 .child("PROTOCOLS"),
                         )
                         .child(div().flex().flex_col().gap(SPACE_5).children(
-                            crate::model::historian::protocols().into_iter().map(|protocol| {
+                            Protocol::ALL.iter().copied().map(|protocol| {
                                 div()
                                     .flex()
                                     .items_center()

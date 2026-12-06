@@ -20,9 +20,9 @@ Decided by the owner on 2026-12-04; replaces "read-only after the trial".
 
 | Tier | Who | What works |
 | --- | --- | --- |
-| **Community** | everyone, always free, no sign-in, commercial use allowed | Modbus client (TCP and RTU), MQTT client, OPC UA client. Clients only |
+| **Community** | everyone, always free, no sign-in, commercial use allowed | Modbus client (TCP and RTU), MQTT client, OPC UA client, and the historian within its limits (3 tags on a chart, the last 7 days, no CSV export, compare with live or saved tag sets). Clients only |
 | **Trial** | 14 days, once per Mac (store: the free "14-day Trial" item) | everything Pro has locally |
-| **Pro / Team** | monthly or yearly subscription, or a Team seat | every simulator (Modbus, MQTT and OPC UA ones included), every other protocol (S7, FANUC, MTConnect, SECS/GEM, BLE, CAN, BACnet, DNP3, EtherNet/IP, serial, NATS), "Start demo plant" and the protocols' demos, and the cloud services |
+| **Pro / Team** | monthly or yearly subscription, or a Team seat | every simulator (Modbus, MQTT and OPC UA ones included), every other protocol (S7, FANUC, MTConnect, SECS/GEM, BLE, CAN, BACnet, DNP3, EtherNet/IP, serial, NATS), the historian without its limits (`Feature::HistorianPro`), "Start demo plant" and the protocols' demos, and the cloud services |
 | **Fallback licence** | a lapsed subscriber after 12 paid months | every local Pro feature of builds released on or before `fallback.cutoff`, offline, for good |
 
 - When the trial (or Pro) ends the app drops to Community: Pro sessions stop, the free clients keep running, and the

@@ -593,7 +593,7 @@ fn commands(model: &AppModel) -> Vec<Entry> {
                 command,
             }),
     );
-    if super::historian::enabled() {
+    {
         entries.push(Entry {
             title: "New historian connection…".into(),
             detail: "Read tag history from Ignition or TimescaleDB / PostgreSQL tables".into(),

@@ -29,7 +29,7 @@ use crate::model::licence::{
 };
 
 /// Everything Pro and the trial cover.
-const PROTOCOLS: [&str; 14] = [
+const PROTOCOLS: [&str; 15] = [
     "Modbus",
     "MQTT",
     "BACnet",
@@ -44,6 +44,7 @@ const PROTOCOLS: [&str; 14] = [
     "MTConnect",
     "FANUC CNC",
     "SECS/GEM",
+    "Historian",
 ];
 
 /// What Community keeps, in one line.
@@ -1302,7 +1303,7 @@ mod tests {
     #[test]
     fn the_unlock_sheet_lists_every_protocol() {
         assert_eq!(PROTOCOLS.len(), Protocol::ALL.len());
-        assert_eq!(Protocol::ALL.len(), 14);
+        assert_eq!(Protocol::ALL.len(), 15);
     }
 
     #[test]

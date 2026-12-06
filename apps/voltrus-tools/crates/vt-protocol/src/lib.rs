@@ -420,7 +420,7 @@ pub enum Protocol {
     Mtconnect,
     Focas,
     SecsGem,
-    /// Not in [`Protocol::ALL`] (the "+" menu) until the historian's screens ship.
+    /// Read-only: a client, never a simulator. Behind the `historian` feature (the app enables it).
     #[cfg(feature = "historian")]
     Historian,
 }
@@ -441,6 +441,8 @@ impl Protocol {
         Protocol::Mtconnect,
         Protocol::Focas,
         Protocol::SecsGem,
+        #[cfg(feature = "historian")]
+        Protocol::Historian,
     ];
 
     pub fn name(self) -> &'static str {
@@ -620,7 +622,10 @@ mod tests {
             (Protocol::Can, Role::Simulator)
         );
         assert_eq!(bus.address(), "virtual vbus0");
-        assert_eq!(Protocol::ALL.len(), 14);
+        assert_eq!(
+            Protocol::ALL.len(),
+            if cfg!(feature = "historian") { 15 } else { 14 }
+        );
         assert_eq!(
             mtconnect_host_port("https://demo.mtconnect.org/path?x=1"),
             "demo.mtconnect.org"
