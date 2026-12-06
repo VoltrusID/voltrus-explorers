@@ -829,14 +829,20 @@ fn unlock_text(model: &AppModel) -> (SharedString, SharedString, Vec<Part>) {
 /// The short upsell in front of a Pro feature.
 fn upsell_text(model: &AppModel, upsell: Upsell) -> (SharedString, SharedString, Vec<Part>) {
     let _ = model;
-    (
-        upsell_title(upsell).into(),
-        "Community keeps the Modbus, MQTT and OPC UA clients free. Pro adds every simulator and \
-         protocol."
-            .into(),
-        vec![Part::Price],
-    )
+    let body = match upsell {
+        Upsell::Historian(_) => HISTORIAN_BODY,
+        _ => {
+            "Community keeps the Modbus, MQTT and OPC UA clients free. Pro adds every simulator \
+             and protocol."
+        }
+    };
+    (upsell_title(upsell).into(), body.into(), vec![Part::Price])
 }
+
+/// What the historian upsell says Community keeps and Pro adds.
+const HISTORIAN_BODY: &str = "Community reads 3 tags at a time from the last 7 days of any \
+     historian. Pro charts up to 16 tags over any range, exports CSV, compares history with a \
+     live point and saves tag sets.";
 
 fn upsell_title(upsell: Upsell) -> String {
     match upsell {
@@ -853,6 +859,7 @@ fn upsell_title(upsell: Upsell) -> String {
             format!("{} is part of Voltrus Tools Pro", protocol.name())
         }
         Upsell::Demo => "The demo plants are part of Voltrus Tools Pro".to_owned(),
+        Upsell::Historian(limit) => limit.title().to_owned(),
         Upsell::Pro => "This is part of Voltrus Tools Pro".to_owned(),
     }
 }
@@ -1311,6 +1318,12 @@ mod tests {
         assert_eq!(
             upsell_title(Upsell::Demo),
             "The demo plants are part of Voltrus Tools Pro"
+        );
+        assert_eq!(
+            upsell_title(Upsell::Historian(
+                crate::model::historian::HistorianLimit::Tags
+            )),
+            "More than 3 tags on a historian chart is part of Voltrus Tools Pro"
         );
     }
 

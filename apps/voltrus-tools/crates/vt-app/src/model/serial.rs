@@ -107,7 +107,7 @@ fn sending(spec: &SessionSpec) -> Option<(&[SerialMacro], LineEnding)> {
 }
 
 /// A file name from a connection name: letters, digits, `-` and `_`.
-fn file_stem(name: &str) -> String {
+pub(super) fn file_stem(name: &str) -> String {
     let stem: String = name
         .chars()
         .map(|c| {

@@ -42,6 +42,9 @@ pub use secsgem::{NEW_SECSGEM_CLIENT_NAME, NEW_SECSGEM_SIMULATOR_NAME, SecsGemFi
 mod can;
 
 pub use can::{CanFields, NEW_CAN_CLIENT_NAME, NEW_CAN_SIMULATOR_NAME, dbc_summary};
+mod historian;
+
+pub use historian::{HistorianFields, NEW_HISTORIAN_NAME};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditorKind {
@@ -72,6 +75,7 @@ pub enum EditorKind {
     SecsGemSimulator,
     CanClient,
     CanSimulator,
+    HistorianClient,
 }
 
 impl EditorKind {
@@ -118,6 +122,9 @@ impl EditorKind {
             (Protocol::SecsGem, Role::Simulator) => Self::SecsGemSimulator,
             (Protocol::Can, Role::Client) => Self::CanClient,
             (Protocol::Can, Role::Simulator) => Self::CanSimulator,
+            (Protocol::Historian, Role::Client) => Self::HistorianClient,
+            // A historian is only ever read.
+            (Protocol::Historian, Role::Simulator) => return None,
         })
     }
 
@@ -151,6 +158,7 @@ impl EditorKind {
             SessionSpec::SecsGemSimulator(_) => Self::SecsGemSimulator,
             SessionSpec::CanClient(_) => Self::CanClient,
             SessionSpec::CanSimulator(_) => Self::CanSimulator,
+            SessionSpec::HistorianClient(_) => Self::HistorianClient,
         }
     }
 }
@@ -209,6 +217,7 @@ pub struct Editor {
     pub cnc: CncFields,
     pub secsgem: SecsGemFields,
     pub can: CanFields,
+    pub historian: HistorianFields,
     /// "Find register map…": the AI register-map panel, shown in place of
     /// the Modbus form while open.
     pub register_map: Option<Box<super::register_map::RegisterMapPanel>>,
@@ -257,6 +266,7 @@ impl Editor {
         let cnc = CncFields::new(editing.as_ref().map(|(_, _, spec)| spec), cx);
         let secsgem = SecsGemFields::new(editing.as_ref().map(|(_, _, spec)| spec), cx);
         let can = CanFields::new(editing.as_ref().map(|(_, _, spec)| spec), cx);
+        let historian = HistorianFields::new(editing.as_ref().map(|(_, _, spec)| spec), cx);
         let mut mqtt_client = MqttClientSpec::default();
         let mut mqtt_broker = MqttBrokerSpec::default();
         let (name, master, slave) = match editing {
@@ -327,7 +337,8 @@ impl Editor {
                 | SessionSpec::SecsGemClient(_)
                 | SessionSpec::SecsGemSimulator(_)
                 | SessionSpec::CanClient(_)
-                | SessionSpec::CanSimulator(_),
+                | SessionSpec::CanSimulator(_)
+                | SessionSpec::HistorianClient(_),
             )) => (
                 name,
                 ModbusMasterSpec::default(),
@@ -367,6 +378,7 @@ impl Editor {
                     EditorKind::SecsGemSimulator => NEW_SECSGEM_SIMULATOR_NAME.to_owned(),
                     EditorKind::CanClient => NEW_CAN_CLIENT_NAME.to_owned(),
                     EditorKind::CanSimulator => NEW_CAN_SIMULATOR_NAME.to_owned(),
+                    EditorKind::HistorianClient => NEW_HISTORIAN_NAME.to_owned(),
                 },
                 ModbusMasterSpec::default(),
                 ModbusSlaveSpec {
@@ -442,6 +454,7 @@ impl Editor {
             cnc,
             secsgem,
             can,
+            historian,
             register_map: None,
         };
         for block in master.blocks {
@@ -496,6 +509,9 @@ impl Editor {
             editor.watch(&field, window, cx);
         }
         for field in editor.can.inputs() {
+            editor.watch(&field, window, cx);
+        }
+        for field in editor.historian.inputs() {
             editor.watch(&field, window, cx);
         }
         editor.name.update(cx, |name, _| name.focus(window));
@@ -744,6 +760,11 @@ impl Editor {
                 .simulator_form(Self::text(&self.name, cx), cx)
                 .build()
                 .map(|(name, spec)| (name, SessionSpec::CanSimulator(spec))),
+            EditorKind::HistorianClient => self
+                .historian
+                .form(Self::text(&self.name, cx), cx)
+                .build()
+                .map(|(name, spec)| (name, SessionSpec::HistorianClient(Box::new(spec)))),
         }
     }
 }

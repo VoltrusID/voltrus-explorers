@@ -305,6 +305,9 @@ pub enum Feature {
     Simulator,
     /// "Start demo plant" and the protocols' demos (they run simulators).
     DemoPlant,
+    /// The historian beyond Community's limits: more than 3 tags on a chart, history older than
+    /// 7 days, CSV export, compare with live and saved tag sets. Opening a historian is free.
+    HistorianPro,
 }
 
 impl Feature {

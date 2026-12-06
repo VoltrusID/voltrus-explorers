@@ -54,6 +54,11 @@ pub use ble::BleClientForm;
 mod can;
 
 pub use can::{CanAdapterKind, CanClientForm, CanSimulatorForm};
+#[cfg(feature = "historian")]
+mod historian;
+
+#[cfg(feature = "historian")]
+pub use historian::{HistorianForm, HistorianKind, IGNITION_DATABASES, TLS_MODES, tls_name};
 
 /// The first problem found in a form, and the field it belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,6 +150,9 @@ pub enum Field {
     CanBus,
     CanBitrate,
     Dbc,
+    /// Historian: the database's name and the table mapping.
+    Database,
+    Mapping,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

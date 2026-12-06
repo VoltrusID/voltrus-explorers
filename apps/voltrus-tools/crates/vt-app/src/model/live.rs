@@ -280,7 +280,7 @@ impl Live {
             }
             // NATS replies and JetStream answers: the inspector's panel
             // takes them (`AppModel::nats_event`).
-            EventKind::Nats(_) => {}
+            EventKind::Nats(_) | EventKind::Historian(_) => {}
             // The BLE scan's answer goes to the editor too.
             EventKind::BleDevices(_) => {}
             EventKind::BleGatt(characteristics) => self.ble = characteristics,

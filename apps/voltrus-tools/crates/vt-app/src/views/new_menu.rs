@@ -2,7 +2,7 @@
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, ElementId, FontWeight, MouseButton, anchored, div, point, px};
-use vt_protocol::{Protocol, Role};
+use vt_protocol::Role;
 use vt_ui::components::{protocol_badge, section_label};
 use vt_ui::theme::*;
 
@@ -16,9 +16,8 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
     let Overlay::NewMenu { role, at } = model.overlay else {
         return div().into_any_element();
     };
-    let items = Protocol::ALL
-        .iter()
-        .copied()
+    let items = crate::model::historian::protocols()
+        .into_iter()
         .filter(|protocol| EditorKind::for_protocol(*protocol, role).is_some())
         .enumerate()
         .map(|(index, protocol)| {

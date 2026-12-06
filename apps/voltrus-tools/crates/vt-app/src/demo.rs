@@ -90,6 +90,15 @@ pub enum Scenario {
     /// The Modbus editor of a lapsed subscriber: "Find register map…"
     /// with "Renew to use".
     RegisterMapLapsed,
+    /// The demo historian: the tag picker beside the picked tags.
+    HistorianPoints,
+    /// A day of three tags in range mode, with the table below.
+    HistorianTrend,
+    /// A live Modbus point on the historian's chart, with the Δ figures.
+    HistorianCompare,
+    HistorianEditor,
+    /// Community's limit: a fourth tag asks for Pro.
+    HistorianUpsell,
 }
 
 impl Scenario {
@@ -164,6 +173,11 @@ impl Scenario {
         "sync-lapsed",
         "register-map",
         "register-map-lapsed",
+        "historian-points",
+        "historian-trend",
+        "historian-compare",
+        "historian-editor",
+        "historian-upsell",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -238,6 +252,11 @@ impl Scenario {
             "sync-lapsed" => Self::SyncLapsed,
             "register-map" => Self::RegisterMap,
             "register-map-lapsed" => Self::RegisterMapLapsed,
+            "historian-points" => Self::HistorianPoints,
+            "historian-trend" => Self::HistorianTrend,
+            "historian-compare" => Self::HistorianCompare,
+            "historian-editor" => Self::HistorianEditor,
+            "historian-upsell" => Self::HistorianUpsell,
             _ => return None,
         })
     }
@@ -349,6 +368,11 @@ pub fn apply(
         Scenario::RegisterMap | Scenario::RegisterMapLapsed => {
             register_map(model, scenario, window, cx);
         }
+        Scenario::HistorianPoints
+        | Scenario::HistorianTrend
+        | Scenario::HistorianCompare
+        | Scenario::HistorianEditor
+        | Scenario::HistorianUpsell => historian(model, scenario, window, cx),
         Scenario::Palette => {
             model.start_demo_plant(cx);
             model.workspace.ui.inspector_open = false;
@@ -490,6 +514,101 @@ fn mqtt(model: &mut AppModel, scenario: Scenario, cx: &mut Context<AppModel>) {
         });
     })
     .detach();
+}
+
+/// The demo historian's clock for screenshots: 2026-12-01 12:00 UTC, so every capture shows the
+/// same stored history.
+const HISTORIAN_END_MS: i64 = 1_796_126_400_000;
+/// Waits for the demo plant's client to report its points before comparing one.
+const COMPARE_SETTLE: Duration = Duration::from_secs(3);
+/// The inverter's grid frequency (about 50 Hz), compared with the stored pump pressure (about
+/// 4 bar) at a scale of 0.08.
+const COMPARE_POINT: u32 = 12;
+
+fn historian(
+    model: &mut AppModel,
+    scenario: Scenario,
+    window: &mut Window,
+    cx: &mut Context<AppModel>,
+) {
+    crate::model::historian::force_enable();
+    model.workspace.ui.inspector_open = false;
+    if scenario == Scenario::HistorianEditor {
+        model.open_editor(EditorKind::HistorianClient, None, window, cx);
+        if let Some(editor) = model.editor_mut() {
+            let fields = &editor.historian;
+            for (input, text) in [
+                (fields.host.clone(), "10.0.4.20"),
+                (fields.user.clone(), "historian_ro"),
+                (fields.password.clone(), "historian-pw"),
+                (fields.provider.clone(), "default"),
+            ] {
+                input.update(cx, |input, cx| input.set_text(text, cx));
+            }
+            editor
+                .name
+                .update(cx, |input, cx| input.set_text("Plant historian", cx));
+        }
+        return;
+    }
+    let live = scenario == Scenario::HistorianCompare;
+    let Some(connection) = model.start_historian_demo_at((!live).then_some(HISTORIAN_END_MS), cx)
+    else {
+        return;
+    };
+    if let Some(state) = model.historian.states.get_mut(&connection) {
+        state.expanded.insert("Line1".to_owned());
+        state.expanded.insert("Line1/Pump1".to_owned());
+        state.expanded.insert("Line1/Tank1".to_owned());
+    }
+    match scenario {
+        Scenario::HistorianTrend => {
+            model.set_view(PaneView::Trend, cx);
+            model.historian_preset(connection, crate::model::historian::Preset::Hours24, cx);
+        }
+        Scenario::HistorianUpsell => {
+            model.open_licence_sheet(
+                crate::model::licence::Sheet::Upsell(crate::model::licence::Upsell::Historian(
+                    crate::model::historian::HistorianLimit::Tags,
+                )),
+                cx,
+            );
+        }
+        Scenario::HistorianCompare => {
+            let Some((client, simulator)) = model.start_demo_plant(cx) else {
+                return;
+            };
+            // The historian alone in the window; the plant runs on behind it.
+            for other in [client, simulator] {
+                if let Some(pane) = pane_of(model, other) {
+                    model.workspace.close_pane(pane);
+                }
+            }
+            if let Some(pane) = pane_of(model, connection) {
+                model.focus_pane(pane, cx);
+            }
+            model.set_view(PaneView::Trend, cx);
+            model.historian_preset(connection, crate::model::historian::Preset::Minutes15, cx);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(COMPARE_SETTLE).await;
+                let _ = this.update(cx, |model, cx| {
+                    model.historian_compare(connection, client, COMPARE_POINT, 0, cx);
+                    if let Some(compare) = model
+                        .historian
+                        .states
+                        .get_mut(&connection)
+                        .and_then(|state| state.compare.as_mut())
+                    {
+                        compare.scale = 0.08;
+                        compare.tolerance = 0.5;
+                    }
+                    model.historian_show_compare(connection, cx);
+                });
+            })
+            .detach();
+        }
+        _ => {}
+    }
 }
 
 fn pane_of(model: &AppModel, connection: ConnectionId) -> Option<PaneId> {
