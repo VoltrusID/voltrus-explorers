@@ -1108,6 +1108,8 @@ mod tests {
         let mut spec = HistorianSpec::ignition("", dir.path().display().to_string(), "");
         spec.db.kind = HistorianDbKind::Demo;
         spec.latest_poll_ms = None;
+        // A fixed end: no storing task writing beside the export.
+        spec.demo_end_ms = Some(i64::try_from(now_ms()).expect("now"));
         let (control, control_rx) = mpsc::unbounded_channel();
         let (tx, events) = async_channel::unbounded();
         let out = Emitter::new(SessionId(1), tx);
