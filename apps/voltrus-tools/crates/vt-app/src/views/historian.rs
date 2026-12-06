@@ -685,6 +685,9 @@ pub fn trend(
         .iter()
         .enumerate()
         .filter(|(index, _)| state.charted_tag(*index))
+        // Comparing: the compared tag alone with the live point, on one axis; the other tags stay
+        // in the table.
+        .filter(|(index, _)| state.compare.as_ref().is_none_or(|c| c.tag == *index))
         .filter_map(|(index, tag)| {
             let history = state.series.get(index)?.clone();
             let label = match &tag.unit {
@@ -1338,7 +1341,7 @@ fn table(
         .flex()
         .flex_col()
         .flex_none()
-        .h(px(240.0))
+        .h(px(190.0))
         .child(toolbar)
         .child(header)
         .child(if count == 0 {
