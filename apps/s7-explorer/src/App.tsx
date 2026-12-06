@@ -461,7 +461,7 @@ function SimulatorPanel({ template, running, port, portInput, starting, onPort, 
           </div>
         ) : (
           <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-dim)", lineHeight: 1.5 }}>
-            Start the server, then add a PLC tab pointing at <span className="mono">127.0.0.1</span> on the bound port to self-test, or let external S7 clients (snap7, TIA Portal) connect.
+            Start the server, then add a PLC tab pointing at <span className="mono">127.0.0.1</span> on the bound port to self-test, or let external S7 clients (such as snap7) connect.
           </div>
         )}
       </div>

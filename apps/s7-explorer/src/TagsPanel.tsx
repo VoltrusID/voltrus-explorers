@@ -35,7 +35,7 @@ export default function TagsPanel({ device, onLoadSim }: Props) {
         )}
 
         <div style={{ display: "flex", gap: 6 }}>
-          <Button size="sm" style={{ flex: 1 }} icon={<FileUp size={14} strokeWidth={1.75} />} onClick={chooseImportFile} title="Import tags from a CSV file (TIA Portal tag table export or Name,Address,Type)">
+          <Button size="sm" style={{ flex: 1 }} icon={<FileUp size={14} strokeWidth={1.75} />} onClick={chooseImportFile} title="Import tags from a CSV file (a PLC tag table export or Name,Address,Type)">
             Import CSV <ProBadge />
           </Button>
           <Button size="sm" style={{ flex: 1 }} icon={<FileDown size={14} strokeWidth={1.75} />} disabled={tags.length === 0} onClick={exportCsv} title="Export this PLC's tags to a CSV file">
