@@ -1021,7 +1021,7 @@ fn assistant_writes_wait_for_the_users_click(cx: &mut TestAppContext) {
     let (model, cx) = open(cx);
     let client = model
         .update(cx, |model, cx| model.start_demo_plant(cx))
-        .map(|(_, client)| client)
+        .map(|(client, _)| client)
         .expect("the demo plant starts");
     wait(cx, "the client lists its points", |cx| {
         model.read_with(cx, |model, _| {
