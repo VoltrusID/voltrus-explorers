@@ -11,6 +11,7 @@ members = [
     "crates/vt-ui",
     "crates/vt-app",
     "crates/vt-store",
+    "crates/vt-assist",
 ]
 
 # Which workspace crates each crate may depend on. Structural changes update
@@ -22,6 +23,7 @@ vt-app-core = ["vt-protocol"]
 vt-ui = []
 vt-app = ["vt-protocol", "vt-engine", "vt-app-core", "vt-ui", "vt-store"]
 vt-store = []
+vt-assist = ["vt-protocol", "vt-app-core"]
 
 [workspace.package]
 version = "1.1.5"
