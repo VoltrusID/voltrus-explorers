@@ -4,7 +4,6 @@
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, ElementId, FontWeight, Hsla, SharedString, div, px};
-use vt_assist::chat::ChatStatus;
 use vt_ui::Icon;
 use vt_ui::components::{Button, pill};
 use vt_ui::theme::*;
@@ -250,6 +249,28 @@ fn entry(model: &AppModel, index: usize, entry: &Entry, cx: &mut Context<AppMode
                     .child(text.clone()),
             )
             .into_any_element(),
+        Entry::Reply(text) => div()
+            .max_w(px(320.0))
+            .text_size(FONT_SMALL)
+            .child(text.clone())
+            .into_any_element(),
+        Entry::Tool { summary, ok } => div()
+            .flex()
+            .items_center()
+            .gap(SPACE_3)
+            .text_size(FONT_SMALL)
+            .text_color(theme.fg_muted)
+            .child(vt_ui::icon(
+                if *ok {
+                    Icon::CircleCheck
+                } else {
+                    Icon::CircleX
+                },
+                ICON_SM,
+                if *ok { theme.success } else { theme.danger },
+            ))
+            .child(summary.clone())
+            .into_any_element(),
         Entry::Notice { text, tone } => {
             let (icon, color) = match tone {
                 Tone::Info => (Icon::Info, theme.info),
@@ -477,21 +498,21 @@ fn dots_count(confidence: vt_assist::Confidence, count: usize, theme: &Theme) ->
 }
 
 fn status_line(model: &AppModel) -> SharedString {
-    match (model.assistant_plan(), model.assistant.chat.status()) {
-        (AssistantPlan::Ready, ChatStatus::ComingSoon) => match model.free_imports_line() {
-            Some(line) => {
-                format!("{line}. AI chat is coming soon; dropping a PDF manual works now.").into()
-            }
-            None if model.assistant.status.is_some() => {
-                "AI chat is coming soon; dropping a PDF manual works now.".into()
-            }
-            None => vt_assist::chat::COMING_SOON.into(),
-        },
-        (AssistantPlan::Ready, ChatStatus::Offline) => "Offline: device files still import.".into(),
-        (AssistantPlan::Ready, ChatStatus::Ready { imports_left, .. }) => match imports_left {
-            Some(left) => format!("{left} AI imports left this month").into(),
-            None => "Ask anything about your connections.".into(),
-        },
+    if model.assistant.thinking {
+        return "Thinking…".into();
+    }
+    let chat = model
+        .assistant
+        .status
+        .as_ref()
+        .is_some_and(vt_store::ai::AiStatus::may_chat)
+        || model.assistant.service.is_some();
+    match (model.assistant_plan(), model.free_imports_line()) {
+        _ if chat => "Ask about your connections, or drop a manual.".into(),
+        (AssistantPlan::Ready, Some(line)) => {
+            format!("{line}. Chat that works in the app needs AI Plus.").into()
+        }
+        (AssistantPlan::Ready, None) => "Ask about your connections, or drop a manual.".into(),
         (plan, _) => plan.offer(model.ai_gating()).unwrap_or_default().into(),
     }
 }

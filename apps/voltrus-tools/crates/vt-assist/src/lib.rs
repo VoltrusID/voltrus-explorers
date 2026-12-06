@@ -1,7 +1,8 @@
 //! The assistant's work that needs no window and no network.
 //!
-//! - [`chat`]: the chat service as a provider-neutral trait (the console
-//!   relay later, a "coming soon" placeholder now) and the tool-call check.
+//! - [`chat`]: the chat service as a provider-neutral trait and the
+//!   tool-call check; [`conversation`]: the agent loop as data (requests,
+//!   the event stream, tool rounds).
 //! - [`detect`]: what kind of document a dropped file is, from its name and
 //!   its first bytes.
 //! - [`parse`]: deterministic parsers for DBC, EDS, OPC UA NodeSet, BACnet
@@ -24,6 +25,7 @@
 
 pub mod apply;
 pub mod chat;
+pub mod conversation;
 pub mod detect;
 pub mod gate;
 pub mod history;

@@ -312,6 +312,12 @@ impl AiStatus {
             || (self.plan_mode.is_none() && self.entitled)
     }
 
+    /// Whether chat may run: AI Plus (own or a team pool seat), or a paid
+    /// Pro in `pro` mode. Not the free imports, not grandfathered Pro.
+    pub fn may_chat(&self) -> bool {
+        self.ai_plus || (self.plan_mode.as_deref() == Some("pro") && self.entitled)
+    }
+
     pub fn from_json(value: &Value) -> Self {
         let enabled = value.get("enabled").and_then(Value::as_bool) == Some(true);
         // The plan fields sit at the top level, or in the knowledge

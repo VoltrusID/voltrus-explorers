@@ -1,5 +1,5 @@
-//! The chat behind the assistant panel, as a trait, so the console client
-//! drops in later without touching the panel.
+//! The chat behind the assistant panel: the service as a trait, and the
+//! check every tool call passes before the app runs it.
 //!
 //! The app never talks to a model provider: it talks to the Voltrus console
 //! relay, which picks the model (today Cloudflare Workers AI) and holds the
@@ -7,99 +7,14 @@
 //! provider-neutral JSON: a tool call is a name and a JSON object of
 //! arguments, checked by [`check_tool_call`] before the app runs it.
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Whether chat can run now.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub enum ChatStatus {
-    /// This app has no assistant service to talk to yet.
-    ComingSoon,
-    /// The console can't be reached.
-    Offline,
-    Ready {
-        /// AI document imports left this month (or ever, for the free
-        /// taste), as the console reports them.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        imports_left: Option<u32>,
-        /// Share of the month's AI budget left, 0–100.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        budget_left_percent: Option<u8>,
-    },
-}
-
-/// One message of the conversation, as the app keeps it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "role", rename_all = "snake_case")]
-pub enum Message {
-    User {
-        text: String,
-    },
-    Assistant {
-        text: String,
-    },
-    /// The model asked the app to run a tool.
-    ToolCall {
-        id: String,
-        name: String,
-        arguments: Value,
-    },
-    /// What the app answered.
-    ToolResult {
-        id: String,
-        result: Value,
-        is_error: bool,
-    },
-}
-
-/// What comes back during a turn.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "event", rename_all = "snake_case")]
-pub enum ChatEvent {
-    Text {
-        text: String,
-    },
-    ToolCall {
-        id: String,
-        name: String,
-        arguments: Value,
-    },
-    Done,
-    Error {
-        message: String,
-    },
-}
-
-/// The assistant service. Implemented by the console client (later) and by
-/// [`Unavailable`] (now).
-pub trait ChatService {
-    fn status(&self) -> ChatStatus;
-    /// Send the conversation so far; answers arrive through [`Self::poll`].
-    fn send(&mut self, conversation: &[Message]) -> Result<(), String>;
-    /// Events since the last call.
-    fn poll(&mut self) -> Vec<ChatEvent>;
-}
-
-/// No assistant service yet: chat says so, and structured imports still work.
-#[derive(Debug, Default)]
-pub struct Unavailable;
-
-/// What the panel says while [`Unavailable`] is in place.
-pub const COMING_SOON: &str = "AI chat needs the assistant service, which is coming soon. Dropping device files works now, offline.";
-
-impl ChatService for Unavailable {
-    fn status(&self) -> ChatStatus {
-        ChatStatus::ComingSoon
-    }
-
-    fn send(&mut self, _conversation: &[Message]) -> Result<(), String> {
-        Err(COMING_SOON.into())
-    }
-
-    fn poll(&mut self) -> Vec<ChatEvent> {
-        Vec::new()
-    }
+/// The assistant service's chat turn (`POST /api/connect/ai/assist/turn`):
+/// the request JSON in, the `text/event-stream` body out. The app's
+/// implementation is the signed-in Voltrus account; tests use a canned
+/// stream. Blocking: the app calls it off the window's thread.
+pub trait TurnService: Send + Sync {
+    fn turn(&self, request: &Value) -> Result<String, String>;
 }
 
 /// The tools the model may call, and what each does. None of them confirms,
@@ -274,17 +189,5 @@ mod tests {
             check_tool_call("read_points", &json!([])),
             Err(ToolRefusal::NotAnObject)
         );
-    }
-
-    #[test]
-    fn the_placeholder_service_says_coming_soon() {
-        let mut service = Unavailable;
-        assert_eq!(service.status(), ChatStatus::ComingSoon);
-        assert!(
-            service
-                .send(&[Message::User { text: "hi".into() }])
-                .is_err()
-        );
-        assert!(service.poll().is_empty());
     }
 }
