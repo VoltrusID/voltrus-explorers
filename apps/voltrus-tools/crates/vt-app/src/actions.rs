@@ -8,6 +8,7 @@ actions!(
         Quit,
         ReportProblem,
         OpenForum,
+        InstallCommandLineTool,
         ToggleCommandPalette,
         NewTab,
         NewConnection,
