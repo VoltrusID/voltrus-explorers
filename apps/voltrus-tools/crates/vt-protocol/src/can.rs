@@ -201,16 +201,29 @@ impl CanClientSpec {
     }
 }
 
-/// Play a diesel genset on a virtual CAN bus in this app: a J1939 engine
-/// ECU, a generator controller, a pump drive, a CANopen I/O node, OBD-II
-/// answers and a CAN FD battery pack.
+/// Play a diesel genset on a CAN bus: a J1939 engine ECU, a generator
+/// controller, a pump drive, a CANopen I/O node, OBD-II answers and a CAN FD
+/// battery pack. On a virtual bus in this app, or through an adapter on a
+/// real bus, where real nodes see its frames and command it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CanSimulatorSpec {
-    /// The virtual bus it plays on; clients choose it by this name.
+    /// The virtual bus it plays on; clients choose it by this name. Kept for
+    /// switching back while it plays on an adapter.
     pub bus: String,
-    /// Send the CAN FD battery pack message (64 bytes).
+    /// Send the CAN FD battery pack message (64 bytes). On an adapter only
+    /// with a CAN FD data rate.
     pub fd: bool,
+    /// Play on a real bus through this adapter (SLCAN, gs_usb or SocketCAN)
+    /// instead of the virtual `bus`. It acknowledges and sends: never
+    /// listen-only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adapter: Option<CanAdapter>,
+    /// Nominal bit rate on an SLCAN or gs_usb adapter, bit/s.
+    pub bitrate: u32,
+    /// CAN FD data bit rate on an SLCAN or gs_usb adapter; `None` for
+    /// classic CAN.
+    pub data_bitrate: Option<u32>,
 }
 
 impl Default for CanSimulatorSpec {
@@ -218,12 +231,48 @@ impl Default for CanSimulatorSpec {
         Self {
             bus: CAN_VIRTUAL_BUS.into(),
             fd: true,
+            adapter: None,
+            bitrate: 500_000,
+            data_bitrate: None,
         }
     }
 }
 
 impl CanSimulatorSpec {
-    /// A client of this simulator, decoding with its DBC.
+    /// The real adapter it plays on, if any.
+    pub fn hardware(&self) -> Option<&CanAdapter> {
+        self.adapter
+            .as_ref()
+            .filter(|adapter| !matches!(adapter, CanAdapter::Virtual { .. }))
+    }
+
+    /// Whether it means to send the CAN FD battery frame: on a virtual bus or
+    /// a SocketCAN interface when asked (an interface without CAN FD then
+    /// refuses it), on an SLCAN or gs_usb adapter only with a CAN FD data
+    /// rate.
+    pub fn sends_fd(&self) -> bool {
+        self.fd
+            && match self.hardware() {
+                Some(adapter) if adapter.has_bitrate() => self.data_bitrate.is_some(),
+                _ => true,
+            }
+    }
+
+    /// Where it plays: `virtual vbus0`, `can0`, `/dev/ttyACM0 · 500 kbit/s`.
+    pub fn describe(&self) -> String {
+        match self.hardware() {
+            None => format!("virtual {}", self.bus),
+            Some(adapter) => CanClientSpec {
+                adapter: adapter.clone(),
+                bitrate: self.bitrate,
+                data_bitrate: self.data_bitrate,
+                ..CanClientSpec::default()
+            }
+            .describe(),
+        }
+    }
+
+    /// A client of this simulator on its virtual bus, decoding with its DBC.
     pub fn client(&self) -> CanClientSpec {
         CanClientSpec {
             adapter: CanAdapter::Virtual {
@@ -231,6 +280,23 @@ impl CanSimulatorSpec {
             },
             dbc: CanDbc::Simulator,
             ..CanClientSpec::default()
+        }
+    }
+
+    /// A client in this app that sees it: on its virtual bus, or on the same
+    /// SocketCAN interface. An SLCAN or gs_usb adapter is the simulator's
+    /// alone, so `None` there.
+    pub fn in_app_client(&self) -> Option<CanClientSpec> {
+        match self.hardware() {
+            None => Some(self.client()),
+            Some(CanAdapter::Socketcan { ifname }) => Some(CanClientSpec {
+                adapter: CanAdapter::Socketcan {
+                    ifname: ifname.clone(),
+                },
+                dbc: CanDbc::Simulator,
+                ..CanClientSpec::default()
+            }),
+            Some(_) => None,
         }
     }
 }
@@ -366,5 +432,61 @@ mod tests {
             }
         );
         assert_eq!(saved.bitrate, 500_000);
+    }
+
+    #[test]
+    fn simulators_play_on_a_virtual_bus_or_an_adapter() {
+        let virtual_bus = CanSimulatorSpec::default();
+        assert_eq!(virtual_bus.hardware(), None);
+        assert!(virtual_bus.sends_fd());
+        assert_eq!(virtual_bus.describe(), "virtual vbus0");
+        assert_eq!(virtual_bus.in_app_client(), Some(virtual_bus.client()));
+        // Saved before adapters existed: a virtual bus.
+        let saved: CanSimulatorSpec =
+            serde_json::from_str(r#"{"bus":"vbus2","fd":false}"#).unwrap();
+        assert_eq!(saved.hardware(), None);
+        assert_eq!(saved.bitrate, 500_000);
+
+        let slcan = CanSimulatorSpec {
+            adapter: Some(CanAdapter::Slcan {
+                port: "/dev/ttyACM0".into(),
+                serial_baud: 115_200,
+            }),
+            bitrate: 250_000,
+            ..CanSimulatorSpec::default()
+        };
+        assert_eq!(slcan.describe(), "/dev/ttyACM0 · 250 kbit/s");
+        // Classic CAN on the adapter: no FD battery frame.
+        assert!(!slcan.sends_fd());
+        assert!(
+            CanSimulatorSpec {
+                data_bitrate: Some(2_000_000),
+                ..slcan.clone()
+            }
+            .sends_fd()
+        );
+        // The adapter is the simulator's: no client beside it in the app.
+        assert_eq!(slcan.in_app_client(), None);
+        let text = serde_json::to_string(&slcan).unwrap();
+        assert_eq!(
+            serde_json::from_str::<CanSimulatorSpec>(&text).unwrap(),
+            slcan
+        );
+
+        let socketcan = CanSimulatorSpec {
+            adapter: Some(CanAdapter::Socketcan {
+                ifname: "vcan0".into(),
+            }),
+            ..CanSimulatorSpec::default()
+        };
+        assert_eq!(socketcan.describe(), "vcan0");
+        // The interface's own MTU decides.
+        assert!(socketcan.sends_fd());
+        assert_eq!(
+            socketcan.in_app_client().map(|client| client.adapter),
+            Some(CanAdapter::Socketcan {
+                ifname: "vcan0".into()
+            })
+        );
     }
 }

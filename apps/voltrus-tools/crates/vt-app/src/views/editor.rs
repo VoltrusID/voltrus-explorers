@@ -490,94 +490,7 @@ fn master(
             )
             .into_any_element()
     } else {
-        let parity = editor.parity;
-        let data_bits = editor.data_bits;
-        let stop_bits = editor.stop_bits;
-        div()
-            .flex()
-            .flex_col()
-            .gap(SPACE_6)
-            // The port picker the serial monitor uses, listing ports as they come and go.
-            .child(serial::port_picker(
-                editor,
-                editor.serial_port.read(cx).value().to_owned(),
-                cx,
-            ))
-            .child(
-                row()
-                    .child(div().flex_1().child(field(
-                        "Serial port",
-                        editor.serial_port.clone(),
-                        cx,
-                    )))
-                    .child(
-                        div()
-                            .w(px(120.0))
-                            .child(field("Baud", editor.baud.clone(), cx)),
-                    ),
-            )
-            .child(
-                row()
-                    .child(field(
-                        "Data bits",
-                        segmented(
-                            "data-bits",
-                            [7u8, 8]
-                                .into_iter()
-                                .map(|bits| {
-                                    Segment::new(
-                                        bits.to_string(),
-                                        data_bits == bits,
-                                        on_edit(cx, move |editor| editor.data_bits = bits),
-                                    )
-                                })
-                                .collect(),
-                            cx,
-                        ),
-                        cx,
-                    ))
-                    .child(field(
-                        "Parity",
-                        segmented(
-                            "parity",
-                            Parity::ALL
-                                .into_iter()
-                                .map(|option| {
-                                    Segment::new(
-                                        match option {
-                                            Parity::None => "None",
-                                            Parity::Even => "Even",
-                                            Parity::Odd => "Odd",
-                                        },
-                                        parity == option,
-                                        on_edit(cx, move |editor| editor.parity = option),
-                                    )
-                                })
-                                .collect(),
-                            cx,
-                        ),
-                        cx,
-                    ))
-                    .child(field(
-                        "Stop bits",
-                        segmented(
-                            "stop-bits",
-                            [1u8, 2]
-                                .into_iter()
-                                .map(|bits| {
-                                    Segment::new(
-                                        bits.to_string(),
-                                        stop_bits == bits,
-                                        on_edit(cx, move |editor| editor.stop_bits = bits),
-                                    )
-                                })
-                                .collect(),
-                            cx,
-                        ),
-                        cx,
-                    )),
-            )
-            .into_any_element()
+        serial_link(editor, true, cx)
     };
 
     let word_order = editor.word_order;
@@ -783,6 +696,101 @@ fn master(
         .into_any_element()
 }
 
+/// A serial line's settings: the port picker, port and baud, data bits
+/// (when `data_bits`; Modbus RTU slaves are always 8), parity and stop bits.
+fn serial_link(editor: &Editor, data_bits_choice: bool, cx: &mut Context<AppModel>) -> AnyElement {
+    let parity = editor.parity;
+    let data_bits = editor.data_bits;
+    let stop_bits = editor.stop_bits;
+    div()
+        .flex()
+        .flex_col()
+        .gap(SPACE_6)
+        // The port picker the serial monitor uses, listing ports as they come and go.
+        .child(serial::port_picker(
+            editor,
+            editor.serial_port.read(cx).value().to_owned(),
+            cx,
+        ))
+        .child(
+            row()
+                .child(div().flex_1().child(field(
+                    "Serial port",
+                    editor.serial_port.clone(),
+                    cx,
+                )))
+                .child(
+                    div()
+                        .w(px(120.0))
+                        .child(field("Baud", editor.baud.clone(), cx)),
+                ),
+        )
+        .child(
+            row()
+                .when(data_bits_choice, |row| {
+                    row.child(field(
+                    "Data bits",
+                    segmented(
+                        "data-bits",
+                        [7u8, 8]
+                            .into_iter()
+                            .map(|bits| {
+                                Segment::new(
+                                    bits.to_string(),
+                                    data_bits == bits,
+                                    on_edit(cx, move |editor| editor.data_bits = bits),
+                                )
+                            })
+                            .collect(),
+                        cx,
+                    ),
+                    cx,
+                ))
+                })
+                .child(field(
+                    "Parity",
+                    segmented(
+                        "parity",
+                        Parity::ALL
+                            .into_iter()
+                            .map(|option| {
+                                Segment::new(
+                                    match option {
+                                        Parity::None => "None",
+                                        Parity::Even => "Even",
+                                        Parity::Odd => "Odd",
+                                    },
+                                    parity == option,
+                                    on_edit(cx, move |editor| editor.parity = option),
+                                )
+                            })
+                            .collect(),
+                        cx,
+                    ),
+                    cx,
+                ))
+                .child(field(
+                    "Stop bits",
+                    segmented(
+                        "stop-bits",
+                        [1u8, 2]
+                            .into_iter()
+                            .map(|bits| {
+                                Segment::new(
+                                    bits.to_string(),
+                                    stop_bits == bits,
+                                    on_edit(cx, move |editor| editor.stop_bits = bits),
+                                )
+                            })
+                            .collect(),
+                        cx,
+                    ),
+                    cx,
+                )),
+        )
+        .into_any_element()
+}
+
 fn slave(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
     let theme = theme(cx).clone();
     let selected = editor.template.clone();
@@ -850,31 +858,70 @@ fn slave(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                                 .child(truncated(detail)),
                         ),
                 )
-        });
+        })
+        .collect::<Vec<_>>();
+
+    let tcp = editor.transport == Transport::Tcp;
+    let transport = segmented(
+        "slave-transport",
+        vec![
+            Segment::new(
+                "TCP",
+                tcp,
+                on_edit(cx, |editor| editor.transport = Transport::Tcp),
+            )
+            .icon(Icon::Network),
+            Segment::new(
+                "RTU (serial)",
+                !tcp,
+                on_edit(cx, |editor| editor.transport = Transport::Rtu),
+            )
+            .icon(Icon::Cable),
+        ],
+        cx,
+    );
+    let unit = div()
+        .w(px(110.0))
+        .child(field("Unit ID", editor.unit.clone(), cx));
+    let link: AnyElement = if tcp {
+        row()
+            .child(
+                div()
+                    .flex_1()
+                    .child(field("Listen on", editor.bind.clone(), cx)),
+            )
+            .child(
+                div()
+                    .w(px(110.0))
+                    .child(field("Port", editor.port.clone(), cx)),
+            )
+            .child(unit)
+            .into_any_element()
+    } else {
+        div()
+            .flex()
+            .flex_col()
+            .gap(SPACE_6)
+            .child(serial_link(editor, false, cx))
+            .child(row().child(unit))
+            .child(
+                div()
+                    .text_size(FONT_SMALL)
+                    .text_color(theme.fg_dim)
+                    .child(
+                        "Answers as a Modbus RTU slave (8 data bits) on a real serial port, e.g. a USB-RS485 adapter on the bus a PLC or HMI polls. Only this unit ID is answered; broadcast writes are applied.",
+                    ),
+            )
+            .into_any_element()
+    };
 
     div()
         .flex()
         .flex_col()
         .gap(SPACE_7)
         .child(field("Name", editor.name.clone(), cx))
-        .child(
-            row()
-                .child(
-                    div()
-                        .flex_1()
-                        .child(field("Listen on", editor.bind.clone(), cx)),
-                )
-                .child(
-                    div()
-                        .w(px(110.0))
-                        .child(field("Port", editor.port.clone(), cx)),
-                )
-                .child(
-                    div()
-                        .w(px(110.0))
-                        .child(field("Unit ID", editor.unit.clone(), cx)),
-                ),
-        )
+        .child(transport)
+        .child(link)
         .child(
             div()
                 .flex()
@@ -890,7 +937,8 @@ fn slave(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                     .child(field("Registers", editor.registers.clone(), cx)),
             )
         })
-        .when(new && selected.is_some(), |this| {
+        // A client in this app can't share the serial port the simulator holds.
+        .when(new && tcp && selected.is_some(), |this| {
             this.child(
                 div()
                     .id("add-client")

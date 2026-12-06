@@ -1142,7 +1142,7 @@ impl AppModel {
             .iter()
             .filter_map(|connection| match &connection.spec {
                 SessionSpec::OpcuaServer(server) => Some(server.port),
-                SessionSpec::ModbusSlave(slave) => Some(slave.port),
+                SessionSpec::ModbusSlave(slave) => slave.tcp_port(),
                 SessionSpec::MqttBroker(broker) => Some(broker.port),
                 SessionSpec::Dnp3Outstation(outstation) => Some(outstation.port),
                 _ => None,

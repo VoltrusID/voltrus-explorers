@@ -102,59 +102,23 @@ impl CanClientForm {
         form
     }
 
+    /// The adapter the fields describe.
+    fn adapter(&self) -> Result<CanAdapter, FormError> {
+        adapter(
+            self.kind,
+            &self.port,
+            &self.serial_baud,
+            &self.device,
+            &self.channel,
+            &self.ifname,
+            &self.bus,
+        )
+    }
+
     pub fn build(&self) -> Result<(String, CanClientSpec), FormError> {
         let name = name(&self.name)?;
-        let adapter = match self.kind {
-            CanAdapterKind::Slcan => {
-                let port = self.port.trim();
-                if port.is_empty() {
-                    return Err(error(
-                        Field::SerialPort,
-                        "Pick the SLCAN adapter's serial port",
-                    ));
-                }
-                CanAdapter::Slcan {
-                    port: port.to_owned(),
-                    serial_baud: number(
-                        &self.serial_baud,
-                        Field::Baud,
-                        "Serial speed",
-                        300,
-                        12_000_000,
-                    )?,
-                }
-            }
-            CanAdapterKind::GsUsb => {
-                let channel: u8 = number(&self.channel, Field::CanChannel, "Channel", 1, 3)?;
-                CanAdapter::GsUsb {
-                    device: self.device.trim().to_owned(),
-                    channel: channel - 1,
-                }
-            }
-            CanAdapterKind::Socketcan => {
-                let ifname = self.ifname.trim();
-                if ifname.is_empty() || ifname.len() > 15 || ifname.contains(['/', ' ']) {
-                    return Err(error(
-                        Field::CanInterface,
-                        "Enter a SocketCAN interface, like can0 or vcan0",
-                    ));
-                }
-                CanAdapter::Socketcan {
-                    ifname: ifname.to_owned(),
-                }
-            }
-            CanAdapterKind::Virtual => CanAdapter::Virtual {
-                bus: bus_name(&self.bus)?,
-            },
-        };
-        if let Some(data) = self.data_bitrate
-            && data <= self.bitrate
-        {
-            return Err(error(
-                Field::CanBitrate,
-                "The CAN FD data rate must be faster than the nominal bit rate",
-            ));
-        }
+        let adapter = self.adapter()?;
+        check_rates(self.bitrate, self.data_bitrate)?;
         let rates = adapter.has_bitrate();
         Ok((
             name,
@@ -166,6 +130,66 @@ impl CanClientForm {
                 dbc: self.dbc.clone(),
             },
         ))
+    }
+}
+
+/// The adapter of `kind` from the form's text fields.
+fn adapter(
+    kind: CanAdapterKind,
+    port: &str,
+    serial_baud: &str,
+    device: &str,
+    channel: &str,
+    ifname: &str,
+    bus: &str,
+) -> Result<CanAdapter, FormError> {
+    Ok(match kind {
+        CanAdapterKind::Slcan => {
+            let port = port.trim();
+            if port.is_empty() {
+                return Err(error(
+                    Field::SerialPort,
+                    "Pick the SLCAN adapter's serial port",
+                ));
+            }
+            CanAdapter::Slcan {
+                port: port.to_owned(),
+                serial_baud: number(serial_baud, Field::Baud, "Serial speed", 300, 12_000_000)?,
+            }
+        }
+        CanAdapterKind::GsUsb => {
+            let channel: u8 = number(channel, Field::CanChannel, "Channel", 1, 3)?;
+            CanAdapter::GsUsb {
+                device: device.trim().to_owned(),
+                channel: channel - 1,
+            }
+        }
+        CanAdapterKind::Socketcan => {
+            let ifname = ifname.trim();
+            if ifname.is_empty() || ifname.len() > 15 || ifname.contains(['/', ' ']) {
+                return Err(error(
+                    Field::CanInterface,
+                    "Enter a SocketCAN interface, like can0 or vcan0",
+                ));
+            }
+            CanAdapter::Socketcan {
+                ifname: ifname.to_owned(),
+            }
+        }
+        CanAdapterKind::Virtual => CanAdapter::Virtual {
+            bus: bus_name(bus)?,
+        },
+    })
+}
+
+/// A CAN FD data rate must be faster than the nominal one.
+fn check_rates(bitrate: u32, data_bitrate: Option<u32>) -> Result<(), FormError> {
+    match data_bitrate {
+        Some(data) if data <= bitrate => Err(error(
+            Field::CanBitrate,
+            "The CAN FD data rate must be faster than the nominal bit rate",
+        )),
+        _ => Ok(()),
     }
 }
 
@@ -184,25 +208,81 @@ fn bus_name(text: &str) -> Result<String, FormError> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CanSimulatorForm {
     pub name: String,
+    /// Where it plays: a virtual bus in this app, or a real adapter.
+    pub kind: CanAdapterKind,
+    /// Virtual: the bus's name.
     pub bus: String,
+    /// The adapter's fields, as a client's.
+    pub port: String,
+    pub serial_baud: String,
+    pub device: String,
+    pub channel: String,
+    pub ifname: String,
+    pub bitrate: u32,
+    pub data_bitrate: Option<u32>,
     pub fd: bool,
 }
 
 impl CanSimulatorForm {
     pub fn from_spec(name: &str, spec: &CanSimulatorSpec) -> Self {
+        // The adapter's fields read as a client's would on the same adapter.
+        let adapter = CanClientForm::from_spec(
+            name,
+            &CanClientSpec {
+                adapter: spec.hardware().cloned().unwrap_or(CanAdapter::Virtual {
+                    bus: spec.bus.clone(),
+                }),
+                bitrate: spec.bitrate,
+                data_bitrate: spec.data_bitrate,
+                ..CanClientSpec::default()
+            },
+        );
         Self {
             name: name.to_owned(),
+            kind: adapter.kind,
             bus: spec.bus.clone(),
+            port: adapter.port,
+            serial_baud: adapter.serial_baud,
+            device: adapter.device,
+            channel: adapter.channel,
+            ifname: adapter.ifname,
+            bitrate: adapter.bitrate,
+            data_bitrate: adapter.data_bitrate,
             fd: spec.fd,
         }
     }
 
     pub fn build(&self) -> Result<(String, CanSimulatorSpec), FormError> {
+        let name = name(&self.name)?;
+        let defaults = CanSimulatorSpec::default();
+        let (bus, adapter) = match self.kind {
+            CanAdapterKind::Virtual => (bus_name(&self.bus)?, None),
+            kind => (
+                // Kept for switching back; a bad name is not this form's problem now.
+                bus_name(&self.bus).unwrap_or(defaults.bus),
+                Some(adapter(
+                    kind,
+                    &self.port,
+                    &self.serial_baud,
+                    &self.device,
+                    &self.channel,
+                    &self.ifname,
+                    &self.bus,
+                )?),
+            ),
+        };
+        let rates = adapter.as_ref().is_some_and(CanAdapter::has_bitrate);
+        if rates {
+            check_rates(self.bitrate, self.data_bitrate)?;
+        }
         Ok((
-            name(&self.name)?,
+            name,
             CanSimulatorSpec {
-                bus: bus_name(&self.bus)?,
+                bus,
                 fd: self.fd,
+                adapter,
+                bitrate: self.bitrate,
+                data_bitrate: self.data_bitrate.filter(|_| rates),
             },
         ))
     }
@@ -258,6 +338,52 @@ mod tests {
         // A virtual bus has no bit rate, so no CAN FD data rate either.
         form.bus = "vbus1".into();
         assert_eq!(form.build().expect("valid").1.data_bitrate, None);
+    }
+
+    #[test]
+    fn a_simulator_plays_on_a_virtual_bus_or_an_adapter() {
+        let mut form = CanSimulatorForm::from_spec("Genset", &CanSimulatorSpec::default());
+        assert_eq!(form.kind, CanAdapterKind::Virtual);
+        form.kind = CanAdapterKind::Slcan;
+        assert_eq!(form.build().expect_err("no port").field, Field::SerialPort);
+        form.port = "/dev/ttyACM0".into();
+        form.bitrate = 250_000;
+        form.data_bitrate = Some(2_000_000);
+        let (_, spec) = form.build().expect("on an SLCAN adapter");
+        assert_eq!(
+            spec.adapter,
+            Some(CanAdapter::Slcan {
+                port: "/dev/ttyACM0".into(),
+                serial_baud: 115_200
+            })
+        );
+        assert_eq!(
+            (spec.bitrate, spec.data_bitrate),
+            (250_000, Some(2_000_000))
+        );
+        assert_eq!(
+            spec.bus,
+            vt_protocol::CAN_VIRTUAL_BUS,
+            "kept for switching back"
+        );
+        // It opens again the way it was saved.
+        assert_eq!(
+            CanSimulatorForm::from_spec("Genset", &spec)
+                .build()
+                .expect("valid")
+                .1,
+            spec
+        );
+        form.data_bitrate = Some(125_000);
+        assert_eq!(form.build().expect_err("slow FD").field, Field::CanBitrate);
+        // SocketCAN's rate is the interface's: none in the spec.
+        form.kind = CanAdapterKind::Socketcan;
+        form.ifname = "vcan0".into();
+        let (_, spec) = form.build().expect("on vcan0");
+        assert_eq!(spec.data_bitrate, None);
+        form.kind = CanAdapterKind::Virtual;
+        form.bus = "two words".into();
+        assert_eq!(form.build().expect_err("bus").field, Field::CanBus);
     }
 
     #[test]

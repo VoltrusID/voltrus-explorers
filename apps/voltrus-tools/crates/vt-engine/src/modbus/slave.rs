@@ -11,15 +11,18 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use mt_modbus::{SimDeviceProfile, Simulation, SlaveHandles, SlaveState, tick_values};
+use mt_modbus::{
+    RtuFrameKind, RtuFrameLog, RtuSerialConfig, RtuSlaveConfig, SimDeviceProfile, Simulation,
+    SlaveHandles, SlaveState, tick_values,
+};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, MissedTickBehavior};
 use vt_protocol::{
-    Area, Direction, LogLevel, ModbusSlaveSpec, PointInfo, Quality, Reading, SessionState, Stats,
-    TrafficFrame, ValueFrame,
+    Area, Direction, LogLevel, ModbusSlaveSpec, PointInfo, Quality, Reading, SerialLink,
+    SessionState, Stats, TrafficFrame, ValueFrame,
 };
 
-use super::function_name;
+use super::{function_name, parity};
 use crate::Control;
 use crate::emit::{Emitter, now_ms};
 use crate::templates;
@@ -49,33 +52,27 @@ pub(crate) async fn run(
         },
         None => None,
     };
-    let Some(ip) = listen_ip(&spec.bind) else {
-        let message = format!("Cannot listen on {}: not an IP address", spec.bind);
-        out.log(LogLevel::Error, message.clone());
-        out.state(SessionState::Closed {
-            error: Some(message),
-        });
-        return;
-    };
-    let address = SocketAddr::new(ip, spec.port);
     let registers = register_count(&spec, profile);
-    let (state, mut requests, shutdown) =
-        match listen(ip, &spec, registers, &mut control, out).await {
-            Ok(Some(handles)) => handles,
-            Ok(None) => {
-                out.state(SessionState::Closed { error: None });
-                return;
-            }
-            Err(message) => {
-                out.log(LogLevel::Error, message.clone());
-                out.state(SessionState::Closed {
-                    error: Some(message),
-                });
-                return;
-            }
-        };
+    let opened = match &spec.serial {
+        Some(serial) => open_serial(serial, &spec, registers, &mut control, out).await,
+        None => open_tcp(&spec, registers, &mut control, out).await,
+    };
+    let (address, (state, mut requests, shutdown), mut frames) = match opened {
+        Ok(Some(opened)) => opened,
+        Ok(None) => {
+            out.state(SessionState::Closed { error: None });
+            return;
+        }
+        Err(message) => {
+            out.log(LogLevel::Error, message.clone());
+            out.state(SessionState::Closed {
+                error: Some(message),
+            });
+            return;
+        }
+    };
     out.state(SessionState::Listening {
-        address: address.to_string(),
+        address: address.clone(),
     });
     out.log(
         LogLevel::Info,
@@ -90,6 +87,8 @@ pub(crate) async fn run(
             ),
         },
     );
+    // Why the server stopped, when it says.
+    let mut last_status: Option<String> = None;
 
     let mut image = match profile {
         Some(profile) => Image::Template(Template::new(profile.clone())),
@@ -117,7 +116,30 @@ pub(crate) async fn run(
                 out.traffic(std::mem::take(&mut traffic));
                 out.stats(stats);
             }
+            frame = next_frame(&mut frames) => match frame {
+                Some(frame) => {
+                    if frame.kind != RtuFrameKind::Reply {
+                        stats.frames += 1;
+                    }
+                    if frame.kind == RtuFrameKind::Bad {
+                        stats.errors += 1;
+                    }
+                    traffic.push(rtu_traffic(frame));
+                }
+                // The server ended; `requests` says why.
+                None => frames = None,
+            },
             request = requests.recv() => match request {
+                // On a serial line the frames are the traffic; the requests
+                // only say when the port starts, stops or fails.
+                Some(entry) if spec.serial.is_some() => {
+                    if entry.function_code == 0 {
+                        if failed(&entry.message) {
+                            out.log(LogLevel::Error, entry.message.clone());
+                        }
+                        last_status = Some(entry.message);
+                    }
+                }
                 Some(entry) => {
                     stats.frames += 1;
                     traffic.push(TrafficFrame {
@@ -139,7 +161,10 @@ pub(crate) async fn run(
                     });
                 }
                 None => {
-                    out.state(SessionState::Closed { error: Some("The server stopped".into()) });
+                    let error = last_status
+                        .filter(|status| failed(status))
+                        .unwrap_or_else(|| "The server stopped".into());
+                    out.state(SessionState::Closed { error: Some(error) });
                     return;
                 }
             },
@@ -167,6 +192,125 @@ pub(crate) async fn run(
     let _ = shutdown.send(true);
     out.stats(stats);
     out.state(SessionState::Closed { error: None });
+}
+
+/// What a started server hands the session: where masters reach it, its
+/// handles, and on a serial line every frame heard or sent.
+type Opened = (
+    String,
+    SlaveHandles,
+    Option<mpsc::UnboundedReceiver<RtuFrameLog>>,
+);
+
+async fn open_tcp(
+    spec: &ModbusSlaveSpec,
+    registers: u16,
+    control: &mut mpsc::UnboundedReceiver<Control>,
+    out: &Emitter,
+) -> Result<Option<Opened>, String> {
+    let Some(ip) = listen_ip(&spec.bind) else {
+        return Err(format!("Cannot listen on {}: not an IP address", spec.bind));
+    };
+    let address = SocketAddr::new(ip, spec.port);
+    Ok(listen(ip, spec, registers, control, out)
+        .await?
+        .map(|handles| (address.to_string(), handles, None)))
+}
+
+/// Open the serial port as an RTU slave. A port still held by a session
+/// that is closing is retried for [`BIND_RETRY`].
+async fn open_serial(
+    serial: &SerialLink,
+    spec: &ModbusSlaveSpec,
+    registers: u16,
+    control: &mut mpsc::UnboundedReceiver<Control>,
+    out: &Emitter,
+) -> Result<Option<Opened>, String> {
+    if serial.port.trim().is_empty() {
+        return Err("Choose the serial port the simulator answers on".into());
+    }
+    let config = RtuSlaveConfig {
+        serial: RtuSerialConfig {
+            port_name: serial.port.clone(),
+            baud_rate: serial.baud,
+            data_bits: 8,
+            stop_bits: serial.stop_bits,
+            parity: parity(serial.parity),
+        },
+        register_count: registers,
+        unit_id: spec.unit_id,
+    };
+    let deadline = Instant::now() + BIND_RETRY;
+    loop {
+        match mt_modbus::start_rtu_slave(&config).await {
+            Ok((state, requests, frames, shutdown)) => {
+                let address = vt_protocol::ModbusLink::Rtu(SerialLink {
+                    data_bits: 8,
+                    ..serial.clone()
+                })
+                .to_string();
+                return Ok(Some((address, (state, requests, shutdown), Some(frames))));
+            }
+            Err(_) if Instant::now() < deadline => {
+                tokio::select! {
+                    () = tokio::time::sleep(BIND_RETRY_STEP) => {}
+                    () = until_closed(control, out) => return Ok(None),
+                }
+            }
+            Err(error) => return Err(format!("Cannot open {}: {error}", serial.port)),
+        }
+    }
+}
+
+/// Whether a status from the RTU server says the port failed.
+fn failed(status: &str) -> bool {
+    status.starts_with("Serial port ")
+}
+
+/// The next frame on the serial line; never, on TCP.
+async fn next_frame(
+    frames: &mut Option<mpsc::UnboundedReceiver<RtuFrameLog>>,
+) -> Option<RtuFrameLog> {
+    match frames {
+        Some(frames) => frames.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Bytes shown per frame before the rest is counted.
+const SHOWN_BYTES: usize = 32;
+
+/// A frame on the serial line as the traffic view shows it: what it says,
+/// and its bytes in hex, CRC included.
+fn rtu_traffic(frame: RtuFrameLog) -> TrafficFrame {
+    let summary = match frame.kind {
+        RtuFrameKind::Request | RtuFrameKind::Reply if frame.function_code & 0x80 == 0 => {
+            format!("FC{:02} {}", frame.function_code, frame.summary)
+        }
+        RtuFrameKind::Broadcast => format!("Broadcast: {}", frame.summary),
+        _ => frame.summary,
+    };
+    let mut detail = frame
+        .bytes
+        .iter()
+        .take(SHOWN_BYTES)
+        .map(|byte| format!("{byte:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if frame.bytes.len() > SHOWN_BYTES {
+        detail.push_str(&format!(" … {} bytes", frame.bytes.len()));
+    }
+    TrafficFrame {
+        at_ms: frame.timestamp,
+        direction: if frame.kind == RtuFrameKind::Reply {
+            Direction::Tx
+        } else {
+            Direction::Rx
+        },
+        summary,
+        detail,
+        bytes: u32::try_from(frame.bytes.len()).unwrap_or(u32::MAX),
+    }
 }
 
 /// The listen address of `bind`, which may be a bracketed IPv6 address.

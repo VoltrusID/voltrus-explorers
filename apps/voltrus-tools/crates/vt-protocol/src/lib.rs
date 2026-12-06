@@ -233,9 +233,7 @@ impl SessionSpec {
     pub fn endpoint(&self) -> String {
         match self {
             Self::ModbusMaster(spec) => format!("{} · unit {}", spec.link, spec.unit_id),
-            Self::ModbusSlave(spec) => {
-                format!("{}:{} · unit {}", spec.bind, spec.port, spec.unit_id)
-            }
+            Self::ModbusSlave(spec) => format!("{} · unit {}", spec.address(), spec.unit_id),
             Self::MqttClient(spec) => format!(
                 "{}{} · {}",
                 if spec.tls { "mqtts://" } else { "mqtt://" },
@@ -336,7 +334,7 @@ impl SessionSpec {
             Self::SecsGemClient(spec) => host_port(&spec.host, spec.port),
             Self::SecsGemSimulator(spec) => host_port(&spec.bind, spec.port),
             Self::CanClient(spec) => spec.describe(),
-            Self::CanSimulator(spec) => format!("virtual {} · genset", spec.bus),
+            Self::CanSimulator(spec) => format!("{} · genset", spec.describe()),
             #[cfg(feature = "historian")]
             Self::HistorianClient(spec) => spec.describe(),
         }
@@ -346,7 +344,7 @@ impl SessionSpec {
     pub fn address(&self) -> String {
         match self {
             Self::ModbusMaster(spec) => spec.link.to_string(),
-            Self::ModbusSlave(spec) => format!("{}:{}", spec.bind, spec.port),
+            Self::ModbusSlave(spec) => spec.address(),
             Self::MqttClient(spec) => host_port(&spec.host, spec.port),
             Self::MqttBroker(spec) => host_port(&spec.bind, spec.port),
             Self::BacnetClient(spec) => host_port(&spec.host, spec.port),
@@ -373,7 +371,10 @@ impl SessionSpec {
             Self::SecsGemClient(spec) => host_port(&spec.host, spec.port),
             Self::SecsGemSimulator(spec) => host_port(&spec.bind, spec.port),
             Self::CanClient(spec) => spec.adapter.label(),
-            Self::CanSimulator(spec) => format!("virtual {}", spec.bus),
+            Self::CanSimulator(spec) => match spec.hardware() {
+                Some(adapter) => adapter.label(),
+                None => format!("virtual {}", spec.bus),
+            },
             #[cfg(feature = "historian")]
             Self::HistorianClient(spec) if spec.db.kind == HistorianDbKind::Demo => {
                 "built-in demo".into()

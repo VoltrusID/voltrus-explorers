@@ -260,3 +260,150 @@ fn a_simulator_listens_on_ipv6_loopback() {
     assert_eq!(listening(&events, session), Ok(()));
     engine.send(Command::Shutdown);
 }
+
+/// A simulator answering Modbus RTU on a serial port, polled by a master on
+/// the other end of the line. There is no RS-485 adapter on CI: a pty pair is
+/// the same tty a USB adapter gives, minus the wire. Linux only: macOS
+/// ptys reject the serial ioctls the port opener issues ("Not a typewriter").
+#[cfg(target_os = "linux")]
+#[test]
+fn a_simulator_answers_rtu_on_a_serial_port_and_holds_what_a_master_writes() {
+    use mt_modbus::rtu::{crc16, with_crc};
+    use mt_serial::pty::VirtualPort;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use vt_protocol::{Direction, Parity, SerialLink};
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    let mut line = {
+        let _context = runtime.enter();
+        VirtualPort::open().expect("a pty pair")
+    };
+    let (engine, events) = vt_engine::start().unwrap();
+    let profile = templates::find_modbus("pm5560").expect("PM5560 template");
+    let slave = SessionId(1);
+    engine.send(Command::Open {
+        session: slave,
+        spec: SessionSpec::ModbusSlave(ModbusSlaveSpec {
+            unit_id: 3,
+            template: Some(profile.id.clone()),
+            serial: Some(SerialLink {
+                port: line.path.clone(),
+                baud: 19_200,
+                data_bits: 8,
+                parity: Parity::Even,
+                stop_bits: 1,
+            }),
+            ..ModbusSlaveSpec::default()
+        }),
+    });
+    let address = wait_for(&events, slave, |kind| match kind {
+        EventKind::State(SessionState::Listening { address }) => Some(address.clone()),
+        EventKind::State(SessionState::Closed { error }) => panic!("closed: {error:?}"),
+        _ => None,
+    });
+    assert!(address.ends_with("19200 8E1"), "{address}");
+
+    // Send `frame`, then read what comes back within `wait`.
+    let mut ask = |frame: &[u8], want: usize, wait: Duration| -> Vec<u8> {
+        runtime.block_on(async {
+            line.stream
+                .write_all(frame)
+                .await
+                .expect("the line takes the bytes");
+            let mut got = Vec::new();
+            let mut buffer = [0u8; 256];
+            let deadline = tokio::time::Instant::now() + wait;
+            while got.len() < want {
+                match tokio::time::timeout_at(deadline, line.stream.read(&mut buffer)).await {
+                    Ok(Ok(count)) => got.extend_from_slice(&buffer[..count]),
+                    Ok(Err(error)) => panic!("reading the line failed: {error}"),
+                    Err(_) => break,
+                }
+            }
+            got
+        })
+    };
+
+    // The first template value: a float32 in two holding registers.
+    let base = profile.base_address;
+    let mut read = vec![3, 3];
+    read.extend_from_slice(&base.to_be_bytes());
+    read.extend_from_slice(&2u16.to_be_bytes());
+    let reply = ask(&with_crc(&read), 9, Duration::from_secs(5));
+    assert_eq!(reply.len(), 9, "a reply to unit 3: {reply:02X?}");
+    assert_eq!(&reply[..3], &[3, 3, 4]);
+    assert_eq!(crc16(&reply[..7]).to_le_bytes(), [reply[7], reply[8]]);
+    let value = f32::from_bits(u32::from_be_bytes([reply[3], reply[4], reply[5], reply[6]]));
+    let first = &profile.registers[0];
+    assert!(
+        f64::from(value) >= first.min - 1e-3 && f64::from(value) <= first.max + 1e-3,
+        "{} = {value}",
+        first.name
+    );
+
+    // Another unit's request: silence.
+    read[0] = 9;
+    assert!(ask(&with_crc(&read), 1, Duration::from_millis(300)).is_empty());
+
+    // A master writes the value; the simulator holds it.
+    let mut write = vec![3, 16];
+    write.extend_from_slice(&base.to_be_bytes());
+    write.extend_from_slice(&[0, 2, 4]);
+    write.extend_from_slice(&42.25f32.to_bits().to_be_bytes());
+    let reply = ask(&with_crc(&write), 8, Duration::from_secs(5));
+    assert_eq!(
+        reply,
+        with_crc(&[3, 16, (base >> 8) as u8, base as u8, 0, 2])
+    );
+    wait_for(&events, slave, |kind| {
+        matches!(
+            kind,
+            EventKind::Locked {
+                point: 0,
+                locked: true
+            }
+        )
+        .then_some(())
+    });
+    std::thread::sleep(Duration::from_millis(1500));
+    let read = {
+        let mut read = vec![3, 3];
+        read.extend_from_slice(&base.to_be_bytes());
+        read.extend_from_slice(&2u16.to_be_bytes());
+        read
+    };
+    let reply = ask(&with_crc(&read), 9, Duration::from_secs(5));
+    assert_eq!(
+        &reply[3..7],
+        &42.25f32.to_bits().to_be_bytes(),
+        "held past a tick"
+    );
+
+    // The traffic view has both sides of the line, in hex with the CRC.
+    let mut traffic = Vec::new();
+    while traffic.len() < 2 {
+        traffic.extend(wait_for(&events, slave, |kind| match kind {
+            EventKind::Traffic(frames) if !frames.is_empty() => Some(frames.clone()),
+            _ => None,
+        }));
+    }
+    assert!(
+        traffic.iter().any(|frame| frame.direction == Direction::Rx
+            && frame.summary.starts_with("FC")
+            && frame.detail.starts_with("03 ")),
+        "{traffic:?}"
+    );
+    assert!(
+        traffic
+            .iter()
+            .any(|frame| frame.direction == Direction::Tx && frame.detail.starts_with("03 ")),
+        "{traffic:?}"
+    );
+    engine.send(Command::Close { session: slave });
+    wait_for(&events, slave, |kind| {
+        matches!(kind, EventKind::State(SessionState::Closed { error: None })).then_some(())
+    });
+}

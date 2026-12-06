@@ -825,7 +825,7 @@ impl AppModel {
             .connections
             .iter()
             .filter_map(|connection| match &connection.spec {
-                SessionSpec::ModbusSlave(spec) => Some(spec.port),
+                SessionSpec::ModbusSlave(spec) => spec.tcp_port(),
                 SessionSpec::MqttBroker(spec) => Some(spec.port),
                 _ => None,
             })
@@ -1146,6 +1146,8 @@ impl AppModel {
         if editing.is_none()
             && add_client
             && let SessionSpec::ModbusSlave(slave) = &spec
+            // The serial port is the simulator's; a client in this app can't open it too.
+            && slave.serial.is_none()
             && let Some(profile) = slave.template.as_deref().and_then(templates::find_modbus)
         {
             let host = if slave.bind == "0.0.0.0" {

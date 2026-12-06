@@ -50,8 +50,19 @@ impl CanFields {
             _ => CanSimulatorSpec::default(),
         };
         let dbc_summary = dbc_summary(&client.dbc);
-        let client = CanClientForm::from_spec("", &client);
+        let mut client = CanClientForm::from_spec("", &client);
         let simulator = CanSimulatorForm::from_spec("", &simulator);
+        // A simulator's adapter fills the same fields a client's does.
+        if matches!(editing, Some(SessionSpec::CanSimulator(_))) {
+            client.kind = simulator.kind;
+            client.port.clone_from(&simulator.port);
+            client.serial_baud.clone_from(&simulator.serial_baud);
+            client.device.clone_from(&simulator.device);
+            client.channel.clone_from(&simulator.channel);
+            client.ifname.clone_from(&simulator.ifname);
+            client.bitrate = simulator.bitrate;
+            client.data_bitrate = simulator.data_bitrate;
+        }
         let text = InputKind::Text;
         Self {
             kind: client.kind,
@@ -111,7 +122,15 @@ impl CanFields {
     pub fn simulator_form(&self, name: String, cx: &App) -> CanSimulatorForm {
         CanSimulatorForm {
             name,
+            kind: self.kind,
             bus: Self::text(&self.sim_bus, cx),
+            port: Self::text(&self.port, cx),
+            serial_baud: Self::text(&self.serial_baud, cx),
+            device: Self::text(&self.device, cx),
+            channel: Self::text(&self.channel, cx),
+            ifname: Self::text(&self.ifname, cx),
+            bitrate: self.bitrate,
+            data_bitrate: self.data_bitrate,
             fd: self.fd,
         }
     }

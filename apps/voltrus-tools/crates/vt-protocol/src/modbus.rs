@@ -317,12 +317,30 @@ pub struct ModbusSlaveSpec {
     /// Registers in the image when no template sets the size, at most
     /// [`Self::MAX_PLAIN_REGISTERS`].
     pub registers: u16,
+    /// Answer Modbus RTU as a slave on this serial port (a USB-RS485
+    /// adapter on a bus with a real master) instead of listening on TCP;
+    /// `bind` and `port` are kept for switching back. Always 8 data bits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial: Option<SerialLink>,
 }
 
 impl ModbusSlaveSpec {
     /// Largest plain register image: every register becomes a point with its
     /// own history, so the image stays a size the app can chart.
     pub const MAX_PLAIN_REGISTERS: u16 = 2_000;
+
+    /// The TCP port it listens on; `None` on a serial port.
+    pub fn tcp_port(&self) -> Option<u16> {
+        self.serial.is_none().then_some(self.port)
+    }
+
+    /// Where masters reach it: `127.0.0.1:5020`, or `/dev/ttyUSB0 9600 8N1`.
+    pub fn address(&self) -> String {
+        match &self.serial {
+            Some(serial) => ModbusLink::Rtu(serial.clone()).to_string(),
+            None => crate::host_port(&self.bind, self.port),
+        }
+    }
 }
 
 impl Default for ModbusSlaveSpec {
@@ -333,6 +351,7 @@ impl Default for ModbusSlaveSpec {
             unit_id: 1,
             template: None,
             registers: 200,
+            serial: None,
         }
     }
 }

@@ -153,6 +153,7 @@ fn simulator(bus: &str) -> SessionSpec {
     SessionSpec::CanSimulator(CanSimulatorSpec {
         bus: bus.to_owned(),
         fd: true,
+        ..CanSimulatorSpec::default()
     })
 }
 
@@ -470,5 +471,101 @@ fn a_missing_adapter_is_retried_and_one_simulator_plays_per_bus() {
         e.other.iter().any(|kind| {
             matches!(kind, EventKind::CanAdapters(Ok(found)) if found.virtual_buses.contains(&bus))
         })
+    });
+}
+
+/// The genset on a real adapter that is missing: retried like a client's,
+/// and its controls refuse writes until it opens.
+#[test]
+fn a_simulator_waits_for_its_adapter() {
+    let mut engine = Engine::start();
+    engine.send(Command::Open {
+        session: SIMULATOR,
+        spec: SessionSpec::CanSimulator(CanSimulatorSpec {
+            adapter: Some(CanAdapter::Slcan {
+                port: "/dev/voltrus-no-such-adapter".into(),
+                serial_baud: 115_200,
+            }),
+            ..CanSimulatorSpec::default()
+        }),
+    });
+    engine.until("a retry", |e| {
+        matches!(e.simulator.state(), Some(SessionState::Reconnecting { .. }))
+    });
+    assert!(
+        engine.simulator.point("Throttle").is_some(),
+        "its points show meanwhile"
+    );
+    engine.send(Command::Write {
+        session: SIMULATOR,
+        point: 1,
+        value: 50.0,
+    });
+    engine.until("the refusal", |e| !e.simulator.written.is_empty());
+    assert!(engine.simulator.written[0].1.is_err());
+    engine.send(Command::Close { session: SIMULATOR });
+    engine.until("closed", |e| {
+        e.simulator.state() == Some(&SessionState::Closed { error: None })
+    });
+}
+
+/// The genset on a SocketCAN interface (the host's vcan0, when it is up), a
+/// client on the same interface: what a real node on a real bus sees, frames
+/// both ways, commands acting on the machine.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_simulator_plays_on_socketcan_for_a_client_on_the_same_interface() {
+    let up = std::fs::read_to_string("/sys/class/net/vcan0/flags")
+        .ok()
+        .and_then(|flags| u32::from_str_radix(flags.trim().trim_start_matches("0x"), 16).ok())
+        .is_some_and(|flags| flags & 1 != 0);
+    if !up {
+        eprintln!("skipped: no vcan0 that is up");
+        return;
+    }
+    let vcan0 = CanAdapter::Socketcan {
+        ifname: "vcan0".into(),
+    };
+    let spec = CanSimulatorSpec {
+        adapter: Some(vcan0.clone()),
+        ..CanSimulatorSpec::default()
+    };
+    let client = spec
+        .in_app_client()
+        .expect("a client on the same interface");
+    assert_eq!(client.adapter, vcan0);
+    let mut engine = Engine::start();
+    engine.send(Command::Open {
+        session: SIMULATOR,
+        spec: SessionSpec::CanSimulator(spec),
+    });
+    engine.until("the simulator on vcan0", |e| {
+        matches!(e.simulator.state(), Some(SessionState::Listening { address }) if address.contains("vcan0"))
+    });
+    engine.send(Command::Open {
+        session: CLIENT,
+        spec: SessionSpec::CanClient(client),
+    });
+    engine.until("the engine speed decoded by the client", |e| {
+        e.client.value("EngineSpeed").is_some()
+    });
+    engine.send(Command::Can {
+        session: CLIENT,
+        request: CanRequest::SendMessage {
+            message: "ThrottleCommand".into(),
+            signals: vec![("Throttle".into(), 72.5)],
+        },
+    });
+    engine.until("the throttle at 72.5", |e| {
+        e.simulator.value("Throttle") == Some(72.5)
+    });
+    engine.until("both directions in the simulator's trace", |e| {
+        e.simulator.traffic.iter().any(|frame| {
+            frame.direction == Direction::Rx && frame.summary.contains("ThrottleCommand")
+        }) && e
+            .simulator
+            .traffic
+            .iter()
+            .any(|frame| frame.direction == Direction::Tx && frame.summary.contains("EEC1"))
     });
 }

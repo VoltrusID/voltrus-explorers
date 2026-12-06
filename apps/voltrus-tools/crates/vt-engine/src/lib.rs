@@ -256,7 +256,7 @@ async fn run(commands: async_channel::Receiver<Command>, events: async_channel::
                     previous.close(&mut closing);
                 }
                 let port = match &spec {
-                    SessionSpec::ModbusSlave(slave) => Some(slave.port),
+                    SessionSpec::ModbusSlave(slave) => slave.tcp_port(),
                     SessionSpec::MqttBroker(broker) => Some(broker.port),
                     SessionSpec::BacnetDevice(device) => Some(device.port),
                     SessionSpec::NatsServer(server) => Some(server.port),

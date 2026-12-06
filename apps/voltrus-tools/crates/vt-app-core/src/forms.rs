@@ -384,8 +384,14 @@ impl MasterForm {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlaveForm {
     pub name: String,
+    /// TCP listens on `bind`:`port`; RTU answers on the serial port.
+    pub transport: Transport,
     pub bind: String,
     pub port: String,
+    /// RTU: the port, parity and stop bits (`baud` is the field's text;
+    /// RTU is always 8 data bits).
+    pub serial: SerialLink,
+    pub baud: String,
     pub unit_id: String,
     pub template: Option<String>,
     pub registers: String,
@@ -393,10 +399,18 @@ pub struct SlaveForm {
 
 impl SlaveForm {
     pub fn from_spec(name: &str, spec: &ModbusSlaveSpec) -> Self {
+        let serial = spec.serial.clone().unwrap_or_default();
         Self {
             name: name.to_owned(),
+            transport: if spec.serial.is_some() {
+                Transport::Rtu
+            } else {
+                Transport::Tcp
+            },
             bind: spec.bind.clone(),
             port: spec.port.to_string(),
+            baud: serial.baud.to_string(),
+            serial,
             unit_id: spec.unit_id.to_string(),
             template: spec.template.clone(),
             registers: spec.registers.to_string(),
@@ -405,18 +419,51 @@ impl SlaveForm {
 
     pub fn build(&self) -> Result<(String, ModbusSlaveSpec), FormError> {
         let name = name(&self.name)?;
+        let serial = match self.transport {
+            Transport::Tcp => None,
+            Transport::Rtu => {
+                let port = self.serial.port.trim();
+                if port.is_empty() {
+                    return Err(error(
+                        Field::SerialPort,
+                        "Choose the serial port the masters poll, e.g. a USB-RS485 adapter",
+                    ));
+                }
+                Some(SerialLink {
+                    port: port.to_owned(),
+                    baud: number(&self.baud, Field::Baud, "Baud rate", 300, 4_000_000)?,
+                    // RTU is 8 data bits; 7 is the ASCII mode's.
+                    data_bits: 8,
+                    ..self.serial.clone()
+                })
+            }
+        };
         // IPv6 addresses may come bracketed, as in URLs; the spec keeps the
-        // bare address and the engine brackets it when it listens.
+        // bare address and the engine brackets it when it listens. A serial
+        // simulator keeps its TCP settings for switching back, checked or not.
         let bind = self.bind.trim();
         let bare = bind
             .strip_prefix('[')
             .and_then(|inner| inner.strip_suffix(']'))
             .unwrap_or(bind);
-        let Ok(ip) = bare.parse::<std::net::IpAddr>() else {
-            return Err(error(
-                Field::Bind,
-                "Listen on an IP address, e.g. 127.0.0.1, 0.0.0.0 or ::",
-            ));
+        let (bind, port) = match (bare.parse::<std::net::IpAddr>(), &serial) {
+            (Ok(ip), None) => (
+                ip.to_string(),
+                number(&self.port, Field::Port, "Port", 1, u16::MAX)?,
+            ),
+            (Err(_), None) => {
+                return Err(error(
+                    Field::Bind,
+                    "Listen on an IP address, e.g. 127.0.0.1, 0.0.0.0 or ::",
+                ));
+            }
+            (ip, Some(_)) => {
+                let defaults = ModbusSlaveSpec::default();
+                (
+                    ip.map_or(defaults.bind, |ip| ip.to_string()),
+                    self.port.trim().parse().unwrap_or(defaults.port),
+                )
+            }
         };
         let most = if self.template.is_some() {
             u16::MAX
@@ -426,11 +473,12 @@ impl SlaveForm {
         Ok((
             name,
             ModbusSlaveSpec {
-                bind: ip.to_string(),
-                port: number(&self.port, Field::Port, "Port", 1, u16::MAX)?,
+                bind,
+                port,
                 unit_id: number(&self.unit_id, Field::UnitId, "Unit ID", 1, 247)?,
                 template: self.template.clone(),
                 registers: number(&self.registers, Field::Registers, "Registers", 1, most)?,
+                serial,
             },
         ))
     }
@@ -532,6 +580,42 @@ mod tests {
         }
         slave.bind = "[127.0.0.1".into();
         assert_eq!(slave.build().unwrap_err().field, Field::Bind);
+    }
+
+    #[test]
+    fn simulators_answer_rtu_on_a_serial_port() {
+        use vt_protocol::Parity;
+        let mut slave = SlaveForm::from_spec("Sim", &ModbusSlaveSpec::default());
+        slave.transport = Transport::Rtu;
+        assert_eq!(slave.build().unwrap_err().field, Field::SerialPort);
+        slave.serial.port = " /dev/ttyUSB0 ".into();
+        slave.serial.parity = Parity::Even;
+        slave.serial.data_bits = 7;
+        slave.baud = "19200".into();
+        // The TCP settings don't matter on a serial port.
+        slave.bind = "not an address".into();
+        let (_, spec) = slave.build().expect("an RTU simulator");
+        let serial = spec.serial.clone().expect("a serial port");
+        assert_eq!(
+            (
+                serial.port.as_str(),
+                serial.baud,
+                serial.data_bits,
+                serial.parity
+            ),
+            ("/dev/ttyUSB0", 19_200, 8, Parity::Even)
+        );
+        assert_eq!(spec.tcp_port(), None);
+        assert_eq!(spec.address(), "/dev/ttyUSB0 19200 8E1");
+        // The form opens the way it was saved.
+        let again = SlaveForm::from_spec("Sim", &spec);
+        assert_eq!(again.transport, Transport::Rtu);
+        assert_eq!(again.build().expect("valid").1, spec);
+        slave.baud = "100".into();
+        assert_eq!(slave.build().unwrap_err().field, Field::Baud);
+        slave.baud = "9600".into();
+        slave.unit_id = "0".into();
+        assert_eq!(slave.build().unwrap_err().field, Field::UnitId);
     }
 
     #[test]

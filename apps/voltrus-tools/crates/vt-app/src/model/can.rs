@@ -224,8 +224,14 @@ impl AppModel {
         let Some(editor) = self.editor_mut() else {
             return;
         };
+        if editor.kind == EditorKind::CanSimulator && editor.editing.is_none() {
+            // A new simulator plays on a free virtual bus unless told otherwise.
+            editor.can.kind = CanAdapterKind::Virtual;
+            let field = editor.can.sim_bus.clone();
+            field.update(cx, |input, cx| input.set_text(bus, cx));
+        }
         match editor.kind {
-            EditorKind::CanClient => {
+            EditorKind::CanClient | EditorKind::CanSimulator => {
                 let task = cx.spawn(async move |this, cx| {
                     loop {
                         if this
@@ -240,10 +246,6 @@ impl AppModel {
                 editor.can._refresh = Some(task);
                 self.list_can_adapters(cx);
             }
-            EditorKind::CanSimulator if editor.editing.is_none() => {
-                let field = editor.can.sim_bus.clone();
-                field.update(cx, |input, cx| input.set_text(bus, cx));
-            }
             _ => {}
         }
     }
@@ -255,7 +257,11 @@ impl AppModel {
         let Some(editor) = self.editor_mut() else {
             return;
         };
-        if editor.kind != EditorKind::CanClient || editor.can.request.is_some() {
+        if !matches!(
+            editor.kind,
+            EditorKind::CanClient | EditorKind::CanSimulator
+        ) || editor.can.request.is_some()
+        {
             return;
         }
         editor.can.request = Some(request);
@@ -392,7 +398,9 @@ impl AppModel {
             .connections
             .iter()
             .filter_map(|saved| match &saved.spec {
-                SessionSpec::CanSimulator(simulator) => Some(simulator.bus.as_str()),
+                SessionSpec::CanSimulator(simulator) if simulator.hardware().is_none() => {
+                    Some(simulator.bus.as_str())
+                }
                 _ => None,
             })
             .collect();
@@ -450,17 +458,20 @@ impl AppModel {
     // ── Simulators and the demo ───────────────────────────────────────────
 
     /// After a new CAN simulator is saved: a client decoding it, side by
-    /// side.
+    /// side, where the app can open its bus a second time.
     pub(super) fn add_can_client(
         &mut self,
         name: &str,
         simulator: &CanSimulatorSpec,
         cx: &mut Context<Self>,
     ) {
-        let client = self.workspace.add_connection(
-            format!("{name} client"),
-            SessionSpec::CanClient(simulator.client()),
-        );
+        // An SLCAN or gs_usb adapter is the simulator's alone.
+        let Some(client) = simulator.in_app_client() else {
+            return;
+        };
+        let client = self
+            .workspace
+            .add_connection(format!("{name} client"), SessionSpec::CanClient(client));
         self.workspace
             .split(client, Axis::Horizontal, PaneView::Points);
         self.connect(client, cx);
