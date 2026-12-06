@@ -162,28 +162,104 @@ generic sessions, TLS, SECS-I (serial), and every other stream (3, 4, 14, 16, 17
   the right values, alarms set/clear/enable/list, remote commands, process program list, terminal
   display, S9 errors, equipment-initiated S1F13 with retry, active-mode simulator with T5
   reconnect, model changes while running, log stream).
-- **Third-party cross-check**, run once with
-  [bparzella/secsgem](https://github.com/bparzella/secsgem) 0.3.0 (installed into a temporary
-  virtualenv, deleted afterwards; nothing of it is in this repository):
-  - *secsgem as host, this simulator as equipment* (simulator in `--run` mode): S1F13/S1F14 in both
-    directions, S1F1, S1F3, S1F11, S2F13, S2F29, S2F15 (accepted, out of range = `EAC` 3, unknown =
-    `EAC` 1), S7F19, S1F15, S1F17 (`ONLACK` 0 then 2), `subscribe_collection_event` (S2F33, S2F35,
-    S2F37) followed by decoded S6F11 reports with the right values, S2F41 STOP/START/unknown
-    (`HCACK` 0/0/1), S5F5, S5F3 then a received S5F1, S10F3. All 21 checks passed.
-  - *this host against secsgem as equipment* (`GemEquipmentHandler` with two SVs, one EC with a range,
-    two events, one alarm and a remote command): S1F13 both ways, S1F1, S1F3, S1F11, S2F13, S2F29, S2F15
-    (accepted, out of range, unknown), S2F33, S2F35, S2F37 then a received S6F11 with both SV values, S5F3
-    (known and unknown alarm), S5F5, a received S5F1 (which secsgem sends without the W-bit), S2F41
-    (`HCACK` 4 for the registered command, 1 for an unknown one, 3 for a bad parameter). All 21
-    checks passed; S1F17, S1F15 and S1F17 were also sent and answered (printed, not asserted). S7F19 and S10F3, which secsgem's equipment does not implement,
-    came back as `S9(UnrecognizedFunction)`, as intended.
-  - What it showed: secsgem leaves the W-bit clear on S5F3, S5F1 and some others and still waits
+- **Interop with independent stacks**: see [Interop matrix](#interop-matrix) below. Automated in CI
+  since 2026-12-06 (`interop/run.sh`, `.github/workflows/secsgem-interop.yml`). Before that, the
+  secsgem pairing was run once by hand (2026-11, 21 + 21 checks, all passed).
+  - What the secsgem pairing showed: secsgem leaves the W-bit clear on S5F3, S5F1 and some others and still waits
     for the reply, so both sides here answer recognized primaries without the W-bit too (a reply nobody
     expects is harmless; a missing one is a hang). When both sides send S1F13 at once secsgem logs
     "unexpected function s01f14" and carries on. secsgem encodes EC min/max as I8 and equipment
     constant values as the type declared in Python; this crate returns whatever type arrives.
 - **Not verified:** anything against real equipment or a commercial host, the exact wording of
   any SEMI document, Windows/macOS runs (the tests ran on Linux).
+
+## Interop matrix
+
+Run on 2026-12-06 with `crates/mt-secsgem/interop/run.sh` (Linux, JDK 21, Python 3.12) and in CI on every
+change to this crate. Versions: **mt-secsgem 2.0.0** (this workspace); **secs4java8** commit
+[`66aca24`](https://github.com/kenta-shimizu/secs4java8/commit/66aca24d09f24540413f07b671f2ff55f5f25502)
+(2024-05-06; the project has no releases) with one race fix applied (see `interop/README.md`);
+**bparzella/secsgem 0.3.0** from PyPI, unchanged. What each peer contributes, and the equipment
+profile both third-party equipments implement, are in [`interop/README.md`](interop/README.md).
+
+Pass = the check ran against the other stack and the answer was the documented one (values compared,
+not just "a reply came"). "n/a" = the check does not apply to that pairing.
+
+### Their equipment, our host (`GemHost`)
+
+| Check | secs4java8 equipment | secsgem equipment |
+| --- | --- | --- |
+| HSMS connect + Select | pass | pass |
+| S1F13/S1F14 establish communications (`COMMACK` 0, `MDLN`) | pass | pass |
+| S1F3/S1F4 status variables (U4 and ASCII values) | pass | pass |
+| S1F11/S1F12 SV names and units | pass | pass |
+| S2F13/S2F14 equipment constants | pass | pass |
+| S2F29/S2F30 EC names, min, max, units | pass | pass |
+| S2F15/S2F16 EC write, accepted and read back | pass | pass |
+| S2F15/S2F16 out of range (`EAC` 3, value unchanged) | pass | pass |
+| S2F15/S2F16 unknown ECID (`EAC` 1) | pass | pass |
+| S2F33/S2F34 define report | pass | pass |
+| S2F35/S2F36 link report to two events | pass | pass |
+| S2F37/S2F38 enable events | pass | pass |
+| S5F3/S5F4 enable alarm | pass | pass |
+| S2F41/S2F42 START with `PPID` (`HCACK` 0, or 4 from secsgem) | pass | pass |
+| S6F11 on START, report values checked (S6F12 sent) | pass | pass |
+| S5F1 alarm set (S5F2 sent) | pass | pass |
+| S5F5/S5F6 alarm list shows it set | pass | pass |
+| S2F41 STOP, then S6F11 with the new values | pass | pass |
+| S5F1 alarm cleared | pass | pass |
+| S2F41 unknown command (`HCACK` 1) | pass | pass |
+| Link loss (equipment drops TCP) noticed | pass | pass |
+| Reconnect, Select, S1F13 and S1F3 again | pass (with the race fix) | pass |
+| **Total** | **23/23** | **23/23** |
+
+### Our equipment simulator, their host
+
+| Check | secs4java8 host | secsgem host |
+| --- | --- | --- |
+| HSMS connect + Select | pass | pass |
+| Equipment-initiated S1F13 after Select, answered by the host | pass | n/a (GemHostHandler answers it internally) |
+| S1F13/S1F14 from the host (`COMMACK` 0, `MDLN`) | pass | pass |
+| S1F3/S1F4 status variables | pass | pass |
+| Remote control state: `ControlState` SV is 5 (online remote) | pass | pass |
+| S1F11/S1F12 SV names and units | pass | pass |
+| S2F13/S2F14 equipment constants | pass | pass |
+| S2F29/S2F30 EC name, min, max | pass | pass |
+| S2F15/S2F16 EC write, accepted and read back | pass | pass |
+| S2F15/S2F16 out of range (`EAC` 3, value unchanged) | pass | pass |
+| S2F15/S2F16 unknown ECID (`EAC` 1) | pass | pass |
+| S2F33/S2F34 define report | pass | pass |
+| S2F35/S2F36 link report | pass | pass |
+| S2F37/S2F38 enable events | pass | pass |
+| S5F3/S5F4 enable alarms | pass | pass |
+| S2F41/S2F42 START with `PPID` (`HCACK` 0) | pass | pass |
+| S6F11 ProcessStarted with the report's values | pass | pass |
+| S2F41 STOP (`HCACK` 0), S6F11 ProcessStopped | pass | pass |
+| S2F41 unknown command (`HCACK` 1) | pass | pass |
+| S5F1 alarm report (W-bit set, answered) | pass | pass |
+| S5F5/S5F6 alarm list (ALID as vector / as list) | pass (after the fix below) | pass |
+| S1F15 offline: `OFLACK` 0, `ControlState` 3, START refused (`HCACK` 2) | pass | pass |
+| S1F17 online: `ONLACK` 0, `ControlState` 5 | pass | pass |
+| Host drops the link and reconnects: Select, S1F13, S1F3 | pass | pass |
+| **Total** | **25/25** | **24/24** |
+
+Not covered by any pairing: real equipment, a commercial host, online local (the simulator's
+operator side; no host message selects it), spooling, SECS-I.
+
+### Found by these runs
+
+- **Fixed here:** the simulator answered S5F5 with S9F7 when `ALID` came as one integer vector
+  (`<U4>`, `<U4 [2] 1 3>`), which is how secs4java8-based hosts and many GEM manuals send it; it only took
+  secsgem's list of single ids. It now takes both (test: `sim::handler::tests::alarms`). The host still
+  sends the list form, which secsgem's equipment requires; whether a given real tool takes the list form is
+  not known.
+- **secs4java8 bug, not changed on our side:** a constructor race leaves a session selected with a dead
+  reader (details and the patch in `interop/README.md`). Our host handles it the way a host should: the
+  linktest times out (T6), the connection closes, and it connects again.
+- **secsgem behaviour, not changed on our side:** its equipment marks an alarm set only after the host
+  has answered its S5F1, so an S5F5 sent in that gap still shows it cleared; it ignores the `MDLN` the
+  application would set (only a private field holds it); when both sides send S1F13 at once its host logs
+  "unexpected function s01f14" and carries on.
 
 ### Inferred, not from a source I could check
 
