@@ -1,0 +1,25 @@
+{
+  "mode": "pdf_rows",
+  "document": { "sha256": "sample", "pages": 64 },
+  "device": { "manufacturer": "ACME", "model": "PM-300 power meter", "numbering": "one_based", "word_order": "big" },
+  "rows": [
+    { "page": 41, "quote": "3000 Current A Float32 A", "register": 3000, "address": 2999, "area": "holding", "name": "Current A", "printed_type": "Float32", "type": "float32", "unit": "A", "verified": true, "confidence": "high", "numbering_assumed": true },
+    { "page": 41, "quote": "3002 Current B Float32 A", "register": 3002, "address": 3001, "area": "holding", "name": "Current B", "printed_type": "Float32", "type": "float32", "unit": "A", "verified": true, "confidence": "high", "numbering_assumed": true },
+    { "page": 41, "quote": "3020 Voltage A-B Float32 V", "register": 3020, "address": 3019, "area": "holding", "name": "Voltage A-B", "printed_type": "Float32", "type": "float32", "unit": "V", "verified": true, "confidence": "high", "numbering_assumed": true },
+    { "page": 42, "quote": "3060 Total Active Power Float32 kW", "register": 3060, "address": 3059, "area": "holding", "name": "Total Active Power", "printed_type": "Float32", "type": "float32", "unit": "kW", "verified": true, "confidence": "high", "numbering_assumed": true },
+    { "page": 42, "quote": "3110 Frequency Float32 Hz", "register": 3110, "address": 3109, "area": "holding", "name": "Frequency", "printed_type": "Float32", "type": "float32", "unit": "Hz", "verified": true, "confidence": "medium", "numbering_assumed": true },
+    { "page": 43, "quote": "3204 Active Energy Delivered Int64 Wh", "register": 3204, "address": 3203, "area": "holding", "name": "Active Energy Delivered", "printed_type": "Int64", "type": null, "unit": "Wh", "verified": true, "confidence": "high", "numbering_assumed": true },
+    { "page": 58, "quote": "1832 Meter status Bitmap", "register": 1832, "address": 1831, "area": "holding", "name": "Meter status", "printed_type": "UInt16", "type": "uint16", "verified": false, "confidence": "medium", "numbering_assumed": true }
+  ],
+  "page_text": [
+    { "n": 41, "text": "Register  Name         Type     Unit\n3000      Current A    Float32  A\n3002      Current B    Float32  A\n3020      Voltage A-B  Float32  V" },
+    { "n": 42, "text": "3060  Total Active Power  Float32  kW\n3110  Frequency  Float32  Hz" },
+    { "n": 43, "text": "3204  Active Energy Delivered  Int64  Wh" },
+    { "n": 58, "text": "" }
+  ],
+  "pages_read": [41, 42, 43, 58],
+  "skipped_pages": [],
+  "unreadable_pages": [],
+  "dropped": { "unverified_quote": 1, "wrong_page": 0, "no_number": 0 },
+  "free_import": true
+}

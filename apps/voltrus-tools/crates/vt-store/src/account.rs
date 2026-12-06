@@ -485,6 +485,47 @@ impl Account {
         }
     }
 
+    /// The assistant's status for a signed-in account, whatever its plan:
+    /// the free AI imports are everyone's (`GET /api/connect/ai/status`).
+    pub fn assist_status(&self) -> Result<crate::ai::AiStatus, crate::ai::AiError> {
+        #[cfg(feature = "connect")]
+        {
+            self.runtime.block_on(self.inner.ai_status())
+        }
+        #[cfg(not(feature = "connect"))]
+        {
+            Err(crate::ai::AiError::SignedOut)
+        }
+    }
+
+    /// A dropped PDF manual's register rows and page text
+    /// (`POST /api/connect/ai/assist/extract`, mode `pdf_rows`). The console
+    /// decides who may (AI Plus, grandfathered Pro, or a free import) and
+    /// counts it. `pdf` goes base64 in the JSON body.
+    pub fn assist_extract(
+        &self,
+        name: &str,
+        pdf: &[u8],
+    ) -> Result<serde_json::Value, crate::ai::AiError> {
+        #[cfg(feature = "connect")]
+        {
+            use base64::Engine as _;
+            let payload = serde_json::json!({
+                "mode": "pdf_rows",
+                "pdf": {
+                    "name": name,
+                    "data": base64::engine::general_purpose::STANDARD.encode(pdf),
+                },
+            });
+            self.runtime.block_on(self.inner.assist_extract(&payload))
+        }
+        #[cfg(not(feature = "connect"))]
+        {
+            let _ = (name, pdf);
+            Err(crate::ai::AiError::SignedOut)
+        }
+    }
+
     /// One register-map lookup (see [`crate::ai`]). Asks the server nothing
     /// unless `entitlements` allow cloud services at `now`: an active
     /// subscription or Team seat.
@@ -883,6 +924,15 @@ mod client {
                 .await
                 .map_err(ai_error)?;
             Ok(crate::ai::AiStatus::from_json(&value))
+        }
+
+        pub async fn assist_extract(
+            &self,
+            payload: &serde_json::Value,
+        ) -> Result<serde_json::Value, crate::ai::AiError> {
+            mt_connect_core::ai::run(&self.session, "assist_extract", payload)
+                .await
+                .map_err(ai_error)
         }
 
         pub async fn register_map(
