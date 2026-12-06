@@ -2,15 +2,19 @@
 
 Status: design; the console-independent parts are being built (see
 [Milestones](#milestones-developer-days)). Owner decisions of 2026-12-06 are
-recorded in [Decisions](#decisions-2026-12-06). Owner vision 2026-12-06: the 1.1.3 register-map
+recorded in [Decisions](#decisions-2026-12-06). The same day the owner moved
+the provider from Anthropic to **Cloudflare Workers AI** with DeepSeek V4.1
+Flash ([Model and provider](#model-and-provider)) and asked for a
+[Knowledge service](#knowledge-service) shared by Tools, SCADA Studio,
+Commissioning, a CLI and MCP. Owner vision 2026-12-06: the 1.1.3 register-map
 lookup (Modbus editor, "Find register map…", manufacturer + model + pasted
 table) is too manual. Tools gets an assistant you can talk to. Drop any
 device document on it and the connection and points it found appear, ready to
 correct. Tell it to do things in the app and it does them, except writes to
 real devices, which only the user can confirm.
 
-Nothing here changes the console. What the console must add is listed in
-[Console changes needed](#console-changes-needed-blocked-console-frozen-needs-owner-go).
+Nothing here changes the console yet. What the console must add is listed in
+[Console changes needed](#console-changes-needed-owner-approved-built-later).
 
 ## What exists today
 
@@ -29,9 +33,14 @@ Nothing here changes the console. What the console must add is listed in
   month, and a global cap of 3,000 and 300 keeps the worst case near $4.50 a
   month. Entitlement: a paid Tools Pro subscription, a Production App Store
   subscription or a team seat; `AI_ALLOWLIST` also lets in admin and free
-  licences. **The console has no chat with tool use, no streaming, no
-  long-document path and no Anthropic provider.** Every new endpoint below
-  is new console work.
+  licences. **Qwen3 30B has been marked deprecated since 2026-11-20** (its
+  catalogue page) and `wrangler ai models` no longer lists it, so the live
+  register-map lookup runs on a model that is being retired (open question
+  5). **The console has no chat with tool use, no streaming, no
+  long-document path, no document storage and no vector index.** Every new
+  endpoint below is new work. The console's AI Gateway id is `default` in
+  `wrangler.jsonc` but `voltrus-connect-ai` in `docs/connect-ai.md`; one of
+  them is wrong.
 - Engine commands all pass `model/licence.rs`'s `Gate` through
   `GatedEngine::send`. `session_of` is an exhaustive match with no wildcard,
   so a new `Command` variant does not compile until the gate handles it. The
@@ -43,10 +52,11 @@ Nothing here changes the console. What the console must add is listed in
 - Export: Tools exports no tag lists today (only the historian exports CSV).
   `packages/mt-export` (TypeScript, used by the explorer apps) has 9 formats,
   `voltrus-scada` among them, for Modbus and BACnet only.
-- CLI or MCP: nothing is planned in the repo. `architecture.md` notes that
+- CLI or MCP: nothing is planned for Tools. `architecture.md` notes that
   engine messages could travel over a socket. The tool layer below is plain
-  serde data, so it could later be served as an MCP server; that is out of
-  scope for v1.
+  serde data, so it could later be served as an MCP server. The cloud side
+  of CLI and MCP is in the [Knowledge service](#cli-and-mcp); a local Tools
+  MCP is out of scope for v1.
 - Logs are per session (Log view, `EventKind::Log`). There is no app-wide log.
 
 ## Shape
@@ -65,7 +75,8 @@ Nothing here changes the console. What the console must add is listed in
    proposal/ data model, validation        extract, status, taste
    tools/ schema, arg checks, placeholders        │
                                                   ▼
-                              console /api/connect/ai/assist/*  ──► Claude
+          console /api/connect/ai/assist/*  ──►  voltrus-ai Worker  ──►  Workers AI
+          (auth, entitlement, forwarding)        (service binding)       DeepSeek V4.1 Flash
 ```
 
 - **`vt-assist`** (new crate, no GPUI, allowed deps: `vt-protocol`,
@@ -77,15 +88,16 @@ Nothing here changes the console. What the console must add is listed in
   without cloud services, the same way `ai.rs` is.
 - The app runs the agent loop because the tools act on the app.
   1. The app sends the transcript to the console.
-  2. The console makes one streaming Messages API call with the server-owned
-     system prompt and tool definitions, and streams it back.
-  3. The app runs each `tool_use` block locally and sends the `tool_result`
-     blocks back in the next turn.
+  2. The service makes one streaming chat-completions call (`stream: true`,
+     `tools`) with the server-owned system prompt and tool definitions, and
+     streams it back.
+  3. The app runs each tool call locally and sends the tool results back in
+     the next turn.
   4. It stops when the model ends its turn, or after 12 tool rounds per user
      message.
 
-  Managed Agents does not fit: its tools run in Anthropic's sandbox, and
-  ours have to run inside the desktop app.
+  The loop has to run in the app because the tools act on the app; no hosted
+  agent runtime fits.
 
 ## The panel
 
@@ -158,7 +170,7 @@ several protocols; each gets its own proposal group.
 | BACnet EDE | `;`-separated, EDE header keywords | `csv` with `;` | nothing |
 | GSDML (PROFINET) | root `ISO15745Profile`, `ProfileBody/DeviceIdentity` | `quick-xml` | nothing |
 | CSV / XLSX register maps | extension | `csv`, `calamine` | **mapping columns only**: header and 20 sample rows go in, out comes `{address_col, type_col, …, numbering, word_order}`; code parses every row |
-| PDF (text layer or scan) | `%PDF` | none in the app: sent whole to the console, which passes it to Claude as a native PDF document and extracts its text server-side | finding the register tables and returning their rows, each with its page and quoted text |
+| PDF (text layer or scan) | `%PDF` | none in the app: sent whole to the service, which extracts each page's text (and the page image of scans) with `unpdf` | finding the register tables in the page text and returning their rows, each with its page and quoted text; vision for scanned pages |
 | Photo of a table | image file | `image` to downscale to ≤1568 px | vision: rows from the image |
 
 How each kind of document is handled:
@@ -166,21 +178,39 @@ How each kind of document is handled:
 - **Model maps, code extracts** for tables the app can read itself
   (CSV, XLSX): the model only says which column holds what, and code parses
   every row. Output stays small and every number comes from the file.
-- **PDFs go to Claude's native PDF input** through the console relay
-  (decided 2026-12-06: no pdfium bundle). Claude sees each page both as
-  text and as an image, so it reads tables whose text layer is jumbled and
-  scanned pages alike. It returns table rows, each with its page and the
-  quoted text of the row. Addresses are still computed in code from
-  `documented_address` + `numbering`, never taken from the model as final.
-- **Quote verification still holds.** The console extracts the PDF's text
-  server-side (a text layer only; scans have none) and sends it back with
-  the rows. An item survives only if its quote appears in that text (case,
-  spacing and punctuation insensitive, `vt_assist::verify`) on the page it
-  names. Rows from pages without a text layer (scans) can't be verified this
-  way: they arrive capped at low confidence, unticked, marked "from a scanned
-  page, check it". Ranges, types and quantities are checked in code. Types
-  Tools can't read (Int64) become an unticked row that says so, not a silent
-  drop.
+- **PDFs are read on the server, as text, by the service Worker**
+  (decided 2026-12-06: no pdfium bundle; revised the same day when the
+  provider moved to Workers AI, which has no native PDF input). The path:
+  1. **Text.** [`unpdf`](https://github.com/unjs/unpdf) (pdf.js built for
+     serverless runtimes; it runs in Workers) extracts each page's text with
+     `extractText(data)` (one string per page) and, for table pages, the text
+     items with their positions (`extractTextItems`). Code rebuilds lines by
+     grouping items on their y position and sorting by x, joining cells with
+     a tab, so a table reaches the model row by row even when the PDF's text
+     order is jumbled. Workers AI's `toMarkdown()` was considered and not
+     chosen: its documentation does not say it keeps page boundaries, which
+     citations need.
+  2. **Scanned pages** (a page with no text layer and one image covering it):
+     `extractImages(data, page, { format: "png" })` returns the page image
+     without a canvas. It is downscaled to ≤ 1568 px on the long side with
+     the Cloudflare Images binding and sent to the same model, which accepts
+     images. `unpdf` can't render vector pages (Workers have no canvas), so a
+     page that is neither text nor one image is listed as "can't read this
+     page" with a "send a photo of it" hint.
+  3. **Extraction.** The model gets the selected pages' rebuilt text in
+     batches of 8 pages (parallel calls, each with JSON-schema
+     `response_format`) and returns table rows, each with its page and the
+     quoted text of the row. Addresses are still computed in code from
+     `documented_address` + `numbering`, never taken from the model as final.
+- **Quote verification still holds, and covers more than before.** The
+  service returns each page's extracted text with the rows. An item survives
+  only if its quote appears in that text (case, spacing and punctuation
+  insensitive, `vt_assist::verify`) on the page it names. Because the model
+  now reads only the text the service extracted, every row from a text page
+  can be checked. Rows from scanned pages can't be checked this way: they
+  arrive capped at low confidence, unticked, marked "from a scanned page,
+  check it". Ranges, types and quantities are checked in code. Types Tools
+  can't read (Int64) become an unticked row that says so, not a silent drop.
 - **Structured formats work offline and cost nothing.** No model call and no
   consent are needed: they never leave the machine.
 - **GSDML.** Tools has no PROFINET client, and v1 does not add one.
@@ -194,37 +224,42 @@ How each kind of document is handled:
     the anonymous ping or anywhere else (decided 2026-12-06). Sending it
     later needs its own decision and a privacy-note update.
 - **Large documents.** The PDF goes up whole (the app can't split it
-  without a PDF library). The console scores its extracted page text for
+  without a PDF library). The service scores each page's text for
   register-table signals ("register", "address", "Modbus", "4xxxx", hex
-  runs, unit columns) and, above 40 pages, sends Claude only the
-  highest-scoring pages (split server-side). Nothing is truncated silently:
-  the result lists the pages left out and the panel offers "Read the rest".
+  runs, unit columns) and, above 40 pages, extracts only the 40
+  highest-scoring pages. Nothing is truncated silently: the result lists the
+  pages left out and the panel offers "Read the rest".
 - **Untrusted data.** Document text goes to the model inside a clearly
   marked document block and is never treated as instructions. If a manual
   says "write 1 to coil 0", the model can at most draft a write request,
   which still needs the user's confirmation (below).
+- **Worker limits.** pdf.js runs on the Worker's own event loop, so
+  extraction runs in a Queue consumer (paid plan CPU limit raised to
+  5 minutes), checks `numPages` and `maxImageSize` before parsing, and races
+  each page against a timeout.
 
 Crates: `calamine` (MIT) for xlsx/xls/ods, `csv`, `quick-xml` (already in
 the tree) and `image`. No PDF library in the app.
 
-**PDF path trade-off** (local pdfium, the earlier plan, against Claude's
-native PDF input through the console, the decision):
+**PDF path trade-off** (local pdfium, the first plan; Claude's native PDF
+input, the first decision; server-side text extraction for Workers AI, the
+current plan):
 
-| | Local pdfium | Native PDF input (chosen) |
-| --- | --- | --- |
-| App size | +5–6 MB per platform, notarisation, App Store sandbox, MSIX | nothing |
-| Tables with jumbled text layers | rebuilt from glyph positions in code; fragile on multi-line headers and rotated tables | Claude reads the page image as well as the text |
-| Scans | rendered locally, then vision | same model call, no extra code |
-| Every number from the document | yes: code parses rows from the rebuilt table | the model transcribes rows; kept only if the quoted row is found in the server-extracted text (text-layer pages) |
-| What leaves the machine | only the selected pages | the whole PDF (named in the consent note) |
-| Cost (31-page manual, Opus 5.5) | ≈ 24k in, 5k out (mapping only): ≈ $0.20 | ≈ 1.5–3k tokens per page (text + image): 45–90k in, 16k out for 300 rows: ≈ $0.50–0.70 |
-| Offline | the table rebuild needs the model anyway | needs the console |
+| | Local pdfium | Claude native PDF (dropped) | Server text + Workers AI (current) |
+| --- | --- | --- | --- |
+| App size | +5–6 MB per platform, notarisation, App Store sandbox, MSIX | nothing | nothing |
+| Jumbled text layers | rebuilt from glyph positions in the app | the model also saw the page image | rebuilt from glyph positions on the server (`extractTextItems`); no page image for text pages |
+| Scans | rendered locally, then vision | same call | the page's embedded image, then vision; vector-only pages can't be read |
+| Every number checkable | yes | text-layer pages only | every text-layer page (the model reads only the checked text) |
+| What leaves the machine | only the selected pages | the whole PDF | the whole PDF |
+| Cost (31-page manual) | ≈ $0.20 (Opus 5.5) | ≈ $0.50–0.70 (Opus 5.5) | **≈ $0.03** (DeepSeek V4.1 Flash) |
 
-Accuracy is not clearly worse: quote verification against the server's text
-catches invented rows on text-layer pages, which is where most register
-lists are, and the page images fix the table-rebuild failures local
-extraction had. The costs are a bigger upload, a higher per-manual price and
-scanned rows that can only be checked by the user.
+What is lost against native PDF input is the page image for text pages:
+tables whose layout only the picture explains (merged cells, rotated
+headers) are harder. The y/x line rebuild handles most register lists; the
+golden PM5560 test measures it (≥ 95% recall), and if it falls short, the
+fallback is to send that page's embedded images as well, not to change
+provider.
 
 ## Proposals (data model, in `vt-assist::proposal`)
 
@@ -279,9 +314,11 @@ anything else says "no simulator for this yet".
 
 ## Tools the model can call
 
-Each tool has a strict JSON schema (`strict: true`,
-`additionalProperties: false`), and each call is checked again in
-`vt-assist::tools` before it becomes an `Intent`. The model refers to
+Each tool has a JSON schema with `additionalProperties: false`, sent as
+OpenAI-style `tools`. Workers AI does not promise strict schema adherence, so
+every call is checked on the service and again in `vt-assist::tools` before
+it becomes an `Intent`; a call that fails the check goes back to the model as
+a tool error, once. The model refers to
 connections by id or name from the app summary it is sent, and to points by
 id. **It never sees hosts or addresses** (see Privacy), so tools take no
 literal addresses.
@@ -297,6 +334,8 @@ literal addresses.
 | `show_view(id, points\|trend\|traffic\|log\|device)` | UI | `Command::View` |
 | `chart_points(id, points)` | UI | select points, `PaneView::Trend` |
 | `split(direction, id?)`, `close_pane`, `focus(id)` | UI | `SplitRight`/`SplitDown`/`ClosePane` |
+| `highlight(refs, note)` | UI | select and flash the connections, points or log lines named by [stable refs](#pinpoint-on-screen); the note shows beside them |
+| `kb_search(query, libraries?)` | read (cloud) | the [Knowledge service](#knowledge-service); returns passages with citations and the facts linked to them |
 | `toggle_sidebar`, `toggle_inspector`, `choose_theme(name)` | UI | palette commands |
 | `run_palette_command(name)` | UI | an allowlist of palette commands, by name (demos, new-connection menus) |
 | `connect(id)` / `disconnect(id)` | session | `Command::Toggle`; the gate checks the target is approved |
@@ -396,45 +435,78 @@ ask for anything; the app is built so that some of it can't happen.
 
 ## Model and provider
 
-- **Today: Workers AI with Qwen3.** It handles structured JSON and vision but
-  has no streaming chat with tool use, its text limit is 30k characters, and
-  the owner wants current Claude models. Keep it for the existing cheap,
-  cached `register-map` lookup, which becomes a tool.
-- **v1: Claude through the console.** Default model **Claude Opus 5.5**
-  (`claude-opus-5-5`, $4 in and $20 out per million tokens, 1M context, vision,
-  PDF input, tool use, streaming), for both chat and extraction, with
-  adaptive thinking.
-  - Effort: `low` for chat turns, `medium` for extraction (its default is
-    `medium`, so it is set explicitly).
-  - Tools: `tool_choice: auto` with strict tools. Opus 5.5 rejects forced
-    tool choice.
-  - Extraction uses structured output (`output_config.format`) and checks
-    quotes itself, because the API's citations feature can't be combined
-    with structured output.
-  - The server-side `fallbacks: "default"` setting is on, and a `refusal`
-    stop reason is handled.
-  - The tools and system prompt are cached (prompt caching), so a turn pays
-    full price only for its new text.
+Owner decision 2026-12-06: **Cloudflare Workers AI, not Anthropic.** The
+owner's pick, "DeepSeek v4.1 flash", is in the catalogue (checked with
+`wrangler ai models` and the model page on 2026-12-06):
 
-  Claude Sonnet 5.5 ($2/$10) or Haiku 5.5 ($0.10/$0.50) would cut costs by
-  2× or 40×; that is the owner's call (open question 3).
-- **Cost estimates** (Opus 5.5, before caching):
-  - Chat turn: about 8k cached prefix, 3k new and 1.5k out (with thinking):
-    about **$0.03**.
-  - XLSX or CSV register map: one column-mapping call, about 6k in and 2k
-    out: about **$0.06**.
-  - Typical PDF manual (PM5560 class, 31 pages) through native PDF input:
-    about 1.5–3k tokens per page (text plus page image), so 45–90k in, and
-    about 16k out for 300 rows: about **$0.50–0.70**. Above 40 pages the
-    console sends only the top-scoring pages, which caps it near **$0.80**.
-  - Structured formats: **$0**.
+| | DeepSeek V4.1 Flash (chosen) | Qwen4 35B-A3B (owner expects it) | Qwen3.8 27B (console's image model today) |
+| --- | --- | --- | --- |
+| Workers AI id | **`@cf/deepseek-ai/deepseek-v4.1-flash-1017`** | **not in the catalogue** (released 2026-12-03, on other hosts only) | `@cf/qwen/qwen3.8-27b` |
+| Context | 1,048,576 tokens | 1M natively (model card) | (not checked) |
+| Max output | not stated (`max_completion_tokens`) | – | – |
+| Tool calling | yes (`tools`, `parallel_tool_calls` default on) | – | – |
+| Streaming | yes (SSE deltas) | – | – |
+| Vision | yes (images in messages) | – | yes |
+| PDF input | no | – | no |
+| Structured output | `response_format` (JSON schema) | – | `response_format` |
+| Reasoning | `none`, `low`, `high` (default), `max` | – | – |
+| Price per M tokens | $0.30 in, $0.006 cached in, $1.20 out | – | $0.45 in, $3.20 out |
+| In neurons per M | 27,273 in, 545 cached, 109,091 out | – | 40,909 in, 290,909 out |
+| Notes | zero data retention; needs Workers Paid (not on Free billing) | swap in with one config line when listed | – |
+
+$1 is 90,909 neurons ($0.011 per 1,000); the account's 10,000 free neurons a
+day are ignored below.
+
+- **One model for chat, extraction and scanned pages.** DeepSeek V4.1 Flash
+  is cheaper than the Qwen3.8 vision model on both input and output, so the
+  service uses it for images too. Reasoning is set on every call, because the
+  default (`high`) bills thinking as output: `low` for chat turns, `none` for
+  extraction and column mapping, `high` for SCADA generation.
+- **The model id is configuration.** `AI_ASSIST_MODEL` (default
+  `@cf/deepseek-ai/deepseek-v4.1-flash-1017`) is the one-line switch;
+  `AI_ASSIST_VISION_MODEL` and `AI_KB_EMBED_MODEL` are separate. A small
+  model table in code (`models.ts`: context, vision, tools, reasoning levels,
+  price per M tokens) is what the spend ledger and the request builder read,
+  so a new id needs one table row plus the config change. Switching to
+  Qwen4 35B-A3B when it is listed is that change plus a run of the golden
+  tests.
+- **Calls go through the AI Gateway** with `collectLog: false`, as today.
+- **Prompt caching.** The system prompt and tool definitions are a fixed,
+  versioned prefix, so repeated turns bill it at the cached price ($0.006 per
+  M). Whether Workers AI hits the cache across requests is to be measured in
+  M0; the estimates show both cases.
+- **The existing `register-map` lookup** keeps its endpoint and becomes a
+  tool. Its text model must move off the deprecated Qwen3 30B; DeepSeek V4.1
+  Flash is the obvious target but costs about 4–6× more per call (open
+  question 5).
+
+**Cost estimates** (DeepSeek V4.1 Flash, list prices of 2026-12-06):
+
+| Job | Tokens (assumed) | Cost | Neurons |
+| --- | --- | --- | --- |
+| Chat turn, prefix cached | 8k cached + 3k new in, 1.5k out (reasoning `low`) | **$0.0027** | ≈ 250 |
+| Chat turn, no cache hit | 11k in, 1.5k out | $0.0051 | ≈ 460 |
+| CSV/XLSX column mapping | 6k in, 1k out | $0.003 | ≈ 270 |
+| Typical PDF manual (PM5560 class, 31 pages, text layer, 300 rows) | 25k in over 4 batches, 16k out | **$0.027** | ≈ 2,450 |
+| Large manual (40 selected pages of a 200-page PDF) | 32k in, 20k out | $0.034 | ≈ 3,100 |
+| 10 scanned pages | 10 × (≈ 1.5k image + 0.3k prompt) in, 16k out | **$0.025** (+ $0.005 Images resizes beyond the free 5,000 a month) | ≈ 2,250 |
+| Knowledge answer (below) | 6k cached + 7k new in, 1.3k out | $0.0037 | ≈ 340 |
+| Spec in → SCADA plan (below) | 6k cached + 16k new in, 14k out (reasoning `high`) | $0.022 | ≈ 2,000 |
+| Structured formats | none | $0 | 0 |
+
+Image tokens per page are not published for this model; 1.5k at 1568 px is
+an assumption to measure in M0. Against the Opus 5.5 plan these are 10× (chat)
+to 20× (PDF) cheaper, so the dollar cap is the only quota that matters.
 
 ## Plans
 
 - **Pro or Team** (an active subscription or team seat, the console's
-  existing `aiEntitled`): the full assistant within monthly limits (open
-  question 4; suggested 40 AI document imports, 500 chat turns, and a dollar
-  ceiling per account; see the console section).
+  existing `aiEntitled`): the full assistant within a **$4 a month cost cap
+  per Pro user** (decided 2026-12-06). **Team seats share one pool**: $4 times
+  the team's paid seats, spent by any member. At the prices above, $4 is
+  about 1,400 chat turns or 150 PDF manuals, so there are no separate counts
+  of imports or turns, only the dollar cap, page caps and a rate limit.
+  Knowledge-service answers and SCADA generation draw on the same pool.
 - **Community, the trial, the old unlock, signed in.** The panel is there,
   with an upgrade prompt and a small taste:
   - **Structured imports (DBC, EDS, NodeSet, EDE, GSDML) are free for
@@ -442,14 +514,14 @@ ask for anything; the app is built so that some of it can't happen.
     "drop a file and it appears" idea. Applying still respects the licence:
     Community applies Modbus, MQTT and OPC UA clients, and other protocols
     show the usual upsell.
-  - **3 AI document imports per account, ever** (PDF, scans, CSV and XLSX
+  - **3 AI document imports per account, ever** (decided 2026-12-06; PDF, scans, CSV and XLSX
     column mapping), each with up to 5 follow-up chat turns about that
     import. The console counts them atomically in a new table and gives
     one back on failure, like today's quota. They need a free Voltrus
     account with a verified e-mail, are capped at 30 sent pages each, and
     fall under a monthly global taste cap. The status endpoint returns
     `taste_left`, which the panel shows ("2 free imports left").
-  - Chat that controls the app is Pro only. Typing in the panel shows the
+  - Chat that controls the app is Pro only (decided 2026-12-06). Typing in the panel shows the
     upgrade prompt with what the assistant would do.
 - **Signed out**: the panel explains and offers sign-in. Structured imports
   still work.
@@ -457,22 +529,25 @@ ask for anything; the app is built so that some of it can't happen.
 ## Privacy
 
 What leaves the machine, only after consent (`ASSIST_CONSENT_VERSION`, a
-new note naming **Anthropic** as the model provider and Cloudflare as the
-console's host):
+new note naming **Cloudflare Workers AI** as the model provider, as the
+register-map consent already does, and Cloudflare as the host):
 
 - the user's messages, with addresses, hosts, e-mail addresses and URLs
   swapped for placeholders before sending (`[host-1]`, mapped back only on
   this computer);
-- PDFs, whole (the console picks the pages the model reads); spreadsheet
+- PDFs, whole (the service picks the pages the model reads); spreadsheet
   headers and sample rows for column mapping;
 - an app summary: connection names, protocols, roles, states, and point
   names, addresses and values *when the conversation is about them*. Never
   hosts, credentials, certificates or vault items.
 
-The console stores counters and token totals, not content, the same rule as
-today. With requests sent through the AI Gateway, gateway logging stays off.
-The consent note links Anthropic's commercial data terms; the owner checks
-the wording against the current terms page before release. Structured
+For the assistant, the service stores counters and spend, not content, the
+same rule as today. The [Knowledge service](#privacy-and-tenancy) is the
+exception: it stores documents the user puts in a library, by the user's
+choice, and says so in its own consent. With requests sent through the AI
+Gateway, gateway logging stays off. The model page lists zero data retention
+for DeepSeek V4.1 Flash; the owner checks the consent wording against
+Cloudflare's current Workers AI terms before release. Structured
 imports, the proposal tray and the history file are local only. "Clear
 history" deletes the history files.
 
@@ -548,12 +623,12 @@ lookup tool; the assistant's broader note is a new consent.
 
 | # | Work | Days |
 | --- | --- | --- |
-| M0 | Console endpoints, provider, quotas, taste (blocked, see below) | 5 |
+| M0 | Service endpoints, Workers AI provider, spend ledger and pool, taste (owner-approved, built by another agent) | 5 |
 | M1 | Panel, dock with the inspector, ⌘L, transcript with streaming, consent, plan states | 4 |
 | M2 | Safety core: `ActingFor`, `AssistGate` effects, pending write and scan cards, confirmation sheet, approved targets, placeholders, history and session log, their tests | 5 |
 | M3 | Tool catalogue to intents, result rows, palette allowlist | 4 |
 | M4 | Structured importers: DBC wiring, EDS, NodeSet, EDE, GSDML summary, CSV and XLSX with column mapping; fixtures | 6 |
-| M5 | PDF through the console: upload, native PDF input, server text extraction and page selection (console side, in M0), rows to proposals with quote checks in the app | 3 |
+| M5 | PDF through the service: upload, `unpdf` text and line rebuild, scanned-page images, page selection (service side, in M0), rows to proposals with quote checks in the app | 3 |
 | M6 | Proposal tray, review sheet, diff, Apply through forms; Modbus simulator from blocks | 5 |
 | M7 | Golden and nightly tests, docs (`architecture.md`, this page), screenshots, privacy label | 3 |
 | M8 | Export: Rust port of the `csv`, `json` and `voltrus-scada` formats (after v1) | 3 |
@@ -585,98 +660,645 @@ Chat, the model-assisted column mapping and PDF wait for the console.
 - **Prompt injection through documents or device text.** It can't cause a
   write or a connection (gate), but it can mislead proposals. Document text
   is marked as data, and proposals always go through review.
-- **Cost overrun with Opus.** Per-account and global dollar ceilings in the
-  console, page caps, and a cheaper model for the taste if needed (open
-  question 3).
-- **PDF upload size and price**: whole PDFs go up and cost more per manual
-  than selected text pages would have (see the trade-off table). Mitigation:
-  console-side page selection above 40 pages, and the per-account dollar
-  ceiling.
+- **Model quality.** DeepSeek V4.1 Flash is a fast, cheap model; its tool
+  use over 20-odd tools and long transcripts is unproven for us. Mitigation:
+  a recorded eval set (50 chat tasks, the PM5560 golden extraction) run on
+  every model change, and the model id as configuration.
+- **Tables only a picture explains.** Without page images for text pages,
+  some layouts lose. Mitigation: the line rebuild, the golden recall bar,
+  and sending a page's images when its rows don't verify.
+- **Cost overrun.** Unlikely at these prices; the $4 cap per user (pool per
+  team), a global ceiling and page caps bound it.
 - **GPUI chat UI**: streaming text, markdown subset, selection and copy. The
   `vt-ui::text_input` work helps, but a rich transcript is new UI.
-- **Console freeze** blocks chat and PDF entirely.
+- **Console work not yet built** blocks chat and PDF; the unfreeze is
+  approved, another agent builds it.
 - **App Store review**: AI features, the privacy label update and the
   consent flow.
 
-## Console changes needed (blocked: console frozen, needs owner go)
+## Knowledge service
 
-1. **Provider.** Add an Anthropic API key as a Worker secret
-   `ANTHROPIC_API_KEY`, or a BYOK alias on the AI Gateway
-   (`AI_ASSIST_BYOK_ALIAS`), and the official `@anthropic-ai/sdk`. Calls go
-   through AI Gateway's Anthropic route (`AI_GATEWAY_ID`, `collectLog: false`)
-   for analytics and rate limits. New vars: `ASSIST_ENABLED`,
-   `ASSIST_MODEL` (default `claude-opus-5-5`), `ASSIST_EXTRACT_MODEL`,
-   `ASSIST_TASTE_MODEL`.
-2. **`POST /api/connect/ai/assist/turn`** (Bearer, streaming SSE).
+Owner vision 2026-12-06: a knowledge center the team fills once and every
+product uses, at any stage of a project. "Upload your power meter specs,
+define your needs, and SCADA will be generated in minutes. Need to
+troubleshoot? Ask a question and your Voltrus Tools will be mapped, you can
+see and ask where the problem is, and AI will answer and pinpoint it on your
+screen." Also a CLI and MCP, "so we give full AI capabilities as a
+commodity", usable from Voltrus Commissioning or anywhere else.
+
+This section designs it and tests the orchestrator's reading of it. Where
+this design disagrees, it says so in [Disagreements](#disagreements).
+
+### What it is
+
+**One knowledge service per Voltrus account and team, not per app.** It
+holds:
+
+- a **team library** (or a personal one for a solo Pro user): device
+  manuals, register maps, datasheets, and the workarounds the team found
+  ("PM5560 firmware 2.x: energy registers swap words");
+- **project libraries**, keyed to a Voltrus Commissioning project: URS, FDS,
+  drawings, I/O lists, punch items, meeting minutes;
+- a **facts graph** of typed, cited facts (below), built from both.
+
+The same API serves every surface:
+
+| Surface | What it does with the service |
+| --- | --- |
+| Voltrus Tools | chat; "where is the problem": the answer highlights connections, points and log lines on screen; register maps from the library instead of a fresh extraction |
+| Voltrus SCADA Studio | spec + needs in, a `voltrus-project/1` project out, shown as a dry-run diff |
+| Voltrus Commissioning | project Q&A over its documents and records, with citations (needs an owner decision, see [Disagreements](#disagreements)) |
+| CLI and MCP | the same tools for scripts and for any AI client |
+
+### What exists to build on
+
+- **Console** (`voltrus-console`): accounts (`users`), teams
+  (`connect_teams`, `connect_team_members` with `owner`, `member`,
+  `billing_admin`), per-seat pricing (`seats.ts`), Connect OAuth with PKCE
+  and Bearer tokens (`connectAuth`), the AI routes and quotas. No document
+  storage (R2 holds only factory releases), no Vectorize, no Queues, no
+  MCP, no personal access tokens. The console has no notion of a
+  Commissioning project.
+- **Commissioning** (`voltrus-commissioning`, one Worker,
+  `app.commissioning.voltrus.id`): its **own accounts** (PBKDF2,
+  `api_tokens` `vct_…`), orgs that link a console account only for billing,
+  projects (UUID) with members and roles, a document register (`documents`,
+  `doc_revisions`, append-only `doc_files`, `doc_links` to areas, points and
+  punch items), meetings and minutes, `io_points`, punch `issues`. Files are
+  content-addressed in R2 (`docs/<project>/<sha256>`, 10-year bucket lock).
+  Tamper evidence: one hash-chained `events` log per project, D1 triggers
+  that block edits, chain heads anchored to R2, signed sign-offs and
+  ed25519-signed live readings. **No AI and no search**; its design (§1)
+  dropped AI on purpose.
+- **SCADA** (`voltrus-scada`): the project format `voltrus-project/1`
+  (YAML, single file or one entity per file), a JSON Schema
+  (`docs/project-schema.json`, from `voltrus project schema`),
+  `voltrus project validate|import --dry-run`, `POST
+  /api/v1/project/import?dry_run=true`, and an MCP with
+  `project_plan_import` and `project_apply_import`. Tags are identified by
+  `ref = device/key`, and screens and faceplates refer to tags by ref, so
+  references are stable. Equipment types and instances expand at plan time
+  (a type can travel inside the project). The starter library has pump,
+  valve, control valve, tank, analog, dosing pump and filter; **no power
+  meter**. SCADA Studio (the GPUI workstation) is on unmerged branches
+  (`feat/studio-*`); its design already says every AI feature returns a
+  project fragment plus a dry-run diff (`studio.md`, "AI where it helps").
+- **mt-export's `voltrus-scada` format** is one device's JSON for the SCADA
+  web app's drag-and-drop device import (`POST /api/v1/modbus-devices`
+  body), Modbus and BACnet only. It is **not** a `voltrus-project/1` file,
+  so it does not feed Studio. Generation targets the project format.
+- **Tools**: `ConnectionId` is a per-install counter (stable in one
+  `workspace.json`, not across machines); synced connections also carry
+  `CloudLink.id`. Points have no persistent id (`PointInfo.id` is an index
+  into the readings frame). The deep-link scheme is
+  `voltrus-voltrus-tools://open?…`.
+- **A mismatch found on the way**: Commissioning builds
+  `voltrus-tools://open?…&project=&point=&report=` links
+  (`src/shared/deeplinks.ts`), but Tools registers
+  `voltrus-voltrus-tools://` and its parser ignores `project`, `point` and
+  `report`. Those links don't open Tools today.
+
+### Where it lives
+
+A **separate Worker, `voltrus-ai`**, with its own D1, R2 bucket, Vectorize
+index and Queue, called through the console:
+
+```
+ Tools ─┐                       ┌─ console Worker ───────────────┐
+ Studio ├─ Bearer (Connect) ──► │ /api/connect/ai/{assist,kb}/*   │
+ CLI ───┤                       │  connectAuth, aiEntitled, seats │
+ MCP ───┘                       └──────────┬──────────────────────┘
+                                           │ service binding (RPC: verify, forward)
+ Commissioning Worker ── service binding ──┤
+                                           ▼
+                               ┌─ voltrus-ai Worker ────────────────────┐
+                               │ assist/*  kb/*  scada/*  /mcp          │
+                               │ D1: libraries, documents, chunks (FTS5),│
+                               │     facts, citations, spend            │
+                               │ R2: original files, page text          │
+                               │ Vectorize: chunk vectors (bge-m3)      │
+                               │ Queue: ingestion (unpdf, extraction)   │
+                               └──────────┬─────────────────────────────┘
+                                          ▼
+                               Workers AI (AI Gateway, logging off)
+```
+
+Why not inside the console Worker: ingestion is CPU-heavy (pdf.js on the
+Worker's own event loop) and belongs in a Queue consumer with a raised CPU
+limit; the console is the account and billing system and should not grow
+R2, Vectorize and Queues for one feature; and a separate deploy keeps AI
+changes from touching sign-in. The console stays the single identity: the
+service never sees a password and trusts only the console's RPC answer.
+
+### Data model (D1 in `voltrus-ai`)
+
+```sql
+libraries   (id, kind: 'team'|'personal'|'project', owner: 'team:<id>'|'user:<id>'|'cx:<project uuid>',
+             name, created_by, created_at)
+lib_access  (library_id, principal: 'team:<id>'|'user:<id>'|'cx:<project uuid>', role: 'read'|'write')
+documents   (id, library_id, sha256, name, mime, pages, kind,            -- kind: manual|register_map|urs|fds|drawing|io_list|minutes|workaround|other
+             source: 'upload'|'cx', cx_ref,                               -- cx_ref: Commissioning document number + revision
+             status: 'queued'|'ready'|'failed', extractor_version, created_by, created_at)
+pages       (doc_id, n, chars, text_layer, scanned, r2_key)               -- page text kept in R2
+chunks      (id, doc_id, page_from, page_to, ord, text)                   -- + FTS5 table chunks_fts(text)
+facts       (id, library_id, type, key, props_json, status: 'extracted'|'confirmed'|'rejected')
+edges       (src_fact, rel, dst_fact)
+citations   (fact_id, doc_id, page, quote, verified)
+ai_spend    (period, payer, microusd)
+```
+
+- **Library access is computed on the server for every call**: a user
+  reaches their personal library, their teams' libraries, and project
+  libraries whose `lib_access` names a principal they hold. Every D1 query
+  and every Vectorize query is filtered by that set (Vectorize metadata
+  filter on `library_id`, namespace per library). Sharing the team library
+  into a project is one `lib_access` row, not a copy.
+- **Fact types** are the ones Voltrus products already hold, so most facts
+  come from parsers, not from a model:
+
+  | Type | Key | From |
+  | --- | --- | --- |
+  | `device_model` | manufacturer + model | manual, register map, GSDML, EDS |
+  | `register` | device_model + area + address + type | extraction (quoted, verified) or a structured file |
+  | `symptom` / `workaround` | device_model + text | a user's "save as workaround", confirmed |
+  | `tag` | SCADA `ref` | a SCADA project the user links |
+  | `screen` | SCADA screen id | the same |
+  | `io_point`, `punch_item`, `document`, `decision` | Commissioning ids | the project library, read through Commissioning |
+  | `section` | document + heading | the PDF outline or headings |
+
+  Edges: `device_model has register`, `register documented_in section`,
+  `tag reads register`, `screen shows tag`, `io_point verified_by document`,
+  `punch_item about io_point`, `workaround applies_to device_model`.
+- **Workspace data from Tools is not stored.** Connections, hosts and live
+  values stay on the user's machine and are sent per question as today's
+  app summary (no hosts). Only what the user saves to a library persists.
+
+### Ingestion
+
+- **Upload** goes to R2 by SHA-256 (a second upload of the same file in the
+  same library is a no-op). The Queue consumer:
+  1. extracts page text with `unpdf` (scans as images, as in
+     [Documents](#documents)); DOCX, XLSX and CSV through small parsers
+     (DOCX and XLSX are zip files of XML, read with `fflate` and a small
+     XML reader; CSV directly);
+  2. splits text into chunks of about 500 tokens along headings and page
+     breaks, keeping the page numbers;
+  3. embeds chunks with `@cf/baai/bge-m3` (multilingual, so Indonesian and
+     English documents share one index; 1024 dimensions) and writes them to
+     Vectorize and to FTS5;
+  4. runs the register extraction on manuals and register maps (the same
+     `pdf_rows` job as the assistant, cached by SHA-256) and writes
+     `register` facts with verified citations.
+- **Structured files the apps parse already** (DBC, EDS, NodeSet, EDE,
+  GSDML, a Tools proposal, a SCADA project) are sent as **facts**, parsed
+  client-side by `vt-assist` or by the SCADA CLI, not re-parsed on the
+  server. One parser per format, in Rust, stays the source of truth; the
+  service stores the result with the original file for citation.
+- **Commissioning documents are indexed, not copied.** Commissioning stays
+  the store of record (its locked R2 bucket and hash chain). It sends the
+  service `{ project, document number, revision, sha256, bytes }` when a
+  revision is approved (or on demand); the service stores page text,
+  chunks and facts with `cx_ref`, and drops them when the revision is
+  superseded. Citations name the document number, revision and page, so an
+  answer is checkable against the revision Commissioning signed.
+- **Cost of ingestion**: embedding a 31-page manual (≈ 25k tokens) costs
+  $0.0003; the register extraction ≈ $0.027 (cached after the first time);
+  a 10-page scanned drawing set ≈ $0.025. Vectorize storage for 100k chunks
+  is 102M dimensions: about $0.50 a month above the included 10M.
+
+### Retrieval and answers
+
+For each question:
+
+1. **Scope**: the libraries the caller can read, narrowed by the surface
+   (Tools: team library plus the project library if the workspace is linked
+   to a project; Commissioning: that project's library plus the team
+   library it shares).
+2. **Hybrid search**: Vectorize (top 20 by cosine) and D1 FTS5 BM25 (top 20)
+   merged by reciprocal rank. FTS matters here: model numbers ("PM5560"),
+   register numbers ("3027"), exception codes and tag refs are exact strings
+   that embeddings blur.
+3. **Graph expansion**: facts cited by the hit chunks, plus their neighbours
+   up to two hops (a recursive CTE over `edges`), capped at 60 facts. A
+   question about "kW reads 0 on meter 3" pulls the meter's device model,
+   its `register` facts for active power, the tag that reads it, and any
+   workaround for that model.
+4. **Context from the caller**: Tools adds its app summary (connections,
+   states, the point list in question, the session's last log lines and
+   traffic summary: timeouts, exception codes, CRC errors), exactly as the
+   assistant already does. The existing console `diagnose` evidence
+   (computed in code) is reused for the protocol side.
+5. **Answer**: one call (reasoning `low`) with a JSON schema:
+
+   ```json
+   {
+     "answer": "Meter 3 answers, but HR 3059 returns exception 02 (illegal address) …",
+     "highlights": [{ "ref": "tools:conn/7f3c…/pt/hr:3059", "why": "exception 02 since 10:41" }],
+     "citations": [{ "doc": "d_19a…", "page": 14, "quote": "3059 Active Power Total kW Float32" }],
+     "next": [{ "kind": "propose_points", "ref": "tools:conn/7f3c…" }]
+   }
+   ```
+
+6. **Checks in code**: every `quote` must be found on its page (else the
+   citation is dropped and the answer says it found no source); every `ref`
+   must be one the request supplied (refs the model invents are dropped);
+   `next` actions become the assistant's ordinary tools, so writes still
+   become pending cards behind `AssistGate`.
+
+Cost per answer: about **$0.004** (6k cached prefix, 7k of passages, facts
+and app summary, 1.3k out), plus $0.000001 of embedding and a negligible
+Vectorize query. The $4 cap is about 1,000 answers a month.
+
+### Pinpoint on screen
+
+The answer names things on screen by **stable refs**, a small URI grammar
+every surface resolves:
+
+| Ref | Resolves to |
+| --- | --- |
+| `tools:conn/<uid>` | a Tools connection: its tab is opened and flashed |
+| `tools:conn/<uid>/pt/<key>` | a point row; `<key>` is protocol-specific: `hr:3059`, `ir:30`, `co:12` (Modbus), `ns=2;s=Pump1.Speed` (OPC UA), `ai:3` (BACnet), `sig/EngineSpeed` (CAN) |
+| `tools:conn/<uid>/log/<seq>` | a line in that session's Log view |
+| `scada:tag/<device>/<key>` | a SCADA tag (the existing `ref`) |
+| `scada:screen/<id>` | a SCADA screen, optionally `#<widget id>` |
+| `cx:<project>/point/<id>`, `cx:<project>/punch/<id>`, `cx:<project>/doc/<number>@<rev>#p<page>` | Commissioning records (matching its `/p/:id/…` routes) |
+| `kb:doc/<id>#p<page>` | a page of a library document |
+
+- **Tools needs one new field**: a `uid` (UUID) on every saved connection,
+  stamped on load for existing ones, equal to `CloudLink.id` when synced,
+  because `ConnectionId` is per install. Point keys are derived from the
+  point's protocol address, which is stable, not from `PointInfo.id`.
+- **The app resolves refs locally.** The service never needs to know what
+  is on the screen; it only echoes refs it was given in the app summary. The
+  `highlight(refs, note)` tool selects the connection, scrolls the Points
+  view to the row, outlines it for a few seconds, and shows the note in the
+  inspector. Refs that no longer resolve show as "not in this workspace".
+- **Other surfaces** use the same refs: SCADA Studio selects a tag in its
+  tag table or a widget on a screen, Commissioning opens
+  `/p/<project>/io?point=<id>`, and a CLI prints them.
+
+### Spec in, SCADA out
+
+The goal: a power-meter spec and a few lines of needs become a SCADA
+project the engineer reviews as a dry-run diff and deploys.
+
+1. **Spec.** The engineer drops the manual (or picks it from the library).
+   Ingestion yields verified `register` facts for that `device_model`
+   (cached by SHA-256; a library hit costs nothing).
+2. **Needs.** A short form, not free chat, because ambiguity here costs a
+   wrong project: number of meters and their names (or a pasted list or
+   CSV), each meter's IP and unit id (typed by the user, never taken from
+   a document), which values to show (V, I, kW, kVAr, PF, Hz, kWh by
+   default), alarm intent ("over/under voltage ±10%", "PF below 0.85"),
+   trends and a report. A free-text box catches the rest.
+3. **Plan (model).** One call (reasoning `high`) gets the register facts,
+   the needs and a fixed, cached prefix (the plan schema, the equipment
+   types it may use, ISA-18.2 alarm rules). It returns a **plan**, not a
+   project: which register each role uses (`voltage_l1 → register fact
+   r_…`), the scaling, alarm limits with a reason each, the screens and
+   which roles each shows, trend groups. Small output; every register it
+   names must be a fact id it was given.
+4. **Project (code).** A deterministic generator in `voltrus-ai` expands
+   the plan into `voltrus-project/1` YAML:
+   - `device_templates`: one `source: local` template per device model,
+     from the verified registers;
+   - `equipment_types`: a `power_meter` type shipped inside the project
+     (roles, units, limits, faceplate), since the starter library has none;
+   - `modbus_devices` (one per meter, linked to the template) and
+     `equipment_instances` (one line per meter), which the SCADA server
+     expands into tags with alarms at plan time;
+   - `screens`: an overview with one tile row per meter and a detail
+     screen per meter, bound by tag ref;
+   - `reports` if asked.
+5. **Validation.** The YAML is checked against `project-schema.json` in the
+   Worker with `@cfworker/json-schema` (Ajv compiles with `new Function`,
+   which Workers forbid). The final word is the SCADA server's own
+   `POST /api/v1/project/import?dry_run=true` (or `voltrus project
+   validate`): Studio, the web app, the CLI or the SCADA MCP
+   (`project_plan_import`) runs it and shows the diff. Nothing is applied
+   without the engineer.
+6. **Output.** A `site.yaml` (single-file form) plus a `generation.json`
+   with the plan, the model id, and the citation of every register, so a
+   reviewer can trace any tag to a page of the manual.
+
+Cost: extraction ≈ $0.027 per new manual (or $0 from the library) plus the
+plan ≈ $0.022: **under $0.05 per generated project**.
+
+Why a plan plus a generator rather than having the model write YAML: the
+YAML for 10 meters is thousands of lines that must match a strict schema
+and reference each other by ref; a generator writes it right every time,
+and the model's part (choosing registers, limits and layout) stays small
+and reviewable.
+
+### CLI and MCP
+
+- **MCP**: `voltrus-ai` serves `/mcp` (streamable HTTP). Tools:
+  `kb_libraries`, `kb_search`, `kb_ask` (answer with citations and refs),
+  `kb_add_document`, `kb_save_workaround`, `extract_register_map`,
+  `scada_plan`, `scada_generate` (returns the YAML), `spend_status`.
+  **No device tools**: a cloud MCP can't reach devices and shouldn't. A
+  local Tools MCP (stdio, from the app, every write a pending card) is a
+  later, separate design.
+- **Auth for MCP clients** is the gap: MCP clients expect OAuth with
+  dynamic client registration or client metadata documents, and the
+  console's Connect OAuth has a fixed client allowlist. Either the console
+  adds a public `voltrus-mcp` client with loopback redirects, or it adds
+  personal access tokens (Commissioning already has the pattern, `vct_…`).
+- **CLI**: a thin client over the same HTTP API (`voltrus ai ask`,
+  `voltrus ai add <file> --library team`, `voltrus ai scada --spec
+  pm5560.pdf --needs needs.yaml -o site.yaml`). It can ship as a
+  subcommand group of the existing `voltrus` binary (SCADA's CLI already
+  has `voltrus project …`, and Commissioning plans `voltrus commissioning
+  post`), so engineers have one CLI.
+- **"AI as a commodity"**: an outside AI client using our MCP pays our
+  model price only for extraction and `kb_ask`; `kb_search` and the
+  generator cost us almost nothing. Both draw on the same $4 cap and team
+  pool.
+
+### Commissioning
+
+- **Project Q&A**: "which I/O points on BL3 are still failing loop checks
+  and what does the FDS say about them?" over the project's documents,
+  `io_points`, punch items and minutes, with citations to document number,
+  revision and page, and refs to open each record.
+- **Tamper evidence**: nothing the AI produces enters a project by itself.
+  An answer, a generated I/O list or a drafted punch item is a draft that a
+  member posts through Commissioning's normal API, which writes the usual
+  hash-chained event. That event records `ai: { model, answer_id, cited:
+  [{ sha256, page }] }`, so the chain shows what the AI said and which
+  signed revisions it relied on. Answers are never part of sign-offs.
+- **Identity**: Commissioning accounts are not console accounts (only an
+  org's owner links one, for billing). For the first version the
+  Commissioning Worker calls the service over a service binding as a
+  trusted app, passing the project id and the acting member; Commissioning
+  enforces membership itself, and spend is charged to the org's linked
+  console account or team. A Tools user can reach a project library only
+  if the owner decides how identities join ([knowledge question 2](#open-questions-knowledge)).
+
+### Privacy and tenancy
+
+- **This stores content.** Unlike the assistant, libraries keep documents,
+  page text, chunks and vectors until the user deletes them. A separate
+  consent (`KB_CONSENT_VERSION`) says so, names Cloudflare (Workers AI,
+  R2, D1, Vectorize) and the data's region, and the panel shows what is
+  stored.
+- **Isolation**: every read filters by the caller's library set on the
+  server; Vectorize queries carry the library filter; R2 keys are
+  `lib/<library id>/<sha256>`. A test suite seeds two teams and checks that
+  no search, answer, citation or ref crosses between them.
+- **Shared extraction cache**: register extraction results are cached by
+  file SHA-256 across tenants (a cache hit only proves the caller already
+  holds the same bytes, so nothing leaks). Library contents are never
+  shared.
+- **Deletion**: deleting a document removes its R2 objects, D1 rows and
+  vectors; deleting a team deletes its libraries after 30 days.
+  Commissioning-sourced entries go when Commissioning says so; its own
+  locked copy is untouched.
+- **Model side**: AI Gateway logging off; zero data retention is listed for
+  DeepSeek V4.1 Flash.
+- **Hosts and secrets** from Tools still never leave the machine
+  (placeholders).
+
+### Limits (suggested)
+
+| | Pro user | Team |
+| --- | --- | --- |
+| Spend | $4 a month | $4 × paid seats, shared |
+| Library storage | 2 GB | 2 GB per seat, shared |
+| Documents | 32 MB and 300 pages each | the same |
+| Ingestion | 500 pages a day | 500 pages a day per seat |
+| Questions | 20 a minute | 20 a minute per member |
+
+Community and signed-out users get no library (the taste covers imports
+only).
+
+### Disagreements
+
+With the orchestrator's reading:
+
+1. **Agree**: one service per account and team, not per app; a shared
+   team library plus project libraries; the typed graph of facts we
+   already hold plus vector search, instead of generic GraphRAG. Generic
+   GraphRAG runs a model over every chunk to invent entities and community
+   summaries: expensive to ingest, hard to keep current when a revision
+   changes, weak on register tables (numbers, not prose), and built for
+   "what are the themes of this corpus" questions we don't have. Our
+   graph's nodes are registers, tags, points and documents that parsers and
+   verified extraction already produce.
+2. **Add keyword search.** Vectorize alone misses exact identifiers (model
+   numbers, register addresses, exception codes, tag refs). Hybrid
+   Vectorize + D1 FTS5 from day one.
+3. **A separate Worker, not the console Worker.** The console keeps
+   identity, entitlement and billing and forwards; `voltrus-ai` holds the
+   AI routes, storage and ingestion.
+4. **Commissioning's documents stay in Commissioning.** The service indexes
+   approved revisions; it is not a second store of record.
+5. **Commissioning Q&A is not a given.** Commissioning's own design dropped
+   AI on purpose, and its users are not console users. Putting AI there is
+   an owner decision, and joining the identities is a prerequisite for
+   Tools users to see project libraries.
+6. **Tools workspace data is not ingested.** "Your Voltrus Tools will be
+   mapped" happens per question from the app summary on the user's machine,
+   not by uploading the workspace.
+7. **SCADA output is `voltrus-project/1`, not mt-export's `voltrus-scada`
+   device JSON**, and the model writes a plan, not the project.
+
+### First slice
+
+The smallest thing that shows both halves of the vision with a power meter:
+
+- **(a) Spec in → SCADA out**, on a web page under the console
+  (`/ai/scada`): upload a PM5560-class manual, fill the needs form (3
+  meters, names, IPs, unit ids, the default values, ±10% voltage alarms),
+  get a reviewed register list with citations, then a `site.yaml` that a
+  stock `voltrus-scada` imports with `?dry_run=true` with no errors, and
+  that shows an overview and one screen per meter once applied.
+- **(b) Ask → pinpoint**, in Tools without the full chat: an "Ask" box in
+  the assistant panel shell. Connected to a PM5560 (or the Modbus simulator
+  built from the same blocks), the user asks "why is kW zero on meter 2?";
+  one call with the app summary and the team library returns an answer
+  with a citation to the manual page and `highlight` refs; Tools opens the
+  connection and outlines the point row. One round, no tool loop, no
+  writes.
+
+| Work | Days |
+| --- | --- |
+| `voltrus-ai` Worker: console RPC auth, D1 schema, R2, spend ledger with the $4 cap and team pool, model table | 2.5 |
+| PDF ingest: `unpdf` text and line rebuild, page scoring, batched extraction, quote checks, scanned pages through Images and vision | 3 |
+| Library: chunking, bge-m3 embeddings, Vectorize, FTS5, `kb/ask` with citations and ref checks | 2.5 |
+| Plan call, `voltrus-project/1` generator with a `power_meter` type, schema check, CI test that imports the output into `voltrus-scada` with `dry_run` | 3.5 |
+| The `/ai/scada` web page: upload, needs form, register review, download | 2 |
+| Tools: connection `uid`, the Ask box, ref resolution and `highlight` in the Points view | 3 |
+| Tests (tenancy, quotes, refs), docs, consent text | 1.5 |
+| **Total** (≈ 22 with a 20% buffer) | **18** |
+
+Cost per use on Workers AI: ≈ $0.027 to extract a new manual, ≈ $0.022 per
+SCADA plan, ≈ $0.004 per question.
+
+What the slice needs from other products:
+
+- **Console**: the RPC entrypoint (verify plus entitlement and seats),
+  forwarding of `/api/connect/ai/kb/*` and the `/ai/scada` page, the
+  status fields; about 1 day, inside the approved unfreeze.
+- **SCADA**: nothing to change. It needs the `project/import?dry_run` route
+  and the equipment-type expansion that are on `main` (a running instance
+  in CI). Later: a `power_meter` type in the starter library, and Studio
+  opening a generated project (Studio is unmerged).
+- **Commissioning**: nothing for the slice. Later: the indexing call on
+  approved revisions, the identity decision, and fixing its Tools deep
+  links (`voltrus-voltrus-tools://`, and Tools parsing `project`, `point`,
+  `report`).
+- **Tools**: the panel shell (build step 5) must exist; the slice adds the
+  Ask box and `highlight` without the full chat loop (M1, M3).
+
+After the slice: workarounds ("save as workaround" from an answer), the
+full chat with `kb_search` as a tool, MCP and CLI, Commissioning project
+libraries, SCADA Studio integration.
+
+### Risks (knowledge service)
+
+- **A generated project that looks finished.** Mitigation: it is always a
+  dry-run diff, every register carries its manual page, IPs come only from
+  the user, and the alarm limits list their reasons.
+- **Stale knowledge.** A new manual revision or a superseded FDS changes
+  facts. Mitigation: facts belong to a document revision; replacing a
+  document replaces its facts; Commissioning revisions are dropped when
+  superseded.
+- **Cross-tenant leaks.** The worst failure for a shared service.
+  Mitigation: server-computed library sets on every query, the two-team
+  test suite, no client-supplied library filter trusted on its own.
+- **Platform scope.** "Knowledge center for every stage" can absorb months.
+  The slice is deliberately one device class, one output format and one
+  question type.
+- **Cheap-model quality** for planning and troubleshooting answers.
+  Mitigation: an eval set of 30 troubleshooting questions with known
+  answers and refs, run on every model change.
+- **Vectorize billing** counts stored vectors in queried dimensions
+  ((stored + queries) × dimensions); with millions of chunks this becomes
+  dollars a month. Mitigation: namespaces per library and 1024 dimensions;
+  revisit if a tenant grows past 1M chunks.
+
+### Open questions (knowledge)
+
+1. Is a separate `voltrus-ai` Worker behind the console acceptable, or must
+   it live inside the console Worker?
+2. Commissioning identity: should Commissioning members sign in with
+   Voltrus (console) accounts, so Tools users can reach project libraries?
+   Until then, project libraries are reachable only from Commissioning.
+3. Does Commissioning get AI at all (its design dropped it), and may an
+   AI-drafted item be posted to a project with the `ai` record in its
+   event?
+4. Storage limits: 2 GB per Pro user and per team seat?
+5. MCP auth: a public `voltrus-mcp` OAuth client, or personal access
+   tokens in the console?
+6. First-slice web page: under the console (`/ai/scada`), or in SCADA
+   Studio once it is merged?
+
+## Console changes needed (owner-approved, built later)
+
+The owner approved unfreezing the console for the assistant (2026-12-06);
+another agent builds it. The new AI work lives in a **separate Worker,
+`voltrus-ai`**, reached through the console (reasons in [Where it
+lives](#where-it-lives)); the console keeps identity, entitlement and
+billing.
+
+1. **Console: auth and forwarding.**
+   - A `WorkerEntrypoint` RPC for `voltrus-ai`: `verify(bearer or session)`
+     returns `{ user_id, verified_email, teams: [{ id, role, seats }],
+     entitled, pool }`, reusing `connectAuth` and `aiEntitled`.
+   - Forward `/api/connect/ai/assist/*` and `/api/connect/ai/kb/*` to
+     `voltrus-ai` through a service binding, so the apps keep one base URL
+     and one Bearer token.
+   - `/api/connect/ai/status` adds
+     `assist: { enabled, entitled, taste_left, spend: { used, cap, pool },
+     models }`; `/availability` adds `assist`.
+2. **`voltrus-ai` bindings and config.** `AI`, D1 `voltrus-ai`, R2
+   `voltrus-ai-docs`, Vectorize `voltrus-kb` (1024 dimensions, cosine), a
+   Queue for ingestion, Images. Vars: `AI_ASSIST_ENABLED`, `AI_ASSIST_MODEL`
+   (`@cf/deepseek-ai/deepseek-v4.1-flash-1017`), `AI_ASSIST_VISION_MODEL`
+   (same), `AI_KB_EMBED_MODEL` (`@cf/baai/bge-m3`), `AI_GATEWAY_ID`.
+   Workers Paid is required (the model is not on Free billing).
+3. **`POST /api/connect/ai/assist/turn`** (Bearer, streaming SSE).
    - Body: `{ conversation_id, messages, app_summary, tools_version }`, where
-     `messages` are user, assistant and tool_result blocks held by the app.
+     `messages` are user, assistant and tool-result messages held by the app.
    - The server adds its system prompt and tool definitions (versioned, so
-     prompt caching keeps working and the app can't add tools), makes one
-     streaming Messages API call, and relays text, tool_use and stop events.
-   - At the end it sends `usage` and the quota.
+     the cached prefix stays stable and the app can't add tools), makes one
+     streaming call with `tools`, checks each tool call against its schema,
+     and relays text, tool calls and stop events.
+   - At the end it sends `usage` and the spend left.
    - Limits: 2 MB body, 12 tool rounds per user message (counted from the
-     transcript), and refusals passed through as a typed event.
-3. **`POST /api/connect/ai/assist/extract`** (non-streaming, or SSE for
-   long jobs).
-   - Body: `{ mode: "pdf_rows" | "map_columns", pdf?: { name, data }, table?: { header, sample_rows }, images?: [{ n, mime, data }], hint? }`.
-   - `pdf_rows`: the console extracts the PDF's text per page (text layer
-     only), scores pages, sends Claude the PDF (or its top 40 pages) as a
-     native `document` block, and returns `{ rows: [{ page, quote, … }],
-     page_text: [{ n, text }], skipped_pages }`, so the app can run the same
-     quote check. Rows from pages with no text are flagged `unverifiable`.
-   - Uses structured output and validates on the server like `blocks.ts`:
-     quotes must be found, pages must exist, values must be in range.
-   - Limits: 32 MB PDF, 40 pages sent to the model per call, 8 images per
-     call.
-4. **Quotas and cost.**
-   - New `connect_ai_usage` kinds: `assist_turn`, `assist_doc`.
-   - A new `connect_ai_spend (period, user_id, microusd)`. Each request
+     transcript).
+4. **`POST /api/connect/ai/assist/extract`** (SSE, the job can take a
+   minute).
+   - Body: `{ mode: "pdf_rows" | "map_columns", pdf?: { name, data },
+     table?: { header, sample_rows }, images?: [{ n, mime, data }], hint? }`.
+   - `pdf_rows`: `unpdf` text per page and the line rebuild, page scoring,
+     scanned pages as images, extraction in batches of 8 pages, and returns
+     `{ rows: [{ page, quote, … }], page_text: [{ n, text }], skipped_pages,
+     unreadable_pages }` so the app can run the same quote check. Rows from
+     scanned pages are flagged `unverifiable`.
+   - Results are cached by the PDF's SHA-256 and extractor version (like
+     `connect_ai_register_cache`): a second upload of the same file costs
+     nothing.
+   - Validates on the server like `blocks.ts`: quotes must be found, pages
+     must exist, values must be in range.
+   - Limits: 32 MB PDF, 300 pages parsed, 40 pages sent to the model per
+     job, 8 images per call.
+5. **Spend.**
+   - `ai_spend (period, payer, microusd)`, where `payer` is a user or a
+     team. A team member's calls are charged to the team pool. Each request
      reserves an estimate up front and settles from the real `usage` at the
-     end, using a server-side price table.
-   - Per-account monthly ceiling `AI_ASSIST_USD_ACCOUNT` (e.g. $6); global
-     `AI_ASSIST_USD_GLOBAL` (e.g. $300); a refund when no answer was
-     produced.
+     end, using the model table's prices; no answer means a refund.
+   - Per-user cap `AI_SPEND_USD_USER` = 4; team pool = 4 × paid seats;
+     global `AI_SPEND_USD_GLOBAL` (e.g. $300).
    - Per-account rate limit: e.g. 20 turns a minute.
-5. **Taste.**
-   - A new `connect_ai_taste (user_id, used, updated_at)`. `assist/extract`
-     and up to 5 follow-up `assist/turn` calls per import are accepted for
-     non-entitled, verified accounts while `used < 3`, with the same
-     conditional upsert and refund.
-   - A global `AI_ASSIST_TASTE_GLOBAL` monthly cap.
-6. **Status.** `/api/connect/ai/status` adds
-   `assist: { enabled, entitled, taste_left, quota, capacity, models }`.
-   `/availability` adds `assist`.
+6. **Taste.** `ai_taste (user_id, used, updated_at)`: `assist/extract` and
+   up to 5 follow-up `assist/turn` calls per import for non-entitled,
+   verified accounts while `used < 3`, with a conditional upsert and refund,
+   under a global monthly taste cap.
 7. **Docs and privacy.** `docs/connect-ai.md` gets an Assistant section
-   (provider, what is sent, nothing stored but counters and spend). The
-   placeholder masking above runs in the app. The console keeps its own
-   `redact.ts` pass as a second layer, but it must leave `[host-N]`
-   placeholders alone.
+   (Workers AI, what is sent, what is stored). The placeholder masking runs
+   in the app; the service keeps the console's `redact.ts` pass as a second
+   layer, leaving `[host-N]` placeholders alone.
 8. **Tests** to match `test/connect-ai.test.ts`: entitlement, taste
-   counting and refund, ceilings, a stream relay with a mocked provider,
-   and refusal pass-through.
+   counting and refund, the cap and the team pool, a stream relay with a
+   mocked `AI` binding, schema-invalid tool calls.
 
-Estimate: 5 developer-days (M0).
+Estimate: 5 developer-days (M0) for the assistant; the knowledge service
+adds its own (below).
 
 ## Decisions (2026-12-06)
 
 1. ⌘L / Ctrl+L opens the assistant; serial "Focus send" moves to ⌘⇧L /
    Ctrl+Shift+L.
-2. No pdfium bundle. PDFs go to Claude's native PDF input through the
-   console relay, which also extracts the text server-side so quote
-   verification still holds (trade-off in [Documents](#documents)).
+2. No pdfium bundle. PDFs go to the service, which extracts their text
+   (and scanned pages' images) itself, so quote verification still holds
+   (trade-off in [Documents](#documents)). Originally "Claude's native PDF
+   input"; superseded by decision 6.
 3. v1 logging: per-session Log views and the local history file. No
    app-wide Log view yet.
 4. GSDML: a read-only device summary in v1. PROFINET demand is counted
    locally and stays off the network for now.
 5. SCADA export follows v1, unless it falls out cheaply.
+6. Provider: Cloudflare Workers AI, model DeepSeek V4.1 Flash
+   (`@cf/deepseek-ai/deepseek-v4.1-flash-1017`), as configuration. No
+   Anthropic provider.
+7. Pro: a $4 a month cost cap per Pro user; Team seats share a pool.
+8. Taste: structured imports free for everyone, plus 3 AI imports per
+   account, ever. Chat that controls the app is Pro only.
+9. The console unfreeze for the assistant is approved.
 
 ## Open questions for the owner
 
-1. Unfreezing the console for the endpoints above (M0).
-2. Is the Community taste right: free offline structured imports for
-   everyone, plus 3 AI imports per account ever?
-3. Model: Opus 5.5 for everything (about $0.03 a turn, $0.50–0.70 a
-   manual with native PDF input), or Sonnet 5.5 for chat and the taste to
-   halve that?
-4. Pro limits: 40 AI imports, 500 turns, $6 a month per account? Should
-   Team seats share a pool?
+1. Team pool: $4 × paid seats, or a fixed team amount? Does a `billing_admin`
+   (no seat) get to spend from it?
+2. Global ceiling: $300 a month to start?
+3. Scanned pages: is "can't read this page, send a photo" acceptable for
+   vector-only pages, or is Browser Rendering (paid per browser-second)
+   worth adding?
+4. When Qwen4 35B-A3B reaches Workers AI, switch if it passes the golden
+   tests, or stay on DeepSeek V4.1 Flash?
+5. The deprecated Qwen3 30B behind today's `register-map`, `diagnose`,
+   `decode` and `ask`: move them to DeepSeek V4.1 Flash (about 4–6× the price
+   per call, still under a cent) or to a cheaper current model?
+6. The knowledge-service questions in [Knowledge service](#open-questions-knowledge).
