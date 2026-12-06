@@ -25,7 +25,10 @@ use vt_app_core::ConnectionId;
 use vt_assist::gate::{AssistGate, CallId, Decision, Edit, Outcome, Pending, target_of};
 use vt_assist::proposal::{Change, ItemId, PointDraft, Proposal, ProposalId};
 use vt_assist::{DocKind, ImportError, apply, history};
-use vt_protocol::{Command as EngineCommand, DataType, LogEntry, LogLevel, SessionSpec, WordOrder};
+use vt_protocol::{
+    Command as EngineCommand, DataType, LogEntry, LogLevel, ModbusSlaveSpec, Protocol, Role,
+    SessionSpec, WordOrder,
+};
 use vt_ui::text_input::TextInput;
 
 use super::AppModel;
@@ -65,9 +68,96 @@ impl UserClick {
     }
 }
 
+/// One row of the panel's transcript.
+pub enum Entry {
+    /// What the user typed.
+    User(String),
+    /// A line from the app: what happened, what's missing, what to do.
+    Notice { text: String, tone: Tone },
+    /// A document read into a proposal; `done` once applied or discarded.
+    Proposal {
+        id: ProposalId,
+        file: String,
+        done: Option<String>,
+    },
+    /// A write or scan the assistant asked for, waiting for the user;
+    /// `done` once sent or dropped.
+    Pending {
+        id: u64,
+        summary: String,
+        done: Option<String>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Info,
+    Warn,
+    Upsell,
+}
+
+/// How AI features are sold. The console decides who has what; this only
+/// picks which entitlement the app reads, so the switch is one constant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AiGating {
+    /// Voltrus Tools Pro (or a Team seat) includes the AI features.
+    ProIncludesAi,
+    /// AI features need the `ai_plus` add-on; everyone gets
+    /// [`FREE_AI_IMPORTS`] AI document imports. Chosen by changing
+    /// [`AI_GATING`].
+    #[allow(dead_code)]
+    AiPlus,
+}
+
+/// Today's gating (owner decision pending: see docs/ai-assistant.md).
+pub const AI_GATING: AiGating = AiGating::ProIncludesAi;
+/// AI document imports everyone gets, ever, under [`AiGating::AiPlus`].
+pub const FREE_AI_IMPORTS: u32 = 3;
+
+/// What the assistant's AI side can do for this copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AssistantPlan {
+    /// Entitled: chat and AI imports, once the service exists.
+    Ready,
+    /// Not entitled: the one-line offer (structured imports still work).
+    Upsell,
+    /// Entitled through the App Store, not signed in yet.
+    SignIn,
+    /// Signed in, the subscription ended.
+    Renew,
+    /// The console has the AI switched off.
+    Unavailable,
+}
+
+impl AssistantPlan {
+    /// The one-line explanation shown on every AI entry point that can't run.
+    pub fn offer(self) -> Option<String> {
+        let what =
+            "Map a device's registers from its manual and ask the assistant to work in the app";
+        match (self, AI_GATING) {
+            (Self::Ready, _) => None,
+            (Self::Upsell, AiGating::ProIncludesAi) => {
+                Some(format!("{what}: included in Voltrus Tools Pro."))
+            }
+            (Self::Upsell, AiGating::AiPlus) => Some(format!(
+                "{what}: with AI Plus. Everyone gets {FREE_AI_IMPORTS} free AI imports."
+            )),
+            (Self::SignIn, _) => Some(format!(
+                "{what}: sign in with your Voltrus account to use it with your Pro subscription."
+            )),
+            (Self::Renew, _) => Some(format!("{what}: renew Voltrus Tools Pro to use it again.")),
+            (Self::Unavailable, _) => Some("The AI assistant isn't available right now.".into()),
+        }
+    }
+}
+
 /// Everything the assistant keeps while the app runs.
-#[derive(Default)]
 pub struct Assistant {
+    pub transcript: Vec<Entry>,
+    /// The panel's message field (made with the window).
+    pub input: Option<Entity<TextInput>>,
+    /// The chat behind the panel: the console client later, a placeholder now.
+    pub chat: Box<dyn vt_assist::chat::ChatService>,
     /// Shared with the engine wrapper (`licence::GatedEngine`).
     pub gate: Rc<AssistGate>,
     pub confirm: Option<Confirm>,
@@ -78,7 +168,44 @@ pub struct Assistant {
     next_proposal: u64,
 }
 
+impl Default for Assistant {
+    fn default() -> Self {
+        Self {
+            transcript: Vec::new(),
+            input: None,
+            chat: Box::new(vt_assist::chat::Unavailable),
+            gate: Rc::default(),
+            confirm: None,
+            next_call: 0,
+            proposals: Vec::new(),
+            review: None,
+            next_proposal: 0,
+        }
+    }
+}
+
 impl Assistant {
+    /// Mark a transcript card done ("Added", "Discarded", "Sent").
+    fn finish_proposal(&mut self, id: ProposalId, outcome: &str) {
+        for entry in &mut self.transcript {
+            if let Entry::Proposal { id: card, done, .. } = entry
+                && *card == id
+            {
+                *done = Some(outcome.to_owned());
+            }
+        }
+    }
+
+    fn finish_pending(&mut self, id: u64, outcome: &str) {
+        for entry in &mut self.transcript {
+            if let Entry::Pending { id: card, done, .. } = entry
+                && *card == id
+            {
+                *done = Some(outcome.to_owned());
+            }
+        }
+    }
+
     pub fn proposal(&self, id: ProposalId) -> Option<&Proposal> {
         self.proposals.iter().find(|proposal| proposal.id == id)
     }
@@ -175,14 +302,43 @@ impl AppModel {
                     ),
                 ));
                 self.assistant.proposals.push(proposal);
+                self.assistant.transcript.push(Entry::Proposal {
+                    id,
+                    file: name.to_owned(),
+                    done: None,
+                });
                 self.open_review(id, window, cx);
             }
-            Err(error) => {
-                let message = match &error {
-                    ImportError::NeedsModel { .. } => format!("“{name}”: {error}"),
-                    _ => error.to_string(),
+            Err(ImportError::NeedsModel { kind, .. }) => {
+                let text = match kind {
+                    DocKind::Pdf => format!(
+                        "“{name}”: reading PDF manuals arrives with the assistant service. \
+                         Meanwhile, drop the register table as a CSV or Excel file, or look the \
+                         device up by manufacturer and model."
+                    ),
+                    DocKind::Image => format!(
+                        "“{name}”: reading photos arrives with the assistant service. Meanwhile, \
+                         drop the register table as a CSV or Excel file."
+                    ),
+                    _ => format!(
+                        "“{name}”: Tools couldn't tell which column holds the register addresses. \
+                         Name the columns Address, Name and Type (or Register, Description, Data \
+                         type) and drop it again; mapping any columns arrives with the assistant \
+                         service."
+                    ),
                 };
-                self.show_toast(message, true, cx);
+                self.assistant.transcript.push(Entry::Notice {
+                    text,
+                    tone: Tone::Warn,
+                });
+                self.open_assistant(window, cx);
+            }
+            Err(error) => {
+                self.assistant.transcript.push(Entry::Notice {
+                    text: error.to_string(),
+                    tone: Tone::Warn,
+                });
+                self.show_toast(error.to_string(), true, cx);
             }
         }
     }
@@ -246,6 +402,7 @@ impl AppModel {
         self.assistant
             .proposals
             .retain(|proposal| proposal.id != id);
+        self.assistant.finish_proposal(id, "Discarded");
         if self
             .assistant
             .review
@@ -269,6 +426,18 @@ impl AppModel {
         {
             let selected = found.is_selected();
             found.select(!selected);
+        }
+        cx.notify();
+    }
+
+    /// "Addresses in this document start at 0 / 1": shift every plain
+    /// printed address before Apply.
+    pub fn set_review_base(&mut self, base: u16, cx: &mut Context<Self>) {
+        let Some(id) = self.assistant.review.as_ref().map(|review| review.proposal) else {
+            return;
+        };
+        if let Some(proposal) = self.assistant.proposal_mut(id) {
+            apply::set_address_base(proposal, base);
         }
         cx.notify();
     }
@@ -423,6 +592,10 @@ impl AppModel {
         self.assistant
             .proposals
             .retain(|kept| kept.id != proposal.id);
+        self.assistant.finish_proposal(
+            proposal.id,
+            &format!("Added {} with {points} points", names.join(", ")),
+        );
         self.assistant.review = None;
         self.save(cx);
         window.focus(&self.focus);
@@ -476,11 +649,31 @@ impl AppModel {
     fn drain_assistant(&mut self, cx: &mut Context<Self>) {
         for decision in self.assistant.gate.take_decisions() {
             self.log_decision(&decision);
-        }
-        if self.assistant.confirm.is_none()
-            && let Some(first) = self.assistant.gate.pending().first()
-        {
-            self.open_confirm(first.id, cx);
+            match decision.outcome {
+                Outcome::Pending { id } => {
+                    let summary = self
+                        .assistant
+                        .gate
+                        .pending()
+                        .into_iter()
+                        .find(|pending| pending.id == id)
+                        .map(|pending| self.pending_summary(&pending))
+                        .unwrap_or_default();
+                    self.assistant.transcript.push(Entry::Pending {
+                        id,
+                        summary,
+                        done: None,
+                    });
+                    self.workspace.ui.assistant_open = true;
+                }
+                Outcome::Confirmed { id } => self.assistant.finish_pending(id, "Sent"),
+                Outcome::Cancelled { id } => self.assistant.finish_pending(id, "Not sent"),
+                Outcome::Refused { reason } => self.assistant.transcript.push(Entry::Notice {
+                    text: format!("Refused: {reason}"),
+                    tone: Tone::Warn,
+                }),
+                Outcome::Passed => {}
+            }
         }
         cx.notify();
     }
@@ -590,6 +783,29 @@ impl AppModel {
         }
         window.focus(&self.focus);
         self.drain_assistant(cx);
+    }
+
+    /// One line for a pending card: "Write 4.5 to HR 40 Power · Inverter".
+    fn pending_summary(&self, pending: &Pending) -> String {
+        let details = self.describe_pending(pending);
+        let get = |label: &str| {
+            details
+                .iter()
+                .find(|(key, _)| *key == label)
+                .map(|(_, value)| value.clone())
+        };
+        match &pending.command {
+            EngineCommand::Write { value, .. } => format!(
+                "Write {value} to {} · {}",
+                get("Point").unwrap_or_default(),
+                get("Connection").unwrap_or_default()
+            ),
+            command => format!(
+                "{} · {}",
+                history::command_name(command).replace('_', " "),
+                get("Connection").unwrap_or_else(|| "the network".into())
+            ),
+        }
     }
 
     /// What the sheet shows about a pending command: the connection, its
@@ -715,3 +931,174 @@ fn rename(point: &mut PointDraft, new: &str) -> bool {
     }
     true
 }
+
+impl AppModel {
+    /// What the AI side can do here, under [`AI_GATING`]: the one switch
+    /// between "Pro includes AI" and "AI needs AI Plus".
+    pub fn assistant_plan(&self) -> AssistantPlan {
+        use super::register_map::AiAccess;
+        let pro = match self.ai_access() {
+            // Source builds sell nothing and have no account: no gate.
+            AiAccess::Hidden | AiAccess::Ready => AssistantPlan::Ready,
+            AiAccess::SignIn => AssistantPlan::SignIn,
+            AiAccess::Renew => AssistantPlan::Renew,
+            AiAccess::Upsell => AssistantPlan::Upsell,
+            AiAccess::Unavailable => AssistantPlan::Unavailable,
+        };
+        match AI_GATING {
+            AiGating::ProIncludesAi => pro,
+            AiGating::AiPlus if self.has_ai_plus() => AssistantPlan::Ready,
+            AiGating::AiPlus => AssistantPlan::Upsell,
+        }
+    }
+
+    /// The `ai_plus` entitlement from the console's `/me`. The console
+    /// doesn't send it yet, so nobody has it.
+    fn has_ai_plus(&self) -> bool {
+        false
+    }
+
+    pub fn open_assistant(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.workspace.ui.assistant_open = true;
+        self.ensure_assistant_input(window, cx);
+        self.save_quietly();
+        cx.notify();
+    }
+
+    pub fn toggle_assistant(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace.ui.assistant_open {
+            self.workspace.ui.assistant_open = false;
+            window.focus(&self.focus);
+            self.save_quietly();
+            cx.notify();
+        } else {
+            self.open_assistant(window, cx);
+            if let Some(input) = &self.assistant.input {
+                input.read(cx).focus(window);
+            }
+        }
+    }
+
+    pub fn ensure_assistant_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.assistant.input.is_some() {
+            return;
+        }
+        let input = cx.new(|cx| TextInput::new(cx).placeholder("Ask, or drop a file…"));
+        let subscription = cx.subscribe_in(
+            &input,
+            window,
+            |model, _, event: &vt_ui::text_input::InputEvent, window, cx| {
+                if matches!(event, vt_ui::text_input::InputEvent::Submitted) {
+                    model.submit_chat(window, cx);
+                }
+            },
+        );
+        self._subscriptions.push(subscription);
+        self.assistant.input = Some(input);
+    }
+
+    /// The message field's Enter: chat isn't there yet, and says so (or
+    /// says what unlocks it).
+    pub fn submit_chat(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(input) = self.assistant.input.clone() else {
+            return;
+        };
+        let text = input.read(cx).value().trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        input.update(cx, |input, cx| input.set_text("", cx));
+        self.assistant.transcript.push(Entry::User(text.clone()));
+        if let Some(offer) = self.assistant_plan().offer() {
+            self.assistant.transcript.push(Entry::Notice {
+                text: format!("{offer} Dropping device files works in every plan."),
+                tone: Tone::Upsell,
+            });
+        } else if let Err(why) = self
+            .assistant
+            .chat
+            .send(&[vt_assist::chat::Message::User { text }])
+        {
+            self.assistant.transcript.push(Entry::Notice {
+                text: why,
+                tone: Tone::Info,
+            });
+        }
+        cx.notify();
+    }
+
+    /// "Choose file…": the system's file picker, then the import.
+    pub fn choose_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Import".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |model, window, cx| {
+                model.import_paths(&paths, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// "Try with a sample": the bundled register list of a three-phase
+    /// meter and, where simulators run, a simulator serving that map on this
+    /// computer, so the added connection shows live values.
+    pub fn try_sample(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_assistant(window, cx);
+        let port = self.start_sample_meter(cx);
+        self.assistant.transcript.push(Entry::Notice {
+            text: match port {
+                Some(port) => format!(
+                    "The sample is the register list of a three-phase energy meter. A simulator \
+                     of that meter now runs on this computer (port {port}): add the connection, \
+                     press Connect, and its values appear."
+                ),
+                None => "The sample is the register list of a three-phase energy meter. Add the \
+                         connection to see how it's set up, with your own meter's address."
+                    .into(),
+            },
+            tone: Tone::Info,
+        });
+        self.import_document(SAMPLE_NAME, SAMPLE_CSV, window, cx);
+        if let (Some(port), Some(review)) = (port, self.assistant.review.as_ref())
+            && let Some((_, input)) = review.addresses.first()
+        {
+            input.update(cx, |input, cx| {
+                input.set_text(format!("127.0.0.1:{port}"), cx);
+            });
+        }
+        cx.notify();
+    }
+
+    /// The sample meter's simulator on a free port, when this copy runs
+    /// simulators (Community doesn't).
+    fn start_sample_meter(&mut self, cx: &mut Context<Self>) -> Option<u16> {
+        if self.licensing.locked(Protocol::Modbus, Role::Simulator) {
+            return None;
+        }
+        let port = self.free_port(5020..5100)?;
+        let simulator = self.workspace.add_connection(
+            "Sample meter simulator",
+            SessionSpec::ModbusSlave(ModbusSlaveSpec {
+                port,
+                template: Some(vt_engine::templates::SAMPLE_METER.into()),
+                ..ModbusSlaveSpec::default()
+            }),
+        );
+        self.connect(simulator, cx);
+        self.save(cx);
+        Some(port)
+    }
+}
+
+/// The bundled sample: our own list of the Eastron SDM630's public register
+/// addresses (protocol V1.5), 14 input registers.
+pub const SAMPLE_NAME: &str = "eastron-sdm630-registers.csv";
+pub const SAMPLE_CSV: &[u8] =
+    include_bytes!("../../../vt-assist/tests/golden/eastron-sdm630-registers.csv");

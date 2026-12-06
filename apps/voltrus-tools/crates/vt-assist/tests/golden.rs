@@ -279,3 +279,18 @@ fn truncated_files_never_panic() {
         }
     }
 }
+
+#[test]
+fn bundled_sample_register_list() {
+    // The "Try with a sample" file: Eastron SDM630 input registers.
+    let proposal = golden("eastron-sdm630-registers.csv", DocKind::Csv);
+    let addresses: Vec<String> = points(&proposal)
+        .iter()
+        .map(|point| point.address())
+        .collect();
+    assert_eq!(addresses.len(), 14);
+    assert_eq!(addresses[0], "IR 0");
+    assert_eq!(addresses[6], "IR 52");
+    assert_eq!(addresses[13], "IR 204");
+    assert_eq!(proposal.tally().selected, 15);
+}

@@ -4,6 +4,7 @@
 //! their own [`cached::CachedView`]s, so a pane that animates (a live trend)
 //! redraws itself and this thin shell, not the whole window.
 
+mod assistant;
 mod ble;
 pub mod cached;
 mod can;
@@ -113,6 +114,9 @@ impl Render for AppModel {
                                     .clone(),
                             ),
                         )
+                    })
+                    .when(ui.assistant_open, |this| {
+                        this.child(assistant::render(self, cx))
                     }),
             );
         div()
@@ -152,6 +156,12 @@ impl Render for AppModel {
             }))
             .on_action(cx.listener(|model, _: &ToggleSidebar, _, cx| model.toggle_sidebar(cx)))
             .on_action(cx.listener(|model, _: &ToggleInspector, _, cx| model.toggle_inspector(cx)))
+            .on_action(cx.listener(|model, _: &ToggleAssistant, window, cx| {
+                model.toggle_assistant(window, cx);
+            }))
+            .on_action(cx.listener(|model, _: &ImportDocument, window, cx| {
+                model.choose_document(window, cx);
+            }))
             .on_action(
                 cx.listener(|model, _: &SplitRight, _, cx| model.split(Axis::Horizontal, cx)),
             )

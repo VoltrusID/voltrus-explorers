@@ -411,6 +411,25 @@ pub struct Proposal {
     /// skipped"): nothing is dropped silently.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    /// How much of the document's table was read, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<Coverage>,
+    /// The number the document's register addresses start at (0 or 1),
+    /// when the document doesn't say and the user can choose: addresses
+    /// are taken as printed (0) until they pick 1. See
+    /// [`crate::apply::set_address_base`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address_base: Option<u16>,
+}
+
+/// Rows of a document's table, and which were read into items.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Coverage {
+    pub rows: u32,
+    pub read: u32,
+    /// Row numbers (as the document shows them) not read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<u32>,
 }
 
 /// Selected items by confidence, for the proposal card.
@@ -431,6 +450,8 @@ impl Proposal {
             groups: Vec::new(),
             origin,
             notes: Vec::new(),
+            coverage: None,
+            address_base: None,
         }
     }
 

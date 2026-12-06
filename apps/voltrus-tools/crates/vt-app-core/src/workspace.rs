@@ -109,6 +109,9 @@ pub struct UiState {
     pub sidebar_width: f32,
     pub inspector_open: bool,
     pub inspector_width: f32,
+    /// The assistant panel, docked at the window's right edge.
+    pub assistant_open: bool,
+    pub assistant_width: f32,
     pub appearance: Appearance,
     pub dark_theme: String,
     pub light_theme: String,
@@ -121,6 +124,8 @@ impl Default for UiState {
             sidebar_width: 248.0,
             inspector_open: true,
             inspector_width: 300.0,
+            assistant_open: false,
+            assistant_width: 360.0,
             appearance: Appearance::System,
             dark_theme: "Voltrus".into(),
             light_theme: "Voltrus Light".into(),

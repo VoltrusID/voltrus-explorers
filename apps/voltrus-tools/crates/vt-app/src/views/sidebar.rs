@@ -124,6 +124,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
                     cx,
                 ))
                 .children(device_rows)
+                .child(map_from_manual(cx))
                 // The welcome screen offers the demo plant; this stays quiet.
                 .when(empty, |this| this.child(hint("No connections yet", cx)))
                 .when(devices.is_empty() && !empty, |this| {
@@ -557,4 +558,25 @@ fn row(model: &AppModel, connection: &Connection, cx: &mut Context<AppModel>) ->
                 }),
         )
         .into_any_element()
+}
+
+/// "Map from manual…" under Devices: the assistant's drop flow.
+fn map_from_manual(cx: &mut Context<AppModel>) -> impl IntoElement {
+    let theme = theme(cx).clone();
+    div()
+        .id("map-from-manual")
+        .flex()
+        .items_center()
+        .gap(SPACE_4)
+        .mx(SPACE_4)
+        .px(SPACE_5)
+        .h(ROW_HEIGHT)
+        .rounded(RADIUS_MD)
+        .text_size(FONT_SMALL)
+        .text_color(theme.fg_muted)
+        .cursor_pointer()
+        .hover(|style| style.bg(theme.hover).text_color(theme.fg))
+        .on_click(cx.listener(|model, _, window, cx| model.open_assistant(window, cx)))
+        .child(vt_ui::icon(Icon::Sparkles, ICON_SM, theme.accent))
+        .child("Map from manual…")
 }

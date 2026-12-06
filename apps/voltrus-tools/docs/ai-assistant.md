@@ -675,6 +675,23 @@ Estimate: 5 developer-days (M0).
 
 ## Decisions (2026-12-06)
 
+**Later owner decisions (2026-12-06), superseding the Claude text above.**
+The model runs on **Cloudflare Workers AI** through the console relay
+(owner pick DeepSeek v4.1 flash, maybe Qwen4 35B-A3B later), not on
+Anthropic. Every mention above of Claude, Opus, Anthropic, its consent wording
+and its prices is out of date: the console picks the model, and the app stays
+provider-neutral (`vt_assist::chat::ChatService`, tool calls as plain JSON
+checked by `check_tool_call`). PDFs still go whole to the console. It
+extracts their text (and page images for scans) server-side and returns rows
+with page and quote, so the quote check holds whatever the model. The
+consent note names Cloudflare Workers AI, as the register-map consent does.
+The free taste: structured imports for everyone, plus 3 AI imports per
+account, ever; chat that controls the app is Pro only. Pro: a $4 a month
+cost cap per user, and Team seats share a pool (server-side; the panel shows
+what the console reports). AI may become an "AI Plus" add-on (`ai_plus` from
+`/me`): the app reads one switch, `model::assistant::AI_GATING`. The console
+is unfrozen for these endpoints; another agent does that work.
+
 1. ⌘L / Ctrl+L opens the assistant; serial "Focus send" moves to ⌘⇧L /
    Ctrl+Shift+L.
 2. No pdfium bundle. PDFs go to Claude's native PDF input through the
