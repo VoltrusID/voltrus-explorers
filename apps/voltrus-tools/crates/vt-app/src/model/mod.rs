@@ -330,6 +330,7 @@ impl AppModel {
             assistant,
         };
         model.refresh_approved();
+        model.ensure_assistant_input(window, cx);
         window.focus(&model.focus);
         if boot.migrate {
             // Passwords from an earlier release move into the vault now;
