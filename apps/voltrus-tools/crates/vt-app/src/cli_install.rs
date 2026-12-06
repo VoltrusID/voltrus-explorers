@@ -36,10 +36,7 @@ fn shell(path: &Path) -> String {
 /// The AppleScript that links `cli` into `/usr/local/bin` with an
 /// administrator's approval and says how it went.
 pub fn script(cli: &Path) -> String {
-    let command = format!(
-        "mkdir -p /usr/local/bin && ln -sf {} {LINK}",
-        shell(cli)
-    );
+    let command = format!("mkdir -p /usr/local/bin && ln -sf {} {LINK}", shell(cli));
     format!(
         "try\n\
          do shell script {} with administrator privileges with prompt {}\n\
@@ -50,7 +47,9 @@ pub fn script(cli: &Path) -> String {
         quoted(&command),
         quoted("Voltrus Tools wants to link the voltrus command-line tool into /usr/local/bin."),
         quoted("The voltrus command is installed"),
-        quoted("Open Terminal and run: voltrus --help. To use it from Claude Desktop, Cursor or VS Code, add the MCP server \"voltrus mcp\" (voltrus.id/tools/cli)."),
+        quoted(
+            "Open Terminal and run: voltrus --help. To use it from Claude Desktop, Cursor or VS Code, add the MCP server \"voltrus mcp\" (voltrus.id/tools/cli)."
+        ),
         quoted("The command-line tool wasn't installed"),
     )
 }
@@ -67,7 +66,11 @@ pub fn install() {
         ),
     };
     std::thread::spawn(move || {
-        if let Err(error) = Command::new("/usr/bin/osascript").arg("-e").arg(&script).status() {
+        if let Err(error) = Command::new("/usr/bin/osascript")
+            .arg("-e")
+            .arg(&script)
+            .status()
+        {
             eprintln!("install command-line tool: {error}");
         }
     });
@@ -79,7 +82,9 @@ mod tests {
 
     #[test]
     fn the_script_links_the_bundled_tool_with_approval() {
-        let text = script(Path::new("/Applications/Voltrus Tools.app/Contents/MacOS/voltrus"));
+        let text = script(Path::new(
+            "/Applications/Voltrus Tools.app/Contents/MacOS/voltrus",
+        ));
         assert!(text.contains(
             "ln -sf '/Applications/Voltrus Tools.app/Contents/MacOS/voltrus' /usr/local/bin/voltrus"
         ));
