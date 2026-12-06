@@ -495,7 +495,7 @@ fn dnp3_address(address: &str) -> Option<(Dnp3PointKind, u16)> {
         22 => 20,
         23 => 21,
         32 => 30,
-        41 | 42 | 43 => 40,
+        41..=43 => 40,
         other => other,
     };
     Some((
