@@ -13,8 +13,9 @@
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap3 rescap">
+  IgnorableNamespaces="uap uap3 uap5 rescap">
 
   <Identity
     Name="@IDENTITY_NAME@"
@@ -68,6 +69,27 @@
         </uap3:Extension>
       </Extensions>
     </Application>
+    <!-- CLI BEGIN -->
+    <!-- The voltrus command-line tool and MCP server (docs/cli.md): no
+         Start menu entry, only an app execution alias, so `voltrus` runs
+         from any terminal. build-msix.ps1 drops this without -Cli. -->
+    <Application Id="VoltrusCli" Executable="voltrus.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="voltrus"
+        Description="Voltrus Tools command-line tool and MCP server."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png"
+        AppListEntry="none" />
+      <Extensions>
+        <uap5:Extension Category="windows.appExecutionAlias">
+          <uap5:AppExecutionAlias>
+            <uap5:ExecutionAlias Alias="voltrus.exe" />
+          </uap5:AppExecutionAlias>
+        </uap5:Extension>
+      </Extensions>
+    </Application>
+    <!-- CLI END -->
   </Applications>
 
   <Capabilities>

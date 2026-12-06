@@ -2,7 +2,11 @@
 # test-signed copy for sideloading. Needs the Windows 10/11 SDK (makeappx,
 # makepri, signtool), as on GitHub's windows-latest runners.
 #
-# Usage: scripts/build-msix.ps1 -Exe target/release/voltrus-tools.exe -Out dist-msix [-TestSign]
+# Usage: scripts/build-msix.ps1 -Exe target/release/voltrus-tools.exe -Out dist-msix [-Cli target/release/voltrus.exe] [-TestSign]
+#
+# -Cli adds the voltrus command-line tool (crate vt-cli): the manifest's
+# app execution alias puts `voltrus` on every terminal's PATH once the
+# package is installed. Without it the alias is left out of the manifest.
 #
 # The package identity comes from Partner Center (Product identity page):
 #   MSIX_IDENTITY_NAME            Package/Identity/Name
@@ -17,6 +21,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$Out,
+    [string]$Cli,
     [switch]$TestSign
 )
 $ErrorActionPreference = 'Stop'
@@ -60,6 +65,7 @@ New-Item -ItemType Directory $layout | Out-Null
 
 # The package's files: the exe, the logos, the manifest and the licences.
 Copy-Item $Exe (Join-Path $layout 'voltrus-tools.exe')
+if ($Cli) { Copy-Item $Cli (Join-Path $layout 'voltrus.exe') }
 Copy-Item -Recurse (Join-Path $windows 'Assets') (Join-Path $layout 'Assets')
 $licenses = New-Item -ItemType Directory (Join-Path $layout 'Licenses')
 Copy-Item (Join-Path $here '../../LICENSE') (Join-Path $licenses 'LICENSE.txt')
@@ -73,6 +79,10 @@ $manifest = (Get-Content (Join-Path $windows 'AppxManifest.xml') -Raw).
     Replace('@PUBLISHER_DISPLAY_NAME@', [Security.SecurityElement]::Escape($publisherDisplay)).
     Replace('@PUBLISHER@', [Security.SecurityElement]::Escape($publisher)).
     Replace('@VERSION@', $version)
+if (-not $Cli) {
+    # No command-line tool in this package: drop its application and alias.
+    $manifest = [regex]::Replace($manifest, '(?s)\s*<!-- CLI BEGIN -->.*?<!-- CLI END -->', '')
+}
 if ($manifest -match '@[A-Z_]+@') { throw "unfilled placeholder $($Matches[0]) in AppxManifest.xml" }
 [IO.File]::WriteAllText((Join-Path $layout 'AppxManifest.xml'), $manifest, [Text.UTF8Encoding]::new($false))
 

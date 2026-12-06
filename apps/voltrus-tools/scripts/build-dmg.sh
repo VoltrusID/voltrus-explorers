@@ -35,19 +35,23 @@ bundle)
   out="$(cd "$out" && pwd)"
   targets=(aarch64-apple-darwin x86_64-apple-darwin)
   binaries=()
+  clis=()
   # The release time vt-store embeds: Pro's perpetual fallback covers builds
   # released on or before the account's cutoff. Both architectures get the same.
   export VOLTRUS_TOOLS_BUILD_TIME="${VOLTRUS_TOOLS_BUILD_TIME:-$(date +%s)}"
   for target in "${targets[@]}"; do
-    (cd "$here" && cargo build --locked --release -p vt-app --features license --target "$target")
+    # The app and the voltrus command-line tool, with the same licence code.
+    (cd "$here" && cargo build --locked --release -p vt-app -p vt-cli --features vt-app/license,vt-cli/license --target "$target")
     binaries+=("$here/target/$target/release/voltrus-tools")
+    clis+=("$here/target/$target/release/voltrus")
   done
   lipo -create -output "$out/voltrus-tools" "${binaries[@]}"
+  lipo -create -output "$out/voltrus" "${clis[@]}"
   archs="$(lipo -archs "$out/voltrus-tools")"
   [[ "$archs" == *x86_64* && "$archs" == *arm64* ]] || { echo "not a universal binary: $archs" >&2; exit 1; }
 
-  "$here/scripts/bundle-macos.sh" "$out/voltrus-tools" "$out"
-  rm -f "$out/voltrus-tools" "$out"/Voltrus-Tools-macos-*.zip
+  "$here/scripts/bundle-macos.sh" "$out/voltrus-tools" "$out" "$out/voltrus"
+  rm -f "$out/voltrus-tools" "$out/voltrus" "$out"/Voltrus-Tools-macos-*.zip
   app="$out/$PRODUCT.app"
   plist="$app/Contents/Info.plist"
   put() { # key type value: set, or add when missing
@@ -66,6 +70,7 @@ bundle)
   done
   # Ad-hoc again after the Info.plist changes, so the unsigned bundle still
   # launches for a smoke test; `package` replaces it.
+  codesign --force --sign - "$app/Contents/MacOS/voltrus"
   codesign --force --sign - "$app"
   echo "==> $app ($archs)"
   ;;
@@ -83,6 +88,12 @@ package)
   [[ -n "$APP_ID" ]] || { echo "Developer ID Application identity missing" >&2; exit 1; }
 
   xattr -cr "$app"
+  # The command-line tool first: notarization wants every executable signed
+  # with the hardened runtime, and signing the app doesn't sign it.
+  if [[ -f "$app/Contents/MacOS/voltrus" ]]; then
+    codesign --force --options runtime --timestamp \
+      --identifier com.joyodigitama.voltrus-tools.cli --sign "$APP_ID" "$app/Contents/MacOS/voltrus"
+  fi
   codesign --force --options runtime --timestamp \
     --entitlements "$here/packaging/entitlements.dmg.plist" --sign "$APP_ID" "$app"
   codesign --verify --strict --verbose=2 "$app"

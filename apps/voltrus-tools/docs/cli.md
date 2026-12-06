@@ -20,9 +20,9 @@ app's own. The crate is `crates/vt-cli`.
 | Platform | Where `voltrus` is |
 | --- | --- |
 | macOS (download from voltrus.id) | Inside the app: `/Applications/Voltrus Tools.app/Contents/MacOS/voltrus`. **Voltrus Tools ▸ Install Command-Line Tool…** links it into `/usr/local/bin` (macOS asks for your password). |
-| macOS (Mac App Store) | Not included: App Store apps can't install command-line tools. Download `voltrus` from voltrus.id; it uses the same Voltrus account and licence. |
-| Windows (Microsoft Store / MSIX) | `voltrus` works in any terminal after installing (an app execution alias). |
-| Windows (download) | `voltrus.exe` next to `voltrus-tools.exe`; add that folder to `PATH`. |
+| macOS (Mac App Store) | Not included: a sandboxed App Store app can't install a command-line tool. Download Voltrus Tools from voltrus.id for `voltrus`; it counts Pro from your Voltrus account (sign in there too), and reads the downloaded app's saved connections, not the App Store copy's. |
+| Windows (Microsoft Store / MSIX) | `voltrus` works in any terminal once the app is installed (an app execution alias). |
+| Windows (unpackaged exe) | `voltrus.exe` next to `voltrus-tools.exe`; add that folder to `PATH`. |
 | From source | `cargo build --release -p vt-cli` in `apps/voltrus-tools` (everything unlocked, as source builds of the app are). |
 
 Check it:

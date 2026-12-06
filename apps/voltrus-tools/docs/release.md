@@ -235,6 +235,12 @@ for this release: OPC UA keeps its PKI under the data folder and needs nothing m
 symlink live in the container's temporary folder. The CAN simulator's virtual bus lives in the app's process, so it opens
 no port and no file.
 
+The App Store bundle has no `voltrus` command-line tool and no Install Command-Line Tool… item (`build-mas.sh`
+bundles without it): a sandboxed app can't put a tool on `PATH`, and a tool inside the bundle would run sandboxed in
+its own container, away from the app's workspace. App Store customers download `voltrus` with the direct download;
+it counts Pro from their Voltrus account sign-in (a StoreKit-only subscription isn't visible to it) and reads the
+direct download's workspace, not the container's.
+
 Storage stays inside the container: `vt_app_core::store::default_path()` comes from `$HOME`, which the sandbox points
 at `~/Library/Containers/com.joyodigitama.voltrus-tools/Data`, and everything the app keeps (workspace, licence
 cache, certificates) goes beside it. Temporary files use `std::env::temp_dir()` (the container's `TMPDIR`).
@@ -449,6 +455,12 @@ ASC_KEY_ID=… ASC_ISSUER_ID=… ASC_KEY_PATH=… \
   scripts/build-dmg.sh package "dist-dmg/Voltrus Tools.app" dist-dmg --notarize   # Developer ID, DMG, notarize, staple
 ```
 
+The bundle carries the `voltrus` command-line tool as `Contents/MacOS/voltrus` (crate `vt-cli`, built with the same
+`license` feature; [cli.md](cli.md)); **Voltrus Tools ▸ Install Command-Line Tool…** links it into `/usr/local/bin`
+with an administrator's approval. `package` signs it first (hardened runtime, timestamp, identifier
+`com.joyodigitama.voltrus-tools.cli`): notarization wants every executable signed, and signing the app doesn't sign
+it. Reading the app's Keychain items (the sign-in, saved connection passwords) from `voltrus` makes macOS ask once.
+
 `package` signs the app (Developer ID Application, hardened runtime, timestamp), packs it with an Applications link
 into `Voltrus-Tools-<version>-universal.dmg`, signs the DMG, submits it to `notarytool` with the App Store Connect
 API key, staples it and checks it with `spctl`.
@@ -482,4 +494,7 @@ CI's `windows` job builds the MSIX (`scripts/build-msix.ps1`, artifact
 `voltrus-tools-msix`): unsigned for Partner Center, plus a test-signed copy
 for sideloading. The Partner Center identity values, the submission dry run
 and the deep link registration of the unpackaged exe are in
+[`packaging/windows/README.md`](../packaging/windows/README.md). The package carries `voltrus.exe` (`-Cli`) with an
+app execution alias, so `voltrus` runs from any terminal once it is installed; CI checks the alias. The unpackaged
+build ships `voltrus.exe` next to `voltrus-tools.exe` (add the folder to `PATH`). More in
 [`packaging/windows/README.md`](../packaging/windows/README.md).
