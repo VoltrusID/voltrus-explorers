@@ -73,12 +73,10 @@ pub fn render(
             } else {
                 format!("{} ({})", info.name, info.unit)
             };
-            Some(Series {
-                label: label.into(),
-                color: theme.series(index),
-                history: live.history(*point)?.clone(),
-                stepped: info.boolean,
-            })
+            Some(
+                Series::new(label, theme.series(index), live.history(*point)?.clone())
+                    .stepped(info.boolean),
+            )
         })
         .collect();
 

@@ -155,6 +155,20 @@ pub struct HistorianSpec {
     pub query_timeout_ms: u64,
     /// How often the picked tags' latest values are read; `None` for never.
     pub latest_poll_ms: Option<u64>,
+    /// The demo historian's end time (screenshots fix it). `None`: now, and the demo keeps
+    /// storing new samples while the session runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub demo_end_ms: Option<i64>,
+    /// Saved tag sets (Pro), for the app; the engine ignores them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tag_sets: Vec<HistorianTagSet>,
+}
+
+/// A named set of tags saved with a connection.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistorianTagSet {
+    pub name: String,
+    pub tags: Vec<HistorianTag>,
 }
 
 impl HistorianSpec {
@@ -181,11 +195,25 @@ impl HistorianSpec {
             },
             query_timeout_ms: Self::DEFAULT_QUERY_TIMEOUT_MS,
             latest_poll_ms: Some(Self::DEFAULT_LATEST_POLL_MS),
+            demo_end_ms: None,
+            tag_sets: Vec::new(),
         }
+    }
+
+    /// The built-in demo historian (an Ignition historian in a SQLite file).
+    pub fn demo() -> Self {
+        let mut spec = Self::ignition("", "", "");
+        spec.db.kind = HistorianDbKind::Demo;
+        spec.db.port = 0;
+        spec.db.tls = HistorianTls::Off;
+        spec
     }
 
     /// `database @ host:port`.
     pub fn describe(&self) -> String {
+        if self.db.kind == HistorianDbKind::Demo {
+            return "Demo historian".into();
+        }
         format!(
             "{} @ {}",
             self.db.database,
@@ -272,6 +300,9 @@ pub enum HistorianReadMode {
 pub enum HistorianRequest {
     /// Server, schema, tag count, stored span. Answered by [`HistorianEvent::Info`].
     Info,
+    /// "Test connection" in the editor: connects with `spec`, answers [`HistorianEvent::Info`] under
+    /// the request's id (no session) and disconnects.
+    Probe { spec: Box<HistorianSpec> },
     /// Tags whose path contains `text`. Answered by [`HistorianEvent::Tags`].
     Search { text: String, include_retired: bool },
     /// Every tag, or the count when there are too many. Answered by [`HistorianEvent::Tags`].

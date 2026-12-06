@@ -412,7 +412,9 @@ async fn run(commands: async_channel::Receiver<Command>, events: async_channel::
             }
             #[cfg(feature = "historian")]
             Command::Historian { session, request } => {
-                if sessions.contains_key(&session) {
+                if !matches!(request, vt_protocol::HistorianRequest::Probe { .. })
+                    && sessions.contains_key(&session)
+                {
                     forward(&sessions, session, Control::Historian(request));
                 } else {
                     historian::refuse(request, &Emitter::new(session, events.clone()));

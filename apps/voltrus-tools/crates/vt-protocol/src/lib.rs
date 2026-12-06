@@ -375,6 +375,10 @@ impl SessionSpec {
             Self::CanClient(spec) => spec.adapter.label(),
             Self::CanSimulator(spec) => format!("virtual {}", spec.bus),
             #[cfg(feature = "historian")]
+            Self::HistorianClient(spec) if spec.db.kind == HistorianDbKind::Demo => {
+                "built-in demo".into()
+            }
+            #[cfg(feature = "historian")]
             Self::HistorianClient(spec) => host_port(&spec.db.host, spec.db.port),
         }
     }
