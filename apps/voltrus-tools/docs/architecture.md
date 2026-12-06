@@ -11,6 +11,9 @@ flowchart LR
     APP --> ENGINE["vt-engine<br/>sessions"]
     APP --> PROTO["vt-protocol<br/>messages"]
     APP --> STORE["vt-store<br/>trial, Pro, App Store, licence key"]
+    APP --> ASSIST["vt-assist<br/>documents, proposals"]
+    ASSIST --> CORE
+    ASSIST --> PROTO
     CORE --> PROTO
     ENGINE --> PROTO
     ENGINE --> MT["../../crates/mt-*<br/>protocol crates"]
@@ -23,6 +26,7 @@ flowchart LR
 | `vt-app-core` | Saved connections, tabs, split tree, form validation, fuzzy search, atomic storage. Synced connections, the local half (`cloud.rs`): a connection as a Connect profile with its secrets stripped, and how a sync pass's answers change the workspace. | no |
 | `vt-ui` | Theme tokens from a colour scheme, metrics, components, text input, charts. No app state. | yes |
 | `vt-store` | Community, the trial, Voltrus Tools Pro and the legacy unlock: licence state machine and feature tiers, cached entitlements, prices from the console (`pricing.rs`), Sign in with Voltrus, `/me` and the synced-connection pass (`cloud.rs`, `mt-connect-core`'s tombstone-safe reconcile, refused without cloud services), AI register mapping (`ai.rs`, the console's register-map lookup through `mt-connect-core`'s AI client, refused without cloud services) through `../../crates/mt-connect-core` (`connect` feature), StoreKit 2 through a Swift bridge (`store` feature) or a legacy licence key checked against the download worker (`license` feature). See [release.md](release.md). | no |
+| `vt-assist` | The AI assistant's work without UI or network ([ai-assistant.md](ai-assistant.md)): what a dropped document is (`detect`), proposals of connections, points, simulators and device summaries with a confidence and a citation each (`proposal`), and the quote check that keeps a model-made item only when its quoted text is in the document (`verify`). | no |
 | `vt-app` | The binary: one `AppModel` entity, views as functions over it. | yes |
 
 The allowed dependencies are listed in `Cargo.toml`

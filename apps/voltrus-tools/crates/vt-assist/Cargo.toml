@@ -1,0 +1,22 @@
+[package]
+name = "vt-assist"
+description = "The Voltrus Tools assistant without UI: document detection, structured parsers, proposals, quote checks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+vt-protocol = { path = "../vt-protocol" }
+vt-app-core = { path = "../vt-app-core" }
+serde.workspace = true
+# A document's identity in a proposal's sources.
+sha2 = "0.10"
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

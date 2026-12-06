@@ -239,7 +239,7 @@ pub struct Group { pub device: Option<String>, pub items: Vec<Item> }
 pub struct Item {
     pub id: ItemId,
     pub change: Change,
-    pub confidence: Confidence,        // reuses vt_store::ai::Confidence
+    pub confidence: Confidence,        // vt-assist's own (vt-store is not a dependency); converts from vt_store::ai::Confidence
     pub citations: Vec<Citation>,
     pub note: Option<String>,          // "1-based numbering assumed", "Int64: can't read"
     pub decision: Decision,            // Pending | Accepted | Rejected | Edited

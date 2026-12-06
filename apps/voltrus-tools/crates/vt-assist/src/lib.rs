@@ -1,0 +1,22 @@
+//! The assistant's work that needs no window and no network.
+//!
+//! - [`detect`]: what kind of document a dropped file is, from its name and
+//!   its first bytes.
+//! - [`proposal`]: what the assistant suggests (connections, points,
+//!   simulators, read-only device summaries), each item with a confidence
+//!   and the place in the document it came from.
+//! - [`verify`]: the quote check that keeps a model-made item only when the
+//!   text it quotes is really in the document.
+//!
+//! See `docs/ai-assistant.md`.
+
+pub mod detect;
+pub mod proposal;
+pub mod verify;
+
+pub use detect::{DocKind, detect};
+pub use proposal::{
+    Change, Citation, Confidence, Decision, DocRef, Group, Item, ItemId, Locator, PointDraft,
+    Proposal, ProposalId, ProposalOrigin, Summary, Tally, Target,
+};
+pub use verify::{PageText, QuoteCheck, check_quote, normalize, verify_quotes};
