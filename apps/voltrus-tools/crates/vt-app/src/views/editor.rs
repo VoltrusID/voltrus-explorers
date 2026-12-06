@@ -1048,7 +1048,12 @@ fn commissioning(
         format!("{} · {details}", link.label())
     };
     let mut lines: Vec<String> = Vec::new();
-    if !link.address.is_empty() {
+    if !link.io_address.is_empty() {
+        lines.push(format!(
+            "Address in the I/O list: {} (read as {})",
+            link.io_address, link.address
+        ));
+    } else if !link.address.is_empty() {
         lines.push(format!("Address in the I/O list: {}", link.address));
     }
     lines.extend(link.notes.iter().cloned());

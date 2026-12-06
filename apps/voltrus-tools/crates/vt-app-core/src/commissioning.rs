@@ -13,17 +13,25 @@
 //! - `v`: `1`, or absent.
 //! - `project`, `point`: required ids (letters, digits, `-`, `_`, and for
 //!   the point `.` and `:`), at most 64 characters.
-//! - `protocol`: `modbus`, `s7`, `opcua`, `enip`, `dnp3`, `bacnet`, `mqtt`
-//!   make a connection; `plc` does when its endpoint is an `opc.tcp://` URL.
-//!   Any other name only shows the point.
+//! - `protocol`: one of `modbus`, `s7`, `opcua`, `enip`, `dnp3`, `bacnet`,
+//!   `mqtt`, or absent when Commissioning can't tell. Commissioning v0.5.2
+//!   never sends `plc`; older links with `plc` and an `opc.tcp://` endpoint
+//!   still open as OPC UA. Any other name only shows the point.
 //! - `endpoint`: `host:port`, `[v6]:port` or a host (the protocol's default
-//!   port), or an `opc.tcp://` URL for OPC UA. `unit`: the Modbus unit id.
-//! - `address`: the point as the I/O list writes it. Modbus `holding:100`
-//!   (`input`, `coil`, `discrete`; the 0-based protocol address) or a
-//!   5/6-digit reference (`40101`, `300001`, 1-based); S7 `IW264`,
-//!   `DB1.DBX0.0`; OPC UA `ns=2;s=Tank.Level`; EtherNet/IP a tag
-//!   (`Local:1:I.Data.3`); MQTT a topic. The connection then reads just
-//!   that point. An address Tools can't read is shown, not refused.
+//!   port), or an `opc.tcp://` URL for OPC UA. `unit`: the Modbus unit id
+//!   (Modbus only). `device`: the BACnet device instance (BACnet only).
+//! - `address`: the point in its protocol's one canonical form. Modbus
+//!   `<area>:<n>` (`holding`, `input`, `coil`, `discrete`; n is the 0-based
+//!   wire address; a 5/6-digit 1-based reference such as `40101` from older
+//!   links is still read); S7 `IW264`, `DB1.DBX0.0`; OPC UA
+//!   `ns=2;s=Tank.Level`; EtherNet/IP a tag (`Local:1:I.Data.3`); MQTT a
+//!   topic; DNP3 `g<group>[v<variation>]:<index>` (`g30v5:7`); BACnet
+//!   `<object-type>:<instance>[/<property>]` (`analog-input:3`). The
+//!   connection then reads just that point (DNP3: names it; BACnet: asks
+//!   that device, and the note says which object). An address Tools can't
+//!   read is shown, not refused.
+//! - `io_address`: the address as the I/O list wrote it, only when it
+//!   differs from `address`; shown next to it.
 //! - `tag`, `type`, `eu`, `lo`, `hi`: shown with the point.
 //! - `report`: the live-verify endpoint; `https://` (or `http://` to this
 //!   computer). Its origin also gives the project's page, `<origin>/p/<project>`.
@@ -35,10 +43,10 @@
 use std::collections::HashMap;
 
 use vt_protocol::{
-    Area, BACNET_PORT, BacnetClientSpec, DNP3_PORT, DataType, Dnp3MasterSpec, ENIP_PORT,
-    EnipAddress, EnipClientSpec, EnipPoint, ModbusLink, ModbusMasterSpec, MqttClientSpec,
-    MqttSubscription, OPCUA_PORT, OpcuaClientSpec, OpcuaNode, RegisterBlock, S7_PORT, S7Address,
-    S7ClientSpec, S7TagSpec, S7Type, S7Width, SessionSpec,
+    Area, BACNET_PORT, BacnetClientSpec, DNP3_PORT, DataType, Dnp3MasterSpec, Dnp3PointKind,
+    Dnp3PointName, ENIP_PORT, EnipAddress, EnipClientSpec, EnipPoint, ModbusLink, ModbusMasterSpec,
+    MqttClientSpec, MqttSubscription, OPCUA_PORT, OpcuaClientSpec, OpcuaNode, RegisterBlock,
+    S7_PORT, S7Address, S7ClientSpec, S7TagSpec, S7Type, S7Width, SessionSpec,
 };
 
 use crate::handoff::{clean_name, decode_query, slug, split, valid_host};
@@ -57,6 +65,8 @@ const MAX_ADDRESS: usize = 256;
 const MAX_URL: usize = 512;
 const MODBUS_PORT: u16 = 502;
 const MQTT_PORT: u16 = 1883;
+/// The largest BACnet object instance (22 bits, 4194303 is "unconfigured").
+const BACNET_MAX_INSTANCE: u32 = 4_194_302;
 
 /// A point from Voltrus Commissioning.
 #[derive(Clone, Debug, PartialEq)]
@@ -76,7 +86,11 @@ pub struct CommissioningLink {
     /// As the link wrote it (validated); may be empty.
     pub endpoint: String,
     pub unit: Option<u8>,
+    /// The BACnet device instance.
+    pub device: Option<u32>,
     pub address: String,
+    /// The address as the I/O list wrote it, when it differs; may be empty.
+    pub io_address: String,
     /// The live-verify endpoint.
     pub report: Option<String>,
     /// The project's page in Commissioning, from the report's origin.
@@ -182,7 +196,21 @@ pub fn parse(url: &str) -> Result<CommissioningLink, LinkError> {
         Some(unit) => Some(unit.parse::<u8>().map_err(|_| LinkError::Field("unit"))?),
         None => None,
     };
+    let device = match f.text("device", 7)? {
+        Some(device) => Some(
+            device
+                .parse::<u32>()
+                .ok()
+                .filter(|instance| *instance <= BACNET_MAX_INSTANCE)
+                .ok_or(LinkError::Field("device"))?,
+        ),
+        None => None,
+    };
     let address = f.text("address", MAX_ADDRESS)?.unwrap_or_default();
+    let io_address = f
+        .text("io_address", MAX_ADDRESS)?
+        .filter(|text| *text != address)
+        .unwrap_or_default();
     let report = f
         .text("report", MAX_URL)?
         .map(|report| origin(&report).map(|origin| (report, origin)))
@@ -201,7 +229,9 @@ pub fn parse(url: &str) -> Result<CommissioningLink, LinkError> {
         protocol,
         endpoint,
         unit,
+        device,
         address,
+        io_address,
         report: report.map(|(report, _)| report),
         project_url,
         prefill: None,
@@ -366,10 +396,17 @@ fn prefill(link: &mut CommissioningLink) -> Result<Option<Prefill>, LinkError> {
             if let Some((host, port)) = target {
                 (spec.host, spec.port) = (host, port);
             }
-            if !address.is_empty() {
-                link.notes.push(format!(
-                    "Find “{address}” in the outstation's points once connected."
-                ));
+            match dnp3_address(&address) {
+                Some((kind, index)) => {
+                    spec.points = vec![Dnp3PointName {
+                        kind,
+                        index,
+                        name: name.clone(),
+                        unit: link.eu.clone(),
+                    }];
+                    focus = Some(name.clone());
+                }
+                None => unread(link, "a DNP3 point (g30v5:7)"),
             }
             SessionSpec::Dnp3Master(spec)
         }
@@ -378,10 +415,19 @@ fn prefill(link: &mut CommissioningLink) -> Result<Option<Prefill>, LinkError> {
             if let Some((host, port)) = target {
                 (spec.host, spec.port) = (host, port);
             }
-            if !address.is_empty() {
-                link.notes.push(format!(
-                    "Find “{address}” in the device's objects once connected."
-                ));
+            spec.device_instance = link.device;
+            match bacnet_address(&address) {
+                Some((object, instance, property)) => {
+                    let property = property
+                        .map(|property| format!(", property {property}"))
+                        .unwrap_or_default();
+                    link.notes.push(format!(
+                        "Once connected, select {object} {instance}{property} in the \
+                         device's objects."
+                    ));
+                    focus = Some(format!("{object}:{instance}"));
+                }
+                None => unread(link, "a BACnet object (analog-input:3)"),
             }
             SessionSpec::BacnetClient(spec)
         }
@@ -419,6 +465,73 @@ fn modbus_address(address: &str) -> Option<(Area, u16)> {
     let reference: u32 = address[1..].parse().ok()?;
     let start = reference.checked_sub(1)?;
     Some((area, u16::try_from(start).ok()?))
+}
+
+/// `g30v5:7` / `g1:12` → (point kind, index). Event and command groups name
+/// the static kind they belong to (g32 → analog input, g12 → binary output).
+fn dnp3_address(address: &str) -> Option<(Dnp3PointKind, u16)> {
+    let (object, index) = address.trim().split_once(':')?;
+    let object = object.strip_prefix(['g', 'G'])?;
+    let group = match object.split_once(['v', 'V']) {
+        Some((group, variation)) => {
+            if variation.is_empty() || !variation.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            group
+        }
+        None => object,
+    };
+    if group.is_empty() || !group.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if index.is_empty() || !index.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let group: u8 = group.parse().ok()?;
+    let static_group = match group {
+        2 => 1,
+        4 => 3,
+        11 | 12 => 10,
+        22 => 20,
+        23 => 21,
+        32 => 30,
+        41 | 42 | 43 => 40,
+        other => other,
+    };
+    Some((
+        Dnp3PointKind::from_group(static_group)?,
+        index.parse().ok()?,
+    ))
+}
+
+/// `analog-input:3` or `multi-state-value:4/priority-array` → (object type,
+/// instance, property). Object types are ASHRAE 135 names, lower case with
+/// hyphens.
+fn bacnet_address(address: &str) -> Option<(&str, u32, Option<&str>)> {
+    let (object, rest) = address.trim().split_once(':')?;
+    let (instance, property) = match rest.split_once('/') {
+        Some((instance, property)) => (instance, Some(property)),
+        None => (rest, None),
+    };
+    let word = |text: &str| {
+        !text.is_empty()
+            && !text.starts_with('-')
+            && !text.ends_with('-')
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    };
+    if !word(object) || property.is_some_and(|property| !word(property)) {
+        return None;
+    }
+    if instance.is_empty() || !instance.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let instance: u32 = instance
+        .parse()
+        .ok()
+        .filter(|i| *i <= BACNET_MAX_INSTANCE)?;
+    Some((object, instance, property))
 }
 
 /// `host:port`, `[v6]:port`, `host`, `[v6]` or a bare IPv6 address.
@@ -682,6 +795,98 @@ mod tests {
             panic!()
         };
         assert_eq!(spec.tags[0].data_type, S7Type::Real);
+    }
+
+    #[test]
+    fn dnp3_points_are_named_from_the_link() {
+        let link = link("protocol=dnp3&endpoint=10.1.1.1&eu=m3%2Fh&address=g30v5:7").unwrap();
+        let prefill = link.prefill.unwrap();
+        assert_eq!(prefill.focus.as_deref(), Some("TT-1"));
+        let SessionSpec::Dnp3Master(spec) = prefill.spec else {
+            panic!()
+        };
+        assert_eq!(
+            spec.points,
+            vec![Dnp3PointName {
+                kind: Dnp3PointKind::AnalogInput,
+                index: 7,
+                name: "TT-1".into(),
+                unit: "m3/h".into(),
+            }]
+        );
+        assert_eq!(
+            dnp3_address("g1:12"),
+            Some((Dnp3PointKind::BinaryInput, 12))
+        );
+        assert_eq!(
+            dnp3_address("g12v1:3"),
+            Some((Dnp3PointKind::BinaryOutput, 3))
+        );
+        assert_eq!(dnp3_address("g32:1"), Some((Dnp3PointKind::AnalogInput, 1)));
+        assert_eq!(
+            dnp3_address("G40V2:0"),
+            Some((Dnp3PointKind::AnalogOutput, 0))
+        );
+        for bad in [
+            "g99:1",
+            "g30v:1",
+            "30:7",
+            "g30",
+            "g30:-1",
+            "g30:70000",
+            "gx:1",
+        ] {
+            assert_eq!(dnp3_address(bad), None, "{bad}");
+        }
+        let link = self::link("protocol=dnp3&endpoint=10.1.1.1&address=AI7").unwrap();
+        assert_eq!(link.prefill.unwrap().focus, None);
+        assert!(link.notes[0].contains("AI7"));
+    }
+
+    #[test]
+    fn bacnet_takes_the_device_and_names_the_object() {
+        let link = link(
+            "protocol=bacnet&endpoint=10.0.0.20&device=1201&address=multi-state-value:4%2Fpriority-array",
+        )
+        .unwrap();
+        assert_eq!(link.device, Some(1201));
+        let prefill = link.prefill.unwrap();
+        assert_eq!(prefill.focus.as_deref(), Some("multi-state-value:4"));
+        let SessionSpec::BacnetClient(spec) = prefill.spec else {
+            panic!()
+        };
+        assert_eq!(spec.device_instance, Some(1201));
+        assert!(link.notes[0].contains("multi-state-value 4, property priority-array"));
+        assert_eq!(
+            bacnet_address("analog-input:3"),
+            Some(("analog-input", 3, None))
+        );
+        for bad in [
+            "AI3",
+            "analog-input",
+            "analog-input:x",
+            "-ai:1",
+            "ai:4194303",
+            "a b:1",
+        ] {
+            assert_eq!(bacnet_address(bad), None, "{bad}");
+        }
+        assert_eq!(
+            self::link("protocol=bacnet&device=4194303").unwrap_err(),
+            LinkError::Field("device")
+        );
+    }
+
+    #[test]
+    fn the_io_list_address_is_kept_when_it_differs() {
+        let link =
+            link("protocol=modbus&endpoint=10.0.0.1&address=holding:100&io_address=40101").unwrap();
+        assert_eq!(link.io_address, "40101");
+        let link = self::link(
+            "protocol=modbus&endpoint=10.0.0.1&address=holding:100&io_address=holding:100",
+        )
+        .unwrap();
+        assert_eq!(link.io_address, "");
     }
 
     #[test]
