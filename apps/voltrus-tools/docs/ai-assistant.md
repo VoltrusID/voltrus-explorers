@@ -1,6 +1,8 @@
 # AI Assistant v1 (design)
 
-Status: design, not built. Owner vision 2026-12-06: the 1.1.3 register-map
+Status: design; the console-independent parts are being built (see
+[Milestones](#milestones-developer-days)). Owner decisions of 2026-12-06 are
+recorded in [Decisions](#decisions-2026-12-06). Owner vision 2026-12-06: the 1.1.3 register-map
 lookup (Modbus editor, "Find register map…", manufacturer + model + pasted
 table) is too manual. Tools gets an assistant you can talk to. Drop any
 device document on it and the connection and points it found appear, ready to
@@ -90,9 +92,9 @@ Nothing here changes the console. What the console must add is listed in
 - **Docked right**, like an IDE assistant. The inspector stays, and the two
   stack: assistant on the far right, inspector to its left. Below 1,100 px of
   window width, opening one collapses the other to its icon rail.
-- **Shortcut ⌘L / Ctrl+L.** It clashes with serial `FocusSend` (⌘L in
-  `PANE_KEYS`). Proposal: ⌘L opens the assistant everywhere, and serial
-  "Focus send" moves to ⌘⇧L (open question 1). The panel is also in the
+- **Shortcut ⌘L / Ctrl+L** opens the assistant everywhere. Serial
+  "Focus send" (`FocusSend`, ⌘L in `PANE_KEYS` before) moves to ⌘⇧L /
+  Ctrl+Shift+L (decided). The panel is also in the
   palette ("Assistant: Ask…", "Assistant: Import document…"), in the View
   menu, and on a title-bar button.
 - **Drop target**: the whole window accepts file drops while the panel is
@@ -156,22 +158,29 @@ several protocols; each gets its own proposal group.
 | BACnet EDE | `;`-separated, EDE header keywords | `csv` with `;` | nothing |
 | GSDML (PROFINET) | root `ISO15745Profile`, `ProfileBody/DeviceIdentity` | `quick-xml` | nothing |
 | CSV / XLSX register maps | extension | `csv`, `calamine` | **mapping columns only**: header and 20 sample rows go in, out comes `{address_col, type_col, …, numbering, word_order}`; code parses every row |
-| PDF with a text layer | `%PDF`, text on page | `pdfium-render` (text with positions) | finding the register tables (after local keyword scoring) and mapping their columns; extracting rows only where the table can't be rebuilt |
-| PDF scan, photo | no text layer, or an image file | `pdfium-render` page → PNG, `image` to downscale to ≤1568 px | vision: rows from the page image |
+| PDF (text layer or scan) | `%PDF` | none in the app: sent whole to the console, which passes it to Claude as a native PDF document and extracts its text server-side | finding the register tables and returning their rows, each with its page and quoted text |
+| Photo of a table | image file | `image` to downscale to ≤1568 px | vision: rows from the image |
 
 How each kind of document is handled:
 
-- **Model maps, code extracts.** The model is used for what code can't do
-  reliably: locating register tables in a 200-page manual, and saying which
-  column holds what. The rows themselves are parsed by code from the
-  rebuilt table, the way the console already computes addresses in code from
-  `documented_address` + `numbering`. Output stays small (cost) and every
-  number comes from the document, not from the model's output.
-- **Validation is the same as the console's `blocks.ts`, done locally.** An
-  item the model produced is kept only if its quote appears in the page text
-  sent (case and punctuation insensitive) and its page number is real.
-  Ranges, types and quantities are checked in code. Types Tools can't read
-  (Int64) become an unticked row that says so, not a silent drop.
+- **Model maps, code extracts** for tables the app can read itself
+  (CSV, XLSX): the model only says which column holds what, and code parses
+  every row. Output stays small and every number comes from the file.
+- **PDFs go to Claude's native PDF input** through the console relay
+  (decided 2026-12-06: no pdfium bundle). Claude sees each page both as
+  text and as an image, so it reads tables whose text layer is jumbled and
+  scanned pages alike. It returns table rows, each with its page and the
+  quoted text of the row. Addresses are still computed in code from
+  `documented_address` + `numbering`, never taken from the model as final.
+- **Quote verification still holds.** The console extracts the PDF's text
+  server-side (a text layer only; scans have none) and sends it back with
+  the rows. An item survives only if its quote appears in that text (case,
+  spacing and punctuation insensitive, `vt_assist::verify`) on the page it
+  names. Rows from pages without a text layer (scans) can't be verified this
+  way: they arrive capped at low confidence, unticked, marked "from a scanned
+  page, check it". Ranges, types and quantities are checked in code. Types
+  Tools can't read (Int64) become an unticked row that says so, not a silent
+  drop.
 - **Structured formats work offline and cost nothing.** No model call and no
   consent are needed: they never leave the machine.
 - **GSDML.** Tools has no PROFINET client, and v1 does not add one.
@@ -180,28 +189,42 @@ How each kind of document is handled:
     Voltrus Tools".
   - If the device also offers Modbus TCP, OPC UA or S7 (from the GSDML, or
     from a manual dropped with it), the assistant proposes that connection.
-  - Each GSDML import is counted in the usage ping (format only), so demand
-    for a PROFINET client can be measured.
-- **Large documents.**
-  1. Pages are scored locally for register-table signals ("register",
-     "address", "Modbus", "4xxxx", hex runs, unit columns).
-  2. The top pages are sent as text with `--- page N ---` markers, at most
-     40 pages per extraction call; larger documents are split into calls by
-     section.
-  3. Nothing is truncated silently: if more pages score than fit, the panel
-     says which pages were left out and offers "Read the rest".
+  - Each GSDML import adds one to a local counter (`profinet_demand` in the
+    app's settings). It stays on this computer for now: it is not sent in
+    the anonymous ping or anywhere else (decided 2026-12-06). Sending it
+    later needs its own decision and a privacy-note update.
+- **Large documents.** The PDF goes up whole (the app can't split it
+  without a PDF library). The console scores its extracted page text for
+  register-table signals ("register", "address", "Modbus", "4xxxx", hex
+  runs, unit columns) and, above 40 pages, sends Claude only the
+  highest-scoring pages (split server-side). Nothing is truncated silently:
+  the result lists the pages left out and the panel offers "Read the rest".
 - **Untrusted data.** Document text goes to the model inside a clearly
   marked document block and is never treated as instructions. If a manual
   says "write 1 to coil 0", the model can at most draft a write request,
   which still needs the user's confirmation (below).
 
-Crates: `pdfium-render` (MIT/Apache-2.0) gives text with glyph positions
-(needed to rebuild tables) and renders pages for vision. It needs the pdfium
-library: bundle `bblanchon/pdfium-binaries` (Apache-2.0/BSD-3), about 5–6 MB
-per platform, loaded on first import. The alternative is pure-Rust
-`pdf-extract`/`lopdf` (MIT): no binary, but no page rendering and weaker
-layout. Also `calamine` (MIT) for xlsx/xls/ods, `csv`, `quick-xml` (already
-in the tree) and `image`.
+Crates: `calamine` (MIT) for xlsx/xls/ods, `csv`, `quick-xml` (already in
+the tree) and `image`. No PDF library in the app.
+
+**PDF path trade-off** (local pdfium, the earlier plan, against Claude's
+native PDF input through the console, the decision):
+
+| | Local pdfium | Native PDF input (chosen) |
+| --- | --- | --- |
+| App size | +5–6 MB per platform, notarisation, App Store sandbox, MSIX | nothing |
+| Tables with jumbled text layers | rebuilt from glyph positions in code; fragile on multi-line headers and rotated tables | Claude reads the page image as well as the text |
+| Scans | rendered locally, then vision | same model call, no extra code |
+| Every number from the document | yes: code parses rows from the rebuilt table | the model transcribes rows; kept only if the quoted row is found in the server-extracted text (text-layer pages) |
+| What leaves the machine | only the selected pages | the whole PDF (named in the consent note) |
+| Cost (31-page manual, Opus 5.5) | ≈ 24k in, 5k out (mapping only): ≈ $0.20 | ≈ 1.5–3k tokens per page (text + image): 45–90k in, 16k out for 300 rows: ≈ $0.50–0.70 |
+| Offline | the table rebuild needs the model anyway | needs the console |
+
+Accuracy is not clearly worse: quote verification against the server's text
+catches invented rows on text-layer pages, which is where most register
+lists are, and the page images fix the table-rebuild failures local
+extraction had. The costs are a bigger upload, a higher per-manual price and
+scanned rows that can only be checked by the user.
 
 ## Proposals (data model, in `vt-assist::proposal`)
 
@@ -294,11 +317,13 @@ Expanding a row shows the arguments and the result JSON. Proposals, pending
 writes and scans render as cards with buttons. Text streams in as it arrives.
 Thinking is not shown.
 
-**Export to SCADA.** Today the only engine-adjacent export is the
-historian's. v1 adds `vt-app-core::export` with a Rust port of `mt-export`'s
+**Export to SCADA** comes after v1 (decided 2026-12-06), unless it falls out
+cheaply. Today the only engine-adjacent export is the historian's. The plan
+is `vt-app-core::export` with a Rust port of `mt-export`'s
 `csv`, `json` and `voltrus-scada` formats (Modbus and BACnet, the protocols
 `mt-export` covers), checked against `mt-export`'s own test vectors. The
-other six formats come later.
+other six formats come later. Until then `export_tags` is not in the tool
+catalogue.
 
 ## Safety (enforced in code)
 
@@ -366,7 +391,8 @@ ask for anything; the app is built so that some of it can't happen.
    - in the affected session's Log view as
      `Assistant: wrote 55.0 to HR 200 (confirmed by you)`.
 
-   v1 adds no app-wide Log view (open question 6).
+   v1 adds no app-wide Log view (decided 2026-12-06): the per-session Log
+   views and the history file are the record.
 
 ## Model and provider
 
@@ -397,11 +423,10 @@ ask for anything; the app is built so that some of it can't happen.
     about **$0.03**.
   - XLSX or CSV register map: one column-mapping call, about 6k in and 2k
     out: about **$0.06**.
-  - Typical PDF manual (PM5560 class, 31 pages, 20 scoring): about 24k in
-    and 5k out, mapping tables only: about **$0.20**. If rows must be
-    extracted (300 points), about 16k out: about **$0.42**.
-  - Scanned pages: about 1.6k tokens per page image. 10 pages and their rows
-    come to about **$0.30**.
+  - Typical PDF manual (PM5560 class, 31 pages) through native PDF input:
+    about 1.5–3k tokens per page (text plus page image), so 45–90k in, and
+    about 16k out for 300 rows: about **$0.50–0.70**. Above 40 pages the
+    console sends only the top-scoring pages, which caps it near **$0.80**.
   - Structured formats: **$0**.
 
 ## Plans
@@ -438,8 +463,8 @@ console's host):
 - the user's messages, with addresses, hosts, e-mail addresses and URLs
   swapped for placeholders before sending (`[host-1]`, mapped back only on
   this computer);
-- the document pages chosen for extraction (text or page images). Whole
-  documents are sent only if the user picks "Read the rest";
+- PDFs, whole (the console picks the pages the model reads); spreadsheet
+  headers and sample rows for column mapping;
 - an app summary: connection names, protocols, roles, states, and point
   names, addresses and values *when the conversation is about them*. Never
   hosts, credentials, certificates or vault items.
@@ -454,8 +479,8 @@ history" deletes the history files.
 ## Offline
 
 Without network or console, the panel shows "Offline: structured files
-still import". DBC, EDS, NodeSet, EDE and GSDML proposals, review and Apply
-all work. PDF, scans and chat show a retry. Nothing is queued to send later.
+still import". DBC, EDS, NodeSet, EDE and GSDML proposals, CSV and XLSX
+files whose headers are recognised, review and Apply all work. PDF, scans and chat show a retry. Nothing is queued to send later.
 
 ## Relation to "Find register map…" (1.1.3)
 
@@ -528,14 +553,27 @@ lookup tool; the assistant's broader note is a new consent.
 | M2 | Safety core: `ActingFor`, `AssistGate` effects, pending write and scan cards, confirmation sheet, approved targets, placeholders, history and session log, their tests | 5 |
 | M3 | Tool catalogue to intents, result rows, palette allowlist | 4 |
 | M4 | Structured importers: DBC wiring, EDS, NodeSet, EDE, GSDML summary, CSV and XLSX with column mapping; fixtures | 6 |
-| M5 | PDF: pdfium bundling (3 OSes, App Store sandbox), page scoring, table rebuild, extraction call, vision for scans, quote checks | 7 |
+| M5 | PDF through the console: upload, native PDF input, server text extraction and page selection (console side, in M0), rows to proposals with quote checks in the app | 3 |
 | M6 | Proposal tray, review sheet, diff, Apply through forms; Modbus simulator from blocks | 5 |
 | M7 | Golden and nightly tests, docs (`architecture.md`, this page), screenshots, privacy label | 3 |
-| M8 | Export: Rust port of the `csv`, `json` and `voltrus-scada` formats | 3 |
-|  | **Total** (about 20% risk buffer on top: ≈ 50) | **42** |
+| M8 | Export: Rust port of the `csv`, `json` and `voltrus-scada` formats (after v1) | 3 |
+|  | **Total** (about 20% risk buffer on top: ≈ 45) | **38** |
 
-M1–M4 and M6 can be built and shipped behind a flag before M0, with
-structured imports only. Chat and PDF wait for the console.
+Build order (decided 2026-12-06), each its own PR, none needing the console:
+
+1. `vt-assist` crate: document detection, the proposal model, quote
+   verification.
+2. Structured parsers in `vt-assist`: DBC (through `mt-can`), EDS, NodeSet,
+   EDE, GSDML summary, CSV/XLSX with deterministic column mapping when the
+   headers are recognisable; golden fixtures.
+3. Proposal review: drop a structured file anywhere, review, Apply through
+   the editors' validation. Every plan, offline.
+4. `AssistGate` in `GatedEngine`, pending confirmation cards, approved
+   targets, the action log, and the safety tests.
+5. The panel shell (⌘L, drop target, transcript, plan states), with chat
+   behind a trait and a "needs the assistant service (coming soon)" state.
+
+Chat, the model-assisted column mapping and PDF wait for the console.
 
 ## Risks
 
@@ -550,9 +588,10 @@ structured imports only. Chat and PDF wait for the console.
 - **Cost overrun with Opus.** Per-account and global dollar ceilings in the
   console, page caps, and a cheaper model for the taste if needed (open
   question 3).
-- **pdfium packaging**: binary size, notarisation, the App Store sandbox and
-  Windows MSIX. Fallback: pure-Rust text extraction without vision for
-  scanned PDFs.
+- **PDF upload size and price**: whole PDFs go up and cost more per manual
+  than selected text pages would have (see the trade-off table). Mitigation:
+  console-side page selection above 40 pages, and the per-account dollar
+  ceiling.
 - **GPUI chat UI**: streaming text, markdown subset, selection and copy. The
   `vt-ui::text_input` work helps, but a rich transcript is new UI.
 - **Console freeze** blocks chat and PDF entirely.
@@ -579,11 +618,16 @@ structured imports only. Chat and PDF wait for the console.
      transcript), and refusals passed through as a typed event.
 3. **`POST /api/connect/ai/assist/extract`** (non-streaming, or SSE for
    long jobs).
-   - Body: `{ mode: "locate" | "map_columns" | "rows", pages: [{ n, text }] | images: [{ n, mime, data }], hint? }`.
+   - Body: `{ mode: "pdf_rows" | "map_columns", pdf?: { name, data }, table?: { header, sample_rows }, images?: [{ n, mime, data }], hint? }`.
+   - `pdf_rows`: the console extracts the PDF's text per page (text layer
+     only), scores pages, sends Claude the PDF (or its top 40 pages) as a
+     native `document` block, and returns `{ rows: [{ page, quote, … }],
+     page_text: [{ n, text }], skipped_pages }`, so the app can run the same
+     quote check. Rows from pages with no text are flagged `unverifiable`.
    - Uses structured output and validates on the server like `blocks.ts`:
      quotes must be found, pages must exist, values must be in range.
-   - Limits: 40 pages or 8 page images per call, and a body limit of 8 MB
-     for images.
+   - Limits: 32 MB PDF, 40 pages sent to the model per call, 8 images per
+     call.
 4. **Quotas and cost.**
    - New `connect_ai_usage` kinds: `assist_turn`, `assist_doc`.
    - A new `connect_ai_spend (period, user_id, microusd)`. Each request
@@ -613,18 +657,26 @@ structured imports only. Chat and PDF wait for the console.
 
 Estimate: 5 developer-days (M0).
 
+## Decisions (2026-12-06)
+
+1. ⌘L / Ctrl+L opens the assistant; serial "Focus send" moves to ⌘⇧L /
+   Ctrl+Shift+L.
+2. No pdfium bundle. PDFs go to Claude's native PDF input through the
+   console relay, which also extracts the text server-side so quote
+   verification still holds (trade-off in [Documents](#documents)).
+3. v1 logging: per-session Log views and the local history file. No
+   app-wide Log view yet.
+4. GSDML: a read-only device summary in v1. PROFINET demand is counted
+   locally and stays off the network for now.
+5. SCADA export follows v1, unless it falls out cheaply.
+
 ## Open questions for the owner
 
-1. ⌘L for the assistant, with serial "Focus send" moved to ⌘⇧L?
+1. Unfreezing the console for the endpoints above (M0).
 2. Is the Community taste right: free offline structured imports for
    everyone, plus 3 AI imports per account ever?
-3. Model: Opus 5.5 for everything (about $0.03 a turn, $0.20 a manual), or
-   Sonnet 5.5 for chat and the taste to halve that?
+3. Model: Opus 5.5 for everything (about $0.03 a turn, $0.50–0.70 a
+   manual with native PDF input), or Sonnet 5.5 for chat and the taste to
+   halve that?
 4. Pro limits: 40 AI imports, 500 turns, $6 a month per account? Should
    Team seats share a pool?
-5. Is it acceptable to bundle pdfium (≈ 6 MB per platform) for PDF tables
-   and scans?
-6. Should v1 add an app-wide Log view, or are the per-session logs and the
-   assistant history file enough?
-7. GSDML: a summary only, plus counting demand for a PROFINET client. Agreed?
-8. Should export land in v1 (M8, `voltrus-scada`, `csv`, `json`), or follow it?
