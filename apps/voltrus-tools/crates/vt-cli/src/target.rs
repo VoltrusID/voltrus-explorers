@@ -177,34 +177,36 @@ impl Range {
     }
 }
 
-/// `u16`, `i16`, `i32`, `f32` or `f64` (also `uint16`, `int16`, `int32`,
-/// `float32`, `float`, `float64`, `double`).
+/// `u16`, `i16`, `u32`, `i32`, `u64`, `i64`, `f32` or `f64` (also `uint16`,
+/// `int16`, `uint32`, `int32`, `uint64`, `int64`, `float32`, `float`,
+/// `float64`, `double`).
 pub fn data_type(text: &str) -> Result<DataType, String> {
     Ok(match text.trim().to_ascii_lowercase().as_str() {
         "u16" | "uint16" | "word" => DataType::U16,
         "i16" | "int16" | "short" => DataType::I16,
+        "u32" | "uint32" | "udint" | "dword" => DataType::U32,
         "i32" | "int32" | "dint" => DataType::I32,
+        "u64" | "uint64" | "ulint" => DataType::U64,
+        "i64" | "int64" | "lint" => DataType::I64,
         "f32" | "float32" | "float" | "real" => DataType::F32,
         "f64" | "float64" | "double" => DataType::F64,
         other => {
-            return Err(format!("type “{other}”: use u16, i16, i32, f32 or f64"));
+            return Err(format!(
+                "type “{other}”: use u16, i16, u32, i32, u64, i64, f32 or f64"
+            ));
         }
     })
 }
 
-/// `abcd` (big-endian, the default), `cdab` (word swap) or `badc` (byte
+/// swap) or `dcba` (both). Also `big`, `little`, `swapped`, `reversed`.
 /// swap). Also `big`, `little`, `swapped`.
 pub fn word_order(text: &str) -> Result<WordOrder, String> {
     Ok(match text.trim().to_ascii_lowercase().as_str() {
         "abcd" | "big" | "be" => WordOrder::Big,
         "cdab" | "little" | "le" | "wordswap" => WordOrder::Little,
         "badc" | "swapped" | "byteswap" => WordOrder::Swapped,
-        "dcba" => {
-            return Err(
-                "order dcba (fully reversed) is not supported yet: use abcd, cdab or badc".into(),
-            );
-        }
-        other => return Err(format!("order “{other}”: use abcd, cdab or badc")),
+        "dcba" | "reversed" => WordOrder::Reversed,
+        other => return Err(format!("order “{other}”: use abcd, cdab, badc or dcba")),
     })
 }
 
@@ -323,11 +325,13 @@ mod tests {
     fn types_and_orders_read_as_engineers_write_them() {
         assert_eq!(data_type("float32").unwrap(), DataType::F32);
         assert_eq!(data_type("U16").unwrap(), DataType::U16);
-        assert!(data_type("u64").is_err());
+        assert!(data_type("u128").is_err());
         assert_eq!(word_order("abcd").unwrap(), WordOrder::Big);
         assert_eq!(word_order("CDAB").unwrap(), WordOrder::Little);
         assert_eq!(word_order("badc").unwrap(), WordOrder::Swapped);
-        assert!(word_order("dcba").is_err());
+        assert_eq!(word_order("dcba"), Ok(WordOrder::Reversed));
+        assert_eq!(data_type("uint32"), Ok(DataType::U32));
+        assert_eq!(data_type("i64"), Ok(DataType::I64));
     }
 
     #[test]

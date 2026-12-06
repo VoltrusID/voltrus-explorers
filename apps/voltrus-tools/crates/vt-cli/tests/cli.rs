@@ -162,7 +162,7 @@ fn bad_arguments_exit_with_two() {
     let home = tempfile::tempdir().unwrap();
     let output = common::voltrus(
         home.path(),
-        &["read", "modbus", "host", "--hr", "0", "--type", "u64"],
+        &["read", "modbus", "host", "--hr", "0", "--type", "u128"],
     );
     // Sold builds refuse before reading the arguments' values.
     assert!(

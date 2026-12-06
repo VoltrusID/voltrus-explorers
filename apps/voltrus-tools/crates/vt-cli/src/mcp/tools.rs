@@ -608,6 +608,7 @@ async fn read_modbus(server: &mut Server, arguments: &Value) -> Result<Value, Re
             data_type,
             unit: String::new(),
             scale: 1.0,
+            offset: 0.0,
         });
     }
     let timeout = u64::try_from(server.timeout.as_millis()).unwrap_or(5000);

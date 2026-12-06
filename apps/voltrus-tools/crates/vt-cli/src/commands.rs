@@ -1094,6 +1094,7 @@ pub fn modbus_write_plan(
             data_type,
             unit: String::new(),
             scale: 1.0,
+            offset: 0.0,
         }],
     });
     Ok(WritePlan {
@@ -1109,7 +1110,10 @@ fn modbus_register_type(data_type: DataType) -> mt_modbus::RegisterType {
     match data_type {
         DataType::U16 => mt_modbus::RegisterType::Uint16,
         DataType::I16 => mt_modbus::RegisterType::Int16,
+        DataType::U32 => mt_modbus::RegisterType::Uint32,
         DataType::I32 => mt_modbus::RegisterType::Int32,
+        DataType::U64 => mt_modbus::RegisterType::Uint64,
+        DataType::I64 => mt_modbus::RegisterType::Int64,
         DataType::F32 => mt_modbus::RegisterType::Float32,
         DataType::F64 => mt_modbus::RegisterType::Float64,
     }
@@ -1120,6 +1124,7 @@ fn modbus_endianness(order: WordOrder) -> mt_modbus::Endianness {
         WordOrder::Big => mt_modbus::Endianness::Big,
         WordOrder::Little => mt_modbus::Endianness::Little,
         WordOrder::Swapped => mt_modbus::Endianness::Swapped,
+        WordOrder::Reversed => mt_modbus::Endianness::Reversed,
     }
 }
 

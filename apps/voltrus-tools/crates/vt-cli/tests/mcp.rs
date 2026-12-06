@@ -42,6 +42,7 @@ fn workspace_with_device(dir: &std::path::Path, port: u16) -> std::path::PathBuf
                 data_type: vt_protocol::DataType::U16,
                 unit: "°C".into(),
                 scale: 1.0,
+                offset: 0.0,
             }],
             ..ModbusMasterSpec::default()
         }),

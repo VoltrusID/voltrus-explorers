@@ -963,6 +963,7 @@ fn upsell_text(model: &AppModel, upsell: Upsell) -> (SharedString, SharedString,
     let _ = model;
     let body = match upsell {
         Upsell::Historian(_) => HISTORIAN_BODY,
+        Upsell::RegisterLibrary => REGISTER_LIBRARY_BODY,
         _ => {
             "Community keeps the Modbus, MQTT and OPC UA clients and a historian viewer free. \
              Pro adds every simulator and protocol."
@@ -975,6 +976,13 @@ fn upsell_text(model: &AppModel, upsell: Upsell) -> (SharedString, SharedString,
 const HISTORIAN_BODY: &str = "Community reads 3 tags at a time from the last 7 days of any \
      historian. Pro charts up to 16 tags over any range, exports CSV, compares history with a \
      live point and saves tag sets.";
+
+/// What the register library upsell says Community keeps and Pro adds.
+pub const REGISTER_LIBRARY_BODY: &str = "The register library holds Modbus maps of meters, \
+     drives, inverters and controllers, each read against the manufacturer's manual. Anyone can \
+     search and preview every map. An active Pro subscription adds a map as a new connection or \
+     as points, with its addresses, types, word order, scale and units filled in. Like sync, it \
+     is a cloud feature: it is not part of the fallback licence.";
 
 fn upsell_title(upsell: Upsell) -> String {
     match upsell {
@@ -992,6 +1000,9 @@ fn upsell_title(upsell: Upsell) -> String {
         }
         Upsell::Demo => "The demo plants are part of Voltrus Tools Pro".to_owned(),
         Upsell::Historian(limit) => limit.title().to_owned(),
+        Upsell::RegisterLibrary => {
+            "Adding from the register library needs a Voltrus Tools Pro subscription".to_owned()
+        }
         Upsell::Pro => "This is part of Voltrus Tools Pro".to_owned(),
     }
 }

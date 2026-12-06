@@ -95,6 +95,8 @@ pub enum Command {
     /// AI register mapping: the focused Modbus connection's editor on the
     /// register map, or a new Modbus connection's.
     FindRegisterMap,
+    /// The register library: a new Modbus connection from a checked map.
+    RegisterLibrary,
 }
 
 /// What a command needs from the licence, for its Pro badge.
@@ -281,6 +283,10 @@ pub fn keywords(command: &Command) -> &'static str {
         Command::FindRegisterMap => {
             "ai assistant map mapping register registers datasheet manual modbus lookup"
         }
+        Command::RegisterLibrary => {
+            "register map library device preset template modbus meter drive vfd inverter \
+             checked manufacturer model"
+        }
         Command::Settings => "settings preferences options appearance privacy ping data folder",
         Command::NewTab => "tab open connection",
         Command::ChooseTheme => "appearance colours colors dark light",
@@ -338,7 +344,7 @@ pub fn section(command: &Command) -> Section {
         | MtconnectDemo | NewFocasClient | NewFocasSimulator | FocasDemo | NewSecsGemClient
         | NewSecsGemSimulator | SecsGemDemo | NewCanClient | NewCanSimulator | CanDemo
         | NewNatsClient | NewNatsServer | NatsDemo | NewBleClient | BleDemo
-        | NewHistorianClient | HistorianDemo | FindRegisterMap => Section::New,
+        | NewHistorianClient | HistorianDemo | FindRegisterMap | RegisterLibrary => Section::New,
     }
 }
 
@@ -682,6 +688,16 @@ fn commands(model: &AppModel) -> Vec<Entry> {
         detail: format!("Open a connection or start one · {}", vt_ui::shortcut("⌘T")).into(),
         icon: Icon::Plus,
         command: Command::NewTab,
+    });
+    entries.push(Entry {
+        title: "Register library…".into(),
+        detail: format!(
+            "Modbus maps of {} meters, drives and inverters, checked against their manuals",
+            model.library_view().index.devices.len()
+        )
+        .into(),
+        icon: Icon::Table,
+        command: Command::RegisterLibrary,
     });
     // Every sold copy lists it, whatever the licence: the entry says what
     // running it needs (Pro, a sign-in, a renewal).

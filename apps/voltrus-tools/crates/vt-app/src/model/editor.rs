@@ -172,6 +172,8 @@ pub struct BlockRow {
     pub unit: String,
     /// From a register map; 1 for none.
     pub scale: f64,
+    /// From a register map or a point list; 0 for none.
+    pub offset: f64,
 }
 
 pub struct Editor {
@@ -224,6 +226,8 @@ pub struct Editor {
     /// Opened from a Voltrus Commissioning link: the point it is for, shown
     /// above the buttons.
     pub commissioning: Option<Box<vt_app_core::commissioning::CommissioningLink>>,
+    /// The register library, in place of the Modbus form.
+    pub library: Option<Box<super::library::LibraryPanel>>,
 }
 
 fn input(
@@ -488,6 +492,7 @@ impl Editor {
             historian,
             register_map: None,
             commissioning: None,
+            library: None,
         };
         for block in master.blocks {
             editor.push_block(block, window, cx);
@@ -582,6 +587,7 @@ impl Editor {
             data_type: block.data_type,
             unit: block.unit,
             scale: block.scale,
+            offset: block.offset,
         };
         for field in [row.name.clone(), row.start.clone(), row.count.clone()] {
             self.watch(&field, window, cx);
@@ -597,6 +603,36 @@ impl Editor {
         cx: &mut Context<AppModel>,
     ) {
         self.push_block(block, window, cx);
+    }
+
+    /// Fill the Modbus form from `form`: name, link, unit, poll, timeout,
+    /// word order and blocks (a register library map, a point list).
+    pub fn apply_master_form(
+        &mut self,
+        form: MasterForm,
+        window: &mut Window,
+        cx: &mut Context<AppModel>,
+    ) {
+        let set = |field: &Entity<TextInput>, text: String, cx: &mut Context<AppModel>| {
+            field.update(cx, |input, cx| input.set_text(text, cx));
+        };
+        set(&self.name, form.name, cx);
+        self.transport = form.transport;
+        set(&self.host, form.host, cx);
+        set(&self.port, form.port, cx);
+        set(&self.serial_port, form.serial.port.clone(), cx);
+        set(&self.baud, form.baud, cx);
+        self.data_bits = form.serial.data_bits;
+        self.parity = form.serial.parity;
+        self.stop_bits = form.serial.stop_bits;
+        set(&self.unit, form.unit_id, cx);
+        set(&self.poll, form.poll_ms, cx);
+        set(&self.timeout, form.timeout_ms, cx);
+        self.word_order = form.word_order;
+        self.blocks.clear();
+        for block in form.blocks {
+            self.push_block(block, window, cx);
+        }
     }
 
     pub fn add_block(&mut self, window: &mut Window, cx: &mut Context<AppModel>) {
@@ -615,6 +651,7 @@ impl Editor {
                 data_type: row.data_type,
                 unit: row.unit.clone(),
                 scale: row.scale,
+                offset: row.offset,
             })
             .collect()
     }

@@ -193,12 +193,20 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         .register_map
         .as_deref()
         .filter(|_| editor.kind == EditorKind::Master);
+    let library = editor
+        .library
+        .as_deref()
+        .filter(|_| editor.kind == EditorKind::Master);
     let (title, subtitle) = if map.is_some() {
         (super::register_map::TITLE, super::register_map::SUBTITLE)
+    } else if library.is_some() {
+        (super::library::TITLE, super::library::SUBTITLE)
     } else {
         (title, subtitle)
     };
-    let body = if let Some(panel) = map {
+    let body = if let Some(panel) = library {
+        super::library::body(model, panel, cx)
+    } else if let Some(panel) = map {
         super::register_map::body(panel, cx)
     } else {
         match editor.kind {
@@ -393,10 +401,13 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                             .child(div().flex_1().min_w_0().child(error.message.clone())),
                     )
                 })
-                .when_some(map, |this, panel| {
+                .when_some(library, |this, panel| {
+                    this.child(super::library::footer(model, panel, cx))
+                })
+                .when_some(map.filter(|_| library.is_none()), |this, panel| {
                     this.child(super::register_map::footer(panel, cx))
                 })
-                .when(map.is_none(), |this| this.child(
+                .when(map.is_none() && library.is_none(), |this| this.child(
                     div()
                         .flex()
                         .flex_none()
@@ -505,13 +516,10 @@ fn master(
         .map(|(index, block)| {
             let area = block.area;
             let data_type = block.data_type;
-            // From a register map: the scale and unit the engine applies.
-            let scaled = !area.is_bit() && (block.scale - 1.0).abs() > f64::EPSILON;
-            let scale_unit = match (scaled, block.unit.trim()) {
-                (true, "") => format!("×{}", block.scale),
-                (true, unit) => format!("×{} {unit}", block.scale),
-                (false, unit) => unit.to_owned(),
-            };
+            // From a register map or a point list: the scale, offset and
+            // unit the engine applies.
+            let scale_unit =
+                vt_app_core::forms::scale_label(area, block.scale, block.offset, &block.unit);
             div()
                 .flex()
                 .flex_col()
@@ -584,7 +592,7 @@ fn master(
                                     .into_iter()
                                     .map(|option| {
                                         Segment::new(
-                                            option.name(),
+                                            option.code(),
                                             data_type == option,
                                             on_edit(cx, move |editor| {
                                                 if let Some(block) = editor.blocks.get_mut(index) {
@@ -681,6 +689,34 @@ fn master(
                                         })
                                         .flatten(),
                                     |this, button| this.child(button),
+                                )
+                                .when(!editor.locked, |this| {
+                                    this.child(
+                                        Button::new("load-from-library", "Load from library…")
+                                            .icon(Icon::Table)
+                                            .ghost()
+                                            .compact()
+                                            .tooltip("A checked register map from voltrus.id")
+                                            .on_click(cx.listener(|model, _, window, cx| {
+                                                model.open_library_in_editor(window, cx);
+                                            })),
+                                    )
+                                    .child(
+                                        IconButton::new("import-point-list", Icon::Download)
+                                            .size(CONTROL_SM)
+                                            .tooltip("Import point list (modbus-point-list.csv)…")
+                                            .on_click(cx.listener(|model, _, window, cx| {
+                                                model.import_point_list(window, cx);
+                                            })),
+                                    )
+                                })
+                                .child(
+                                    IconButton::new("export-point-list", Icon::Upload)
+                                        .size(CONTROL_SM)
+                                        .tooltip("Export point list (modbus-point-list.csv)…")
+                                        .on_click(cx.listener(|model, _, _, cx| {
+                                            model.export_point_list(cx);
+                                        })),
                                 )
                                 .child(
                                     Button::new("add-block", "Add block")
@@ -1048,7 +1084,12 @@ fn commissioning(
         format!("{} · {details}", link.label())
     };
     let mut lines: Vec<String> = Vec::new();
-    if !link.address.is_empty() {
+    if !link.io_address.is_empty() {
+        lines.push(format!(
+            "Address in the I/O list: {} (read as {})",
+            link.io_address, link.address
+        ));
+    } else if !link.address.is_empty() {
         lines.push(format!("Address in the I/O list: {}", link.address));
     }
     lines.extend(link.notes.iter().cloned());

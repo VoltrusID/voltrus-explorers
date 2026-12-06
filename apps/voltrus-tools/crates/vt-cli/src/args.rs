@@ -95,10 +95,10 @@ pub struct ModbusArgs {
     /// Discrete inputs, as --hr.
     #[arg(long = "di")]
     pub discrete: Vec<String>,
-    /// Register type: u16, i16, i32, f32 or f64.
+    /// Register type: u16, i16, u32, i32, u64, i64, f32 or f64.
     #[arg(long = "type", short = 't', default_value = "u16")]
     pub data_type: String,
-    /// Word order of 32- and 64-bit values: abcd, cdab or badc.
+    /// Word order of 32- and 64-bit values: abcd, cdab, badc or dcba.
     #[arg(long, default_value = "abcd")]
     pub order: String,
     /// Multiply register values by this (e.g. 0.1).

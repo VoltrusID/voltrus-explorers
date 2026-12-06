@@ -126,11 +126,59 @@ pub fn render(model: &AppModel, window: &Window, cx: &mut Context<AppModel>) -> 
                     ),
             )
     });
+    // The register library: a Modbus connection from a checked device map.
+    let library = (role == Role::Client).then(|| {
+        div()
+            .id("new-menu-register-library")
+            .flex()
+            .items_center()
+            .gap(SPACE_5)
+            .px(SPACE_4)
+            .py(SPACE_3)
+            .rounded(RADIUS_MD)
+            .cursor_pointer()
+            .hover(|style| style.bg(theme.hover))
+            .on_click(cx.listener(|model, _, window, cx| {
+                model.close_overlay(window, cx);
+                model.open_register_library(window, cx);
+            }))
+            .child(protocol_badge(Icon::Table, theme.accent, px(28.0)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(SPACE_3)
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child("From the register library…"),
+                            )
+                            .when(!model.library_allowed(), |this| {
+                                this.child(super::licence::pro_badge(
+                                    ("new-menu-library-pro", 0usize),
+                                    cx,
+                                ))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(FONT_SMALL)
+                            .text_color(theme.fg_muted)
+                            .child("A meter, drive or inverter with its registers filled in"),
+                    ),
+            )
+    });
     // Right under "Modbus connection", in view without scrolling.
     let mut items = items;
-    if let Some(row) = find_map {
-        let at = usize::from(!items.is_empty());
-        items.insert(at, row.into_any_element());
+    let first = usize::from(!items.is_empty());
+    for row in [find_map, library].into_iter().flatten().rev() {
+        items.insert(first, row.into_any_element());
     }
     let gap = SPACE_3;
     let fit = vt_ui::popover::fit(at.y, gap, window.viewport_size().height, SPACE_4);

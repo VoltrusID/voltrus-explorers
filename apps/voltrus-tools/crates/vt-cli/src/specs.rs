@@ -63,6 +63,7 @@ pub fn modbus_master(
                     },
                     unit: String::new(),
                     scale: if area.is_bit() { 1.0 } else { args.scale },
+                    offset: 0.0,
                 });
                 if blocks.len() > MAX_VALUES {
                     return Err(format!("Read at most {MAX_VALUES} values at a time"));

@@ -32,6 +32,7 @@ impl Default for ModbusMasterSpec {
                 data_type: DataType::U16,
                 unit: String::new(),
                 scale: 1.0,
+                offset: 0.0,
             }],
         }
     }
@@ -44,6 +45,21 @@ impl ModbusMasterSpec {
             .iter()
             .map(|block| usize::from(block.count))
             .sum()
+    }
+
+    /// The block point `point` (numbered as the engine numbers them, block
+    /// by block) belongs to.
+    pub fn block_of_point(&self, point: u32) -> Option<&RegisterBlock> {
+        let mut first = 0usize;
+        let point = usize::try_from(point).ok()?;
+        for block in &self.blocks {
+            let count = usize::from(block.count);
+            if point < first + count {
+                return Some(block);
+            }
+            first += count;
+        }
+        None
     }
 }
 
@@ -131,6 +147,16 @@ pub struct RegisterBlock {
     /// none), e.g. 0.1 from a register map.
     #[serde(default = "unit_scale", skip_serializing_if = "is_unit_scale")]
     pub scale: f64,
+    /// Added after scaling: engineering value = register value x `scale` +
+    /// `offset` (registers only; 0 for none), e.g. -40 for a temperature
+    /// sent as °C + 40.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub offset: f64,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref, clippy::float_cmp)]
+fn is_zero(offset: &f64) -> bool {
+    *offset == 0.0
 }
 
 fn unit_scale() -> f64 {
@@ -154,6 +180,34 @@ impl RegisterBlock {
         index
             .checked_mul(step)
             .and_then(|offset| self.start.checked_add(offset))
+    }
+
+    /// Whether its values span several registers, so the word order
+    /// matters.
+    pub fn multi_word(&self) -> bool {
+        !self.area.is_bit() && self.data_type.words() > 1
+    }
+
+    /// The engineering value of a register value: x `scale` + `offset`.
+    pub fn engineering(&self, raw: f64) -> f64 {
+        if self.area.is_bit() {
+            raw
+        } else {
+            raw * self.scale + self.offset
+        }
+    }
+
+    /// What `words` (one value's registers as they came off the wire) read
+    /// as in each of the four word orders, in engineering units: for a
+    /// point whose order the manual doesn't confirm.
+    pub fn decode_all(&self, words: &[u16]) -> Vec<(WordOrder, f64)> {
+        WordOrder::ALL
+            .into_iter()
+            .filter_map(|order| {
+                decode_registers(words, self.data_type, order)
+                    .map(|raw| (order, self.engineering(raw)))
+            })
+            .collect()
     }
 
     /// Last protocol address the block touches, or `None` when it runs past
@@ -243,16 +297,23 @@ impl Area {
 pub enum DataType {
     U16,
     I16,
+    U32,
     I32,
+    /// 64-bit integers (energy counters), shown as f64: exact up to 2^53.
+    U64,
+    I64,
     F32,
     F64,
 }
 
 impl DataType {
-    pub const ALL: [DataType; 5] = [
+    pub const ALL: [DataType; 8] = [
         DataType::U16,
         DataType::I16,
+        DataType::U32,
         DataType::I32,
+        DataType::U64,
+        DataType::I64,
         DataType::F32,
         DataType::F64,
     ];
@@ -261,18 +322,72 @@ impl DataType {
         match self {
             Self::U16 => "UInt16",
             Self::I16 => "Int16",
+            Self::U32 => "UInt32",
             Self::I32 => "Int32",
+            Self::U64 => "UInt64",
+            Self::I64 => "Int64",
             Self::F32 => "Float32",
             Self::F64 => "Float64",
         }
+    }
+
+    /// The short name in point lists (`modbus-point-list.csv`): `u16`, `f32`.
+    pub fn short(self) -> &'static str {
+        match self {
+            Self::U16 => "u16",
+            Self::I16 => "i16",
+            Self::U32 => "u32",
+            Self::I32 => "i32",
+            Self::U64 => "u64",
+            Self::I64 => "i64",
+            Self::F32 => "f32",
+            Self::F64 => "f64",
+        }
+    }
+
+    /// The compact label in the editor's type picker: `U16`, `F32`.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::U16 => "U16",
+            Self::I16 => "I16",
+            Self::U32 => "U32",
+            Self::I32 => "I32",
+            Self::U64 => "U64",
+            Self::I64 => "I64",
+            Self::F32 => "F32",
+            Self::F64 => "F64",
+        }
+    }
+
+    /// Reads `u16`, `uint16`, `UInt16`, `float32`, `real`, `dword` and the
+    /// like, as point lists and register maps write them.
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(
+            match text
+                .trim()
+                .to_ascii_lowercase()
+                .replace(['_', ' '], "")
+                .as_str()
+            {
+                "u16" | "uint16" | "word" | "unsigned" | "bitfield16" | "bool" | "bit" => Self::U16,
+                "i16" | "int16" | "int" | "signed" | "short" => Self::I16,
+                "u32" | "uint32" | "dword" | "udint" => Self::U32,
+                "i32" | "int32" | "dint" | "long" => Self::I32,
+                "u64" | "uint64" | "lword" | "ulint" => Self::U64,
+                "i64" | "int64" | "lint" => Self::I64,
+                "f32" | "float32" | "float" | "real" => Self::F32,
+                "f64" | "float64" | "double" | "lreal" => Self::F64,
+                _ => return None,
+            },
+        )
     }
 
     /// Registers one value spans.
     pub fn words(self) -> u16 {
         match self {
             Self::U16 | Self::I16 => 1,
-            Self::I32 | Self::F32 => 2,
-            Self::F64 => 4,
+            Self::U32 | Self::I32 | Self::F32 => 2,
+            Self::U64 | Self::I64 | Self::F64 => 4,
         }
     }
 
@@ -292,17 +407,129 @@ pub enum WordOrder {
     Little,
     /// BA DC: bytes swapped inside each register.
     Swapped,
+    /// DC BA: words reversed and bytes swapped, least significant byte
+    /// first.
+    Reversed,
 }
 
 impl WordOrder {
-    pub const ALL: [WordOrder; 3] = [WordOrder::Big, WordOrder::Little, WordOrder::Swapped];
+    pub const ALL: [WordOrder; 4] = [
+        WordOrder::Big,
+        WordOrder::Little,
+        WordOrder::Swapped,
+        WordOrder::Reversed,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Big => "AB CD",
             Self::Little => "CD AB",
             Self::Swapped => "BA DC",
+            Self::Reversed => "DC BA",
         }
+    }
+
+    /// The point list's spelling: `ABCD`, `CDAB`, `BADC`, `DCBA`.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Big => "ABCD",
+            Self::Little => "CDAB",
+            Self::Swapped => "BADC",
+            Self::Reversed => "DCBA",
+        }
+    }
+
+    /// Reads `ABCD`, `AB CD`, `big`, `CDAB`, `little`, `word swap`, `BADC`,
+    /// `byte swap`, `DCBA`, `reversed` and the like.
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(
+            match text
+                .trim()
+                .to_ascii_lowercase()
+                .replace([' ', '-', '_'], "")
+                .as_str()
+            {
+                "abcd" | "big" | "bigendian" | "msw" | "highwordfirst" => Self::Big,
+                "cdab" | "little" | "wordswap" | "wordswapped" | "lowwordfirst" => Self::Little,
+                "badc" | "swapped" | "byteswap" | "byteswapped" => Self::Swapped,
+                "dcba" | "reversed" | "littleendian" | "bothswapped" => Self::Reversed,
+                _ => return None,
+            },
+        )
+    }
+
+    /// The `N` registers as they arrive, most significant first.
+    fn canonical<const N: usize>(self, words: &[u16]) -> [u16; N] {
+        let mut out = [0u16; N];
+        for (index, slot) in out.iter_mut().enumerate() {
+            *slot = match self {
+                Self::Big => words[index],
+                Self::Little => words[N - 1 - index],
+                Self::Swapped => words[index].swap_bytes(),
+                Self::Reversed => words[N - 1 - index].swap_bytes(),
+            };
+        }
+        out
+    }
+
+    /// Most significant first registers laid out on the wire.
+    fn wire<const N: usize>(self, canonical: [u16; N]) -> Vec<u16> {
+        // Every order is its own inverse.
+        self.canonical::<N>(&canonical).to_vec()
+    }
+}
+
+/// The value `words` (as they came off the wire) hold as `data_type` in
+/// `order`; `None` when there are too few. Single registers ignore the order.
+pub fn decode_registers(words: &[u16], data_type: DataType, order: WordOrder) -> Option<f64> {
+    if words.len() < usize::from(data_type.words()) {
+        return None;
+    }
+    let join32 = |c: [u16; 2]| (u32::from(c[0]) << 16) | u32::from(c[1]);
+    let join64 = |c: [u16; 4]| {
+        c.iter()
+            .fold(0u64, |acc, word| (acc << 16) | u64::from(*word))
+    };
+    #[allow(clippy::cast_possible_wrap, clippy::cast_precision_loss)]
+    Some(match data_type {
+        DataType::U16 => f64::from(words[0]),
+        DataType::I16 => f64::from(words[0] as i16),
+        DataType::U32 => f64::from(join32(order.canonical(words))),
+        DataType::I32 => f64::from(join32(order.canonical(words)) as i32),
+        DataType::F32 => f64::from(f32::from_bits(join32(order.canonical(words)))),
+        DataType::U64 => join64(order.canonical(words)) as f64,
+        DataType::I64 => join64(order.canonical(words)) as i64 as f64,
+        DataType::F64 => f64::from_bits(join64(order.canonical(words))),
+    })
+}
+
+/// The registers that carry `value` as `data_type` in `order`, as they go on
+/// the wire. Integers are rounded and saturate at the type's range.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_lossless
+)]
+pub fn encode_registers(value: f64, data_type: DataType, order: WordOrder) -> Vec<u16> {
+    let split32 = |raw: u32| [(raw >> 16) as u16, raw as u16];
+    let split64 = |raw: u64| {
+        [
+            (raw >> 48) as u16,
+            (raw >> 32) as u16,
+            (raw >> 16) as u16,
+            raw as u16,
+        ]
+    };
+    let whole = value.round();
+    match data_type {
+        DataType::U16 => vec![whole as u16],
+        DataType::I16 => vec![(whole as i16) as u16],
+        DataType::U32 => order.wire(split32(whole as u32)),
+        DataType::I32 => order.wire(split32((whole as i32) as u32)),
+        DataType::F32 => order.wire(split32((value as f32).to_bits())),
+        DataType::U64 => order.wire(split64(whole as u64)),
+        DataType::I64 => order.wire(split64((whole as i64) as u64)),
+        DataType::F64 => order.wire(split64(value.to_bits())),
     }
 }
 
@@ -369,6 +596,7 @@ mod tests {
             data_type,
             unit: String::new(),
             scale: 1.0,
+            offset: 0.0,
         }
     }
 
@@ -406,6 +634,116 @@ mod tests {
         let back: RegisterBlock =
             serde_json::from_value(serde_json::to_value(&scaled).unwrap()).unwrap();
         assert_eq!(back, scaled);
+    }
+
+    #[test]
+    fn every_type_round_trips_in_every_word_order() {
+        let cases = [
+            (DataType::U16, 51_234.0),
+            (DataType::I16, -1_234.0),
+            (DataType::U32, 4_000_000_000.0),
+            (DataType::I32, -2_000_000_000.0),
+            (DataType::U64, 5_000_000_123.0),
+            (DataType::I64, -5_000_000_123.0),
+            (DataType::F32, 229.5),
+            (DataType::F64, std::f64::consts::PI),
+        ];
+        for (data_type, value) in cases {
+            for order in WordOrder::ALL {
+                let words = encode_registers(value, data_type, order);
+                assert_eq!(words.len(), usize::from(data_type.words()));
+                assert_eq!(
+                    decode_registers(&words, data_type, order),
+                    Some(value),
+                    "{data_type:?} {order:?}"
+                );
+            }
+        }
+        assert_eq!(decode_registers(&[1], DataType::F32, WordOrder::Big), None);
+    }
+
+    #[test]
+    fn the_four_orders_lay_out_bytes_as_named() {
+        // 0x11223344: A=11 B=22 C=33 D=44.
+        let value = f64::from(0x1122_3344u32);
+        let layout = |order| encode_registers(value, DataType::U32, order);
+        assert_eq!(layout(WordOrder::Big), [0x1122, 0x3344]);
+        assert_eq!(layout(WordOrder::Little), [0x3344, 0x1122]);
+        assert_eq!(layout(WordOrder::Swapped), [0x2211, 0x4433]);
+        assert_eq!(layout(WordOrder::Reversed), [0x4433, 0x2211]);
+        // A float read in the wrong order is a different number.
+        let words = encode_registers(229.8, DataType::F32, WordOrder::Big);
+        let other = decode_registers(&words, DataType::F32, WordOrder::Little).unwrap();
+        assert!((other - 229.8).abs() > 1.0);
+    }
+
+    #[test]
+    fn point_list_spellings_parse() {
+        for order in WordOrder::ALL {
+            assert_eq!(WordOrder::parse(order.code()), Some(order));
+            assert_eq!(WordOrder::parse(order.name()), Some(order));
+        }
+        assert_eq!(WordOrder::parse("n/a"), None);
+        for data_type in DataType::ALL {
+            assert_eq!(DataType::parse(data_type.short()), Some(data_type));
+            assert_eq!(DataType::parse(data_type.name()), Some(data_type));
+        }
+        assert_eq!(DataType::parse("float32"), Some(DataType::F32));
+        assert_eq!(DataType::parse("string"), None);
+        // New variants serialise as their short names.
+        assert_eq!(serde_json::to_string(&DataType::U64).unwrap(), "\"u64\"");
+        assert_eq!(
+            serde_json::to_string(&WordOrder::Reversed).unwrap(),
+            "\"reversed\""
+        );
+    }
+
+    #[test]
+    fn decode_all_shows_a_value_in_every_order_and_finds_its_block() {
+        let spec = ModbusMasterSpec {
+            word_order: WordOrder::Little,
+            blocks: vec![
+                block(Area::Holding, 0, 3, DataType::U16),
+                RegisterBlock {
+                    scale: 0.1,
+                    offset: 1.0,
+                    ..block(Area::Holding, 10, 2, DataType::F32)
+                },
+            ],
+            ..ModbusMasterSpec::default()
+        };
+        assert_eq!(spec.block_of_point(2).map(|b| b.start), Some(0));
+        assert_eq!(spec.block_of_point(4).map(|b| b.start), Some(10));
+        assert!(spec.block_of_point(5).is_none());
+        let floats = spec.block_of_point(3).unwrap();
+        assert!(floats.multi_word());
+        // The device sends 2290.0 low word first.
+        let words = encode_registers(2290.0, DataType::F32, WordOrder::Little);
+        let all = floats.decode_all(&words);
+        assert_eq!(all.len(), 4);
+        let (order, value) = all[1];
+        assert_eq!(order, WordOrder::Little);
+        assert!((value - 230.0).abs() < 1e-9);
+        assert!(all.iter().filter(|(_, v)| (v - 230.0).abs() < 1e-9).count() == 1);
+    }
+
+    #[test]
+    fn an_offset_of_zero_is_not_saved() {
+        let plain = block(Area::Holding, 0, 1, DataType::I16);
+        assert!(
+            serde_json::to_value(&plain)
+                .unwrap()
+                .get("offset")
+                .is_none()
+        );
+        let shifted = RegisterBlock {
+            offset: -40.0,
+            ..plain
+        };
+        let json = serde_json::to_value(&shifted).unwrap();
+        assert_eq!(json["offset"], -40.0);
+        let back: RegisterBlock = serde_json::from_value(json).unwrap();
+        assert_eq!(back, shifted);
     }
 
     #[test]

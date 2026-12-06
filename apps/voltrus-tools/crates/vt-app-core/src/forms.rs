@@ -213,6 +213,8 @@ pub struct BlockForm {
     pub unit: String,
     /// Not edited in the form either: set by a register map.
     pub scale: f64,
+    /// Added after scaling; set by a register map or a point list.
+    pub offset: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -268,6 +270,7 @@ impl MasterForm {
                     data_type: block.data_type,
                     unit: block.unit.clone(),
                     scale: block.scale,
+                    offset: block.offset,
                 })
                 .collect(),
         }
@@ -358,6 +361,7 @@ impl MasterForm {
                 data_type: block.data_type,
                 unit: block.unit.clone(),
                 scale: block.scale,
+                offset: block.offset,
             };
             if built.end_address().is_none() {
                 return Err(error(
@@ -484,6 +488,27 @@ impl SlaveForm {
     }
 }
 
+/// "×0.1 −40 °C", "×0.01 Hz", "V" or "": what a block's scale, offset and
+/// unit do to its values (bits are never scaled).
+pub fn scale_label(area: Area, scale: f64, offset: f64, unit: &str) -> String {
+    let mut parts = Vec::new();
+    if !area.is_bit() && (scale - 1.0).abs() > f64::EPSILON {
+        parts.push(format!("×{scale}"));
+    }
+    if !area.is_bit() && offset != 0.0 {
+        parts.push(if offset < 0.0 {
+            format!("−{}", -offset)
+        } else {
+            format!("+{offset}")
+        });
+    }
+    let unit = unit.trim();
+    if !unit.is_empty() {
+        parts.push(unit.to_owned());
+    }
+    parts.join(" ")
+}
+
 /// Blank form fields for a new block, continuing after the last one.
 pub fn next_block(blocks: &[BlockForm]) -> BlockForm {
     let start = blocks
@@ -507,6 +532,7 @@ pub fn next_block(blocks: &[BlockForm]) -> BlockForm {
         data_type: blocks.last().map_or(DataType::U16, |last| last.data_type),
         unit: String::new(),
         scale: 1.0,
+        offset: 0.0,
     }
 }
 

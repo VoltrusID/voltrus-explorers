@@ -258,6 +258,7 @@ pub fn block_forms(blocks: &[&AiBlock]) -> Vec<BlockForm> {
                     .unwrap_or_default()
                     .to_owned(),
                 scale,
+                offset: 0.0,
             }
         })
         .collect()
