@@ -94,6 +94,18 @@ pub enum Scenario {
     /// The Modbus editor of a lapsed subscriber: "Find register map…"
     /// with "Renew to use".
     RegisterMapLapsed,
+    /// The register library in a new Modbus connection's editor: the
+    /// search results for "schneider".
+    Library,
+    /// A map previewed: Eastron SDM630 with its source and checked badge.
+    LibraryPreview,
+    /// After "Add as connection": the editor filled in from the map.
+    LibraryApplied,
+    /// Community: the library browsable, adding locked with what Pro adds.
+    LibraryCommunity,
+    /// The demo plant's meter with a 32-bit point selected: the inspector's
+    /// Decode in all orders.
+    WordOrders,
     /// The demo historian: the tag picker beside the picked tags.
     HistorianPoints,
     /// A day of three tags in range mode, with the table below.
@@ -195,6 +207,11 @@ impl Scenario {
         "sync-lapsed",
         "register-map",
         "register-map-lapsed",
+        "library",
+        "library-preview",
+        "library-applied",
+        "library-community",
+        "word-orders",
         "historian-points",
         "historian-trend",
         "historian-compare",
@@ -287,6 +304,11 @@ impl Scenario {
             "sync-lapsed" => Self::SyncLapsed,
             "register-map" => Self::RegisterMap,
             "register-map-lapsed" => Self::RegisterMapLapsed,
+            "library" => Self::Library,
+            "library-preview" => Self::LibraryPreview,
+            "library-applied" => Self::LibraryApplied,
+            "library-community" => Self::LibraryCommunity,
+            "word-orders" => Self::WordOrders,
             "historian-points" => Self::HistorianPoints,
             "historian-trend" => Self::HistorianTrend,
             "historian-compare" => Self::HistorianCompare,
@@ -409,6 +431,33 @@ pub fn apply(
         Scenario::SyncTeam | Scenario::SyncLapsed => synced(model, scenario, cx),
         Scenario::RegisterMap | Scenario::RegisterMapLapsed => {
             register_map(model, scenario, window, cx);
+        }
+        Scenario::Library
+        | Scenario::LibraryPreview
+        | Scenario::LibraryApplied
+        | Scenario::LibraryCommunity => library(model, scenario, window, cx),
+        Scenario::WordOrders => {
+            let Some((client, simulator)) = model.start_demo_plant(cx) else {
+                return;
+            };
+            model.workspace.ui.inspector_open = true;
+            if let Some(live) = model.live.get_mut(&client) {
+                live.selected = Some(INTERESTING[1]);
+            }
+            let pane_of = |model: &AppModel, connection: ConnectionId| {
+                model
+                    .workspace
+                    .panes
+                    .iter()
+                    .find(|pane| pane.connection == connection)
+                    .map(|pane| pane.id)
+            };
+            if let Some(pane) = pane_of(model, simulator) {
+                model.workspace.close_pane(pane);
+            }
+            if let Some(pane) = pane_of(model, client) {
+                model.focus_pane(pane, cx);
+            }
         }
         Scenario::HistorianPoints
         | Scenario::HistorianTrend
@@ -1588,6 +1637,40 @@ fn preview_user() -> vt_store::account::AccountState {
         email: "you@example.com".to_owned(),
         user_id: "u1".to_owned(),
         ..vt_store::account::AccountState::default()
+    }
+}
+
+/// The register library in a new Modbus connection's editor, from the
+/// snapshot built in (no network in a demo).
+fn library(
+    model: &mut AppModel,
+    scenario: Scenario,
+    window: &mut Window,
+    cx: &mut Context<AppModel>,
+) {
+    if scenario == Scenario::LibraryCommunity {
+        model.licensing.preview_community();
+        model.apply_licence(Licence::Expired, cx);
+        model.close_licence_sheet(window, cx);
+    }
+    model.workspace.ui.inspector_open = false;
+    model.open_register_library(window, cx);
+    let query = match scenario {
+        Scenario::Library => "schneider",
+        _ => "eastron",
+    };
+    let search = model.library_panel_mut().map(|panel| panel.search.clone());
+    if let Some(search) = search {
+        search.update(cx, |input, cx| input.set_text(query, cx));
+    }
+    if matches!(
+        scenario,
+        Scenario::LibraryPreview | Scenario::LibraryApplied | Scenario::LibraryCommunity
+    ) {
+        model.library_select("eastron/sdm630", cx);
+    }
+    if scenario == Scenario::LibraryApplied {
+        model.add_library_as_connection(window, cx);
     }
 }
 

@@ -16,6 +16,7 @@ mod dnp3;
 mod editor;
 mod historian;
 pub mod inspector;
+mod library;
 mod licence;
 mod log;
 mod nats;

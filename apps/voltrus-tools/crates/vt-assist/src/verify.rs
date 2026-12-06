@@ -240,6 +240,7 @@ mod tests {
                         data_type: DataType::F32,
                         unit: String::new(),
                         scale: 1.0,
+                        offset: 0.0,
                     },
                     documented_address: None,
                     word_order: None,

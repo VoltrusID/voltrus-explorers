@@ -14,6 +14,7 @@ pub mod editor;
 pub mod enip;
 pub mod handoff;
 pub mod historian;
+pub mod library;
 pub mod licence;
 pub mod live;
 pub mod nats;
@@ -194,6 +195,8 @@ pub struct AppModel {
     /// Whether the console has the AI assistant switched on for this
     /// account; `None` until it is asked.
     pub ai_available: Option<bool>,
+    /// The register library and its refresh.
+    pub library: library::LibraryState,
 }
 
 impl AppModel {
@@ -305,6 +308,7 @@ impl AppModel {
             review,
             launched: Instant::now(),
             ai_available: None,
+            library: library::LibraryState::default(),
         };
         window.focus(&model.focus);
         if boot.migrate {
@@ -1484,6 +1488,7 @@ impl AppModel {
             Command::Settings => self.open_licence_sheet(licence::Sheet::Settings, cx),
             Command::NewTab => self.new_tab(window, cx),
             Command::FindRegisterMap => self.find_register_map_here(window, cx),
+            Command::RegisterLibrary => self.open_register_library(window, cx),
             Command::ReportProblem => cx.open_url(&crate::feedback::mailto_here()),
             Command::OpenForum => cx.open_url(crate::actions::FORUM_URL),
             Command::Theme(name) => self.choose_theme(&name, window, cx),

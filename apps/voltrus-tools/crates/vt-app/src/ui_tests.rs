@@ -807,3 +807,58 @@ fn hostile_links_change_nothing(cx: &mut TestAppContext) {
         });
     }
 }
+
+/// The register library: Community searches and previews a map, adding it asks for Pro; with
+/// Pro, "Add as connection" fills the new Modbus connection's form from the map.
+#[gpui::test]
+fn the_register_library_previews_for_everyone_and_adds_with_pro(cx: &mut TestAppContext) {
+    let (model, cx) = open(cx);
+    community(&model, cx);
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| model.open_register_library(window, cx));
+    });
+    cx.run_until_parked();
+    let search = model
+        .update(cx, |model, _| {
+            model.library_panel_mut().map(|panel| panel.search.clone())
+        })
+        .expect("the library opens in the editor");
+    type_into(cx, &search, "sdm630");
+    click(cx, "library-result-0".to_owned());
+    let selected = model.update(cx, |model, _| {
+        model
+            .library_panel_mut()
+            .and_then(|panel| panel.selected.clone())
+    });
+    assert_eq!(selected.as_deref(), Some("eastron/sdm630"));
+
+    click(cx, "library-add-connection".to_owned());
+    assert_eq!(
+        sheet(&model, cx),
+        Some(Sheet::Upsell(Upsell::RegisterLibrary))
+    );
+    assert!(
+        model.update(cx, |model, _| model.library_panel_mut().is_some()),
+        "nothing is added"
+    );
+    dismiss(&model, cx);
+
+    model.update(cx, |model, cx| {
+        model.apply_licence(Licence::Unrestricted, cx)
+    });
+    dismiss(&model, cx);
+    click(cx, "library-add-connection".to_owned());
+    let (name, points, word_order, closed) = model.update(cx, |model, cx| {
+        let editor = model.editor_mut().expect("the editor stays open");
+        let closed = editor.library.is_none();
+        let form = editor.master_form(cx);
+        (form.name, form.blocks.len(), form.word_order, closed)
+    });
+    assert!(closed, "the form shows again");
+    assert_eq!(name, "Eastron SDM630-Modbus V2");
+    let map = vt_app_core::library::Library::bundled()
+        .map("eastron/sdm630")
+        .expect("bundled");
+    assert_eq!(points, map.registers.len() - map.skipped());
+    assert_eq!(word_order, vt_protocol::WordOrder::Big);
+}

@@ -54,6 +54,7 @@ pub mod cloud;
 pub mod connection_vault;
 #[cfg(any(test, windows))]
 mod credentials;
+pub mod library;
 pub mod license;
 pub mod ping;
 pub mod pricing;
@@ -309,6 +310,12 @@ pub enum Feature {
     /// The historian beyond Community's limits: more than 3 tags on a chart, history older than
     /// 7 days, CSV export, compare with live and saved tag sets. Opening a historian is free.
     HistorianPro,
+    /// The register library: checked device maps from voltrus.id added as a
+    /// connection or as points. Browsing it is free; adding from it is one
+    /// of Pro's cloud features, as the pricing page sells it: an active
+    /// subscription or the trial, not the fallback licence or the old
+    /// unlock.
+    RegisterLibrary,
 }
 
 impl Feature {
@@ -433,6 +440,12 @@ impl Licence {
 
     /// Whether `feature` may be used.
     pub fn allows(self, feature: Feature) -> bool {
+        if feature == Feature::RegisterLibrary {
+            return matches!(
+                self,
+                Self::Unrestricted | Self::Trial { .. } | Self::Pro { .. }
+            );
+        }
         feature.free() || self.pro_features()
     }
 
@@ -1879,6 +1892,8 @@ mod tier_tests {
         assert_eq!(licence, Licence::Fallback { cutoff });
         assert!(licence.allows(Feature::Simulator) && licence.allows(Feature::ProClient));
         assert!(!cache.entitlements.cloud_services(a_year_on));
+        // The register library is a cloud feature: the fallback doesn't keep it.
+        assert!(!licence.allows(Feature::RegisterLibrary));
         // A build released after the cutoff: Community.
         let newer = Licence::evaluate_build(&cache.entitlements, a_year_on, Some(cutoff + 1));
         assert!(newer.community());

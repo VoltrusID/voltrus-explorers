@@ -280,6 +280,7 @@ fn prefill(link: &mut CommissioningLink) -> Result<Option<Prefill>, LinkError> {
                         data_type: if signed { DataType::I16 } else { DataType::U16 },
                         unit: link.eu.clone(),
                         scale: 1.0,
+                        offset: 0.0,
                     }];
                     focus = Some(name.clone());
                 }
