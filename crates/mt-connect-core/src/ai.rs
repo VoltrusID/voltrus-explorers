@@ -17,8 +17,10 @@ use crate::session::Session;
 const AI_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// UI task name -> console path. Anything else is refused, so a script bug can not reach other endpoints.
-const TASKS: [(&str, &str); 5] = [
+const TASKS: [(&str, &str); 6] = [
     ("register_map", "/api/connect/ai/register-map"),
+    // Voltrus Tools' assistant: a dropped PDF manual's register rows and page text.
+    ("assist_extract", "/api/connect/ai/assist/extract"),
     ("manual_blocks", "/api/connect/ai/manual-blocks"),
     ("diagnose", "/api/connect/ai/diagnose"),
     ("decode", "/api/connect/ai/decode"),

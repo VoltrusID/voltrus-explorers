@@ -161,8 +161,13 @@ pub enum Scenario {
     AssistantSample,
     /// The welcome screen's "Map a device from its manual" card.
     AssistantWelcome,
-    /// A PDF dropped before the assistant service exists: what to do instead.
+    /// A PDF dropped while signed out: what to do instead.
     AssistantPdf,
+    /// A dropped PDF waiting for the consent card's answer.
+    AssistantPdfConsent,
+    /// A PDF manual's rows from the assistant service in review: page
+    /// citations, an unreadable type, a scanned row, the 0 / 1 choice.
+    AssistantPdfReview,
 }
 
 impl Scenario {
@@ -266,6 +271,8 @@ impl Scenario {
         "assistant-sample",
         "assistant-welcome",
         "assistant-pdf",
+        "assistant-pdf-consent",
+        "assistant-pdf-review",
     ];
 
     /// The window size the scenario is captured at, when not the usual
@@ -375,6 +382,8 @@ impl Scenario {
             "assistant-sample" => Self::AssistantSample,
             "assistant-welcome" => Self::AssistantWelcome,
             "assistant-pdf" => Self::AssistantPdf,
+            "assistant-pdf-consent" => Self::AssistantPdfConsent,
+            "assistant-pdf-review" => Self::AssistantPdfReview,
             _ => return None,
         })
     }
@@ -603,6 +612,16 @@ pub fn apply(
         }
         Scenario::AssistantSample => model.try_sample(window, cx),
         Scenario::AssistantWelcome => {}
+        Scenario::AssistantPdfConsent => {
+            model.open_assistant(window, cx);
+            model.show_pdf_consent("PM-300_user_manual.pdf", b"%PDF-1.7\n", cx);
+        }
+        Scenario::AssistantPdfReview => {
+            model.open_assistant(window, cx);
+            let answer = include_str!("../../vt-assist/tests/golden/assist-extract-sample.json");
+            model.show_extract_answer("PM-300_user_manual.pdf", answer, window, cx);
+            type_review_address(model, "192.168.1.42", cx);
+        }
         Scenario::AssistantPdf => {
             model.open_assistant(window, cx);
             model.import_document("PM5560_registers.pdf", b"%PDF-1.7\n", window, cx);

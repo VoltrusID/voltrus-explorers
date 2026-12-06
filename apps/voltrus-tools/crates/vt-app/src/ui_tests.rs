@@ -1103,3 +1103,26 @@ fn assistant_writes_wait_for_the_users_click(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// A PDF dropped without a Voltrus account opens the assistant and says what to do instead;
+/// nothing is sent.
+#[gpui::test]
+fn a_pdf_without_an_account_says_what_to_do(cx: &mut TestAppContext) {
+    use crate::model::assistant::Entry;
+
+    let (model, cx) = open(cx);
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| {
+            model.import_document("manual.pdf", b"%PDF-1.7\n", window, cx);
+        });
+    });
+    cx.run_until_parked();
+    model.read_with(cx, |model, _| {
+        assert!(model.workspace.ui.assistant_open);
+        assert!(model.assistant.reading.is_none());
+        assert!(model.assistant.transcript.iter().any(|entry| matches!(
+            entry,
+            Entry::Notice { text, .. } if text.contains("CSV or Excel")
+        )));
+    });
+}

@@ -15,6 +15,8 @@
 //! - [`proposal`]: what the assistant suggests (connections, points,
 //!   simulators, read-only device summaries), each item with a confidence
 //!   and the place in the document it came from.
+//! - [`remote`]: a PDF manual's rows from the assistant service into a
+//!   proposal, with the quote check run again here.
 //! - [`verify`]: the quote check that keeps a model-made item only when the
 //!   text it quotes is really in the document.
 //!
@@ -27,6 +29,7 @@ pub mod gate;
 pub mod history;
 pub mod parse;
 pub mod proposal;
+pub mod remote;
 pub mod verify;
 
 pub use detect::{DocKind, detect};
