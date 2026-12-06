@@ -1,14 +1,27 @@
-//! "Open in Voltrus Tools" links from the Explorers
-//! (`voltrus-voltrus-tools://open?…`, read by `vt_app_core::handoff`): the
-//! connection is added to the sidebar and opened, not connected. Runs in
-//! every build, sold or not.
+//! Deep links, routed by `vt_app_core::links`:
+//!
+//! - "Open in Voltrus Tools" from the Explorers
+//!   (`voltrus-voltrus-tools://open?…`, read by `vt_app_core::handoff`): the
+//!   connection is added to the sidebar and opened, not connected.
+//! - "Open in Voltrus Tools" from Voltrus Commissioning
+//!   (`voltrus-tools://open?…`, read by `vt_app_core::commissioning`): the
+//!   new-connection editor opens filled in, with the point it is for; the
+//!   user checks it and presses Save and connect. A link never connects.
+//! - The sign-in redirect goes to the licence model; anything else is logged
+//!   and dropped.
+//!
+//! Runs in every build, sold or not.
 
 use std::sync::OnceLock;
 
-use gpui::Context;
+use gpui::{AnyWindowHandle, Context, Window};
+use vt_app_core::commissioning::{self, CommissioningLink};
 use vt_app_core::handoff::{self, Handoff};
+use vt_app_core::links::{self, Route};
 
 use super::AppModel;
+use super::editor::{Editor, EditorKind};
+use super::{Overlay, licence};
 
 type Queue = (
     async_channel::Sender<String>,
@@ -21,16 +34,23 @@ fn queue() -> &'static Queue {
 }
 
 /// Every deep link the system hands the app: "Open in Voltrus Tools" links
-/// wait here for the model, the rest (the sign-in redirect) go to the
-/// licence model.
+/// wait here for the model, the sign-in redirect goes to the licence model,
+/// and anything else is logged and dropped.
 pub fn deliver_urls(urls: Vec<String>) {
-    let (handoffs, rest): (Vec<_>, Vec<_>) =
-        urls.into_iter().partition(|url| handoff::is_handoff(url));
-    for url in handoffs {
-        let _ = queue().0.try_send(url);
+    let mut sign_in = Vec::new();
+    for url in urls {
+        match links::route(&url) {
+            Route::Explorer | Route::Commissioning => {
+                let _ = queue().0.try_send(url);
+            }
+            Route::SignIn => sign_in.push(url),
+            Route::Unknown => {
+                eprintln!("voltrus-tools: ignored a link: {}", links::redacted(&url));
+            }
+        }
     }
-    if !rest.is_empty() {
-        super::licence::deliver_urls(rest);
+    if !sign_in.is_empty() {
+        licence::deliver_urls(sign_in);
     }
 }
 
@@ -72,19 +92,92 @@ fn explorer_name(slug: &str) -> String {
 
 impl AppModel {
     /// Read "Open in Voltrus Tools" links for as long as the model lives.
-    pub(super) fn start_handoffs(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn start_handoffs(&mut self, window: &Window, cx: &mut Context<Self>) {
         let links = queue().1.clone();
+        let handle: AnyWindowHandle = window.window_handle();
         cx.spawn(async move |this, cx| {
             while let Ok(url) = links.recv().await {
-                if this
-                    .update(cx, |model, cx| model.apply_handoff(&url, cx))
-                    .is_err()
-                {
-                    break;
+                let applied = handle.update(cx, |_, window, cx| {
+                    this.update(cx, |model, cx| model.apply_link(&url, window, cx))
+                });
+                match applied {
+                    Ok(Ok(())) => {}
+                    // The model is gone.
+                    Ok(Err(_)) => break,
+                    Err(_) => eprintln!("voltrus-tools: no window to open a link in"),
                 }
             }
         })
         .detach();
+    }
+
+    /// One queued link, by its route.
+    pub fn apply_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match links::route(url) {
+            Route::Explorer => self.apply_handoff(url, cx),
+            Route::Commissioning => self.apply_commissioning(url, window, cx),
+            Route::SignIn | Route::Unknown => {
+                eprintln!("voltrus-tools: ignored a link: {}", links::redacted(url));
+            }
+        }
+    }
+
+    /// A point from Voltrus Commissioning: the new-connection editor, filled
+    /// in from the link and not saved, with the point above its buttons.
+    /// Nothing connects until the user presses Save and connect.
+    pub fn apply_commissioning(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let mut link = match commissioning::parse(url) {
+            Ok(link) => link,
+            Err(error) => {
+                eprintln!(
+                    "voltrus-tools: refused a Commissioning link ({error}): {}",
+                    links::redacted(url)
+                );
+                self.show_toast(format!("Could not open the link: {error}."), true, cx);
+                return;
+            }
+        };
+        let Some(prefill) = link.prefill.clone() else {
+            let reason = link.notes.first().cloned().unwrap_or_default();
+            self.show_toast(
+                format!("From Voltrus Commissioning: {}. {reason}", link.label()),
+                false,
+                cx,
+            );
+            return;
+        };
+        self.restore_previewed_theme(cx);
+        let kind = EditorKind::for_spec(&prefill.spec);
+        // A connection Community lacks: the upsell, as for any new one.
+        if let Some((protocol, role)) = kind.subject()
+            && self.licensing.locked(protocol, role)
+        {
+            self.overlay = Overlay::None;
+            self.open_licence_sheet(
+                licence::Sheet::Upsell(licence::Upsell::Protocol(protocol, role)),
+                cx,
+            );
+            return;
+        }
+        link.notes.truncate(4);
+        let mut editor = Editor::new(kind, Some((None, prefill.name, prefill.spec)), window, cx);
+        editor.commissioning = Some(Box::new(link));
+        self.overlay = Overlay::Editor(Box::new(editor));
+        cx.notify();
+    }
+
+    /// The Commissioning project's page, from the editor's link.
+    pub fn open_commissioning_project(&mut self, cx: &mut Context<Self>) {
+        let url = match &self.overlay {
+            Overlay::Editor(editor) => editor
+                .commissioning
+                .as_deref()
+                .and_then(|link: &CommissioningLink| link.project_url.clone()),
+            _ => None,
+        };
+        if let Some(url) = url {
+            cx.open_url(&url);
+        }
     }
 
     /// Add and open the link's connection, or open the saved one with the

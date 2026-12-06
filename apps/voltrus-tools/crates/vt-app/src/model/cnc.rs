@@ -219,7 +219,7 @@ pub fn is_beta(protocol: Protocol) -> bool {
 pub const BETA_NOTE: &str = "Tested against the built-in simulator; please report your controller model to support@voltrus.id";
 
 /// The explanation shown wherever the SECS/GEM Beta label is.
-pub const SECSGEM_BETA_NOTE: &str = "Independent implementation, cross-checked against the open-source secsgem library and tested against the built-in simulator, not real equipment or a commercial host; please report your equipment model to support@voltrus.id";
+pub const SECSGEM_BETA_NOTE: &str = "Independent implementation, cross-checked in both directions against two open-source SECS/GEM stacks (secsgem and secs4java8), not real equipment or a commercial host; please report your equipment model to support@voltrus.id";
 
 /// The Beta explanation for a protocol that is beta.
 pub fn beta_note(protocol: Protocol) -> &'static str {

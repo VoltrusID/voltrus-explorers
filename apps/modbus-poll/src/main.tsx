@@ -2,7 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import ErrorBoundary from "./ErrorBoundary";
-import { AssistantProvider, ConnectProvider, ProProvider } from "@mactools/ui";
+import { AssistantProvider, ConnectProvider, ProProvider, UpdateProvider } from "@mactools/ui";
 import "./styles.css";
 
 const PRO_FEATURES = [
@@ -25,7 +25,9 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
       <ProProvider appName="Modbus Poll" features={PRO_FEATURES}>
         <ConnectProvider>
           <AssistantProvider>
-            <App />
+            <UpdateProvider appName="Modbus Poll">
+              <App />
+            </UpdateProvider>
           </AssistantProvider>
         </ConnectProvider>
       </ProProvider>

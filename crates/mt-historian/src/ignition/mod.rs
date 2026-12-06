@@ -26,6 +26,10 @@ use crate::{BROWSE_LIMIT, CHUNK_SAMPLES, CancelHandle, ChunkSink, Error, Histori
 const PARTITIONS_PER_STATEMENT: usize = 3;
 /// How far back the latest value looks, in partitions.
 const LATEST_PARTITIONS: u32 = 24;
+/// How far back a read's seed looks, in partitions. Ignition stores on change, and a gateway's
+/// partitions can be minutes long, so a slow tag's value in force can be many partitions back; the
+/// lookup stops at the first partition that has every tag's seed.
+const SEED_PARTITIONS: u32 = 24;
 /// The data table of a provider without partitioning (from the docs; not yet seen on a real system).
 const UNPARTITIONED_TABLE: &str = "sqlth_1_data";
 /// `sqlth_partitions.flags` bit: the partition holds no seed values.
@@ -203,6 +207,15 @@ impl Ignition {
         })
     }
 
+    /// The newest `t_stamp` in the newest raw partition (`None` when it is empty or unreadable).
+    async fn newest_stamp(&self) -> Option<i64> {
+        let d = self.db.dialect();
+        let newest = self.rows(&sql::newest_partition(d)).await.ok()?;
+        let table = partition_name(newest.first()?.first()?).ok()?;
+        let rows = self.rows(&sql::max_stamp(d, &table)).await.ok()?;
+        rows.first()?.first()?.as_i64()
+    }
+
     /// Each tag's newest sample in the given tables (newest table first), for the ids still missing.
     async fn last_samples(
         &self,
@@ -278,17 +291,25 @@ impl Historian for Ignition {
             .rows(&sql::drivers(d))
             .await?
             .iter()
-            .map(|r| {
+            // A gateway's own row (no provider) only owns its partitions: not a tag source.
+            .filter_map(|r| {
                 let name = r[1].as_text().unwrap_or("?");
-                let provider = r[2].as_text().unwrap_or("?");
-                format!("{name}/{provider}")
+                let provider = r[2].as_text().filter(|p| !p.is_empty())?;
+                Some(format!("{name}/{provider}"))
             })
             .collect();
         let span = self.rows(&sql::partition_span(d)).await?;
-        let (partitions, span_ms) = match span.first() {
+        let (partitions, mut span_ms) = match span.first() {
             Some(r) => (r[0].as_i64().unwrap_or(0), r[1].as_i64().zip(r[2].as_i64())),
             None => (0, None),
         };
+        // A partition's end is where it will end, so the newest one ends in the future (a month
+        // ahead with monthly partitions): show its newest row instead.
+        if let Some((first, last)) = span_ms
+            && let Some(stamp) = self.newest_stamp().await
+        {
+            span_ms = Some((first, stamp.clamp(first, last)));
+        }
         let mut details = vec![
             ("Gateways and providers".to_string(), drivers.join(", ")),
             ("Raw partitions".to_string(), partitions.to_string()),
@@ -354,7 +375,12 @@ impl Historian for Ignition {
         for (group, tables) in &work {
             if req.seed {
                 let seed_tables = self
-                    .tables_before(group.drvid, req.start_ms.saturating_add(1), 2, true)
+                    .tables_before(
+                        group.drvid,
+                        req.start_ms.saturating_add(1),
+                        SEED_PARTITIONS,
+                        true,
+                    )
                     .await?;
                 let mut seeds: Vec<(usize, Sample)> = self
                     .last_samples(group, &seed_tables, Some(req.start_ms))

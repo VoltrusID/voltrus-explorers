@@ -27,7 +27,10 @@
     <key>NSLocalNetworkUsageDescription</key>
     <string>Voltrus Tools connects to PLCs, meters and other devices on your network.</string>
     <!-- Sign in with Voltrus: the console redirects to voltrus-voltrus-tools://connect. macOS uses
-         ASWebAuthenticationSession, which needs no registered scheme; the scheme is the browser fallback. -->
+         ASWebAuthenticationSession, which needs no registered scheme; the scheme is the browser fallback.
+         The Explorers' "Open in Voltrus Tools" uses it too (voltrus-voltrus-tools://open).
+         Voltrus Commissioning's "Open in Voltrus Tools" links are voltrus-tools://open (vt-app-core
+         src/commissioning.rs). Neither needs an App Sandbox entitlement. -->
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
@@ -36,6 +39,14 @@
             <key>CFBundleURLSchemes</key>
             <array>
                 <string>voltrus-voltrus-tools</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>Voltrus Commissioning links</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>voltrus-tools</string>
             </array>
         </dict>
     </array>

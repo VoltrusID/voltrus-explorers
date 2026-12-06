@@ -21,6 +21,7 @@ pub mod opcua;
 pub mod palette;
 pub mod publish;
 pub mod register_map;
+pub mod remote;
 pub mod review;
 pub mod s7;
 pub mod secsgem;
@@ -91,6 +92,12 @@ pub enum Overlay {
     /// make private, delete.
     ConnectionMenu {
         connection: ConnectionId,
+        at: Point<Pixels>,
+    },
+    /// A Voltrus Remote site's card in the sidebar: its networks, the join
+    /// steps, and a new connection on it once joined.
+    RemoteSite {
+        site: String,
         at: Point<Pixels>,
     },
 }
@@ -184,6 +191,8 @@ pub struct AppModel {
     pub licensing: licence::Licensing,
     /// Synced connections (Pro cloud services).
     pub sync: cloud::CloudSync,
+    /// Voltrus Remote sites (Pro cloud services) and the join flow.
+    pub remote: vt_app_core::remote::RemoteSites,
     /// BLE: the inspector's characteristic tools and the adapter new
     /// connections start on.
     pub ble: ble::BleState,
@@ -301,6 +310,7 @@ impl AppModel {
             can_send: can::CanSendForm::new(window, cx),
             licensing,
             sync: cloud::CloudSync::default(),
+            remote: vt_app_core::remote::RemoteSites::default(),
             ble: ble::BleState::new(window, cx),
             review,
             launched: Instant::now(),
@@ -313,7 +323,7 @@ impl AppModel {
             model.save_without_sync(cx);
         }
         model.start_licensing(cx);
-        model.start_handoffs(cx);
+        model.start_handoffs(window, cx);
         if let Some(notice) = boot.notice {
             model.show_toast(notice, true, cx);
         }
@@ -1034,7 +1044,7 @@ impl AppModel {
         let existing = editing.and_then(|id| {
             self.workspace
                 .connection(id)
-                .map(|connection| (id, connection.name.clone(), connection.spec.clone()))
+                .map(|connection| (Some(id), connection.name.clone(), connection.spec.clone()))
         });
         let kind = existing
             .as_ref()
@@ -1107,6 +1117,11 @@ impl AppModel {
         };
         let editing = editor.editing;
         let add_client = editor.add_client;
+        let focus = editor
+            .commissioning
+            .as_ref()
+            .and_then(|link| link.prefill.as_ref())
+            .and_then(|prefill| prefill.focus.clone());
         if editor.locked
             && let Some(id) = editing
         {
@@ -1142,6 +1157,10 @@ impl AppModel {
                 let id = self.workspace.add_connection(name.clone(), spec.clone());
                 self.workspace.open(id);
                 self.connect(id, cx);
+                // From a Commissioning link: select its point once listed.
+                if let Some(focus) = focus {
+                    self.live.entry(id).or_default().focus = Some(focus);
+                }
                 id
             }
         };

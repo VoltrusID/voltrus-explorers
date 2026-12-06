@@ -49,7 +49,7 @@ import { ackText } from "./gem";
 import { hint } from "./ui";
 
 const BETA_EXPLAINER =
-  "Independent implementation, cross-checked against the open-source secsgem library, untested on real equipment or commercial hosts. Please report what you connect it to at support@voltrus.id";
+  "Independent implementation, cross-checked in both directions against two open-source SECS/GEM stacks (secsgem and secs4java8), untested on real equipment or commercial hosts. Please report what you connect it to at support@voltrus.id";
 
 const FIELDS = [
   {
@@ -636,7 +636,7 @@ function App() {
             SECS/GEM, SECS-II and HSMS are the SEMI standards E5, E30 and E37. SECS/GEM Explorer is an independent implementation, not affiliated with, endorsed by or certified by SEMI, and it passing its own tests says nothing about SEMI compliance. SEMI is a trademark of SEMI and is used only to name the standards this app works with.
           </p>
           <p style={{ margin: "0 0 12px", fontSize: "var(--fs-xs)", color: "var(--text-muted)" }}>
-            Message layouts follow the open-source secsgem library (bparzella/secsgem, LGPL-2.1-or-later), which this implementation was cross-checked against.
+            Message layouts follow the open-source secsgem library (bparzella/secsgem, LGPL-2.1-or-later), which this implementation was cross-checked against, together with secs4java8 (kenta-shimizu/secs4java8, Apache-2.0).
           </p>
           <span style={{ color: "var(--text-muted)" }}>Part of the </span>
           <strong style={{ color: "var(--accent-text)" }}>Voltrus</strong>

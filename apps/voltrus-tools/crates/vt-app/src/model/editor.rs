@@ -221,6 +221,9 @@ pub struct Editor {
     /// "Find register map…": the AI register-map panel, shown in place of
     /// the Modbus form while open.
     pub register_map: Option<Box<super::register_map::RegisterMapPanel>>,
+    /// Opened from a Voltrus Commissioning link: the point it is for, shown
+    /// above the buttons.
+    pub commissioning: Option<Box<vt_app_core::commissioning::CommissioningLink>>,
 }
 
 fn input(
@@ -241,13 +244,15 @@ fn input(
 }
 
 impl Editor {
+    /// `editing`: the connection to show, with its id when it is saved (a
+    /// new one from a link has none).
     pub fn new(
         kind: EditorKind,
-        editing: Option<(ConnectionId, String, SessionSpec)>,
+        editing: Option<(Option<ConnectionId>, String, SessionSpec)>,
         window: &mut Window,
         cx: &mut Context<AppModel>,
     ) -> Self {
-        let id = editing.as_ref().map(|(id, _, _)| *id);
+        let id = editing.as_ref().and_then(|(id, _, _)| *id);
         let bacnet = BacnetFields::new(editing.as_ref().map(|(_, _, spec)| spec), cx);
         let opcua = OpcuaFields::new(editing.as_ref().map(|(_, _, spec)| spec), cx);
         let dnp3 = Dnp3Fields::new(editing.as_ref().map(|(_, _, spec)| spec), cx);
@@ -482,6 +487,7 @@ impl Editor {
             can,
             historian,
             register_map: None,
+            commissioning: None,
         };
         for block in master.blocks {
             editor.push_block(block, window, cx);

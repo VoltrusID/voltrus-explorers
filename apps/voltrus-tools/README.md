@@ -279,8 +279,9 @@ standalone Tauri apps in this repository.
   S5F1 alarms go to the log, and the traffic view shows every HSMS message in
   both directions as SML with its name (`S6F11 Event report`). An id the
   equipment cannot provide reads as bad and is logged; a lost link
-  reconnects. The crate has been cross-checked against the open-source
-  secsgem library and tested against its simulator, not against real
+  reconnects. The crate's host and simulator have been cross-checked in both
+  directions against two open-source stacks, secsgem (Python) and
+  secs4java8 (Java), in CI (`crates/mt-secsgem/interop/`), not against real
   equipment or a commercial host, so the connection is labelled Beta in the
   app; please report your equipment model to support@voltrus.id.
 - **SECS/GEM equipment simulator** (`mt-secsgem`'s): plays a wafer processing

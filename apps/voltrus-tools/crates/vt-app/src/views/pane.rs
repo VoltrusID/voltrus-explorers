@@ -105,6 +105,11 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
         live.state.clone()
     });
     let color = state_color(&state, &theme);
+    let help = crate::help_links::session_help(
+        &connection.spec,
+        &state,
+        crate::help_links::Platform::current(),
+    );
 
     let detail = match &state {
         SessionState::Reconnecting {
@@ -141,7 +146,15 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
         Some(detail) => (detail, String::new()),
         None => {
             let mut quiet = String::new();
-            for part in latency.into_iter().chain([connection.spec.endpoint()]) {
+            // A device behind a joined Voltrus Remote site says so.
+            let via_remote = model
+                .remote_site_for(&connection.spec.address())
+                .map(|site| format!("via Remote: {}", site.name));
+            for part in latency
+                .into_iter()
+                .chain([connection.spec.endpoint()])
+                .chain(via_remote)
+            {
                 quiet.push_str(" · ");
                 quiet.push_str(&part);
             }
@@ -469,6 +482,23 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
             .inset_0(),
         )
         .child(header)
+        // A failure a forum topic answers: a quiet link under the header.
+        .when_some(help, |this, link| {
+            this.child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .px(SPACE_7)
+                    .py(SPACE_3)
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(super::help_link(
+                        ElementId::NamedInteger("pane-help".into(), pane_id.0),
+                        link,
+                        cx,
+                    )),
+            )
+        })
         .child(div().flex_1().min_h_0().child(body))
         .into_any_element()
 }

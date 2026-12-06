@@ -131,14 +131,25 @@ pub fn ids(d: Dialect, drvid: i64, paths: &[String], start_ms: i64, end_ms: i64)
     )
 }
 
+/// The drivers whose partitions hold a driver's rows: the driver itself, and the gateway's own
+/// `sqlth_drv` row with no provider (`NULL` or `''`). A real 8.3 gateway keys `sqlth_partitions` by
+/// that row, while the tags' tag group points at the `<gateway>/<provider>` row.
+fn partition_owners(d: Dialect, n: usize) -> String {
+    format!(
+        "drvid IN (SELECT o.id FROM sqlth_drv o JOIN sqlth_drv t ON o.name = t.name\n  \
+         WHERE t.id = {} AND (o.id = t.id OR o.provider IS NULL OR o.provider = ''))",
+        d.param(n)
+    )
+}
+
 /// Raw partitions of a driver overlapping `[start, end)`, oldest first. Columns: `pname`, `start_time`,
 /// `end_time`, `flags`.
 pub fn partitions(d: Dialect, drvid: i64, start_ms: i64, end_ms: i64) -> Statement {
     let sql = format!(
         "SELECT pname, start_time, end_time, flags FROM sqlth_partitions\n\
-         WHERE drvid = {p1} AND COALESCE(blocksize, 0) = 0\n  AND start_time < {p3} AND end_time > {p2}\n\
+         WHERE {owners} AND COALESCE(blocksize, 0) = 0\n  AND start_time < {p3} AND end_time > {p2}\n\
          ORDER BY start_time",
-        p1 = d.param(1),
+        owners = partition_owners(d, 1),
         p2 = d.param(2),
         p3 = d.param(3),
     );
@@ -153,9 +164,9 @@ pub fn partitions(d: Dialect, drvid: i64, start_ms: i64, end_ms: i64) -> Stateme
 pub fn partitions_before(d: Dialect, drvid: i64, before_ms: i64, max: u32) -> Statement {
     let mut sql = format!(
         "SELECT pname, start_time, end_time, flags FROM sqlth_partitions\n\
-         WHERE drvid = {p1} AND COALESCE(blocksize, 0) = 0 AND start_time < {p2}\n\
+         WHERE {owners} AND COALESCE(blocksize, 0) = 0 AND start_time < {p2}\n\
          ORDER BY start_time DESC",
-        p1 = d.param(1),
+        owners = partition_owners(d, 1),
         p2 = d.param(2),
     );
     sql.push_str(&limit(d, Some(u64::from(max))));
@@ -169,8 +180,8 @@ pub fn partitions_before(d: Dialect, drvid: i64, before_ms: i64, max: u32) -> St
 /// Whether a driver has any partition row (none: the unpartitioned table).
 pub fn partition_count(d: Dialect, drvid: i64) -> Statement {
     let sql = format!(
-        "SELECT count(*) FROM sqlth_partitions WHERE drvid = {}",
-        d.param(1)
+        "SELECT count(*) FROM sqlth_partitions WHERE {}",
+        partition_owners(d, 1)
     );
     Statement::new(
         "SELECT sqlth_partitions · count",
@@ -344,6 +355,24 @@ pub fn partition_span(_d: Dialect) -> Statement {
     )
 }
 
+/// The raw partition that ends last. Columns: `pname`.
+pub fn newest_partition(d: Dialect) -> Statement {
+    let mut sql = String::from(
+        "SELECT pname FROM sqlth_partitions WHERE COALESCE(blocksize, 0) = 0\nORDER BY end_time DESC, pname DESC",
+    );
+    sql.push_str(&limit(d, Some(1)));
+    Statement::new("SELECT sqlth_partitions · newest", sql, Vec::new())
+}
+
+/// The newest row's time in one partition (its `t_stamp` index answers it). Columns: one.
+pub fn max_stamp(_d: Dialect, table: &str) -> Statement {
+    Statement::new(
+        format!("SELECT {table} · newest row"),
+        format!("SELECT MAX(t_stamp) FROM {table}"),
+        Vec::new(),
+    )
+}
+
 fn distinct_tags(ids: &[(i64, usize)]) -> usize {
     let mut tags: Vec<usize> = ids.iter().map(|(_, t)| *t).collect();
     tags.sort_unstable();
@@ -392,6 +421,8 @@ mod tests {
             tables_exist(d, &["sqlth_te", "sqlth_partitions"]),
             drivers(d),
             partition_span(d),
+            newest_partition(d),
+            max_stamp(d, "sqlt_data_1_2026_12"),
         ]
     }
 
@@ -569,6 +600,30 @@ mod tests {
         );
         let i = ids(MS, 1, &["a".into()], 0, 1);
         assert!(i.sql.contains("sc.drvid = @P1 AND te.tagpath IN (@P4)"));
+    }
+
+    #[test]
+    fn partitions_belong_to_every_row_of_the_gateway() {
+        // 8.3 keys sqlth_partitions by the gateway's provider-less sqlth_drv row, not the tag's.
+        let owners = "drvid IN (SELECT o.id FROM sqlth_drv o JOIN sqlth_drv t ON o.name = t.name\n  \
+                      WHERE t.id = $1 AND (o.id = t.id OR o.provider IS NULL OR o.provider = ''))";
+        assert!(partitions(PG, 2, 0, 10).sql.contains(owners));
+        assert!(partitions_before(PG, 2, 10, 2).sql.contains(owners));
+        assert!(partition_count(PG, 2).sql.contains(owners));
+        assert!(
+            partitions(MS, 2, 0, 10)
+                .sql
+                .contains("WHERE t.id = @P1 AND")
+        );
+        assert!(
+            newest_partition(MS)
+                .sql
+                .ends_with("OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY")
+        );
+        assert_eq!(
+            max_stamp(PG, "sqlt_data_1_1796553913").sql,
+            "SELECT MAX(t_stamp) FROM sqlt_data_1_1796553913"
+        );
     }
 
     #[test]

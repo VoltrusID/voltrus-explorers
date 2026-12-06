@@ -23,7 +23,10 @@ services:
       - -c
       - ssl_key_file=/etc/ssl/private/ssl-cert-snakeoil.key
     ports: ["127.0.0.1:55432:5432"]
-    volumes: [./ignition/pg-fixture.sql:/docker-entrypoint-initdb.d/init.sql:ro]
+    # Then rows recorded from a real Ignition 8.3 gateway, in database ignition_real (ignition/real-pg.sql).
+    volumes:
+      - ./ignition/pg-fixture.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./ignition/real-pg.sql:/docker-entrypoint-initdb.d/real.sql:ro
     healthcheck:
       # Over TCP: while the init script runs, the server listens on its socket only.
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d ignition"]
@@ -47,15 +50,18 @@ services:
       timeout: 5s
       retries: 90
 
-  # The same Ignition tables and rows on MySQL 8.4 LTS (ignition/mysql-fixture.sql). The image makes
-  # a self-signed certificate on first start, so TLS is on.
+  # The same Ignition tables and rows on MySQL 8.4 LTS (ignition/mysql-fixture.sql), then rows recorded
+  # from a real Ignition 8.3 gateway on MariaDB, in database ignition_real (ignition/real-mysql.sql). The
+  # image makes a self-signed certificate on first start, so TLS is on.
   ignition-mysql:
     image: mysql:8.4
     environment:
       MYSQL_ROOT_PASSWORD: test
       MYSQL_DATABASE: ignition
     ports: ["127.0.0.1:53306:3306"]
-    volumes: [./ignition/mysql-fixture.sql:/docker-entrypoint-initdb.d/init.sql:ro]
+    volumes:
+      - ./ignition/mysql-fixture.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./ignition/real-mysql.sql:/docker-entrypoint-initdb.d/real.sql:ro
     healthcheck:
       # Over TCP: while the init script runs, the server has networking off.
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -ptest --silent"]
@@ -70,7 +76,9 @@ services:
       MARIADB_ROOT_PASSWORD: test
       MARIADB_DATABASE: ignition
     ports: ["127.0.0.1:53307:3306"]
-    volumes: [./ignition/mysql-fixture.sql:/docker-entrypoint-initdb.d/init.sql:ro]
+    volumes:
+      - ./ignition/mysql-fixture.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./ignition/real-mysql.sql:/docker-entrypoint-initdb.d/real.sql:ro
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 2s

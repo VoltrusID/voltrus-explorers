@@ -410,6 +410,32 @@ pub(crate) fn want_ids(item: &Item, what: &str) -> Shape<Vec<u64>> {
         .collect()
 }
 
+/// An id list that may also come as one integer vector (`<U4 [n] ...>`, zero length for "all").
+/// S5F5's `ALID` is commonly sent this way; secsgem sends a list of single ids.
+pub(crate) fn want_ids_or_vector(item: &Item, what: &str) -> Shape<Vec<u64>> {
+    fn each<T: Copy>(v: &[T], f: impl Fn(T) -> Option<u64>) -> Option<Vec<u64>> {
+        v.iter().map(|x| f(*x)).collect()
+    }
+    let ids = match item {
+        Item::List(_) => return want_ids(item, what),
+        Item::U1(v) => each(v, |x| Some(u64::from(x))),
+        Item::U2(v) => each(v, |x| Some(u64::from(x))),
+        Item::U4(v) => each(v, |x| Some(u64::from(x))),
+        Item::U8(v) => each(v, Some),
+        Item::I1(v) => each(v, |x| u64::try_from(x).ok()),
+        Item::I2(v) => each(v, |x| u64::try_from(x).ok()),
+        Item::I4(v) => each(v, |x| u64::try_from(x).ok()),
+        Item::I8(v) => each(v, |x| u64::try_from(x).ok()),
+        _ => None,
+    };
+    ids.ok_or_else(|| {
+        format!(
+            "{what}: expected a list or vector of ids, got {}",
+            short(item)
+        )
+    })
+}
+
 /// A short rendering for error messages.
 fn short(item: &Item) -> String {
     let s = describe(item);

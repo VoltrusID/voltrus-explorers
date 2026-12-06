@@ -75,7 +75,8 @@ pub async fn info_finds_the_schema(connect: Connect, server: &str) {
     assert!(info.server.starts_with(server), "{}", info.server);
     assert_eq!(info.schema, "Ignition SQL historian");
     assert_eq!(info.tag_count, 6, "active ids: 1, 3, 4, 5, 7, 8");
-    assert_eq!(info.span_ms, Some((OCT_1, 1_798_761_600_000)));
+    // To the newest row, not the newest partition's end (2027-01-01).
+    assert_eq!(info.span_ms, Some((OCT_1, DEC_5 - MIN)));
     let details: Vec<String> = info
         .details
         .iter()

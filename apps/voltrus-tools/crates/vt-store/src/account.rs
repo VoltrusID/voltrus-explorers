@@ -508,6 +508,50 @@ impl Account {
         }
     }
 
+    /// The Voltrus Remote sites of this account and its teams (see
+    /// [`crate::remote`]). Asks nothing without cloud services.
+    pub fn remote_sites(
+        &self,
+        entitlements: &crate::Entitlements,
+        now: i64,
+    ) -> Result<Vec<crate::remote::RemoteSite>, crate::remote::RemoteError> {
+        if !entitlements.cloud_services(now) {
+            return Err(crate::remote::RemoteError::NotEntitled);
+        }
+        #[cfg(feature = "connect")]
+        {
+            self.runtime.block_on(self.inner.remote_sites())
+        }
+        #[cfg(not(feature = "connect"))]
+        {
+            Err(crate::remote::RemoteError::SignedOut)
+        }
+    }
+
+    /// How to join Remote site `site_id` from this computer. Asks nothing
+    /// without cloud services.
+    pub fn remote_join(
+        &self,
+        entitlements: &crate::Entitlements,
+        now: i64,
+        site_id: &str,
+    ) -> Result<crate::remote::RemoteJoin, crate::remote::RemoteError> {
+        if !entitlements.cloud_services(now) {
+            return Err(crate::remote::RemoteError::NotEntitled);
+        }
+        if !crate::remote::safe_id(site_id) {
+            return Err(crate::remote::RemoteError::NotFound);
+        }
+        #[cfg(feature = "connect")]
+        {
+            self.runtime.block_on(self.inner.remote_join(site_id))
+        }
+        #[cfg(not(feature = "connect"))]
+        {
+            Err(crate::remote::RemoteError::SignedOut)
+        }
+    }
+
     /// Sign out here and, best effort, revoke the grant on the server.
     pub fn sign_out(&self) {
         #[cfg(feature = "connect")]
@@ -853,11 +897,52 @@ mod client {
             crate::ai::RegisterMapAnswer::from_json(&value)
         }
 
+        pub async fn remote_sites(
+            &self,
+        ) -> Result<Vec<crate::remote::RemoteSite>, crate::remote::RemoteError> {
+            #[derive(Deserialize)]
+            struct Items {
+                items: Vec<crate::remote::RemoteSite>,
+            }
+            let res = self
+                .session
+                .request(Method::GET, "/api/connect/remote/sites", None)
+                .await
+                .map_err(remote_error)?;
+            Ok(res.json::<Items>().map_err(remote_error)?.items)
+        }
+
+        pub async fn remote_join(
+            &self,
+            site_id: &str,
+        ) -> Result<crate::remote::RemoteJoin, crate::remote::RemoteError> {
+            let res = self
+                .session
+                .request(
+                    Method::GET,
+                    &format!("/api/connect/remote/sites/{site_id}/join"),
+                    None,
+                )
+                .await
+                .map_err(remote_error)?;
+            res.json().map_err(remote_error)
+        }
+
         pub async fn sign_out(&self) {
             if let Err(e) = self.session.sign_out().await {
                 eprintln!("account: {e}");
             }
             self.forget_state();
+        }
+    }
+
+    fn remote_error(error: ConnectError) -> crate::remote::RemoteError {
+        match error {
+            ConnectError::NotSignedIn => crate::remote::RemoteError::SignedOut,
+            ConnectError::Api {
+                status, message, ..
+            } => crate::remote::from_status(status, message),
+            e => crate::remote::RemoteError::Unreachable(e.to_string()),
         }
     }
 
@@ -1714,5 +1799,168 @@ mod sync_tests {
         let result = account.sync_profiles(&subscribed(), NOW, request).unwrap();
         assert_eq!(result.ops, vec![Op::Removed { key: "3".into() }]);
         assert_eq!(result.listed, None);
+    }
+}
+
+#[cfg(test)]
+#[cfg(feature = "connect")]
+mod remote_tests {
+    use mt_connect_core::testutil::{MockServer, Reply, Req, json};
+    use mt_connect_core::vault::MemoryVault;
+    use serde_json::json;
+
+    use super::*;
+    use crate::remote::RemoteError;
+    use crate::{Entitlements, Pro, ProSource};
+
+    const NOW: i64 = 1_780_000_000;
+    const SITE: &str = "8d6f0c1e-1111-4111-8111-111111111111";
+
+    fn console(r: &Req) -> Reply {
+        match (r.method.as_str(), r.path.as_str()) {
+            ("GET", "/api/connect/remote/sites") => json(
+                200,
+                json!({ "items": [
+                    { "id": SITE, "name": "Plant A gateway", "team_id": null,
+                      "login_server": "https://hs.plant-a.example.com",
+                      "subnets": ["192.168.10.0/24"], "version": 1, "can_edit": true },
+                    { "id": "team-site", "name": "Line 3", "team_id": "t1",
+                      "login_server": "https://hs.line3.example.com", "dashboard_url": "https://remote.line3.example.com",
+                      "subnets": [], "version": 2, "can_edit": false },
+                ]}),
+            ),
+            ("GET", p) if p == format!("/api/connect/remote/sites/{SITE}/join") => json(
+                200,
+                json!({
+                    "site_id": SITE, "name": "Plant A gateway",
+                    "login_server": "https://hs.plant-a.example.com", "dashboard_url": null,
+                    "subnets": ["192.168.10.0/24"], "needs_enrolment_key": true,
+                    "tailscale_command": "tailscale up --login-server=https://hs.plant-a.example.com --authkey=<ENROLMENT_KEY> --accept-routes",
+                    "args": ["tailscale", "up", "--login-server=https://hs.plant-a.example.com", "--authkey=<ENROLMENT_KEY>", "--accept-routes"],
+                    "steps": ["Install the Tailscale client on this computer."],
+                    "limits": ["Voltrus cannot issue this key."]
+                }),
+            ),
+            _ => json(
+                404,
+                json!({ "error": "not_found", "message": "Site not found" }),
+            ),
+        }
+    }
+
+    fn setup(handler: fn(&Req) -> Reply) -> (tokio::runtime::Runtime, MockServer, Account) {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start(handler));
+        let account = Account::with(&server.base, Box::new(MemoryVault::default())).unwrap();
+        let far = mt_connect_core::session::system_now() + 3600;
+        account
+            .inner
+            .session_for_test()
+            .seed_tokens_for_test("a1", "r1", far);
+        (rt, server, account)
+    }
+
+    fn subscribed() -> Entitlements {
+        Entitlements {
+            account: AccountEntitlement {
+                pro: Some(Pro {
+                    expires_at: Some(NOW + 86_400),
+                    source: ProSource::Console,
+                }),
+                ..AccountEntitlement::default()
+            },
+            ..Entitlements::default()
+        }
+    }
+
+    #[test]
+    fn a_subscriber_lists_sites_and_gets_the_join_steps() {
+        let (_rt, server, account) = setup(console);
+        let sites = account.remote_sites(&subscribed(), NOW).unwrap();
+        assert_eq!(sites.len(), 2);
+        assert_eq!(sites[1].team_id.as_deref(), Some("t1"));
+        let join = account.remote_join(&subscribed(), NOW, SITE).unwrap();
+        assert!(join.needs_enrolment_key);
+        assert_eq!(join.args[3], "--authkey=<ENROLMENT_KEY>");
+        assert_eq!(
+            account.remote_join(&subscribed(), NOW, "11111111-0000-4000-8000-000000000000"),
+            Err(RemoteError::NotFound)
+        );
+        let requests = server.requests.lock();
+        assert!(
+            requests
+                .iter()
+                .all(|r| r.authorization.as_deref() == Some("Bearer a1"))
+        );
+    }
+
+    #[test]
+    fn without_cloud_services_nothing_reaches_the_server() {
+        let (_rt, server, account) = setup(console);
+        let cases = [
+            ("Community", Entitlements::default()),
+            (
+                "trial",
+                Entitlements {
+                    trial_started: Some(NOW - 86_400),
+                    ..Entitlements::default()
+                },
+            ),
+            (
+                "fallback licence",
+                Entitlements {
+                    account: AccountEntitlement {
+                        fallback_cutoff: Some(NOW),
+                        ..AccountEntitlement::default()
+                    },
+                    ..Entitlements::default()
+                },
+            ),
+            (
+                "lapsed subscription",
+                Entitlements {
+                    account: AccountEntitlement {
+                        pro: Some(Pro {
+                            expires_at: Some(NOW - 30 * 86_400),
+                            source: ProSource::Console,
+                        }),
+                        ..AccountEntitlement::default()
+                    },
+                    ..Entitlements::default()
+                },
+            ),
+        ];
+        for (name, entitlements) in cases {
+            assert_eq!(
+                account.remote_sites(&entitlements, NOW),
+                Err(RemoteError::NotEntitled),
+                "{name}"
+            );
+            assert_eq!(
+                account.remote_join(&entitlements, NOW, SITE),
+                Err(RemoteError::NotEntitled),
+                "{name}"
+            );
+        }
+        // A path the console would not have made is never sent.
+        assert_eq!(
+            account.remote_join(&subscribed(), NOW, "../me"),
+            Err(RemoteError::NotFound)
+        );
+        assert!(server.requests.lock().is_empty(), "no request at all");
+    }
+
+    #[test]
+    fn the_console_refusing_is_not_entitled() {
+        let (_rt, _server, account) = setup(|_| {
+            json(
+                402,
+                json!({ "error": { "code": "entitlement_required", "message": "Subscribe" } }),
+            )
+        });
+        assert_eq!(
+            account.remote_sites(&subscribed(), NOW),
+            Err(RemoteError::NotEntitled)
+        );
     }
 }

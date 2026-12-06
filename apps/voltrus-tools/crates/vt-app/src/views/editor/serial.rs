@@ -140,6 +140,19 @@ pub(super) fn port_picker(
         }
         None => {}
     }
+    // No ports, or none listed: on macOS a USB adapter often needs a driver.
+    let missing = match &fields.ports {
+        Some(Ok(ports)) => ports.is_empty(),
+        Some(Err(_)) => true,
+        None => false,
+    };
+    let help = crate::help_links::help_link(
+        crate::help_links::Failure::NoSerialPorts,
+        crate::help_links::Platform::current(),
+    );
+    if let Some(link) = help.filter(|_| missing) {
+        list = list.child(crate::views::help_link("serial-ports-help", link, cx));
+    }
     let refreshing = fields.request.is_some();
     div()
         .flex()
