@@ -452,11 +452,12 @@ pub fn apply(
             model.workspace.ui.inspector_open = false;
         }
         Scenario::PaletteAi => {
+            // The plant first: Community refuses to start it.
+            model.start_demo_plant(cx);
+            model.workspace.ui.inspector_open = false;
             model.licensing.preview_community();
             model.apply_licence(Licence::Expired, cx);
             model.close_licence_sheet(window, cx);
-            model.start_demo_plant(cx);
-            model.workspace.ui.inspector_open = false;
             model.open_palette(Mode::Commands, window, cx);
             let input = model.palette_mut().map(|palette| palette.input.clone());
             if let Some(input) = input {

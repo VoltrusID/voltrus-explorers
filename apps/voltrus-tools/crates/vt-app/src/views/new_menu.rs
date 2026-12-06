@@ -79,6 +79,7 @@ pub fn render(model: &AppModel, window: &Window, cx: &mut Context<AppModel>) -> 
                         ),
                 )
         })
+        .map(IntoElement::into_any_element)
         .collect::<Vec<_>>();
     // New connections: the AI register map, for a Modbus device whose
     // registers aren't known yet.
@@ -113,7 +114,7 @@ pub fn render(model: &AppModel, window: &Window, cx: &mut Context<AppModel>) -> 
                             .child(
                                 div()
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child("Find Modbus register map…"),
+                                    .child("Map registers with AI…"),
                             )
                             .children(super::register_map::access_note("new-menu-ai", access, cx)),
                     )
@@ -125,6 +126,12 @@ pub fn render(model: &AppModel, window: &Window, cx: &mut Context<AppModel>) -> 
                     ),
             )
     });
+    // Right under "Modbus connection", in view without scrolling.
+    let mut items = items;
+    if let Some(row) = find_map {
+        let at = usize::from(!items.is_empty());
+        items.insert(at, row.into_any_element());
+    }
     let gap = SPACE_3;
     let fit = vt_ui::popover::fit(at.y, gap, window.viewport_size().height, SPACE_4);
 
@@ -174,13 +181,7 @@ pub fn render(model: &AppModel, window: &Window, cx: &mut Context<AppModel>) -> 
                                 .min_h_0()
                                 .gap(SPACE_1)
                                 .overflow_y_scroll()
-                                .children(items)
-                                .when_some(find_map, |this, row| {
-                                    this.child(
-                                        div().flex_none().mx(SPACE_4).my(SPACE_2).h(px(1.0)).bg(theme.border),
-                                    )
-                                    .child(row)
-                                }),
+                                .children(items),
                         ),
                 ),
         )
