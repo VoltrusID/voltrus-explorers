@@ -150,6 +150,10 @@ pub struct Workspace {
     /// Voltrus Remote sites this computer joined, with their networks.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub remote_joined: Vec<crate::remote::JoinedSite>,
+    /// GSDML files imported: demand for a PROFINET client. Kept on this
+    /// computer only; nothing sends it.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub profinet_demand: u32,
     /// Vault items of deleted connections, removed at the next save.
     #[serde(skip)]
     pub forgotten_secrets: Vec<String>,

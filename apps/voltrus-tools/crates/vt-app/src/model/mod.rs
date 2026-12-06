@@ -4,6 +4,7 @@
 //! As in muxy, views are plain functions over `&AppModel`; this file holds
 //! every state transition.
 
+pub mod assistant;
 pub mod bacnet;
 pub mod ble;
 pub mod can;
@@ -206,6 +207,8 @@ pub struct AppModel {
     pub ai_available: Option<bool>,
     /// The register library and its refresh.
     pub library: library::LibraryState,
+    /// Documents dropped on the window, their proposals and the review.
+    pub assistant: assistant::Assistant,
 }
 
 impl AppModel {
@@ -319,6 +322,7 @@ impl AppModel {
             launched: Instant::now(),
             ai_available: None,
             library: library::LibraryState::default(),
+            assistant: assistant::Assistant::default(),
         };
         window.focus(&model.focus);
         if boot.migrate {
@@ -1414,6 +1418,11 @@ impl AppModel {
     }
 
     pub fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Escape closes the topmost sheet first: the review sits above overlays.
+        if self.assistant.review.is_some() {
+            self.close_review(window, cx);
+            return;
+        }
         self.restore_previewed_theme(cx);
         self.overlay = Overlay::None;
         window.focus(&self.focus);

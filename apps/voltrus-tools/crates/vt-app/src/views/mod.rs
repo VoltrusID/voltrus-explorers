@@ -28,6 +28,7 @@ mod points;
 mod publish;
 mod register_map;
 mod remote;
+mod review;
 mod s7;
 pub mod sidebar;
 mod splits;
@@ -42,7 +43,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::prelude::*;
 use gpui::{
-    AnyView, Context, CursorStyle, MouseButton, MouseMoveEvent, MouseUpEvent, Window, div, px,
+    AnyView, Context, CursorStyle, ExternalPaths, MouseButton, MouseMoveEvent, MouseUpEvent,
+    Window, div, px,
 };
 use vt_app_core::{Axis, PaneView};
 use vt_protocol::{Protocol, Role};
@@ -211,6 +213,11 @@ impl Render for AppModel {
                 }),
             )
             .when_some(cursor, |this, cursor| this.cursor(cursor))
+            // A device file dropped anywhere becomes a proposal to review
+            // (DBC, EDS, NodeSet, EDE, GSDML, CSV, Excel): read here, offline.
+            .on_drop(cx.listener(|model, paths: &ExternalPaths, window, cx| {
+                model.import_paths(paths.paths(), window, cx);
+            }))
             .child(
                 div()
                     .flex()
@@ -251,6 +258,7 @@ impl Render for AppModel {
                 }
                 Overlay::RemoteSite { .. } => this.child(remote::render(self, window, cx)),
             })
+            .child(review::render(self, cx))
             // Above every overlay: a refused command can come from any of them.
             .child(licence::render(self, cx))
             .when_some(self.toast.as_ref(), |this, toast| {
