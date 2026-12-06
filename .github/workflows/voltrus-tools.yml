@@ -57,7 +57,7 @@ jobs:
       # protocol crates, which follow the repository's own style. (Their tests
       # run in ci.yml when they change.)
       - name: Format
-        run: cargo fmt -p vt-protocol -p vt-engine -p vt-app-core -p vt-ui -p vt-app -p vt-assist -- --check
+        run: cargo fmt -p vt-protocol -p vt-engine -p vt-app-core -p vt-ui -p vt-app -p vt-assist -p vt-cli -- --check
 
       - name: Lint
         run: cargo clippy --locked --keep-going --workspace --all-targets -- -D warnings

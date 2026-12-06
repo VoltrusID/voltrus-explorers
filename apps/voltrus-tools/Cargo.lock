@@ -9274,6 +9274,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "vt-cli"
+version = "1.1.5"
+dependencies = [
+ "async-channel 2.5.0",
+ "clap",
+ "mt-modbus",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "vt-app-core",
+ "vt-engine",
+ "vt-protocol",
+ "vt-store",
+]
+
+[[package]]
 name = "vt-engine"
 version = "1.1.5"
 dependencies = [

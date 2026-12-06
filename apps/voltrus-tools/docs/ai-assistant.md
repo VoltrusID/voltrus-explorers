@@ -43,10 +43,11 @@ Nothing here changes the console. What the console must add is listed in
 - Export: Tools exports no tag lists today (only the historian exports CSV).
   `packages/mt-export` (TypeScript, used by the explorer apps) has 9 formats,
   `voltrus-scada` among them, for Modbus and BACnet only.
-- CLI or MCP: nothing is planned in the repo. `architecture.md` notes that
-  engine messages could travel over a socket. The tool layer below is plain
-  serde data, so it could later be served as an MCP server; that is out of
-  scope for v1.
+- CLI and MCP: `vt-cli` ([cli.md](cli.md)) is a separate, local MCP server
+  for agents outside the app (Claude Desktop, Cursor, VS Code). It follows
+  the safety rules below in its own code: read tools only, `prepare_write`
+  instead of writes, saved or `--allow`ed targets only, scans only with
+  `--allow-scan`, simulators on loopback.
 - Logs are per session (Log view, `EventKind::Log`). There is no app-wide log.
 
 ## Shape
