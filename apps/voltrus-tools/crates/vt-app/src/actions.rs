@@ -7,6 +7,7 @@ actions!(
     [
         Quit,
         ReportProblem,
+        OpenForum,
         ToggleCommandPalette,
         NewTab,
         NewConnection,
@@ -202,13 +203,16 @@ pub fn menus() -> Vec<Menu> {
         },
         Menu {
             name: "Help".into(),
-            items: vec![MenuItem::action(
-                "Report a Problem or Suggest Something…",
-                ReportProblem,
-            )],
+            items: vec![
+                MenuItem::action("Report a Problem or Suggest Something…", ReportProblem),
+                MenuItem::action("Community Forum…", OpenForum),
+            ],
         },
     ]
 }
+
+/// The Voltrus community forum (Help › Community Forum…).
+pub const FORUM_URL: &str = "https://forum.voltrus.id";
 
 /// The shortcut that runs `action`, spelled the way the app writes hints
 /// (`⌘T`, `⇧⌘N`; [`vt_ui::shortcut`] turns ⌘ into Ctrl off macOS). Tooltips
@@ -309,6 +313,8 @@ mod tests {
             Zoom.name(),
             NextTab.name(),
             PreviousTab.name(),
+            ReportProblem.name(),
+            OpenForum.name(),
         ] {
             assert!(names.contains(&action), "{action} is in a menu");
         }

@@ -121,6 +121,7 @@ fn main() -> ExitCode {
         cx.on_action(|_: &actions::Quit, cx| cx.quit());
         // An email in the user's own mail app; nothing is sent from here.
         cx.on_action(|_: &actions::ReportProblem, cx| cx.open_url(&feedback::mailto_here()));
+        cx.on_action(|_: &actions::OpenForum, cx| cx.open_url(actions::FORUM_URL));
 
         // Startup failures exit straight away with a failing status: on
         // macOS `cx.quit()` ends the process with status 0.

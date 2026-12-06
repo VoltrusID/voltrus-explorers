@@ -1474,6 +1474,7 @@ impl AppModel {
             Command::NewTab => self.new_tab(window, cx),
             Command::FindRegisterMap => self.find_register_map_here(window, cx),
             Command::ReportProblem => cx.open_url(&crate::feedback::mailto_here()),
+            Command::OpenForum => cx.open_url(crate::actions::FORUM_URL),
             Command::Theme(name) => self.choose_theme(&name, window, cx),
             Command::NewOpcuaClient => self.open_editor(EditorKind::OpcuaClient, None, window, cx),
             Command::NewOpcuaServer => self.open_editor(EditorKind::OpcuaServer, None, window, cx),

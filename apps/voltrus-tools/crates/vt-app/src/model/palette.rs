@@ -88,6 +88,8 @@ pub enum Command {
     Quit,
     /// Settings (⌘,).
     Settings,
+    /// The community forum, in the browser.
+    OpenForum,
     /// The new-tab picker (⌘T).
     NewTab,
     /// AI register mapping: the focused Modbus connection's editor on the
@@ -284,6 +286,7 @@ pub fn keywords(command: &Command) -> &'static str {
         Command::ChooseTheme => "appearance colours colors dark light",
         Command::About => "version licence license",
         Command::ReportProblem => "feedback bug support help",
+        Command::OpenForum => "forum community help ask questions",
         Command::Quit => "exit close",
         _ => "",
     }
@@ -323,7 +326,9 @@ pub fn section(command: &Command) -> Section {
         Open(_) | Toggle(_) | Edit(_) => Section::Connections,
         Dnp3(..) | SerialMacro(..) | ReadS7Plc(_) | NatsRequest | NatsJetStream => Section::Actions,
         SplitRight | SplitDown | ClosePane | ToggleSidebar | ToggleInspector | View(_)
-        | ChooseTheme | About | ReportProblem | ShowPro | Quit | Settings | NewTab => Section::View,
+        | ChooseTheme | About | ReportProblem | ShowPro | Quit | Settings | NewTab | OpenForum => {
+            Section::View
+        }
         Theme(_) => Section::Themes,
         NewMaster | NewSlave | QuickStart | NewMqttClient | NewMqttBroker | MqttDemo
         | NewBacnetClient | NewBacnetDevice | BacnetDemo | NewOpcuaClient | NewOpcuaServer
@@ -656,6 +661,12 @@ fn commands(model: &AppModel) -> Vec<Entry> {
         });
     }
     entries.extend(app_menu_entries());
+    entries.push(Entry {
+        title: "Community forum…".into(),
+        detail: "Ask and answer questions at forum.voltrus.id".into(),
+        icon: Icon::Info,
+        command: Command::OpenForum,
+    });
     entries.push(Entry {
         title: "Settings…".into(),
         detail: format!(
