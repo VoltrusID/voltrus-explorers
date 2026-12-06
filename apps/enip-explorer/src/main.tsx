@@ -1,7 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
-import { ProProvider } from "@mactools/ui";
+import { ProProvider, UpdateProvider } from "@mactools/ui";
 import { EnipDevicePanel } from "./EnipDevicePanel";
 import "./styles.css";
 
@@ -27,7 +27,9 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
       <EnipDevicePanel />
     ) : (
       <ProProvider appName="EtherNet/IP Explorer" features={PRO_FEATURES}>
-        <App />
+        <UpdateProvider appName="EtherNet/IP Explorer">
+          <App />
+        </UpdateProvider>
       </ProProvider>
     )}
   </React.StrictMode>,

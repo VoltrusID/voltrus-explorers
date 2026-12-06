@@ -148,7 +148,7 @@ impl EquipmentModel {
                 Some(Ok((enable, alid))) => reply(self.enable_alarms(enable, alid).to_item()),
                 _ => illegal,
             },
-            (5, 5) => match ids(body) {
+            (5, 5) => match body.map_or(Ok(Vec::new()), |b| want_ids_or_vector(b, "ALID")) {
                 Ok(list) => {
                     let all = |m: &EquipmentModel| m.alarms.iter().map(|a| a.alid).collect();
                     let out: Vec<AlarmReport> = self
@@ -698,6 +698,20 @@ mod tests {
             reply_sml(run(&mut m, "S5F5 W <L [2] <U4 3> <U4 99>>.")),
             r#"<L [1] <L [3] <B 0x86> <U4 3> <A "Vacuum pump warning">>>"#
         );
+        // ALID as one integer vector, as secs4java8-based hosts and many GEM manuals send it;
+        // zero length means all alarms.
+        assert_eq!(
+            reply_sml(run(&mut m, "S5F5 W <U4>.")),
+            reply_sml(run(&mut m, "S5F5 W <L [0]>."))
+        );
+        assert_eq!(
+            reply_sml(run(&mut m, "S5F5 W <U2 [2] 3 99>.")),
+            r#"<L [1] <L [3] <B 0x86> <U4 3> <A "Vacuum pump warning">>>"#
+        );
+        assert!(matches!(
+            run(&mut m, "S5F5 W <A \"1\">."),
+            Response::S9(S9Kind::IllegalData)
+        ));
         assert_eq!(
             reply_sml(run(&mut m, "S5F3 W <L [2] <B 0x00> <U4 3>>.")),
             "<B 0x00>"

@@ -147,6 +147,9 @@ pub struct Workspace {
     /// never asked).
     #[serde(skip_serializing_if = "is_zero")]
     pub ai_consent: u32,
+    /// Voltrus Remote sites this computer joined, with their networks.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub remote_joined: Vec<crate::remote::JoinedSite>,
     /// Vault items of deleted connections, removed at the next save.
     #[serde(skip)]
     pub forgotten_secrets: Vec<String>,

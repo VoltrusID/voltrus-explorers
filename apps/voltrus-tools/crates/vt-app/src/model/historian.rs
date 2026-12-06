@@ -1934,6 +1934,7 @@ impl AppModel {
 
 /// A chart chunk: replaces the tag's line on its first chunk of the read.
 fn apply_chart(state: &mut HistorianState, index: usize, rows: HistorianRows) {
+    let start_ms = state.start_ms;
     let (Some(series), Some(seen)) = (state.series.get(index), state.seen.get_mut(index)) else {
         return;
     };
@@ -1965,8 +1966,10 @@ fn apply_chart(state: &mut HistorianState, index: usize, rows: HistorianRows) {
                 at_ms, value, good, ..
             } in samples
             {
+                // The seed (the last row before the range) is the value in force at its start: a
+                // historian that logs on change (Ignition) may have no row in a short range.
                 #[allow(clippy::cast_precision_loss)]
-                let at = at_ms as f64;
+                let at = at_ms.max(start_ms) as f64;
                 let value = match value {
                     HistorianValue::Number(v) if good => v,
                     HistorianValue::Number(_) | HistorianValue::Null => f64::NAN,
@@ -2149,6 +2152,7 @@ mod tests {
     #[test]
     fn chart_chunks_replace_the_line_and_break_at_gaps() {
         let mut state = HistorianState::new(Some(100_000_000));
+        state.start_ms = 0;
         state.picked = vec![tag("A", "s")];
         state.series = vec![History::new(100)];
         state.series[0].push(1.0, 99.0);
@@ -2175,6 +2179,31 @@ mod tests {
         assert_eq!(points.len(), 5, "{points:?}");
         assert!(points[3].1.is_nan());
         assert_eq!(points[4], (80_000.0, 4.0));
+    }
+
+    #[test]
+    fn the_seed_is_drawn_at_the_start_of_the_range() {
+        // Ignition logs on change: a pump state stored 9 minutes before a 15-minute range starts and
+        // not since. Its seed holds from the range's start, with no gap after it.
+        let mut state = HistorianState::new(Some(100_000_000));
+        state.start_ms = 99_100_000;
+        state.picked = vec![tag("Run", "s")];
+        state.series = vec![History::new(100)];
+        state.spacing = vec![(f64::NEG_INFINITY, f64::INFINITY)];
+        state.seen = vec![false];
+        let sample = |at_ms: i64, v: f64| HistorianSample {
+            at_ms,
+            value: HistorianValue::Number(v),
+            good: true,
+            quality: None,
+        };
+        apply_chart(
+            &mut state,
+            0,
+            HistorianRows::Samples(vec![sample(98_560_000, 1.0), sample(99_400_000, 0.0)]),
+        );
+        let points = state.series[0].between(0.0, 1e9);
+        assert_eq!(points, vec![(99_100_000.0, 1.0), (99_400_000.0, 0.0)]);
     }
 
     #[test]

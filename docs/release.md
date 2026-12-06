@@ -30,6 +30,23 @@ Voltrus Tools (the GPUI suite in `apps/voltrus-tools`) has its own Mac App Store
 Build numbers (`CFBundleVersion`) are the Unix time of the build, the scheme the earlier App Store builds used, so they
 always increase.
 
+## App Store apps: the direct DMG for licence-key buyers
+
+Modbus Poll, BACnet, DNP3 and EtherNet/IP Explorer are sold on the Mac App Store and, to people who bought a licence key
+(Polar or a console VLT key), as a direct DMG. Their `dl-<app>.voltrus.id/latest` sends Macs to the store listing;
+`/latest?channel=direct&platform=mac-arm|mac-intel` serves the DMG (the thanks pages link that).
+
+Every release builds both from the same version: `release.yml` with `appstore=true upload=true dmg=true`
+(`github_release` stays off: the DMG takes a licence key). The DMG is built with `--features license,updater`
+(`store.json` `license` section, `tauri.updater.conf.json`, unsandboxed with `entitlements.dmg.plist`), then
+`scripts/publish-direct.sh <app> <version> --run <id>` puts it and its signed update package in the app's bucket, so
+direct copies update themselves from the worker's feed and never from the App Store. The console row comes from the
+App Store release (`console.ts publish <app> <version> --source appstore`), not from publish-direct.
+
+The MacTools-era DMGs (Modbus Poll 1.3.4, BACnet 1.1.0, DNP3 1.2.3, EtherNet/IP 1.4.4) trusted per-app updater keys.
+Only DNP3's survives (`~/.config/tauri/from-presale-backup/dnp3-explorer.key`): users of the other three download the new
+DMG once by hand.
+
 ## Console: What's new
 
 Every release is recorded in the Voltrus console (D1 `voltrus-console`, table `app_releases`), which feeds

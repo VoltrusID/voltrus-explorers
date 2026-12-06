@@ -5,6 +5,7 @@ pub mod cloud;
 pub mod commissioning;
 pub mod forms;
 pub mod handoff;
+pub mod remote;
 mod layout;
 pub mod library;
 pub mod links;

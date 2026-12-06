@@ -22,6 +22,7 @@ pub mod opcua;
 pub mod palette;
 pub mod publish;
 pub mod register_map;
+pub mod remote;
 pub mod review;
 pub mod s7;
 pub mod secsgem;
@@ -92,6 +93,12 @@ pub enum Overlay {
     /// make private, delete.
     ConnectionMenu {
         connection: ConnectionId,
+        at: Point<Pixels>,
+    },
+    /// A Voltrus Remote site's card in the sidebar: its networks, the join
+    /// steps, and a new connection on it once joined.
+    RemoteSite {
+        site: String,
         at: Point<Pixels>,
     },
 }
@@ -185,6 +192,8 @@ pub struct AppModel {
     pub licensing: licence::Licensing,
     /// Synced connections (Pro cloud services).
     pub sync: cloud::CloudSync,
+    /// Voltrus Remote sites (Pro cloud services) and the join flow.
+    pub remote: vt_app_core::remote::RemoteSites,
     /// BLE: the inspector's characteristic tools and the adapter new
     /// connections start on.
     pub ble: ble::BleState,
@@ -304,6 +313,7 @@ impl AppModel {
             can_send: can::CanSendForm::new(window, cx),
             licensing,
             sync: cloud::CloudSync::default(),
+            remote: vt_app_core::remote::RemoteSites::default(),
             ble: ble::BleState::new(window, cx),
             review,
             launched: Instant::now(),

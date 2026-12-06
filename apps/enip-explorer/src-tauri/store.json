@@ -7,5 +7,10 @@
   "paid_since": {
     "date": "2026-10-28T00:00:00Z"
   },
+  "license": {
+    "server": "https://dl-enip-explorer.voltrus.id",
+    "buy_url": "https://console.voltrus.id/checkout/p/3d834541-0109-4573-812f-7a7c39b22286",
+    "price": "$29.99"
+  },
   "ping": "https://dl-enip-explorer.voltrus.id/ping"
 }

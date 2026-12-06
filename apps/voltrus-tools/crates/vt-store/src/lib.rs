@@ -58,6 +58,7 @@ pub mod library;
 pub mod license;
 pub mod ping;
 pub mod pricing;
+pub mod remote;
 #[cfg(feature = "connect")]
 pub mod signed;
 

@@ -3,7 +3,7 @@
 #
 #   scripts/publish-direct.sh <app> <version> [--run <run-id> | <path-to.dmg>] [--notes "text" | --notes-file f] [--dry-run] [--no-console]
 #
-# <app> is serial-monitor, ble-inspector, cnc-explorer, secsgem-explorer, can-explorer, logic-analyzer, mc-fins-explorer, ethercat-explorer, mqtt-explorer, nats-explorer, opcua-explorer, s7-explorer or voltrus-tools: they are not on GitHub Releases or the App Store; the console
+# <app> is modbus-poll, bacnet-explorer, dnp3-explorer, enip-explorer (DMG beside the Mac App Store build), serial-monitor, ble-inspector, cnc-explorer, secsgem-explorer, can-explorer, logic-analyzer, mc-fins-explorer, ethercat-explorer, mqtt-explorer, nats-explorer, opcua-explorer, s7-explorer or voltrus-tools: they are not on GitHub Releases or the App Store; the console
 # (console.voltrus.id) and voltrus.id link https://dl-<app>.voltrus.id/latest, which this script feeds.
 # The DMG is the `dmg` output of the Release workflow (scripts/build-macos.sh <app> dmg --notarize, built with
 # `--features license`). It comes from, in order:
@@ -55,6 +55,7 @@ if [[ -z "$NOTES" ]]; then
   if [[ -f "$RELEASED" ]]; then NOTES="$(grep -v '^#' "$RELEASED" | sed '/^[[:space:]]*$/d')"; else NOTES="Bug fixes and improvements."; fi
 fi
 
+APP_STORE=0
 case "$APP" in
   serial-monitor)
     PRODUCT="Serial Monitor"; BASE="https://dl-serial-monitor.voltrus.id"
@@ -109,12 +110,35 @@ case "$APP" in
     PRODUCT="S7 Explorer"; BASE="https://dl-s7-explorer.voltrus.id"
     BUCKET="s7-explorer-releases"; DB="s7-explorer-releases-db"; DB_ID="8780dfd5-2e43-468e-a1f5-bf7d29cfeb53"
     NAME_RE='s7' ;;
+  # Sold on the Mac App Store too: dl-<app>/latest sends Macs to the store, ?channel=direct serves this DMG
+  # (licence-key buyers), and the DMG updates itself from the worker's feed. The console's What's new row is the App
+  # Store release (console.ts publish <app> <version> --source appstore), so it is not recorded here.
+  modbus-poll)
+    PRODUCT="Modbus Poll"; BASE="https://dl-modbus-poll.voltrus.id"; APP_STORE=1
+    BUCKET="modbus-poll-releases"; DB="modbus-poll-releases-db"; DB_ID="7c75bde5-0044-4c8a-9995-396601f69438"
+    NAME_RE='modbus' ;;
+  bacnet-explorer)
+    PRODUCT="BACnet Explorer"; BASE="https://dl-bacnet-explorer.voltrus.id"; APP_STORE=1
+    BUCKET="bacnet-explorer-releases"; DB="bacnet-explorer-releases-db"; DB_ID="69b34b07-14e7-423a-80a5-5575bea8b6df"
+    NAME_RE='bacnet' ;;
+  dnp3-explorer)
+    PRODUCT="DNP3 Explorer"; BASE="https://dl-dnp3-explorer.voltrus.id"; APP_STORE=1
+    BUCKET="dnp3-explorer-releases"; DB="dnp3-explorer-releases-db"; DB_ID="46a65b03-1828-4bd9-bdce-47036ab94f79"
+    NAME_RE='dnp3' ;;
+  enip-explorer)
+    PRODUCT="EtherNet/IP Explorer"; BASE="https://dl-enip-explorer.voltrus.id"; APP_STORE=1
+    BUCKET="enip-explorer-releases"; DB="enip-explorer-releases-db"; DB_ID="73eb2a82-706f-462c-ab44-f14959686612"
+    NAME_RE='ether[ _.-]*net|enip' ;;
   voltrus-tools)
     PRODUCT="Voltrus Tools"; BASE="https://dl-voltrus-tools.voltrus.id"
     BUCKET="voltrus-tools-releases"; DB="voltrus-tools-releases-db"; DB_ID="be9c6964-9314-4e42-8e7b-993ab39da7c0"
     NAME_RE='voltrus[ _.-]*tools' ;;
   *) echo "not a direct-download app: $APP (serial-monitor | ble-inspector | cnc-explorer | secsgem-explorer | can-explorer | logic-analyzer | mc-fins-explorer | ethercat-explorer | mqtt-explorer | nats-explorer | opcua-explorer | s7-explorer | voltrus-tools)" >&2; exit 1 ;;
 esac
+if (( APP_STORE && CONSOLE )); then
+  echo "note: $PRODUCT is on the Mac App Store; its console release is recorded from the App Store release, not here" >&2
+  CONSOLE=0
+fi
 if [ -z "$DB_ID" ]; then
   echo "$PRODUCT has no download worker yet (DB_ID is empty in this script); nothing was published." >&2
   exit 1
@@ -252,7 +276,7 @@ wr d1 execute "$DB" --remote --file "$SQL"
 
 # ---- check what the public sees ---------------------------------------------------------------------------------
 step "checking $BASE/latest"
-LOCATION="$(curl -s -o /dev/null -w '%{redirect_url}' "$BASE/latest")"
+LOCATION="$(curl -s -o /dev/null -w '%{redirect_url}' "$BASE/latest?channel=direct")"
 echo "    /latest -> ${LOCATION:-(no redirect)}"
 if [[ "$LOCATION" != "$URL" ]]; then
   echo "!! /latest does not point at the new file yet; compare with a newer semver already in the bucket, or the worker may be cached" >&2

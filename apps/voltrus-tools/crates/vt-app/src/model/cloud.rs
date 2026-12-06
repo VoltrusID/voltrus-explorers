@@ -171,6 +171,10 @@ impl AppModel {
             cursor: self.workspace.cloud.cursor,
             full: std::mem::take(&mut self.sync.full) || self.workspace.cloud.cursor.is_none(),
         };
+        if request.full {
+            // Remote sites follow the same passes: launch, sign-in, renewal.
+            self.refresh_remote_sites(cx);
+        }
         self.sync.running = true;
         cx.notify();
         off_thread(

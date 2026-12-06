@@ -148,6 +148,10 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
                             this.child(hint("Not syncing: kept here, read-only.", cx))
                         })
                         .children(team_rows)
+                })
+                .when(model.licensing.has_account(), |this| {
+                    this.child(div().h(SPACE_6))
+                        .child(super::remote::section(model, cx))
                 }),
         )
         .when(model.licensing.has_account(), |this| {
@@ -375,6 +379,15 @@ fn row(model: &AppModel, connection: &Connection, cx: &mut Context<AppModel>) ->
         }
         None => connection.spec.address().into(),
     };
+    // Devices in a joined Voltrus Remote site's networks: traffic goes
+    // through the site's tunnel.
+    let via_remote = model
+        .remote_site_for(&connection.spec.address())
+        .map(|site| site.name.clone());
+    let address: SharedString = match &via_remote {
+        Some(_) => format!("via Remote · {address}").into(),
+        None => address,
+    };
 
     div()
         .id(ElementId::NamedInteger("connection".into(), id.0))
@@ -492,6 +505,23 @@ fn row(model: &AppModel, connection: &Connection, cx: &mut Context<AppModel>) ->
                         ))
                     },
                 )
+                .when_some(via_remote, |this, site| {
+                    this.child(
+                        div()
+                            .id(ElementId::NamedInteger("via-remote".into(), id.0))
+                            .child(vt_ui::icon(Icon::Waypoints, ICON_SM, theme.accent))
+                            .tooltip(move |_, cx| {
+                                vt_ui::components::Tooltip::view(
+                                    format!(
+                                        "Through Voltrus Remote: this address is in a network \
+                                         of {site}, joined on this computer."
+                                    )
+                                    .into(),
+                                    cx,
+                                )
+                            }),
+                    )
+                })
                 .when(needs_secret, |this| {
                     this.child(
                         div()

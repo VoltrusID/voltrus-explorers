@@ -20,8 +20,7 @@ import {
   useAssistantAccess,
   saveTextFile,
   openTextFile,
-  ToolsButton,
-} from "@mactools/ui";
+  ToolsButton, UpdateBanner } from "@mactools/ui";
 import { useToolsHandoff } from "./toolsHandoff";
 import { ChartLine, Moon, Sun } from "lucide-react";
 import appIcon from "../src-tauri/icons/128x128.png";
@@ -742,6 +741,7 @@ function App() {
         />
       )}
 
+      <UpdateBanner />
       <InfoDialog toggleTheme={toggleTheme} />
       <CustomTemplateDialog onSave={saveCustomTemplate} />
       <ExportTagsDialog

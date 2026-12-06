@@ -27,6 +27,7 @@ pub mod pane;
 mod points;
 mod publish;
 mod register_map;
+mod remote;
 mod s7;
 pub mod sidebar;
 mod splits;
@@ -248,6 +249,7 @@ impl Render for AppModel {
                 Overlay::ConnectionMenu { .. } => {
                     this.child(connection_menu::render(self, window, cx))
                 }
+                Overlay::RemoteSite { .. } => this.child(remote::render(self, window, cx)),
             })
             // Above every overlay: a refused command can come from any of them.
             .child(licence::render(self, cx))

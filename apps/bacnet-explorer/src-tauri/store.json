@@ -7,5 +7,10 @@
   "paid_since": {
     "date": "2026-10-28T00:00:00Z"
   },
+  "license": {
+    "server": "https://dl-bacnet-explorer.voltrus.id",
+    "buy_url": "https://console.voltrus.id/checkout/p/f654efcd-d4ef-49ef-810a-6ec737c6cbbe",
+    "price": "$14.99"
+  },
   "ping": "https://dl-bacnet-explorer.voltrus.id/ping"
 }

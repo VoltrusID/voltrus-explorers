@@ -26,7 +26,7 @@ for scenario in welcome points trend traffic simulator editor palette light \
   can-points can-trend can-traffic can-inspector can-editor \
   mtconnect-points mtconnect-editor fanuc-points fanuc-editor \
   secsgem-points secsgem-editor \
-  sync-team sync-lapsed register-map register-map-lapsed \
+  sync-team sync-lapsed remote-sites remote-lapsed register-map register-map-lapsed \
   library library-preview library-applied library-community word-orders \
   historian-points historian-trend historian-compare historian-editor historian-upsell \
   new-simulator-small new-connection-ai settings about ai-community ai-pro palette-ai; do

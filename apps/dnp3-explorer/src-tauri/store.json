@@ -7,5 +7,10 @@
   "paid_since": {
     "date": "2026-10-28T00:00:00Z"
   },
+  "license": {
+    "server": "https://dl-dnp3-explorer.voltrus.id",
+    "buy_url": "https://console.voltrus.id/checkout/p/4ab783f2-cc1e-4aaf-a5ba-8a99e7a775ef",
+    "price": "$29.99"
+  },
   "ping": "https://dl-dnp3-explorer.voltrus.id/ping"
 }
