@@ -66,6 +66,13 @@
             <uap:DisplayName>Voltrus Tools</uap:DisplayName>
           </uap3:Protocol>
         </uap3:Extension>
+        <!-- "Open in Voltrus Tools" from Voltrus Commissioning,
+             voltrus-tools://open?…: the same way in. -->
+        <uap3:Extension Category="windows.protocol">
+          <uap3:Protocol Name="voltrus-tools" Parameters="&quot;%1&quot;">
+            <uap:DisplayName>Voltrus Tools</uap:DisplayName>
+          </uap3:Protocol>
+        </uap3:Extension>
       </Extensions>
     </Application>
   </Applications>

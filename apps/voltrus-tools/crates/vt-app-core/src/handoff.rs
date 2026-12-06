@@ -66,7 +66,7 @@ pub fn is_handoff(url: &str) -> bool {
 }
 
 /// `scheme://action?query` → (action, query).
-fn split(url: &str) -> Option<(&str, &str)> {
+pub(crate) fn split(url: &str) -> Option<(&str, &str)> {
     let rest = url.trim().split_once("://")?.1;
     let (action, query) = rest.split_once('?').unwrap_or((rest, ""));
     Some((action.trim_end_matches('/'), query))
@@ -331,19 +331,7 @@ impl Fields<'_> {
     /// A host name or IP address (IPv6 with or without brackets).
     fn host(&self, key: &'static str) -> Result<String, HandoffError> {
         let host = self.text(key)?.ok_or(HandoffError::Field(key))?;
-        let host = host
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .to_owned();
-        let ok = !host.is_empty()
-            && host
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '%'));
-        if ok {
-            Ok(host)
-        } else {
-            Err(HandoffError::Field(key))
-        }
+        valid_host(&host).ok_or(HandoffError::Field(key))
     }
 
     fn serial(&self) -> Result<SerialLink, HandoffError> {
@@ -367,8 +355,20 @@ impl Fields<'_> {
     }
 }
 
+/// A host name or IP address (IPv6 with or without brackets), without the
+/// brackets; `None` for anything else.
+pub(crate) fn valid_host(host: &str) -> Option<String> {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let ok = !host.is_empty()
+        && host.len() <= 253
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '%'));
+    ok.then(|| host.to_owned())
+}
+
 /// Lowercase letters, digits and dashes, at most 40 characters.
-fn slug(text: &str) -> Option<String> {
+pub(crate) fn slug(text: &str) -> Option<String> {
     let ok = !text.is_empty()
         && text.len() <= 40
         && text
@@ -378,7 +378,7 @@ fn slug(text: &str) -> Option<String> {
 }
 
 /// Control characters dropped, spaces collapsed, at most 64 characters.
-fn clean_name(text: &str) -> String {
+pub(crate) fn clean_name(text: &str) -> String {
     let words: Vec<&str> = text
         .split(|c: char| c.is_whitespace() || c.is_control())
         .filter(|word| !word.is_empty())
@@ -388,7 +388,7 @@ fn clean_name(text: &str) -> String {
 
 /// `a=1&b=x%20y` → {a: 1, b: x y}; `+` is a space. A repeated key keeps its
 /// first value.
-fn decode_query(query: &str) -> Result<HashMap<String, String>, HandoffError> {
+pub(crate) fn decode_query(query: &str) -> Result<HashMap<String, String>, HandoffError> {
     let mut fields = HashMap::new();
     for pair in query.split('&').filter(|pair| !pair.is_empty()) {
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));

@@ -90,8 +90,9 @@ fn main() -> ExitCode {
 
     let app = Application::new().with_assets(vt_ui::Assets);
     // Deep links: the Voltrus sign-in redirect (voltrus-voltrus-tools://connect,
-    // the browser fallback of the sign-in sheet) and "Open in Voltrus Tools"
-    // from the Explorers (voltrus-voltrus-tools://open?…).
+    // the browser fallback of the sign-in sheet), "Open in Voltrus Tools"
+    // from the Explorers (voltrus-voltrus-tools://open?…) and from Voltrus
+    // Commissioning (voltrus-tools://open?…).
     app.on_open_urls(model::handoff::deliver_urls);
     app.run(move |cx: &mut App| {
         let catalog = Rc::new(ThemeCatalog::bundled());

@@ -18,8 +18,8 @@ CI (`.github/workflows/voltrus-tools.yml`, job `windows`, on main and `full-ci` 
   a test machine.
 
 The job also installs the test-signed package on the runner and checks that
-`voltrus-voltrus-tools:` links start the packaged app and reach the running
-instance.
+`voltrus-voltrus-tools:` and `voltrus-tools:` links start the packaged app and
+reach the running instance.
 
 ## Package identity (from Partner Center)
 
@@ -75,11 +75,12 @@ Before the first submission:
      network sockets to industrial devices."
 6. Certification takes up to three business days.
 
-## The exe without MSIX: registering the deep link
+## The exe without MSIX: registering the deep links
 
-The MSIX registers `voltrus-voltrus-tools:` through its `windows.protocol`
-extension. An unpackaged copy of `voltrus-tools.exe` (a zip or an installer)
-registers it per user in the registry instead:
+The MSIX registers `voltrus-voltrus-tools:` (the sign-in redirect and the
+Explorers' links) and `voltrus-tools:` (Voltrus Commissioning's links) through
+its `windows.protocol` extensions. An unpackaged copy of `voltrus-tools.exe`
+(a zip or an installer) registers both per user in the registry instead:
 
 ```
 Windows Registry Editor Version 5.00
@@ -92,6 +93,16 @@ Windows Registry Editor Version 5.00
 @="\"C:\\Program Files\\Voltrus Tools\\voltrus-tools.exe\",0"
 
 [HKEY_CURRENT_USER\Software\Classes\voltrus-voltrus-tools\shell\open\command]
+@="\"C:\\Program Files\\Voltrus Tools\\voltrus-tools.exe\" \"%1\""
+
+[HKEY_CURRENT_USER\Software\Classes\voltrus-tools]
+@="URL:Voltrus Tools"
+"URL Protocol"=""
+
+[HKEY_CURRENT_USER\Software\Classes\voltrus-tools\DefaultIcon]
+@="\"C:\\Program Files\\Voltrus Tools\\voltrus-tools.exe\",0"
+
+[HKEY_CURRENT_USER\Software\Classes\voltrus-tools\shell\open\command]
 @="\"C:\\Program Files\\Voltrus Tools\\voltrus-tools.exe\" \"%1\""
 ```
 

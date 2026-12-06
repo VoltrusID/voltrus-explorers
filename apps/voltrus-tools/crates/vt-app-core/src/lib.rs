@@ -2,9 +2,11 @@
 //! tabs, how panes split inside a tab, and where it is all stored.
 
 pub mod cloud;
+pub mod commissioning;
 pub mod forms;
 pub mod handoff;
 mod layout;
+pub mod links;
 pub mod search;
 pub mod secrets;
 pub mod store;
