@@ -664,6 +664,21 @@ fn modbus_words(spec: &SessionSpec, data_type: &str, value: f64) -> Option<Vec<u
             let bits = value as i32 as u32;
             vec![(bits >> 16) as u16, bits as u16]
         }
+        DataType::U32 => {
+            let bits = value as u32;
+            vec![(bits >> 16) as u16, bits as u16]
+        }
+        DataType::U64 | DataType::I64 => {
+            let bits = if data_type == DataType::U64 {
+                value as u64
+            } else {
+                value as i64 as u64
+            };
+            (0..4)
+                .rev()
+                .map(|word| (bits >> (word * 16)) as u16)
+                .collect()
+        }
         DataType::F32 => {
             let bits = (value as f32).to_bits();
             vec![(bits >> 16) as u16, bits as u16]
@@ -680,6 +695,7 @@ fn modbus_words(spec: &SessionSpec, data_type: &str, value: f64) -> Option<Vec<u
         WordOrder::Big => big,
         WordOrder::Little => big.into_iter().rev().collect(),
         WordOrder::Swapped => big.into_iter().map(u16::swap_bytes).collect(),
+        WordOrder::Reversed => big.into_iter().rev().map(u16::swap_bytes).collect(),
     })
 }
 
