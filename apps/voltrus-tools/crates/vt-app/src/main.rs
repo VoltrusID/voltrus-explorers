@@ -4,6 +4,7 @@ mod actions;
 mod deep_link;
 mod demo;
 mod feedback;
+mod help_links;
 mod model;
 // The sold builds' licensing talks to StoreKit, the Keychain and the network: the interaction
 // tests run in source builds.

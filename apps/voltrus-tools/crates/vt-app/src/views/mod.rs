@@ -350,6 +350,30 @@ fn at_end(offset: f32, max: f32, row: f32) -> bool {
     max <= slack || -offset >= max - slack
 }
 
+/// A quiet "Help: …" text link to the forum topic that answers an error.
+pub(crate) fn help_link(
+    id: impl Into<gpui::ElementId>,
+    link: crate::help_links::HelpLink,
+    cx: &gpui::App,
+) -> gpui::AnyElement {
+    let theme = theme(cx);
+    let url = link.url;
+    div()
+        .id(id.into())
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(SPACE_2)
+        .text_size(FONT_SMALL)
+        .text_color(theme.fg_muted)
+        .cursor_pointer()
+        .hover(|style| style.text_color(theme.accent))
+        .child(vt_ui::icon(Icon::Info, ICON_SM, theme.fg_dim))
+        .child(link.label)
+        .on_click(move |_, _, cx| cx.open_url(url))
+        .into_any_element()
+}
+
 /// The colour of a session state: live, trying, failed or idle.
 pub(crate) fn state_color(state: &vt_protocol::SessionState, theme: &Theme) -> gpui::Hsla {
     use vt_protocol::SessionState;
