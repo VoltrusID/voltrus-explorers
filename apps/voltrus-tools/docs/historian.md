@@ -892,7 +892,7 @@ lab, `products/ignition/NOTES.md` ("SQL tag history for Voltrus Tools").
 | Reads across 2–3 partitions; seeds from the previous partition | ✓ | ✓ |
 | Quality: 192 Good, 0 Bad (a lost device connection is one Bad row, then a gap) | ✓ | ✓ |
 | Renamed tag: old path retired, new path from the rename | ✓ | ✓ |
-| Compare with live, same Modbus register read by Tools | ✓ 100 % within ±1 NTU, mean \|Δ\| 0.07 | not run |
+| Compare with live, same Modbus register read by Tools | ✓ turbidity: 100 % within ±1 NTU, mean \|Δ\| 0.07 | ✓ flow: 100 % within ±20 m³/h, mean \|Δ\| 0.44 |
 | CSV export (engine writer on the real rows) | ✓ | ✓ |
 
 What broke and was fixed: every read came back empty (Points showed each tag Bad with no value)
