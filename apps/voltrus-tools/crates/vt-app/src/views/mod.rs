@@ -10,6 +10,7 @@ mod can;
 mod caption;
 mod cip;
 mod cnc;
+mod confirm;
 mod connection_menu;
 mod device;
 mod dnp3;
@@ -259,6 +260,7 @@ impl Render for AppModel {
                 Overlay::RemoteSite { .. } => this.child(remote::render(self, window, cx)),
             })
             .child(review::render(self, cx))
+            .child(confirm::render(self, cx))
             // Above every overlay: a refused command can come from any of them.
             .child(licence::render(self, cx))
             .when_some(self.toast.as_ref(), |this, toast| {
