@@ -249,7 +249,11 @@ jobs:
           Start-Process 'voltrus-voltrus-tools://connect?check=msix-2'
           Start-Sleep -Seconds 5
           Wait-Count 1
-          Write-Host 'msix: the protocol starts the packaged app, and a second link goes to it'
+          # Voltrus Commissioning's scheme reaches the same instance.
+          Start-Process 'voltrus-tools://open?v=1&project=ci&point=msix-3'
+          Start-Sleep -Seconds 5
+          Wait-Count 1
+          Write-Host 'msix: both protocols start the packaged app, and later links go to it'
           Get-Process voltrus-tools | Stop-Process -Force
           Remove-AppxPackage -Package $package.PackageFullName
 

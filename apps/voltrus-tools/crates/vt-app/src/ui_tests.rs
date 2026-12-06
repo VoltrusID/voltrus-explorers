@@ -722,3 +722,88 @@ fn the_new_simulator_menu_fits_the_smallest_window(cx: &mut TestAppContext) {
     );
     assert!(menu.top() >= gpui::px(0.0));
 }
+
+/// A Voltrus Commissioning link opens the new-connection editor filled in from the link, and
+/// nothing is saved or connected until Save and connect; then the point is selected.
+#[gpui::test]
+fn a_commissioning_link_fills_in_the_editor_and_never_connects(cx: &mut TestAppContext) {
+    use crate::model::Overlay;
+    use vt_protocol::{Area, ModbusLink, SessionSpec};
+
+    let (model, cx) = open(cx);
+    let saved = model.read_with(cx, |model, _| model.workspace.connections.len());
+    let link = "voltrus-tools://open?v=1&protocol=modbus&endpoint=127.0.0.1:1&unit=3\
+        &address=holding:100&tag=LT-1101&type=AI&eu=%25&lo=0&hi=100&project=p1&point=pt1\
+        &report=https%3A%2F%2Fcommissioning.example%2Fapi%2Fv1%2Flive%2Freadings";
+    cx.update(|window, cx| model.update(cx, |model, cx| model.apply_link(link, window, cx)));
+    cx.run_until_parked();
+
+    model.read_with(cx, |model, cx| {
+        let Overlay::Editor(editor) = &model.overlay else {
+            panic!("the link opened no editor")
+        };
+        assert_eq!(editor.editing, None, "a new connection, not a saved one");
+        let context = editor.commissioning.as_deref().expect("the point is shown");
+        assert_eq!(context.label(), "LT-1101");
+        assert_eq!(
+            context.project_url.as_deref(),
+            Some("https://commissioning.example/p/p1")
+        );
+        let (name, spec) = editor.build(cx).expect("the filled-in form is valid");
+        assert_eq!(name, "LT-1101");
+        let SessionSpec::ModbusMaster(spec) = spec else {
+            panic!("{spec:?}")
+        };
+        assert_eq!(
+            spec.link,
+            ModbusLink::Tcp {
+                host: "127.0.0.1".into(),
+                port: 1
+            }
+        );
+        assert_eq!(spec.unit_id, 3);
+        assert_eq!(
+            (spec.blocks[0].area, spec.blocks[0].start),
+            (Area::Holding, 100)
+        );
+        // Nothing saved, nothing running.
+        assert_eq!(model.workspace.connections.len(), saved);
+        assert!(model.live.values().all(|live| live.session.is_none()));
+    });
+    bounds(cx, "editor-commissioning".to_owned());
+
+    // Save and connect is the user's go-ahead.
+    click(cx, "editor-save".to_owned());
+    model.read_with(cx, |model, _| {
+        assert!(matches!(model.overlay, Overlay::None));
+        assert_eq!(model.workspace.connections.len(), saved + 1);
+        let added = model.workspace.connections.last().expect("added");
+        assert_eq!(added.name, "LT-1101");
+        let live = model.live.get(&added.id).expect("connecting");
+        assert!(live.session.is_some() || live.selected.is_some());
+    });
+}
+
+/// Links of other actions or schemes, and malformed Commissioning links, change nothing.
+#[gpui::test]
+fn hostile_links_change_nothing(cx: &mut TestAppContext) {
+    use crate::model::Overlay;
+
+    let (model, cx) = open(cx);
+    let saved = model.read_with(cx, |model, _| model.workspace.connections.len());
+    for link in [
+        "voltrus-tools://delete?all=1",
+        "voltrus-tools://connect?code=c&state=s",
+        "voltrus-tools://open?project=p&point=x&protocol=modbus&endpoint=a;rm%20-rf",
+        "voltrus-tools://open?project=p&point=x&protocol=modbus&endpoint=10.0.0.1:99999",
+        "voltrus-tools://open?v=9&project=p&point=x",
+        "voltrus-voltrus-tools://settings?reset=1",
+    ] {
+        cx.update(|window, cx| model.update(cx, |model, cx| model.apply_link(link, window, cx)));
+        cx.run_until_parked();
+        model.read_with(cx, |model, _| {
+            assert!(matches!(model.overlay, Overlay::None), "{link}");
+            assert_eq!(model.workspace.connections.len(), saved, "{link}");
+        });
+    }
+}

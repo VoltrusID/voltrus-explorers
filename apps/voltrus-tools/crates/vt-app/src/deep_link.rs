@@ -1,10 +1,13 @@
-//! Deep links (`voltrus-voltrus-tools:` URLs) and, on Windows, one running
-//! instance per user.
+//! Deep links (`voltrus-voltrus-tools:` and `voltrus-tools:` URLs, see
+//! `vt_app_core::links`) and, on Windows, one running instance per user.
 //!
-//! Windows opens a `voltrus-voltrus-tools:` URL, such as the Voltrus sign-in
-//! redirect, by starting the app with the URL as its argument: through the
-//! MSIX manifest's `windows.protocol` extension, or through the registry key
-//! of the unpackaged exe (see `packaging/windows/README.md`). A second
+//! Windows opens a deep link, such as the Voltrus sign-in redirect or "Open
+//! in Voltrus Tools" from Voltrus Commissioning, by starting the app with the
+//! URL as its argument: through the MSIX manifest's `windows.protocol`
+//! extensions, or through the registry keys of the unpackaged exe (see
+//! `packaging/windows/README.md`). Linux does the same for a launcher that
+//! registers the `x-scheme-handler` types and passes `%u` (no Linux package
+//! ships one yet). A second
 //! launch hands its URLs to the running instance over a named pipe and
 //! exits, so the redirect reaches the window that started the sign-in and
 //! two instances never write the same workspace file. The running instance
@@ -15,8 +18,7 @@ use std::sync::OnceLock;
 
 use async_channel::{Receiver, Sender};
 
-/// The URL scheme registered for the app (the sign-in redirect's).
-pub const SCHEME: &str = "voltrus-voltrus-tools";
+use vt_app_core::links::SCHEMES;
 
 /// The longest URL taken from the command line or the pipe.
 const MAX_URL: usize = 8 * 1024;
@@ -30,7 +32,7 @@ pub enum Instance {
     Forwarded,
 }
 
-/// The arguments that are deep links of this app's scheme.
+/// The arguments that are deep links of this app's schemes.
 pub fn urls_in(args: &[String]) -> Vec<String> {
     args.iter()
         .map(|arg| arg.trim())
@@ -41,9 +43,10 @@ pub fn urls_in(args: &[String]) -> Vec<String> {
 
 fn is_deep_link(text: &str) -> bool {
     text.len() <= MAX_URL
-        && text
-            .get(..SCHEME.len() + 1)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(&format!("{SCHEME}:")))
+        && SCHEMES.iter().any(|scheme| {
+            text.get(..scheme.len() + 1)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(&format!("{scheme}:")))
+        })
 }
 
 /// Launches waiting for the window, each the deep links of one launch.
@@ -238,10 +241,15 @@ mod tests {
             "VOLTRUS-voltrus-tools://connect?code=c1&state=s".to_owned(),
             "https://voltrus.id".to_owned(),
             "voltrus-voltrus-toolsx://no".to_owned(),
+            "voltrus-tools://open?v=1&project=p&point=x".to_owned(),
+            "voltrus-toolsy://no".to_owned(),
         ];
         assert_eq!(
             urls_in(&args),
-            vec!["VOLTRUS-voltrus-tools://connect?code=c1&state=s".to_owned()]
+            vec![
+                "VOLTRUS-voltrus-tools://connect?code=c1&state=s".to_owned(),
+                "voltrus-tools://open?v=1&project=p&point=x".to_owned(),
+            ]
         );
     }
 
@@ -254,8 +262,11 @@ mod tests {
         assert_eq!(decode(&encode(&urls)), urls);
         assert_eq!(decode(&encode(&[])), Vec::<String>::new());
         assert_eq!(
-            decode("file:///etc/passwd\r\nvoltrus-voltrus-tools:x\r\n"),
-            vec!["voltrus-voltrus-tools:x".to_owned()]
+            decode("file:///etc/passwd\r\nvoltrus-voltrus-tools:x\r\nvoltrus-tools:y\r\n"),
+            vec![
+                "voltrus-voltrus-tools:x".to_owned(),
+                "voltrus-tools:y".to_owned()
+            ]
         );
         let long = format!("voltrus-voltrus-tools:{}", "a".repeat(MAX_URL));
         assert!(decode(&long).is_empty());
