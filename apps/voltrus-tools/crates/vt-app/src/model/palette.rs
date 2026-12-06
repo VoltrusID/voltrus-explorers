@@ -704,7 +704,7 @@ fn commands(model: &AppModel) -> Vec<Entry> {
     if model.ai_access() != super::register_map::AiAccess::Hidden {
         entries.push(Entry {
             title: "Map registers with AI…".into(),
-            detail: "Find a Modbus device's register map in its manual".into(),
+            detail: "Drop a manual or register list, review the points, apply".into(),
             icon: Icon::Sparkles,
             command: Command::FindRegisterMap,
         });

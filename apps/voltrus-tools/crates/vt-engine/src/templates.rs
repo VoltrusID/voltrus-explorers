@@ -45,6 +45,153 @@ pub fn find_modbus(id: &str) -> Option<&'static SimDeviceProfile> {
 /// template list; the historian demo starts it.
 pub const HISTORIAN_DEMO_LINE: &str = "historian-demo-line";
 
+/// A three-phase energy meter with the Eastron SDM630's input register map (float32 at its
+/// documented addresses): what the assistant's bundled sample register list reads. Not in the
+/// template list; "Try with a sample" starts it.
+pub const SAMPLE_METER: &str = "sample-sdm630";
+
+/// The sample meter's values: (address, name, unit, initial, min, max, drift). Gaps between
+/// addresses are padded with reserved registers that stay 0.
+const SAMPLE_METER_MAP: [(u16, &str, &str, f64, f64, f64, f64); 14] = [
+    (
+        0x00,
+        "Phase 1 line to neutral voltage",
+        "V",
+        230.1,
+        225.0,
+        236.0,
+        0.4,
+    ),
+    (
+        0x02,
+        "Phase 2 line to neutral voltage",
+        "V",
+        229.6,
+        225.0,
+        236.0,
+        0.4,
+    ),
+    (
+        0x04,
+        "Phase 3 line to neutral voltage",
+        "V",
+        230.8,
+        225.0,
+        236.0,
+        0.4,
+    ),
+    (0x06, "Phase 1 current", "A", 12.4, 2.0, 30.0, 0.3),
+    (0x08, "Phase 2 current", "A", 11.8, 2.0, 30.0, 0.3),
+    (0x0A, "Phase 3 current", "A", 13.1, 2.0, 30.0, 0.3),
+    (
+        0x34,
+        "Total system power",
+        "W",
+        8_350.0,
+        1_000.0,
+        20_000.0,
+        60.0,
+    ),
+    (
+        0x3E,
+        "Total system power factor",
+        "",
+        0.95,
+        0.85,
+        1.0,
+        0.005,
+    ),
+    (
+        0x46,
+        "Frequency of supply voltages",
+        "Hz",
+        50.0,
+        49.9,
+        50.1,
+        0.01,
+    ),
+    (
+        0x48,
+        "Import active energy",
+        "kWh",
+        15_204.7,
+        15_000.0,
+        16_000.0,
+        0.05,
+    ),
+    (0x4A, "Export active energy", "kWh", 12.3, 0.0, 50.0, 0.0),
+    (
+        0xC8,
+        "Line 1 to Line 2 voltage",
+        "V",
+        398.4,
+        390.0,
+        409.0,
+        0.6,
+    ),
+    (
+        0xCA,
+        "Line 2 to Line 3 voltage",
+        "V",
+        399.1,
+        390.0,
+        409.0,
+        0.6,
+    ),
+    (
+        0xCC,
+        "Line 3 to Line 1 voltage",
+        "V",
+        398.9,
+        390.0,
+        409.0,
+        0.6,
+    ),
+];
+
+fn sample_meter() -> SimDeviceProfile {
+    let mut registers = Vec::new();
+    let mut next = 0u16;
+    for (address, name, unit, initial, min, max, drift) in SAMPLE_METER_MAP {
+        while next < address {
+            registers.push(mt_modbus::SimRegisterDef {
+                name: format!("Reserved {next}"),
+                unit: String::new(),
+                description: "Not used by the meter".into(),
+                initial: 0.0,
+                min: 0.0,
+                max: 0.0,
+                drift: 0.0,
+                is_counter: false,
+                counter_rate: 0.0,
+                locked: true,
+            });
+            next += 2;
+        }
+        registers.push(mt_modbus::SimRegisterDef {
+            name: name.into(),
+            unit: unit.into(),
+            description: format!("Input register 3{:04}", address + 1),
+            initial,
+            min,
+            max,
+            drift,
+            is_counter: false,
+            counter_rate: 0.0,
+            locked: false,
+        });
+        next = address + 2;
+    }
+    SimDeviceProfile {
+        id: SAMPLE_METER.into(),
+        manufacturer: "Sample".into(),
+        model: "SDM630-style meter".into(),
+        description: "Three-phase energy meter for the assistant's sample register list".into(),
+        base_address: 0,
+        registers,
+    }
+}
+
 /// Templates the simulator runs for the demos but doesn't offer.
 fn hidden_modbus() -> &'static [SimDeviceProfile] {
     static HIDDEN: LazyLock<Vec<SimDeviceProfile>> = LazyLock::new(|| {
@@ -62,17 +209,20 @@ fn hidden_modbus() -> &'static [SimDeviceProfile] {
                 locked: false,
             }
         };
-        vec![SimDeviceProfile {
-            id: HISTORIAN_DEMO_LINE.into(),
-            manufacturer: "Demo".into(),
-            model: "Line 1 PLC".into(),
-            description: "The pump and tank the demo historian stores, live".into(),
-            base_address: 0,
-            registers: vec![
-                register("Pump1_Pressure", "bar", "Line1/Pump1/Pressure", 4.0, 10.0),
-                register("Tank1_Level", "%", "Line1/Tank1/Level", 50.0, 100.0),
-            ],
-        }]
+        vec![
+            SimDeviceProfile {
+                id: HISTORIAN_DEMO_LINE.into(),
+                manufacturer: "Demo".into(),
+                model: "Line 1 PLC".into(),
+                description: "The pump and tank the demo historian stores, live".into(),
+                base_address: 0,
+                registers: vec![
+                    register("Pump1_Pressure", "bar", "Line1/Pump1/Pressure", 4.0, 10.0),
+                    register("Tank1_Level", "%", "Line1/Tank1/Level", 50.0, 100.0),
+                ],
+            },
+            sample_meter(),
+        ]
     });
     &HIDDEN
 }
@@ -339,6 +489,24 @@ mod tests {
         for profile in templates {
             let end = u32::from(profile.base_address) + register_span(profile);
             assert!(end <= 65_536, "{} runs past 65535", profile.id);
+        }
+    }
+
+    #[test]
+    fn the_sample_meter_serves_its_documented_addresses() {
+        let profile = find_modbus(SAMPLE_METER).expect("the sample meter");
+        assert!(modbus().iter().all(|p| p.id != SAMPLE_METER));
+        for (address, name, ..) in SAMPLE_METER_MAP {
+            let index = profile
+                .registers
+                .iter()
+                .position(|register| register.name == name)
+                .expect(name);
+            let offset: u32 = profile.registers[..index]
+                .iter()
+                .map(|register| if register.is_counter { 4 } else { 2 })
+                .sum();
+            assert_eq!(offset, u32::from(address), "{name}");
         }
     }
 

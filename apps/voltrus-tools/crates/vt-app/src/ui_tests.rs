@@ -1058,7 +1058,12 @@ fn assistant_writes_wait_for_the_users_click(cx: &mut TestAppContext) {
     let id = model.read_with(cx, |model, _| {
         let pending = model.assistant.gate.pending();
         assert_eq!(pending.len(), 1);
-        assert!(model.assistant.confirm.is_some());
+        // A card in the assistant panel; the sheet opens from it.
+        assert!(model.workspace.ui.assistant_open);
+        assert!(model.assistant.transcript.iter().any(|entry| matches!(
+            entry,
+            crate::model::assistant::Entry::Pending { done: None, .. }
+        )));
         let log = &model.live[&client].log;
         assert!(
             log.iter()
@@ -1074,6 +1079,7 @@ fn assistant_writes_wait_for_the_users_click(cx: &mut TestAppContext) {
     assert_eq!(refused, Err(ConfirmError::AssistantActive));
     cx.update(|window, cx| {
         model.update(cx, |model, cx| {
+            model.open_confirm(id, cx);
             model.confirm_pending(
                 crate::model::assistant::UserClick::from_click(&gpui::ClickEvent::default()),
                 window,

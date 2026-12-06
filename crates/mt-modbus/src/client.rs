@@ -827,9 +827,9 @@ mod tests {
     #[tokio::test]
     async fn unsupported_function_surfaces_as_exception_01() {
         let (_state, _shutdown, client) = slave_and_client(1, Endianness::Big).await;
-        // The test slave only implements FC03/FC06/FC16; FC04 gets Illegal Function (0x01).
+        // The test slave implements FC03/FC04/FC06/FC16; FC01 (coils) gets Illegal Function (0x01).
         let err = client
-            .read(&[tag("in", 0, RegisterType::Uint16, "input")])
+            .read(&[tag("coil", 0, RegisterType::Uint16, "coil")])
             .await
             .unwrap_err();
         assert!(err.to_string().contains("Illegal Function"), "{err}");

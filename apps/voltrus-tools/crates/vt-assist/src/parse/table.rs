@@ -24,7 +24,8 @@ use vt_protocol::{
 use super::{ImportError, clip, count};
 use crate::detect::{DocKind, decode_text};
 use crate::proposal::{
-    Change, Citation, Confidence, Group, Item, ItemId, Locator, PointDraft, Proposal, Target,
+    Change, Citation, Confidence, Coverage, Group, Item, ItemId, Locator, PointDraft, Proposal,
+    Target,
 };
 
 /// One sheet's cells as text. Row `i` is row `i + 1` in the file.
@@ -560,6 +561,8 @@ pub fn read(
         Confidence::High,
     )];
     let mut skipped = 0;
+    let mut unread = Vec::new();
+    let mut rows = 0u32;
     let mut unknown_numbering = false;
     for (table, header, mapping) in mapped {
         let numbering = numbering(table, header, &mapping);
@@ -568,6 +571,7 @@ pub fn read(
             if row.iter().all(|cell| cell.trim().is_empty()) {
                 continue;
             }
+            rows += 1;
             let id = ItemId(u32::try_from(items.len()).unwrap_or(u32::MAX));
             match row_item(row, &mapping, numbering, id, connection) {
                 Some(item) => items.push(
@@ -588,7 +592,10 @@ pub fn read(
                     }),
                 ),
                 // Section titles, notes, rows without an address.
-                None => skipped += 1,
+                None => {
+                    skipped += 1;
+                    unread.push(u32::try_from(index + 1).unwrap_or(u32::MAX));
+                }
             }
         }
     }
@@ -599,10 +606,16 @@ pub fn read(
         ));
     }
     if unknown_numbering {
+        proposal.address_base = Some(0);
         proposal.notes.push(
-            "The file doesn't say whether its register numbers start at 0 or 1: they are used as printed. If values look shifted by one register, subtract 1".into(),
+            "The file doesn't say whether its register numbers start at 0 or 1: they are used as printed. If values look shifted by one register, choose 1".into(),
         );
     }
+    proposal.coverage = Some(Coverage {
+        rows,
+        read: rows.saturating_sub(u32::try_from(unread.len()).unwrap_or(u32::MAX)),
+        unread,
+    });
     proposal.groups.push(Group {
         title: stem.to_owned(),
         protocol: Some(Protocol::Modbus),
