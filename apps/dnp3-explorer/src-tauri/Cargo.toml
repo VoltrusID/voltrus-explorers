@@ -10,6 +10,12 @@ name = "dnp3_explorer_lib"
 [features]
 # App Store build: Pro sold as an in-app purchase (see crates/mt-store).
 store = ["mt-store/store"]
+# Direct-download DMG (Developer ID, sold by licence key from the console): Pro unlocks with a licence key checked
+# against dl-dnp3-explorer.voltrus.id (see crates/mt-store). Exclusive with `store`; build-macos.sh turns it on for `dmg`.
+license = ["mt-store/license"]
+# In-app updates of the direct-download DMG (signed feed on dl-dnp3-explorer.voltrus.id, see crates/mt-update).
+# build-macos.sh turns it on for `dmg` builds (src-tauri/tauri.updater.conf.json). Never with `store`.
+updater = ["mt-update/updater"]
 
 [build-dependencies]
 tauri-build = { workspace = true }
@@ -18,6 +24,7 @@ tauri-build = { workspace = true }
 mt-dnp3 = { path = "../../../crates/mt-dnp3" }
 mt-protocol = { path = "../../../crates/mt-protocol" }
 mt-store = { path = "../../../crates/mt-store" }
+mt-update = { path = "../../../crates/mt-update" }
 tauri = { workspace = true }
 tauri-plugin-dialog = { workspace = true }
 tauri-plugin-fs = { workspace = true }

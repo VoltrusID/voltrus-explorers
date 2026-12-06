@@ -25,6 +25,8 @@ import {
   ProBadge,
   ProAboutRow,
   ReportProblemButton,
+  UpdateBanner,
+  UpdateAboutRow,
   ToolsButton,
   ToolsHint,
   type ToolsHandoff,
@@ -1116,6 +1118,7 @@ function App() {
       })()}
 
       {/* Info modal */}
+      <UpdateBanner />
       <Dialog open={showInfo} onClose={() => setShowInfo(false)} title="BACnet Explorer" width={360}
         footer={
           <>
@@ -1143,6 +1146,9 @@ function App() {
           <div style={{ marginTop: 8, display: "flex", gap: 4, flexWrap: "wrap" }}>
             <ReportProblemButton />
             <ToolsButton app="bacnet-explorer" variant="button" />
+          </div>
+          <div style={{ marginTop: 8 }}>
+            <UpdateAboutRow />
           </div>
         </div>
       </Dialog>

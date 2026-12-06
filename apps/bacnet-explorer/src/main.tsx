@@ -1,7 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
-import { AssistantProvider, ConnectProvider, ProProvider } from "@mactools/ui";
+import { AssistantProvider, ConnectProvider, ProProvider, UpdateProvider } from "@mactools/ui";
 import { DevicePanel } from "./components/DevicePanel";
 import "./styles.css";
 
@@ -28,7 +28,9 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
       <ProProvider appName="BACnet Explorer" features={PRO_FEATURES}>
         <ConnectProvider>
           <AssistantProvider>
-            <App />
+            <UpdateProvider appName="BACnet Explorer">
+              <App />
+            </UpdateProvider>
           </AssistantProvider>
         </ConnectProvider>
       </ProProvider>

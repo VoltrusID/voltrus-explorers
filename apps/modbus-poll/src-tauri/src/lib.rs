@@ -31,6 +31,10 @@ fn app_version() -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = tauri::generate_context!();
+    // The direct-download DMG runs without the App Sandbox: bring over the settings of a sandboxed copy first.
+    #[cfg(all(target_os = "macos", feature = "updater"))]
+    mt_update::migrate::from_sandbox_container(&context.config().identifier).log();
     let builder = tauri::Builder::default();
     // Must be the first plugin: a second launch (such as the sign-in redirect) is handed to this window.
     #[cfg(windows)]
@@ -44,7 +48,7 @@ pub fn run() {
     #[cfg(feature = "keys")]
     let builder = mt_store::setup_keys(builder, include_str!("../keys.json"));
     let builder = mt_connect::setup(
-        mt_store::setup(builder, include_str!("../store.json")),
+        mt_store::setup(mt_update::register(builder), include_str!("../store.json")),
         include_str!("../connect.json"),
     )
         // Native open/save panels + writes to the paths the user picked (the only
@@ -67,7 +71,8 @@ pub fn run() {
         simulation::sim_load_profile, simulation::sim_read_values,
         network::scan_network,
         simulation::sim_lock_register, network::auto_detect_rtu, system::platform, system::open_url,
-        mt_store::request_review, mt_store::store_status, mt_store::store_purchase, mt_store::store_restore, mt_store::store_activate, mt_store::store_deactivate, mt_store::usage_ping_state, mt_store::usage_ping_set, mt_store::usage_limit_hit, mt_store::report_problem, mt_store::report_problem_link, mt_store::tools_info, mt_store::tools_open,
+        mt_store::request_review, mt_store::store_status, mt_store::store_purchase, mt_store::store_restore, mt_store::store_activate, mt_store::store_deactivate, mt_store::usage_ping_state, mt_store::usage_ping_set, mt_store::usage_limit_hit, mt_store::report_problem, mt_store::report_problem_link,
+            mt_update::update_supported, mt_update::update_check, mt_update::update_download, mt_update::update_install, mt_update::update_open_download, mt_store::tools_info, mt_store::tools_open,
         mt_connect::connect_info, mt_connect::connect_signed_in, mt_connect::connect_sign_in, mt_connect::connect_sign_out,
         mt_connect::connect_me, mt_connect::connect_sync, mt_connect::connect_profile_save, mt_connect::connect_new_id,
         mt_connect::connect_ai_availability, mt_connect::connect_ai_status, mt_connect::connect_ai_run, mt_connect::connect_open_url, mt_connect::connect_teams, mt_connect::connect_team_create, mt_connect::connect_team_invite,
@@ -88,7 +93,8 @@ pub fn run() {
         simulation::sim_load_profile, simulation::sim_read_values,
         network::scan_network,
         simulation::sim_lock_register, network::auto_detect_rtu, system::platform, system::open_url,
-        mt_store::request_review, mt_store::store_status, mt_store::store_purchase, mt_store::store_restore, mt_store::store_activate, mt_store::store_deactivate, mt_store::usage_ping_state, mt_store::usage_ping_set, mt_store::usage_limit_hit, mt_store::report_problem, mt_store::report_problem_link, mt_store::tools_info, mt_store::tools_open,
+        mt_store::request_review, mt_store::store_status, mt_store::store_purchase, mt_store::store_restore, mt_store::store_activate, mt_store::store_deactivate, mt_store::usage_ping_state, mt_store::usage_ping_set, mt_store::usage_limit_hit, mt_store::report_problem, mt_store::report_problem_link,
+            mt_update::update_supported, mt_update::update_check, mt_update::update_download, mt_update::update_install, mt_update::update_open_download, mt_store::tools_info, mt_store::tools_open,
         mt_connect::connect_info, mt_connect::connect_signed_in, mt_connect::connect_sign_in, mt_connect::connect_sign_out,
         mt_connect::connect_me, mt_connect::connect_sync, mt_connect::connect_profile_save, mt_connect::connect_new_id,
         mt_connect::connect_ai_availability, mt_connect::connect_ai_status, mt_connect::connect_ai_run, mt_connect::connect_open_url, mt_connect::connect_teams, mt_connect::connect_team_create, mt_connect::connect_team_invite,
@@ -107,7 +113,8 @@ pub fn run() {
         simulation::sim_load_profile, simulation::sim_read_values,
         network::scan_network,
         simulation::sim_lock_register, system::open_url, system::platform,
-        mt_store::request_review, mt_store::store_status, mt_store::store_purchase, mt_store::store_restore, mt_store::store_activate, mt_store::store_deactivate, mt_store::usage_ping_state, mt_store::usage_ping_set, mt_store::usage_limit_hit, mt_store::report_problem, mt_store::report_problem_link, mt_store::tools_info, mt_store::tools_open,
+        mt_store::request_review, mt_store::store_status, mt_store::store_purchase, mt_store::store_restore, mt_store::store_activate, mt_store::store_deactivate, mt_store::usage_ping_state, mt_store::usage_ping_set, mt_store::usage_limit_hit, mt_store::report_problem, mt_store::report_problem_link,
+            mt_update::update_supported, mt_update::update_check, mt_update::update_download, mt_update::update_install, mt_update::update_open_download, mt_store::tools_info, mt_store::tools_open,
         mt_connect::connect_info, mt_connect::connect_signed_in, mt_connect::connect_sign_in, mt_connect::connect_sign_out,
         mt_connect::connect_me, mt_connect::connect_sync, mt_connect::connect_profile_save, mt_connect::connect_new_id,
         mt_connect::connect_ai_availability, mt_connect::connect_ai_status, mt_connect::connect_ai_run, mt_connect::connect_open_url, mt_connect::connect_teams, mt_connect::connect_team_create, mt_connect::connect_team_invite,
@@ -117,6 +124,6 @@ pub fn run() {
     ]);
 
     builder
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running tauri application");
 }

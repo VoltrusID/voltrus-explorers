@@ -11,6 +11,12 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [features]
 # App Store build: Pro sold as an in-app purchase (see crates/mt-store).
 store = ["mt-store/store", "mt-connect/store"]
+# Direct-download DMG (Developer ID, sold by licence key from the console): Pro unlocks with a licence key checked
+# against dl-modbus-poll.voltrus.id (see crates/mt-store). Exclusive with `store`; build-macos.sh turns it on for `dmg`.
+license = ["mt-store/license"]
+# In-app updates of the direct-download DMG (signed feed on dl-modbus-poll.voltrus.id, see crates/mt-update).
+# build-macos.sh turns it on for `dmg` builds (src-tauri/tauri.updater.conf.json). Never with `store`.
+updater = ["mt-update/updater"]
 # Direct-sale Windows build: Pro unlocks with a Voltrus licence key (see crates/mt-store `key`).
 keys = ["mt-store/keys"]
 
@@ -21,6 +27,7 @@ tauri-build = { workspace = true }
 mt-modbus = { path = "../../../crates/mt-modbus", default-features = false }
 mt-protocol = { path = "../../../crates/mt-protocol" }
 mt-store = { path = "../../../crates/mt-store" }
+mt-update = { path = "../../../crates/mt-update" }
 mt-connect = { path = "../../../crates/mt-connect" }
 tauri = { workspace = true }
 tauri-plugin-dialog = { workspace = true }

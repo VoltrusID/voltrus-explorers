@@ -13,6 +13,8 @@ import {
   LogPanel,
   ProAboutRow,
   ReportProblemButton,
+  UpdateBanner,
+  UpdateAboutRow,
   ToolsButton,
   ToolsHint,
   type ToolsHandoff,
@@ -1044,6 +1046,7 @@ function App() {
         );
       })()}
 
+      <UpdateBanner />
       <Dialog open={showInfo} onClose={() => setShowInfo(false)} title="About DNP3 Explorer" width={380} footer={(
         <>
           {/* No outbound source link in App Store builds: review treats links to builds that unlock paid
@@ -1067,6 +1070,9 @@ function App() {
             <div style={{ marginTop: 8, display: "flex", gap: 4, flexWrap: "wrap" }}>
               <ReportProblemButton />
               <ToolsButton app="dnp3-explorer" variant="button" />
+            </div>
+            <div style={{ marginTop: 8 }}>
+              <UpdateAboutRow />
             </div>
           </div>
           <span style={{ color: "var(--text-muted)" }}>Part of the </span>
