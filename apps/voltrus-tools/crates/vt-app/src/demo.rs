@@ -94,7 +94,8 @@ pub enum Scenario {
     HistorianPoints,
     /// A day of three tags in range mode, with the table below.
     HistorianTrend,
-    /// A live Modbus point on the historian's chart, with the Δ figures.
+    /// The demo line's PLC (a Modbus simulator serving the signal the demo historian stores) on
+    /// the historian's chart, with the Δ figures: they agree.
     HistorianCompare,
     HistorianEditor,
     /// Community's limit: a fourth tag asks for Pro.
@@ -519,11 +520,15 @@ fn mqtt(model: &mut AppModel, scenario: Scenario, cx: &mut Context<AppModel>) {
 /// The demo historian's clock for screenshots: 2026-12-01 12:00 UTC, so every capture shows the
 /// same stored history.
 const HISTORIAN_END_MS: i64 = 1_796_126_400_000;
-/// Waits for the demo plant's client to report its points before comparing one.
+/// Waits for the line PLC's client to report its points before comparing one.
 const COMPARE_SETTLE: Duration = Duration::from_secs(3);
-/// The inverter's grid frequency (about 50 Hz), compared with the stored pump pressure (about
-/// 4 bar) at a scale of 0.08.
-const COMPARE_POINT: u32 = 12;
+/// The line PLC's pump pressure, compared with the stored Line1/Pump1/Pressure.
+const COMPARE_POINT: u32 = 0;
+/// The compare chart's span: the live line covers half of it by the time of the screenshot.
+const COMPARE_SPAN_MS: i64 = 2 * 60_000;
+/// The historian stores the pressure every 30 s and the PLC moves every second, so the two differ
+/// by what changed meanwhile: under 0.2 bar.
+const COMPARE_TOLERANCE: f64 = 0.2;
 
 fn historian(
     model: &mut AppModel,
@@ -551,6 +556,11 @@ fn historian(
         return;
     }
     let live = scenario == Scenario::HistorianCompare;
+    if live {
+        // Compare needs a running clock; it starts at the fixed demo time, so the capture shows
+        // the same signals whatever the time of day.
+        vt_engine::set_demo_clock(HISTORIAN_END_MS);
+    }
     let Some(connection) = model.start_historian_demo_at((!live).then_some(HISTORIAN_END_MS), cx)
     else {
         return;
@@ -574,10 +584,10 @@ fn historian(
             );
         }
         Scenario::HistorianCompare => {
-            let Some((client, simulator)) = model.start_demo_plant(cx) else {
+            let Some((client, simulator)) = model.start_historian_line(cx) else {
                 return;
             };
-            // The historian alone in the window; the plant runs on behind it.
+            // The historian alone in the window; the line PLC runs on behind it.
             for other in [client, simulator] {
                 if let Some(pane) = pane_of(model, other) {
                     model.workspace.close_pane(pane);
@@ -587,7 +597,9 @@ fn historian(
                 model.focus_pane(pane, cx);
             }
             model.set_view(PaneView::Trend, cx);
-            model.historian_preset(connection, crate::model::historian::Preset::Minutes15, cx);
+            #[allow(clippy::cast_possible_truncation)]
+            let now = crate::views::now_ms() as i64;
+            model.historian_set_range(connection, now - COMPARE_SPAN_MS, now, None, true, cx);
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(COMPARE_SETTLE).await;
                 let _ = this.update(cx, |model, cx| {
@@ -598,8 +610,7 @@ fn historian(
                         .get_mut(&connection)
                         .and_then(|state| state.compare.as_mut())
                     {
-                        compare.scale = 0.08;
-                        compare.tolerance = 0.5;
+                        compare.tolerance = COMPARE_TOLERANCE;
                     }
                     model.historian_show_compare(connection, cx);
                 });

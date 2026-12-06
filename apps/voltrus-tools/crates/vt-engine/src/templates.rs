@@ -34,7 +34,68 @@ pub fn modbus() -> &'static [SimDeviceProfile] {
 }
 
 pub fn find_modbus(id: &str) -> Option<&'static SimDeviceProfile> {
-    modbus().iter().find(|profile| profile.id == id)
+    modbus()
+        .iter()
+        .find(|profile| profile.id == id)
+        .or_else(|| hidden_modbus().iter().find(|profile| profile.id == id))
+}
+
+/// The demo line's PLC: the pump pressure and tank level the built-in demo historian stores,
+/// served live, so comparing the two shows a historian that stores what the PLC says. Not in the
+/// template list; the historian demo starts it.
+pub const HISTORIAN_DEMO_LINE: &str = "historian-demo-line";
+
+/// Templates the simulator runs for the demos but doesn't offer.
+fn hidden_modbus() -> &'static [SimDeviceProfile] {
+    static HIDDEN: LazyLock<Vec<SimDeviceProfile>> = LazyLock::new(|| {
+        let register = |name: &str, unit: &str, description: &str, initial: f64, max: f64| {
+            mt_modbus::SimRegisterDef {
+                name: name.into(),
+                unit: unit.into(),
+                description: description.into(),
+                initial,
+                min: 0.0,
+                max,
+                drift: 0.0,
+                is_counter: false,
+                counter_rate: 0.0,
+                locked: false,
+            }
+        };
+        vec![SimDeviceProfile {
+            id: HISTORIAN_DEMO_LINE.into(),
+            manufacturer: "Demo".into(),
+            model: "Line 1 PLC".into(),
+            description: "The pump and tank the demo historian stores, live".into(),
+            base_address: 0,
+            registers: vec![
+                register("Pump1_Pressure", "bar", "Line1/Pump1/Pressure", 4.0, 10.0),
+                register("Tank1_Level", "%", "Line1/Tank1/Level", 50.0, 100.0),
+            ],
+        }]
+    });
+    &HIDDEN
+}
+
+/// Moves a template's values when they follow something other than the simulation's drift: the
+/// demo line's PLC reads the demo historian's signals at `at_ms`. Locked values stay.
+pub(crate) fn drive(simulation: &mut mt_modbus::Simulation, at_ms: i64) {
+    #[cfg(feature = "historian")]
+    if simulation.profile.id == HISTORIAN_DEMO_LINE {
+        let signals: [fn(i64) -> f64; 2] = [
+            mt_historian::demo::pump_pressure,
+            mt_historian::demo::tank_level,
+        ];
+        for (index, signal) in signals.into_iter().enumerate() {
+            if !simulation.locks.is_locked(index)
+                && let Some(value) = simulation.values.get_mut(index)
+            {
+                *value = signal(at_ms);
+            }
+        }
+    }
+    #[cfg(not(feature = "historian"))]
+    let _ = (simulation, at_ms);
 }
 
 /// A plant the BACnet device simulator plays: its objects and how their
@@ -278,6 +339,33 @@ mod tests {
             let end = u32::from(profile.base_address) + register_span(profile);
             assert!(end <= 65_536, "{} runs past 65535", profile.id);
         }
+    }
+
+    #[test]
+    fn the_demo_line_is_found_but_not_listed() {
+        let profile = find_modbus(HISTORIAN_DEMO_LINE).expect("the demo line");
+        assert!(modbus().iter().all(|p| p.id != HISTORIAN_DEMO_LINE));
+        assert_eq!(profile.registers.len(), 2);
+    }
+
+    #[cfg(feature = "historian")]
+    #[test]
+    fn the_demo_line_serves_what_the_demo_historian_stores() {
+        let profile = find_modbus(HISTORIAN_DEMO_LINE).expect("the demo line");
+        let mut simulation = mt_modbus::Simulation::new(profile.clone());
+        let at = 1_796_126_400_000; // 2026-12-01 12:00 UTC
+        drive(&mut simulation, at);
+        assert_eq!(simulation.values[0], mt_historian::demo::pump_pressure(at));
+        assert_eq!(simulation.values[1], mt_historian::demo::tank_level(at));
+        // A held value stays.
+        simulation.locks.set(0, true);
+        simulation.values[0] = 7.5;
+        drive(&mut simulation, at + 60_000);
+        assert_eq!(simulation.values[0], 7.5);
+        assert_eq!(
+            simulation.values[1],
+            mt_historian::demo::tank_level(at + 60_000)
+        );
     }
 
     #[test]

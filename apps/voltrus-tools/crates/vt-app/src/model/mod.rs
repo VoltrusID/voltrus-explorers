@@ -645,10 +645,29 @@ impl AppModel {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<(ConnectionId, ConnectionId)> {
+        self.start_modbus_demo("sma-inverter", "Inverter simulator", cx)
+    }
+
+    /// The demo historian's line PLC simulated, and a Modbus client reading it: live values of
+    /// what the demo historian stores as Line1/Pump1/Pressure and Line1/Tank1/Level.
+    pub fn start_historian_line(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<(ConnectionId, ConnectionId)> {
+        self.start_modbus_demo(templates::HISTORIAN_DEMO_LINE, "Line 1 PLC simulator", cx)
+    }
+
+    /// A Modbus simulator of template `template` and a client polling it, side by side.
+    fn start_modbus_demo(
+        &mut self,
+        template: &str,
+        simulator_name: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<(ConnectionId, ConnectionId)> {
         if !self.pro_allows(licence::Upsell::Demo, cx) {
             return None;
         }
-        let Some(profile) = templates::find_modbus("sma-inverter") else {
+        let Some(profile) = templates::find_modbus(template) else {
             self.show_toast("The demo device template is missing", true, cx);
             return None;
         };
@@ -661,7 +680,7 @@ impl AppModel {
             return None;
         };
         let simulator = self.workspace.add_connection(
-            "Inverter simulator",
+            simulator_name,
             SessionSpec::ModbusSlave(ModbusSlaveSpec {
                 port,
                 template: Some(profile.id.clone()),

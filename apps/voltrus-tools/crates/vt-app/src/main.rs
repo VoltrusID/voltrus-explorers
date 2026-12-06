@@ -5,6 +5,10 @@ mod deep_link;
 mod demo;
 mod feedback;
 mod model;
+// The sold builds' licensing talks to StoreKit, the Keychain and the network: the interaction
+// tests run in source builds.
+#[cfg(all(test, not(any(feature = "store", feature = "license"))))]
+mod ui_tests;
 mod views;
 
 use std::process::ExitCode;

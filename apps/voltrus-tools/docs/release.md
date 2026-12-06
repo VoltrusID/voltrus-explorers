@@ -26,7 +26,7 @@ Decided by the owner on 2026-12-04; replaces "read-only after the trial".
 | **Fallback licence** | a lapsed subscriber after 12 paid months | every local Pro feature of builds released on or before `fallback.cutoff`, offline, for good |
 
 - When the trial (or Pro) ends the app drops to Community: Pro sessions stop, the free clients keep running, and the
-  Pro sheet shows the trial-ended screen ("You're on Community: …", one line, ellipsised if the window is narrow).
+  Pro sheet shows the trial-ended screen ("Still free: Modbus, MQTT, OPC UA clients, historian viewer. …", one line, ellipsised if the window is narrow).
 - **Order** (`Licence::evaluate_build`, `vt_store::Feature`): the fallback licence (or the old unlock), an active
   Pro/Team subscription (signed entitlement within its 45-day lease, or StoreKit's) or the trial turn every local Pro
   feature on; otherwise Community. The fallback and Pro unlock the same local features; while both hold, the licence
@@ -137,8 +137,8 @@ So the trial starts when the user buys the free "14-day Trial" item, and its sta
 `originalPurchaseDate` (the first purchase on the Apple Account; a restore or re-download keeps it). The download date
 (`AppTransaction.originalPurchaseDate`) is not used: the guideline has the user start the trial after the app has
 shown its terms, which a download can't do. The Pro sheet shown before the trial states the 14 days, that the app
-returns to Community afterwards (the Modbus, MQTT and OPC UA clients keep working; simulators, the other protocols and
-the demos stop), and Pro's prices from the App Store.
+returns to Community afterwards (the Modbus, MQTT and OPC UA clients and the historian viewer keep working; simulators,
+the other protocols and the demos stop), and Pro's prices from the App Store.
 
 ### States
 
@@ -302,11 +302,12 @@ Test purchases in TestFlight builds use the sandbox, so nothing is charged.
   tracking**. No crash reporting; StoreKit is Apple's. Users turn the ping off in About ("Send anonymous daily usage
   ping"). Synced connections (Pro) are stored for the signed-in account and are its content, not analytics; they hold
   no passwords.
-- Listing (en-US). Nothing may promise more than Community gives free: the Modbus, MQTT and OPC UA clients are free;
-  simulators, the other protocols and the demos are Pro.
+- Listing (en-US). Nothing may promise more than Community gives free: the Modbus, MQTT and OPC UA clients and a
+  historian viewer (3 tags, the last 7 days; no CSV export, compare or tag sets) are free; simulators, the other
+  protocols, the demos and the rest of the historian are Pro.
   - Subtitle: "Modbus, MQTT, OPC UA & BACnet" (30).
-  - Promotional text (170 max): "Free Modbus, MQTT and OPC UA clients. Pro adds simulators and S7, BACnet, DNP3,
-    EtherNet/IP, CAN, BLE, MTConnect, FANUC and SECS/GEM. Try Pro free for 14 days." (163)
+  - Promotional text (170 max): "Free Modbus, MQTT and OPC UA clients and a historian viewer. Pro adds simulators,
+    S7, BACnet, DNP3, EtherNet/IP, CAN, BLE, MTConnect, FANUC, SECS/GEM. 14-day free trial." (169)
   - Keywords (100 max): `plc,scada,s7,dnp3,ethernetip,sparkplug,nats,serial,rs485,ble,simulator,canbus,automation,industrial`
     (99; unchanged, they name protocols, not prices).
   - Description:
@@ -314,14 +315,16 @@ Test purchases in TestFlight builds use the sandbox, so nothing is charged.
     > Voltrus Tools talks to the devices on your plant floor from one Mac app: poll them, watch live points and
     > trends, read the raw traffic and log it.
     >
-    > FREE (COMMUNITY): Modbus TCP and RTU, MQTT and OPC UA clients, with live points, trends, traffic and logs. No
-    > account and no time limit, commercial use included.
+    > FREE (COMMUNITY): Modbus TCP and RTU, MQTT and OPC UA clients, with live points, trends, traffic and logs, and
+    > a historian viewer for Ignition and TimescaleDB history (3 tags at a time, the last 7 days). No account and no
+    > time limit, commercial use included.
     >
     > VOLTRUS TOOLS PRO adds a simulator for every protocol (Modbus slave, MQTT broker with Sparkplug B, OPC UA server,
     > BACnet device, DNP3 outstation, S7 PLC, EtherNet/IP adapter, MTConnect agent, FANUC CNC, SECS/GEM equipment, CAN
     > bus, serial device), the clients for Siemens S7, BACnet/IP, DNP3, EtherNet/IP, NATS, serial, CAN, BLE,
-    > MTConnect, FANUC FOCAS and SECS/GEM, and one-click demo plants. Cloud services (profile sync, team sharing, AI
-    > register mapping) come to Pro as they ship.
+    > MTConnect, FANUC FOCAS and SECS/GEM, one-click demo plants, and the full historian (16 tags, any range, CSV
+    > export, compare with a live point, saved tag sets). Cloud services (profile sync, team sharing, AI register
+    > mapping) come to Pro as they ship.
     >
     > Try every Pro tool free for 14 days; when the trial ends the app stays on Community. Pro is a monthly or yearly
     > auto-renewable subscription. After 12 paid months, the version you have stays yours as a permanent fallback
@@ -333,8 +336,8 @@ Test purchases in TestFlight builds use the sandbox, so nothing is charged.
 
     Re-read it against the protocols that ship before submitting. Marketing, support and privacy URLs:
     `https://voltrus.id/voltrus-tools/`, `…/support`, `…/privacy`.
-  - App Review notes (top of App Review Information): "Community (free): the Modbus, MQTT and OPC UA clients work
-    without an account. To test Pro, click 'Community · Try Pro free' in the status bar and choose 'Start free trial'
+  - App Review notes (top of App Review Information): "Community (free): the Modbus, MQTT and OPC UA clients and the
+    historian viewer (3 tags, the last 7 days; try 'Demo historian' on the welcome screen) work without an account. To test Pro, click 'Community · Try Pro free' in the status bar and choose 'Start free trial'
     (the free '14-day Trial' in-app purchase); every simulator and protocol unlocks, including 'Start demo plant' on
     the welcome screen, which starts a Modbus simulator on 127.0.0.1:5020 and a client polling it (this is why the app
     has the network.server entitlement). Subscribing needs a Voltrus account (Sign in with Voltrus, created on the

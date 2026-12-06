@@ -1711,7 +1711,7 @@ impl AppModel {
     /// Adopt `licence`. When it drops to Community (the trial or Pro
     /// ended), running sessions Community lacks stop, the free clients keep
     /// running, and the Pro sheet says so.
-    fn apply_licence(&mut self, licence: Licence, cx: &mut Context<Self>) {
+    pub(crate) fn apply_licence(&mut self, licence: Licence, cx: &mut Context<Self>) {
         if self.licensing.licence == licence {
             return;
         }
@@ -2000,7 +2000,7 @@ mod tests {
         Protocol::ALL.to_vec()
     }
 
-    /// Community keeps exactly the Modbus, MQTT and OPC UA clients; every
+    /// Community keeps exactly the Modbus, MQTT, OPC UA and historian clients; every
     /// simulator and every other protocol needs Pro (the trial, the
     /// fallback, the old unlock).
     #[test]

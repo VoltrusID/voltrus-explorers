@@ -133,6 +133,8 @@ impl RenderOnce for Button {
             theme.accent
         };
         div()
+            // Interaction tests find the control by its id (a no-op outside them).
+            .debug_selector(|| self.id.to_string())
             .id(self.id)
             .flex()
             .flex_none()
@@ -248,6 +250,8 @@ impl RenderOnce for IconButton {
             ICON_MD
         };
         div()
+            // Interaction tests find the control by its id (a no-op outside them).
+            .debug_selector(|| self.id.to_string())
             .id(self.id)
             .flex()
             .flex_none()
@@ -691,11 +695,13 @@ pub fn segmented(id: impl Into<ElementId>, segments: Vec<Segment>, cx: &App) -> 
                     let handler = segment.on_click;
                     let icon_only = segment.icon_only && segment.icon.is_some();
                     let label = segment.label;
+                    let segment_id = ElementId::NamedInteger(
+                        SharedString::from(format!("{id}-segment")),
+                        u64::try_from(index).unwrap_or(0),
+                    );
                     div()
-                        .id(ElementId::NamedInteger(
-                            SharedString::from(format!("{id}-segment")),
-                            u64::try_from(index).unwrap_or(0),
-                        ))
+                        .debug_selector(|| segment_id.to_string())
+                        .id(segment_id)
                         .flex()
                         .items_center()
                         .justify_center()
@@ -747,8 +753,10 @@ pub fn checkbox(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> impl IntoElement {
+    let id: ElementId = id.into();
     let theme = theme(cx);
     div()
+        .debug_selector(|| id.to_string())
         .id(id)
         .flex()
         .items_center()

@@ -5,7 +5,8 @@
 //! - Sold builds (Mac App Store, `store`; direct download, `license`) have
 //!   three tiers:
 //!   - **Community**, always free, no sign-in, commercial use allowed: the
-//!     Modbus (TCP and RTU), MQTT and OPC UA clients ([`Feature::FreeClient`]).
+//!     Modbus (TCP and RTU), MQTT and OPC UA clients, and the historian
+//!     within Community's limits ([`Feature::FreeClient`]).
 //!   - **Pro** (and Team seats), a monthly or yearly subscription: every
 //!     simulator, every other protocol, the demo plants and the Pro services.
 //!     It is the Voltrus Connect entitlement of the user's Voltrus account
