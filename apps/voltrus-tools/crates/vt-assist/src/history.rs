@@ -60,6 +60,11 @@ impl Entry {
     }
 }
 
+/// The command as JSON, as the engine protocol carries it.
+pub fn command_json(command: &Command) -> String {
+    serde_json::to_string(command).unwrap_or_default()
+}
+
 /// The command's name as the engine protocol spells it (`write`, `open`).
 pub fn command_name(command: &Command) -> String {
     serde_json::to_value(command)

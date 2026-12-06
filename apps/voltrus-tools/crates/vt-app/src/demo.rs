@@ -147,6 +147,9 @@ pub enum Scenario {
     /// A CSV register list: Modicon numbers, word orders, a UInt64 row
     /// Tools can't read and a row without a type.
     AssistantReviewCsv,
+    /// The demo plant, and the assistant writing to its client through the
+    /// inspector's write: the write waits in the confirmation sheet.
+    AssistantConfirm,
 }
 
 impl Scenario {
@@ -243,6 +246,7 @@ impl Scenario {
         "assistant-review-dbc",
         "assistant-review-eds",
         "assistant-review-csv",
+        "assistant-confirm",
     ];
 
     /// The window size the scenario is captured at, when not the usual
@@ -345,6 +349,7 @@ impl Scenario {
             "assistant-review-dbc" => Self::AssistantReviewDbc,
             "assistant-review-eds" => Self::AssistantReviewEds,
             "assistant-review-csv" => Self::AssistantReviewCsv,
+            "assistant-confirm" => Self::AssistantConfirm,
             _ => return None,
         })
     }
@@ -551,6 +556,7 @@ pub fn apply(
             );
             type_review_address(model, "192.168.1.41", cx);
         }
+        Scenario::AssistantConfirm => assistant_write(model, window, cx),
         Scenario::PaletteAi => {
             // The plant first: Community refuses to start it.
             model.start_demo_plant(cx);
@@ -1895,4 +1901,49 @@ fn type_review_address(model: &mut AppModel, address: &str, cx: &mut Context<App
     if let Some(input) = input {
         input.update(cx, |input, cx| input.set_text(address.to_owned(), cx));
     }
+}
+
+/// The demo plant's client, and the assistant asking to write 4.5 kW to its
+/// first writable point once the points are in: the write runs through the
+/// inspector's own path and waits in the confirmation sheet.
+fn assistant_write(model: &mut AppModel, window: &mut Window, cx: &mut Context<AppModel>) {
+    let Some((_, client)) = model.start_demo_plant(cx) else {
+        return;
+    };
+    model.workspace.ui.inspector_open = false;
+    cx.spawn_in(window, async move |this, cx| {
+        for _ in 0..40 {
+            cx.background_executor()
+                .timer(Duration::from_millis(250))
+                .await;
+            let done = this
+                .update_in(cx, |model, window, cx| {
+                    let Some(point) = model
+                        .live
+                        .get(&client)
+                        .and_then(|live| live.points.iter().find(|info| info.writable))
+                        .map(|info| info.id)
+                    else {
+                        return false;
+                    };
+                    model.workspace.open(client);
+                    model.select_point(client, point, cx);
+                    model
+                        .write_input
+                        .update(cx, |input, cx| input.set_text("4.5", cx));
+                    model.act_for_assistant(
+                        "write_point",
+                        |model, window, cx| model.write_selected(window, cx),
+                        window,
+                        cx,
+                    );
+                    true
+                })
+                .unwrap_or(true);
+            if done {
+                break;
+            }
+        }
+    })
+    .detach();
 }
