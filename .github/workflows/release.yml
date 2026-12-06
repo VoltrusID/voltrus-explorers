@@ -167,9 +167,10 @@ jobs:
 
   ios:
     if: inputs.ios && inputs.app != 'voltrus-tools'
-    # App Store Connect wants the newest iOS SDK: from April 2027 uploads must be built with the iOS 27 SDK (ITMS-90725).
-    # Xcode 27 is only on the `xcode-27` image (macOS 27), not on macos-26.
-    runs-on: xcode-27
+    # App Store Connect requires the iOS 26 SDK (Xcode 26). From April 2027 it requires the iOS 27 SDK (ITMS-90725), but on
+    # the `xcode-27` image (Xcode 27.1) the iap plugin's Swift code is not linked into the app (`_init_plugin_iap`
+    # undefined), so iOS stays on Xcode 26 until that is fixed.
+    runs-on: macos-26
     timeout-minutes: 90
     environment: release
     steps:
@@ -188,12 +189,11 @@ jobs:
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
-      - name: iOS 27 SDK
+      - name: Xcode 26.6 (newest iOS 26 SDK)
         run: |
+          sudo xcode-select -s /Applications/Xcode_26.6.app
           xcodebuild -version
-          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
-          echo "iOS SDK $sdk"
-          [ "${sdk%%.*}" -ge 27 ] || { echo "::error::iOS SDK $sdk is older than 27; App Store Connect will refuse it from April 2027 (ITMS-90725)."; exit 1; }
+          echo "iOS SDK $(xcrun --sdk iphoneos --show-sdk-version)"
 
       - name: Rust target and XcodeGen
         run: |
