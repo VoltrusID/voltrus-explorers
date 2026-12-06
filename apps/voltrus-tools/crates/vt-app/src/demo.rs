@@ -138,6 +138,15 @@ pub enum Scenario {
     AiPro,
     /// Community: the palette searched for "ai".
     PaletteAi,
+    /// A DBC (opendbc's Toyota Prius powertrain) dropped on the window:
+    /// the review sheet with one point per signal.
+    AssistantReviewDbc,
+    /// An EtherNet/IP EDS dropped on the window: assembly members and
+    /// parameters as points, and the device summary.
+    AssistantReviewEds,
+    /// A CSV register list: Modicon numbers, word orders, a UInt64 row
+    /// Tools can't read and a row without a type.
+    AssistantReviewCsv,
 }
 
 impl Scenario {
@@ -231,6 +240,9 @@ impl Scenario {
         "ai-community",
         "ai-pro",
         "palette-ai",
+        "assistant-review-dbc",
+        "assistant-review-eds",
+        "assistant-review-csv",
     ];
 
     /// The window size the scenario is captured at, when not the usual
@@ -330,6 +342,9 @@ impl Scenario {
             "ai-community" => Self::AiCommunity,
             "ai-pro" => Self::AiPro,
             "palette-ai" => Self::PaletteAi,
+            "assistant-review-dbc" => Self::AssistantReviewDbc,
+            "assistant-review-eds" => Self::AssistantReviewEds,
+            "assistant-review-csv" => Self::AssistantReviewCsv,
             _ => return None,
         })
     }
@@ -509,6 +524,32 @@ pub fn apply(
             model.workspace.ai_consent = vt_store::ai::CONSENT_VERSION;
             model.start_demo_plant(cx);
             model.workspace.ui.inspector_open = false;
+        }
+        Scenario::AssistantReviewDbc => {
+            model.import_document(
+                "toyota_prius_2010_pt.dbc",
+                include_bytes!("../../vt-assist/tests/golden/toyota_prius_2010_pt.dbc"),
+                window,
+                cx,
+            );
+        }
+        Scenario::AssistantReviewEds => {
+            model.import_document(
+                "acme_vfd.eds",
+                include_bytes!("../../vt-assist/tests/golden/acme_vfd.eds"),
+                window,
+                cx,
+            );
+            type_review_address(model, "192.168.1.40", cx);
+        }
+        Scenario::AssistantReviewCsv => {
+            model.import_document(
+                "power-meter-registers.csv",
+                include_bytes!("../../vt-assist/tests/golden/power-meter-registers.csv"),
+                window,
+                cx,
+            );
+            type_review_address(model, "192.168.1.41", cx);
         }
         Scenario::PaletteAi => {
             // The plant first: Community refuses to start it.
@@ -1840,5 +1881,18 @@ fn register_map(
         .to_owned();
     if let Some(editor) = model.editor_mut() {
         editor.register_map = Some(Box::new(panel));
+    }
+}
+
+/// Type `address` into the review sheet's first address field.
+fn type_review_address(model: &mut AppModel, address: &str, cx: &mut Context<AppModel>) {
+    let input = model
+        .assistant
+        .review
+        .as_ref()
+        .and_then(|review| review.addresses.first())
+        .map(|(_, input)| input.clone());
+    if let Some(input) = input {
+        input.update(cx, |input, cx| input.set_text(address.to_owned(), cx));
     }
 }

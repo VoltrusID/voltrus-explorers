@@ -939,3 +939,74 @@ fn the_register_library_previews_for_everyone_and_adds_with_pro(cx: &mut TestApp
     assert_eq!(points, map.registers.len() - map.skipped());
     assert_eq!(word_order, vt_protocol::WordOrder::Big);
 }
+
+/// A DBC dropped on the window: the review opens, Community included (structured imports are
+/// free), and Apply saves a CAN client with the file, opened in a tab and not connected.
+#[gpui::test]
+fn a_dropped_dbc_becomes_a_connection(cx: &mut TestAppContext) {
+    let (model, cx) = open(cx);
+    community(&model, cx);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("toyota_prius_2010_pt.dbc");
+    std::fs::write(
+        &path,
+        include_bytes!("../../vt-assist/tests/golden/toyota_prius_2010_pt.dbc"),
+    )
+    .expect("fixture");
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| model.import_paths(&[path], window, cx));
+    });
+    cx.run_until_parked();
+    let selected = model.read_with(cx, |model, _| {
+        model
+            .assistant
+            .reviewed()
+            .map(|proposal| proposal.selected().count())
+    });
+    // The connection and its 78 signals.
+    assert_eq!(selected, Some(79));
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| model.apply_review(window, cx));
+    });
+    cx.run_until_parked();
+    model.read_with(cx, |model, _| {
+        assert!(model.assistant.review.is_none());
+        assert!(model.assistant.proposals.is_empty());
+        let saved = &model.workspace.connections;
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].name, "toyota_prius_2010_pt");
+        assert!(matches!(
+            &saved[0].spec,
+            vt_protocol::SessionSpec::CanClient(spec) if spec.dbc.name() == "toyota_prius_2010_pt.dbc"
+        ));
+        assert!(!model.is_running(saved[0].id));
+        assert!(model.workspace.active_tab().is_some());
+    });
+}
+
+/// A register list without an address can't be applied: the editor's own message, nothing saved.
+#[gpui::test]
+fn a_register_list_needs_its_address(cx: &mut TestAppContext) {
+    let (model, cx) = open(cx);
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| {
+            model.import_document(
+                "power-meter-registers.csv",
+                include_bytes!("../../vt-assist/tests/golden/power-meter-registers.csv"),
+                window,
+                cx,
+            );
+            model.apply_review(window, cx);
+        });
+    });
+    cx.run_until_parked();
+    model.read_with(cx, |model, _| {
+        let error = model
+            .assistant
+            .review
+            .as_ref()
+            .and_then(|review| review.error.clone());
+        assert!(error.is_some_and(|error| error.contains("IP address")));
+        assert!(model.workspace.connections.is_empty());
+    });
+}

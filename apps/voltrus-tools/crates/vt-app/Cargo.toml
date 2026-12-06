@@ -28,6 +28,7 @@ vt-protocol = { path = "../vt-protocol", features = ["historian"] }
 vt-engine = { path = "../vt-engine", features = ["historian"] }
 vt-app-core = { path = "../vt-app-core", features = ["historian"] }
 vt-ui = { path = "../vt-ui" }
+vt-assist = { path = "../vt-assist" }
 vt-store = { path = "../vt-store" }
 async-channel.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
