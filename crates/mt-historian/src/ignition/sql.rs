@@ -610,7 +610,11 @@ mod tests {
         assert!(partitions(PG, 2, 0, 10).sql.contains(owners));
         assert!(partitions_before(PG, 2, 10, 2).sql.contains(owners));
         assert!(partition_count(PG, 2).sql.contains(owners));
-        assert!(partitions(MS, 2, 0, 10).sql.contains("WHERE t.id = @P1 AND"));
+        assert!(
+            partitions(MS, 2, 0, 10)
+                .sql
+                .contains("WHERE t.id = @P1 AND")
+        );
         assert!(
             newest_partition(MS)
                 .sql
