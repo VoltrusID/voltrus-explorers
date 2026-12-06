@@ -1907,7 +1907,7 @@ fn type_review_address(model: &mut AppModel, address: &str, cx: &mut Context<App
 /// first writable point once the points are in: the write runs through the
 /// inspector's own path and waits in the confirmation sheet.
 fn assistant_write(model: &mut AppModel, window: &mut Window, cx: &mut Context<AppModel>) {
-    let Some((_, client)) = model.start_demo_plant(cx) else {
+    let Some((client, _)) = model.start_demo_plant(cx) else {
         return;
     };
     model.workspace.ui.inspector_open = false;
