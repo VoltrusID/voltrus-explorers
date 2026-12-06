@@ -36,6 +36,12 @@ esac
 conf() { python3 -c "import json,sys; print(json.load(open(sys.argv[1]))$1)" "$CONF"; }
 PRODUCT="$(conf "['productName']")"
 BUNDLE_ID="$(conf "['identifier']")"
+# An App Store build with its own bundle id (S7 Explorer, whose first App Store record was removed): the identifier
+# comes from src-tauri/tauri.appstore.conf.json, merged into the appstore build only.
+APPSTORE_CONF="$APP_DIR/src-tauri/tauri.appstore.conf.json"
+if [[ "$MODE" == appstore && -f "$APPSTORE_CONF" ]]; then
+  BUNDLE_ID="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['identifier'])" "$APPSTORE_CONF")"
+fi
 VERSION="$(conf "['version']")"
 BUILD_NUMBER="${BUILD_NUMBER:-$(date +%s)}"
 OUT="$ROOT/build/$APP/$MODE"
@@ -60,6 +66,7 @@ ENTITLEMENTS="$APP_DIR/src-tauri/entitlements.plist"
 if [[ "$MODE" == appstore ]]; then
   # Never the updater: the App Store forbids apps that update themselves.
   FEATURES=(--features store)
+  if [[ -f "$APPSTORE_CONF" ]]; then FEATURES+=(--config src-tauri/tauri.appstore.conf.json); fi
 elif [[ "$MODE" == dmg ]]; then
   if grep -q '^license = ' "$APP_DIR/src-tauri/Cargo.toml"; then DMG_FEATURES="license"; fi
   if [[ -f "$APP_DIR/src-tauri/tauri.updater.conf.json" ]] && grep -q '^updater = ' "$APP_DIR/src-tauri/Cargo.toml"; then

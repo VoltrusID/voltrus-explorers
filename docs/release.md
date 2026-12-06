@@ -166,6 +166,16 @@ Release one of them:
 - Console rule (voltrus-console `docs/licence-keys.md`): never detach a Polar licence-key benefit from a product that
   has buyers; retire a product by archiving it.
 
+### S7 Explorer on the Mac App Store again (new record, 2026-12)
+
+S7 Explorer is the one test of an Explorer back on the Mac App Store, under a new record: **Voltrus S7 Explorer**,
+bundle id `id.voltrus.s7-explorer` (SKU `voltrus-s7-explorer`), Pro = non-consumable `id.voltrus.s7explorer.pro`
+(USD 29.99). The removed record's bundle id, SKU and IAP can never be used again. The App Store build takes its
+identifier from `src-tauri/tauri.appstore.conf.json` (build-macos.sh `appstore` and release.yml's profile step read
+it); the direct DMG keeps `com.joyodigitama.s7-explorer`, its licence key and dl-s7-explorer. Release both with
+`release.yml app=s7-explorer appstore=true upload=true dmg=true`, then `scripts/publish-direct.sh s7-explorer <v>
+--run <id>`. No other Explorer goes back to the App Store until S7 passes review.
+
 ### MQTT, NATS, OPC UA and S7 Explorer: direct download, Pro by licence key
 
 Apple rejected MQTT Explorer, NATS Explorer, OPC UA Explorer and S7 Explorer (Mac, and iOS for the last two) under
@@ -190,7 +200,7 @@ The App Store products below stay unused for these eight apps.
 | NATS Explorer | `com.joyodigitama.natsexplorer.pro` | removed with the app on 2026-11-05 (was USD 9.99) |
 | DNP3 Explorer | `com.joyodigitama.dnp3explorer.pro` | USD 19.99 (the app is still paid at 1.2.x; `free_since` is `1.3.0`) |
 | BLE Inspector | `com.joyodigitama.bleinspector.pro` | removed with the app on 2026-11-05 (was USD 4.99) |
-| S7 Explorer | `com.joyodigitama.s7explorer.pro` | removed with the app on 2026-11-05 (was USD 19.99) |
+| S7 Explorer | `com.joyodigitama.s7explorer.pro` | removed with the app on 2026-11-05 (was USD 19.99); the new App Store record uses `id.voltrus.s7explorer.pro`, USD 29.99 |
 | Serial Monitor | `com.joyodigitama.serialmonitor.pro` | removed with the app on 2026-11-05 (was USD 4.99) |
 | MQTT Explorer | `com.joyodigitama.mqttexplorer.pro` | removed with the app on 2026-11-05 (was USD 4.99) |
 | OPC UA Explorer | `com.joyodigitama.opcuaexplorer.pro` | removed with the app on 2026-11-05 (was USD 9.99) |

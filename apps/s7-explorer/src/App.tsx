@@ -370,7 +370,7 @@ function App() {
           <p style={{ margin: 0 }}>Read DB, I, Q, M, T and C addresses (timers and counters are read-only). Diagnostics, block manager, live trend.</p>
           <p style={{ margin: 0, color: "var(--text-muted)" }}>
             Part of the <strong style={{ color: "var(--text)" }}>Voltrus</strong> suite by JoyoDigitama. Siemens, SIMATIC, S7-300, S7-400, S7-1200,
-            S7-1500 and TIA Portal are trademarks of Siemens AG. S7 Explorer is an independent tool and is not affiliated with or endorsed by Siemens.
+            SIMATIC, S7-1200 and S7-1500 are trademarks of Siemens AG. S7 Explorer is an independent tool and is not affiliated with or endorsed by Siemens.
           </p>
           <ProAboutRow />
           <div style={{ marginTop: 8, display: "flex", gap: 4, flexWrap: "wrap" }}>
@@ -461,7 +461,7 @@ function SimulatorPanel({ template, running, port, portInput, starting, onPort, 
           </div>
         ) : (
           <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-dim)", lineHeight: 1.5 }}>
-            Start the server, then add a PLC tab pointing at <span className="mono">127.0.0.1</span> on the bound port to self-test, or let external S7 clients (snap7, TIA Portal) connect.
+            Start the server, then add a PLC tab pointing at <span className="mono">127.0.0.1</span> on the bound port to self-test, or let external S7 clients (such as snap7) connect.
           </div>
         )}
       </div>
