@@ -15,6 +15,33 @@ pub const TITLE: &str = "Find register map";
 pub const SUBTITLE: &str = "Look up a device's Modbus registers with AI. You review every block, \
      with where it came from, before anything is added.";
 
+/// What running AI register mapping needs here, beside its entry points:
+/// the Pro badge (Community, the trial), "Sign in to use", "Renew to use" or
+/// "Not available right now". Nothing when it runs.
+pub fn access_note(
+    id: &'static str,
+    access: AiAccess,
+    cx: &mut Context<AppModel>,
+) -> Option<AnyElement> {
+    let note = access.note()?;
+    if access == AiAccess::Upsell {
+        return Some(super::licence::pro_badge((id, 0usize), cx).into_any_element());
+    }
+    let theme = theme(cx);
+    Some(
+        div()
+            .flex_none()
+            .text_size(FONT_CAPTION)
+            .text_color(if access == AiAccess::Renew {
+                theme.warning
+            } else {
+                theme.fg_dim
+            })
+            .child(note)
+            .into_any_element(),
+    )
+}
+
 /// "Find register map…", with "Renew to use", "Pro" or "Not available right
 /// now" beside it when it can't run. `None` when this copy has no cloud
 /// services.
@@ -28,7 +55,6 @@ pub fn button(
         return None;
     }
     let theme = theme(cx).clone();
-    let note = access.note();
     let unavailable = access == AiAccess::Unavailable;
     Some(
         div()
@@ -53,7 +79,7 @@ pub fn button(
                     .on_click(cx.listener(move |model, _, window, cx| on_click(model, window, cx)))
             })
             .child(vt_ui::icon(
-                Icon::Search,
+                Icon::Sparkles,
                 ICON_SM,
                 if access == AiAccess::Ready {
                     theme.accent
@@ -62,21 +88,7 @@ pub fn button(
                 },
             ))
             .child("Find register map…")
-            .when_some(note, |this, note| {
-                this.child(if access == AiAccess::Upsell {
-                    pill(note, theme.accent).into_any_element()
-                } else {
-                    div()
-                        .text_size(FONT_CAPTION)
-                        .text_color(if access == AiAccess::Renew {
-                            theme.warning
-                        } else {
-                            theme.fg_dim
-                        })
-                        .child(note)
-                        .into_any_element()
-                })
-            })
+            .children(access_note(id, access, cx))
             .into_any_element(),
     )
 }

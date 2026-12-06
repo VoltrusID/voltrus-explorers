@@ -68,6 +68,9 @@ $runs = @(
     @('palette', '--demo', 'palette'),
     @('light', '--demo', 'light'),
     @('mqtt-points', '--demo', 'mqtt-points'),
+    @('new-simulator-small', '--demo', 'new-simulator-small'),
+    @('settings', '--demo', 'settings'),
+    @('palette-ai', '--demo', 'palette-ai'),
     @('licence-trial', '--licence-preview', 'trial')
 )
 foreach ($run in $runs) {

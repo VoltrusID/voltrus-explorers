@@ -2,7 +2,9 @@
 //! session, edit, sharing with a team and delete.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, ElementId, MouseButton, SharedString, anchored, div, point, px};
+use gpui::{
+    AnyElement, Context, ElementId, MouseButton, SharedString, Window, anchored, div, point, px,
+};
 use vt_protocol::Role;
 use vt_ui::Icon;
 use vt_ui::components::section_label;
@@ -31,7 +33,7 @@ struct Item {
     danger: bool,
 }
 
-pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
+pub fn render(model: &AppModel, window: &Window, cx: &mut Context<AppModel>) -> AnyElement {
     let theme = theme(cx).clone();
     let Overlay::ConnectionMenu { connection, at } = model.overlay else {
         return div().into_any_element();
@@ -202,7 +204,9 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
     let has_sharing = !sharing.is_empty();
     let sharing: Vec<AnyElement> = sharing.into_iter().map(|item| line(item, cx)).collect();
     let delete = delete.map(|item| line(item, cx));
-    let separator = || div().my(SPACE_2).h(px(1.0)).bg(theme.border);
+    let separator = || div().flex_none().my(SPACE_2).h(px(1.0)).bg(theme.border);
+    // Many teams make a long menu: it keeps inside the window and scrolls.
+    let fit = vt_ui::popover::fit(at.y, px(2.0), window.viewport_size().height, SPACE_4);
 
     div()
         .absolute()
@@ -219,15 +223,16 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         .child(
             anchored()
                 .position(at)
-                .offset(point(px(2.0), px(2.0)))
+                .anchor(fit.corner(false))
+                .offset(point(px(2.0), fit.offset_y(px(2.0))))
                 .snap_to_window_with_margin(SPACE_4)
                 .child(
                     div()
                         .id("connection-menu")
                         .flex()
                         .flex_col()
-                        .gap(SPACE_1)
                         .w(px(240.0))
+                        .max_h(fit.max_height)
                         .p(SPACE_3)
                         .rounded(RADIUS_LG)
                         .bg(theme.elevated)
@@ -238,15 +243,28 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                         .child(
                             div()
+                                .flex_none()
                                 .px(SPACE_4)
                                 .py(SPACE_2)
                                 .child(section_label(saved.name.clone(), cx)),
                         )
-                        .children(session)
-                        .when(has_sharing, |this| {
-                            this.child(separator()).children(sharing)
-                        })
-                        .when_some(delete, |this, delete| this.child(separator()).child(delete)),
+                        .child(
+                            div()
+                                .id("connection-menu-items")
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_h_0()
+                                .gap(SPACE_1)
+                                .overflow_y_scroll()
+                                .children(session)
+                                .when(has_sharing, |this| {
+                                    this.child(separator()).children(sharing)
+                                })
+                                .when_some(delete, |this, delete| {
+                                    this.child(separator()).child(delete)
+                                }),
+                        ),
                 ),
         )
         .into_any_element()

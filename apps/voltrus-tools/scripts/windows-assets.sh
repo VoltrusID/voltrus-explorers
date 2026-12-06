@@ -61,6 +61,11 @@ for size in 16 20 24 30 32 36 40 48 60 64 72 80 96 256; do
     "$assets/Square44x44Logo.targetsize-${size}_altform-lightunplated.png"
 done
 
+# Partner Center's store listing logo (300 × 300, uploaded by hand; not in
+# the package).
+mkdir -p "$out/store"
+tile 300 "$out/store/StoreLogo-300x300.png"
+
 # The exe's own icon (resource 1, which gpui loads for its windows).
 for size in 16 20 24 32 40 48 64 256; do
   icon "$size" "$work/icon-$size.png"

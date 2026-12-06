@@ -35,6 +35,14 @@ actions!(
         Copy,
         Submit,
         Cancel,
+        WordLeft,
+        WordRight,
+        SelectWordLeft,
+        SelectWordRight,
+        DeleteWordLeft,
+        DeleteWordRight,
+        DeleteToStart,
+        DeleteToEnd,
     ]
 );
 
@@ -72,6 +80,26 @@ pub fn key_bindings() -> Vec<KeyBinding> {
             KeyBinding::new("cmd-right", End, Some(CONTEXT)),
             KeyBinding::new("cmd-shift-left", SelectHome, Some(CONTEXT)),
             KeyBinding::new("cmd-shift-right", SelectEnd, Some(CONTEXT)),
+            KeyBinding::new("alt-left", WordLeft, Some(CONTEXT)),
+            KeyBinding::new("alt-right", WordRight, Some(CONTEXT)),
+            KeyBinding::new("alt-shift-left", SelectWordLeft, Some(CONTEXT)),
+            KeyBinding::new("alt-shift-right", SelectWordRight, Some(CONTEXT)),
+            KeyBinding::new("alt-backspace", DeleteWordLeft, Some(CONTEXT)),
+            // Not AppKit's, but what people coming from other systems press.
+            KeyBinding::new("ctrl-backspace", DeleteWordLeft, Some(CONTEXT)),
+            // ⌥⌦, which is also fn-⌥⌫ on a laptop keyboard.
+            KeyBinding::new("alt-delete", DeleteWordRight, Some(CONTEXT)),
+            KeyBinding::new("cmd-backspace", DeleteToStart, Some(CONTEXT)),
+            KeyBinding::new("cmd-delete", DeleteToEnd, Some(CONTEXT)),
+        ]);
+    } else {
+        bindings.extend([
+            KeyBinding::new("ctrl-left", WordLeft, Some(CONTEXT)),
+            KeyBinding::new("ctrl-right", WordRight, Some(CONTEXT)),
+            KeyBinding::new("ctrl-shift-left", SelectWordLeft, Some(CONTEXT)),
+            KeyBinding::new("ctrl-shift-right", SelectWordRight, Some(CONTEXT)),
+            KeyBinding::new("ctrl-backspace", DeleteWordLeft, Some(CONTEXT)),
+            KeyBinding::new("ctrl-delete", DeleteWordRight, Some(CONTEXT)),
         ]);
     }
     bindings
@@ -271,6 +299,63 @@ impl TextInput {
             self.select_to(self.next_boundary(self.cursor_offset()), cx);
         }
         self.replace_text_in_range(None, "", window, cx);
+    }
+
+    fn word_left(&mut self, _: &WordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.run(Command::Move(Motion::WordLeft), cx);
+    }
+
+    fn word_right(&mut self, _: &WordRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.run(Command::Move(Motion::WordRight), cx);
+    }
+
+    fn select_word_left(&mut self, _: &SelectWordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.run(Command::Select(Motion::WordLeft), cx);
+    }
+
+    fn select_word_right(&mut self, _: &SelectWordRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.run(Command::Select(Motion::WordRight), cx);
+    }
+
+    fn delete_word_left(&mut self, _: &DeleteWordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.run(Command::Delete(Motion::WordLeft), cx);
+    }
+
+    fn delete_word_right(&mut self, _: &DeleteWordRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.run(Command::Delete(Motion::WordRight), cx);
+    }
+
+    fn delete_to_start(&mut self, _: &DeleteToStart, _: &mut Window, cx: &mut Context<Self>) {
+        self.run(Command::Delete(Motion::LineStart), cx);
+    }
+
+    fn delete_to_end(&mut self, _: &DeleteToEnd, _: &mut Window, cx: &mut Context<Self>) {
+        self.run(Command::Delete(Motion::LineEnd), cx);
+    }
+
+    /// A word or line motion: move the caret, extend the selection, or
+    /// delete up to where it lands.
+    fn run(&mut self, command: Command, cx: &mut Context<Self>) {
+        let before = Caret {
+            content: self.content.to_string(),
+            selected: self.selected_range.clone(),
+            reversed: self.selection_reversed,
+        };
+        let after = before.run(command, self.secure);
+        if after.content != before.content {
+            self.apply(
+                Edit {
+                    content: after.content,
+                    selected: after.selected,
+                    marked: None,
+                },
+                cx,
+            );
+            return;
+        }
+        self.selected_range = after.selected;
+        self.selection_reversed = after.reversed;
+        cx.notify();
     }
 
     fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
@@ -573,6 +658,14 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::end))
             .on_action(cx.listener(Self::select_home))
             .on_action(cx.listener(Self::select_end))
+            .on_action(cx.listener(Self::word_left))
+            .on_action(cx.listener(Self::word_right))
+            .on_action(cx.listener(Self::select_word_left))
+            .on_action(cx.listener(Self::select_word_right))
+            .on_action(cx.listener(Self::delete_word_left))
+            .on_action(cx.listener(Self::delete_word_right))
+            .on_action(cx.listener(Self::delete_to_start))
+            .on_action(cx.listener(Self::delete_to_end))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
@@ -981,9 +1074,303 @@ fn mark_edit(
     })
 }
 
+/// Where a word or line motion goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Motion {
+    WordLeft,
+    WordRight,
+    LineStart,
+    LineEnd,
+}
+
+/// What a word or line key does with its motion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Command {
+    /// Move the caret (⌥← or Ctrl+←).
+    Move(Motion),
+    /// Extend the selection (⇧⌥← or Ctrl+Shift+←).
+    Select(Motion),
+    /// Delete up to it, or the selection when there is one (⌥⌫, ⌘⌫,
+    /// Ctrl+Backspace).
+    Delete(Motion),
+}
+
+/// A field's text and selection, for the word and line commands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Caret {
+    content: String,
+    selected: Range<usize>,
+    reversed: bool,
+}
+
+impl Caret {
+    fn cursor(&self) -> usize {
+        if self.reversed {
+            self.selected.start
+        } else {
+            self.selected.end
+        }
+    }
+
+    /// Where `motion` lands from `from`. A secure field has no words to
+    /// give away: its word motions go to the ends, as macOS's do.
+    fn target(&self, motion: Motion, from: usize, secure: bool) -> usize {
+        match motion {
+            Motion::WordLeft if !secure => previous_word_start(&self.content, from),
+            Motion::WordRight if !secure => next_word_end(&self.content, from),
+            Motion::WordLeft | Motion::LineStart => 0,
+            Motion::WordRight | Motion::LineEnd => self.content.len(),
+        }
+    }
+
+    fn run(&self, command: Command, secure: bool) -> Caret {
+        let cursor = self.cursor();
+        match command {
+            Command::Move(motion) => {
+                // With a selection, a leftward move starts from its start
+                // and a rightward one from its end.
+                let from = match motion {
+                    _ if self.selected.is_empty() => cursor,
+                    Motion::WordLeft | Motion::LineStart => self.selected.start,
+                    Motion::WordRight | Motion::LineEnd => self.selected.end,
+                };
+                let to = self.target(motion, from, secure);
+                Caret {
+                    content: self.content.clone(),
+                    selected: to..to,
+                    reversed: false,
+                }
+            }
+            Command::Select(motion) => {
+                let anchor = if self.reversed {
+                    self.selected.end
+                } else {
+                    self.selected.start
+                };
+                let to = self.target(motion, cursor, secure);
+                Caret {
+                    content: self.content.clone(),
+                    selected: anchor.min(to)..anchor.max(to),
+                    reversed: to < anchor,
+                }
+            }
+            Command::Delete(motion) => {
+                let range = if self.selected.is_empty() {
+                    let to = self.target(motion, cursor, secure);
+                    cursor.min(to)..cursor.max(to)
+                } else {
+                    self.selected.clone()
+                };
+                Caret {
+                    content: splice(&self.content, range.clone(), ""),
+                    selected: range.start..range.start,
+                    reversed: false,
+                }
+            }
+        }
+    }
+}
+
+/// The words of `text` as byte ranges: Unicode words (UAX #29), split again
+/// at the dots, colons and commas it keeps inside numbers and names, so
+/// "127.0.0.1" and "plant.example.com" stop at each dot as on macOS.
+/// Apostrophes and underscores stay inside a word ("don't", "line_3").
+fn word_ranges(text: &str) -> Vec<Range<usize>> {
+    let mut words = Vec::new();
+    for (start, segment) in text.split_word_bound_indices() {
+        let mut piece: Option<usize> = None;
+        for (offset, grapheme) in segment.grapheme_indices(true) {
+            let first = grapheme.chars().next().unwrap_or(' ');
+            let inside = first.is_alphanumeric()
+                || (piece.is_some() && matches!(first, '\'' | '’' | '_'))
+                || first == '_';
+            match (inside, piece) {
+                (true, None) => piece = Some(offset),
+                (false, Some(from)) => {
+                    words.push(start + from..start + offset);
+                    piece = None;
+                }
+                _ => {}
+            }
+        }
+        if let Some(from) = piece {
+            words.push(start + from..start + segment.len());
+        }
+    }
+    words
+}
+
+/// The start of the word before `offset` (⌥←, ⌥⌫).
+fn previous_word_start(text: &str, offset: usize) -> usize {
+    word_ranges(text)
+        .into_iter()
+        .rev()
+        .find(|word| word.start < offset)
+        .map_or(0, |word| word.start)
+}
+
+/// The end of the word after `offset` (⌥→, ⌥⌦).
+fn next_word_end(text: &str, offset: usize) -> usize {
+    word_ranges(text)
+        .into_iter()
+        .find(|word| word.end > offset)
+        .map_or(text.len(), |word| word.end)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn caret(content: &str, selected: Range<usize>) -> Caret {
+        Caret {
+            content: content.to_owned(),
+            selected,
+            reversed: false,
+        }
+    }
+
+    /// The action `keys` runs in a field on this system.
+    fn bound(keys: &str) -> Option<&'static str> {
+        key_bindings()
+            .into_iter()
+            .find(|binding| {
+                binding.keystrokes().len() == 1 && binding.keystrokes()[0].unparse() == keys
+            })
+            .map(|binding| binding.action().name())
+    }
+
+    #[test]
+    fn word_and_line_keys_are_bound_the_platform_way() {
+        let expect = |keys: &str, action: &str| {
+            assert_eq!(bound(keys), Some(action), "{keys}");
+        };
+        if cfg!(target_os = "macos") {
+            expect("alt-backspace", "text_input::DeleteWordLeft");
+            expect("ctrl-backspace", "text_input::DeleteWordLeft");
+            expect("alt-delete", "text_input::DeleteWordRight");
+            expect("cmd-backspace", "text_input::DeleteToStart");
+            expect("cmd-delete", "text_input::DeleteToEnd");
+            expect("alt-left", "text_input::WordLeft");
+            expect("alt-right", "text_input::WordRight");
+            expect("alt-shift-left", "text_input::SelectWordLeft");
+            expect("alt-shift-right", "text_input::SelectWordRight");
+            expect("cmd-left", "text_input::Home");
+            expect("cmd-right", "text_input::End");
+            expect("cmd-shift-left", "text_input::SelectHome");
+            expect("cmd-shift-right", "text_input::SelectEnd");
+            expect("cmd-a", "text_input::SelectAll");
+        } else {
+            expect("ctrl-backspace", "text_input::DeleteWordLeft");
+            expect("ctrl-delete", "text_input::DeleteWordRight");
+            expect("ctrl-left", "text_input::WordLeft");
+            expect("ctrl-right", "text_input::WordRight");
+            expect("ctrl-shift-left", "text_input::SelectWordLeft");
+            expect("ctrl-shift-right", "text_input::SelectWordRight");
+            expect("ctrl-a", "text_input::SelectAll");
+        }
+        expect("home", "text_input::Home");
+        expect("end", "text_input::End");
+        expect("shift-home", "text_input::SelectHome");
+        expect("shift-end", "text_input::SelectEnd");
+    }
+
+    #[test]
+    fn words_stop_at_dots_and_spaces_but_not_apostrophes() {
+        let words = |text: &str| -> Vec<String> {
+            word_ranges(text)
+                .into_iter()
+                .map(|range| text[range].to_owned())
+                .collect()
+        };
+        assert_eq!(words("127.0.0.1"), ["127", "0", "0", "1"]);
+        assert_eq!(
+            words("plant.example.com:1883"),
+            ["plant", "example", "com", "1883"]
+        );
+        assert_eq!(words("don't stop"), ["don't", "stop"]);
+        assert_eq!(words("line_3 / tank-2"), ["line_3", "tank", "2"]);
+        assert_eq!(words("café crème"), ["café", "crème"]);
+        assert_eq!(words("  "), Vec::<String>::new());
+    }
+
+    #[test]
+    fn deleting_a_word_back_takes_the_word_and_what_follows_it() {
+        let ip = caret("127.0.0.1", 9..9);
+        let once = ip.run(Command::Delete(Motion::WordLeft), false);
+        assert_eq!(once.content, "127.0.0.");
+        assert_eq!(once.selected, 8..8);
+        let twice = once.run(Command::Delete(Motion::WordLeft), false);
+        assert_eq!(twice.content, "127.0.");
+        let spaced = caret("read holding  ", 14..14).run(Command::Delete(Motion::WordLeft), false);
+        assert_eq!(spaced.content, "read ");
+        // At the start nothing is left to delete.
+        let start = caret("abc", 0..0).run(Command::Delete(Motion::WordLeft), false);
+        assert_eq!(start.content, "abc");
+    }
+
+    #[test]
+    fn deleting_a_word_forward_and_to_the_line_ends() {
+        let text = caret("host name.local", 4..4);
+        let forward = text.run(Command::Delete(Motion::WordRight), false);
+        assert_eq!(forward.content, "host.local");
+        assert_eq!(forward.selected, 4..4);
+        let to_start = text.run(Command::Delete(Motion::LineStart), false);
+        assert_eq!(to_start.content, " name.local");
+        assert_eq!(to_start.selected, 0..0);
+        let to_end = text.run(Command::Delete(Motion::LineEnd), false);
+        assert_eq!(to_end.content, "host");
+    }
+
+    #[test]
+    fn a_selection_is_deleted_whole() {
+        let selected = caret("one two three", 4..7).run(Command::Delete(Motion::WordLeft), false);
+        assert_eq!(selected.content, "one  three");
+        assert_eq!(selected.selected, 4..4);
+    }
+
+    #[test]
+    fn moving_by_words() {
+        let text = caret("new modbus connection", 21..21);
+        let left = text.run(Command::Move(Motion::WordLeft), false);
+        assert_eq!(left.selected, 11..11);
+        let left = left.run(Command::Move(Motion::WordLeft), false);
+        assert_eq!(left.selected, 4..4);
+        let right = left.run(Command::Move(Motion::WordRight), false);
+        assert_eq!(right.selected, 10..10);
+        // A selection collapses to its side first.
+        let collapsed =
+            caret("new modbus connection", 4..10).run(Command::Move(Motion::WordLeft), false);
+        assert_eq!(collapsed.selected, 0..0);
+        let collapsed =
+            caret("new modbus connection", 4..10).run(Command::Move(Motion::WordRight), false);
+        assert_eq!(collapsed.selected, 21..21);
+    }
+
+    #[test]
+    fn shift_extends_the_selection_by_words() {
+        let text = caret("new modbus connection", 10..10);
+        let back = text.run(Command::Select(Motion::WordLeft), false);
+        assert_eq!(back.selected, 4..10);
+        assert!(back.reversed);
+        let back = back.run(Command::Select(Motion::WordLeft), false);
+        assert_eq!(back.selected, 0..10);
+        // Forward from the anchor again, past it.
+        let forward =
+            caret("new modbus connection", 10..10).run(Command::Select(Motion::WordRight), false);
+        assert_eq!(forward.selected, 10..21);
+        assert!(!forward.reversed);
+    }
+
+    #[test]
+    fn secure_fields_delete_and_move_to_the_ends() {
+        let secret = caret("hunter2 pass", 12..12);
+        let deleted = secret.run(Command::Delete(Motion::WordLeft), true);
+        assert_eq!(deleted.content, "");
+        let moved = caret("hunter2 pass", 3..3).run(Command::Move(Motion::WordRight), true);
+        assert_eq!(moved.selected, 12..12);
+        let forward = caret("hunter2 pass", 3..3).run(Command::Delete(Motion::WordRight), true);
+        assert_eq!(forward.content, "hun");
+    }
 
     #[test]
     fn masked_offsets_map_through_multibyte_characters() {

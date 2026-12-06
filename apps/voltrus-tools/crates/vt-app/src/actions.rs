@@ -1,6 +1,6 @@
 //! Every app command, its shortcut and its menu entry.
 
-use gpui::{KeyBinding, Menu, MenuItem, OsAction, actions};
+use gpui::{Action, KeyBinding, Menu, MenuItem, OsAction, actions};
 
 actions!(
     voltrus_tools,
@@ -8,8 +8,12 @@ actions!(
         Quit,
         ReportProblem,
         ToggleCommandPalette,
+        NewTab,
         NewConnection,
         NewSimulator,
+        ShowSettings,
+        Minimize,
+        Zoom,
         ToggleSidebar,
         ToggleInspector,
         SplitRight,
@@ -68,8 +72,10 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(&key("q"), Quit, None),
         KeyBinding::new(&key("k"), ToggleCommandPalette, None),
         KeyBinding::new(&key("shift-p"), ToggleCommandPalette, None),
+        KeyBinding::new(&key("t"), NewTab, None),
         KeyBinding::new(&key("n"), NewConnection, None),
         KeyBinding::new(&key("shift-n"), NewSimulator, None),
+        KeyBinding::new(&key(","), ShowSettings, None),
         KeyBinding::new(&key("b"), ToggleSidebar, None),
         KeyBinding::new(&key("i"), ToggleInspector, None),
         KeyBinding::new(&key("d"), SplitRight, Some(PANE_KEYS)),
@@ -106,13 +112,31 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(&key("5"), ShowDevice, Some(PANE_KEYS)),
         KeyBinding::new(&key("r"), RefreshDevice, Some(PANE_KEYS)),
     ]
+    .into_iter()
+    // ⌘M is macOS's Minimize; Windows and Linux minimise from the caption.
+    .chain(cfg!(target_os = "macos").then(|| KeyBinding::new("cmd-m", Minimize, None)))
+    .collect()
 }
 
+/// The menu bar (macOS). The app has one window, so its "new" commands are
+/// about tabs and connections:
+///
+/// - **New Tab** (⌘T): the "+" at the end of the tab strip. Pick a saved
+///   connection to open in a tab, or start a new one or a demo.
+/// - **New Connection…** (⌘N) and **New Simulator…** (⇧⌘N): the protocol
+///   menus of the sidebar's "+" buttons.
+/// - **Command Palette** (⌘K, also ⇧⌘P): every command and connection.
+/// - **Settings…** (⌘,).
+///
+/// Windows and Linux show no menu bar: the palette lists these there (Ctrl
+/// for ⌘). `main` puts About and, in sold builds, Voltrus Tools Pro… first
+/// in the app menu.
 pub fn menus() -> Vec<Menu> {
     vec![
         Menu {
             name: "Voltrus Tools".into(),
             items: vec![
+                MenuItem::action("Settings…", ShowSettings),
                 MenuItem::action("Choose Theme…", ChooseTheme),
                 MenuItem::separator(),
                 MenuItem::action("Quit Voltrus Tools", Quit),
@@ -121,6 +145,7 @@ pub fn menus() -> Vec<Menu> {
         Menu {
             name: "File".into(),
             items: vec![
+                MenuItem::action("New Tab", NewTab),
                 MenuItem::action("New Connection…", NewConnection),
                 MenuItem::action("New Simulator…", NewSimulator),
                 MenuItem::separator(),
@@ -163,6 +188,13 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Split Right", SplitRight),
                 MenuItem::action("Split Down", SplitDown),
+            ],
+        },
+        Menu {
+            name: "Window".into(),
+            items: vec![
+                MenuItem::action("Minimize", Minimize),
+                MenuItem::action("Zoom", Zoom),
                 MenuItem::separator(),
                 MenuItem::action("Next Tab", NextTab),
                 MenuItem::action("Previous Tab", PreviousTab),
@@ -176,4 +208,147 @@ pub fn menus() -> Vec<Menu> {
             )],
         },
     ]
+}
+
+/// The shortcut that runs `action`, spelled the way the app writes hints
+/// (`⌘T`, `⇧⌘N`; [`vt_ui::shortcut`] turns ⌘ into Ctrl off macOS). Tooltips
+/// and hints take it from the key bindings, so they always name the key that
+/// does what the button does.
+pub fn shortcut_of(action: &dyn Action) -> Option<String> {
+    let binding = key_bindings()
+        .into_iter()
+        .find(|binding| binding.action().partial_eq(action) && binding.keystrokes().len() == 1)?;
+    Some(mac_spelling(&binding.keystrokes()[0].unparse()))
+}
+
+/// A tooltip naming a command and its shortcut: `New tab  ⌘T`.
+pub fn tip(label: &str, action: &dyn Action) -> String {
+    match shortcut_of(action) {
+        Some(keys) => format!("{label}  {keys}"),
+        None => label.to_owned(),
+    }
+}
+
+/// `cmd-shift-n` → `⇧⌘N`, in macOS's modifier order (⌃⌥⇧⌘). Off macOS the
+/// bindings use Ctrl where macOS uses ⌘, so `ctrl` is written ⌘ there.
+fn mac_spelling(keystroke: &str) -> String {
+    let mut parts: Vec<&str> = keystroke.split('-').collect();
+    // `cmd--` (the minus key) splits into an empty last part.
+    let key = match parts.pop() {
+        Some("") => "-".to_owned(),
+        Some(key) => key.to_owned(),
+        None => String::new(),
+    };
+    let has = |name: &str| parts.contains(&name);
+    let mac = cfg!(target_os = "macos");
+    let mut out = String::new();
+    if mac && has("ctrl") {
+        out.push('⌃');
+    }
+    if has("alt") {
+        out.push('⌥');
+    }
+    if has("shift") {
+        out.push('⇧');
+    }
+    if has("cmd") || (!mac && has("ctrl")) {
+        out.push('⌘');
+    }
+    out.push_str(&match key.as_str() {
+        "enter" => "↩".to_owned(),
+        "escape" => "esc".to_owned(),
+        "tab" => "Tab".to_owned(),
+        "up" => "↑".to_owned(),
+        "down" => "↓".to_owned(),
+        key => key.to_uppercase(),
+    });
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn menu_actions(items: &[MenuItem], out: &mut Vec<&'static str>) {
+        for item in items {
+            match item {
+                MenuItem::Action { action, .. } => out.push(action.name()),
+                MenuItem::Submenu(menu) => menu_actions(&menu.items, out),
+                _ => {}
+            }
+        }
+    }
+
+    /// The one model: ⌘T a new tab (the tab strip's "+"), ⌘N a new
+    /// connection, ⇧⌘N a new simulator, ⌘K the palette, ⌘, Settings. Each is
+    /// in the menu bar, which shows the shortcut from these bindings.
+    #[test]
+    fn new_tab_connection_palette_and_settings_have_one_shortcut_each() {
+        assert_eq!(shortcut_of(&NewTab).as_deref(), Some("⌘T"));
+        assert_eq!(shortcut_of(&NewConnection).as_deref(), Some("⌘N"));
+        assert_eq!(shortcut_of(&NewSimulator).as_deref(), Some("⇧⌘N"));
+        assert_eq!(shortcut_of(&ToggleCommandPalette).as_deref(), Some("⌘K"));
+        assert_eq!(shortcut_of(&ShowSettings).as_deref(), Some("⌘,"));
+        assert_eq!(shortcut_of(&Quit).as_deref(), Some("⌘Q"));
+        assert_eq!(
+            shortcut_of(&Minimize).as_deref(),
+            cfg!(target_os = "macos").then_some("⌘M")
+        );
+
+        let mut names = Vec::new();
+        for menu in menus() {
+            menu_actions(&menu.items, &mut names);
+        }
+        for action in [
+            NewTab.name(),
+            NewConnection.name(),
+            NewSimulator.name(),
+            ToggleCommandPalette.name(),
+            ShowSettings.name(),
+            Minimize.name(),
+            Zoom.name(),
+            NextTab.name(),
+            PreviousTab.name(),
+        ] {
+            assert!(names.contains(&action), "{action} is in a menu");
+        }
+    }
+
+    /// No two commands share a keystroke where both can be active.
+    #[test]
+    fn global_shortcuts_are_unique() {
+        let mut seen: Vec<(String, &'static str)> = Vec::new();
+        for binding in key_bindings().iter().filter(|b| b.predicate().is_none()) {
+            let keys = binding.keystrokes()[0].unparse();
+            if let Some((_, other)) = seen.iter().find(|(k, _)| *k == keys) {
+                // Several keys may run one command (⌘K and ⇧⌘P), never one key two.
+                assert_eq!(*other, binding.action().name(), "{keys} runs two commands");
+            }
+            seen.push((keys, binding.action().name()));
+        }
+    }
+
+    #[test]
+    fn tooltips_name_the_shortcut_of_their_command() {
+        assert_eq!(tip("New tab", &NewTab), "New tab  ⌘T");
+        assert_eq!(tip("New simulator", &NewSimulator), "New simulator  ⇧⌘N");
+        assert_eq!(tip("Report a problem", &ReportProblem), "Report a problem");
+    }
+
+    #[test]
+    fn keystrokes_are_spelled_the_mac_way() {
+        assert_eq!(mac_spelling("cmd-shift-n"), "⇧⌘N");
+        assert_eq!(mac_spelling("cmd-,"), "⌘,");
+        assert_eq!(mac_spelling("cmd-enter"), "⌘↩");
+        assert_eq!(mac_spelling("alt-cmd--"), "⌥⌘-");
+        let ctrl = mac_spelling("ctrl-t");
+        assert_eq!(
+            ctrl,
+            if cfg!(target_os = "macos") {
+                "⌃T"
+            } else {
+                "⌘T"
+            }
+        );
+    }
 }

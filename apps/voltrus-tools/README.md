@@ -12,6 +12,14 @@ standalone Tauri apps in this repository.
 - **Modbus master**, TCP or RTU: register blocks of any area and type, word
   order, polling with automatic reconnect, writes to coils and holding
   registers, latency and error counters.
+- **AI register mapping** (Pro, with a Voltrus sign-in): name a Modbus
+  device and AI finds its register map in the manual; you review every block
+  and where it came from before it is added. **Find register map…** is in a
+  Modbus device's points toolbar and editor (which suggests it while the
+  connection has no blocks), the **New connection** menu and the palette
+  (**Map registers with AI…**). Community and the trial see it with a Pro
+  badge, a lapsed subscription with "Renew to use", Pro from the App Store
+  before signing in with "Sign in to use".
 - **Modbus simulator**: serves a device template (SMA inverter, Schneider
   PM5560, Endress+Hauser flowmeter, ABB analyser, Emerson Daniel flow
   computer, Raritan PDU) or a plain register image of up to 2000 registers,
@@ -299,7 +307,9 @@ standalone Tauri apps in this repository.
   write. Both follow new entries until you scroll back or pause.
 - **Tabs and splits**: watch a device and its simulator side by side, or two
   views of one session. Layout and connections are restored on launch.
-- **Command palette** (⌘K) and 492 colour schemes with live preview.
+- **Command palette** (⌘K) and 492 colour schemes with live preview. Search
+  matches words: every word typed has to start a word of the command (or its
+  keywords), so "ai" finds **Map registers with AI…** first.
 
 Every protocol in this repository is ported: Modbus, MQTT, BACnet, DNP3,
 EtherNet/IP, serial, CAN, S7, NATS, Bluetooth LE, OPC UA, MTConnect, FANUC
@@ -343,7 +353,10 @@ cargo run -p vt-app --release -- --demo points   # welcome, points, trend, traff
                                                  # ble-trend, ble-scan,
                                                  # ble-inspector, can-points,
                                                  # can-trend, can-traffic,
-                                                 # can-inspector, can-editor
+                                                 # can-inspector, can-editor,
+                                                 # new-simulator-small (960 × 600),
+                                                 # new-connection-ai, settings, about,
+                                                 # ai-community, ai-pro, palette-ai
 ```
 
 Demo scenarios use the dark house theme (`light` the light one) whatever the
@@ -351,22 +364,48 @@ system appearance, so screenshots are comparable.
 
 ## Shortcuts
 
+Voltrus Tools has one window, so its "new" commands are about tabs and
+connections. One model, the same in the menu bar, the buttons' tooltips and
+the palette:
+
+| Keys | Command | Also |
+| --- | --- | --- |
+| ⌘T | **New Tab**: pick a saved connection to open, or start a new one or a demo | File menu; the **+** at the end of the tab strip |
+| ⌘N | **New Connection…**: pick the protocol of a new client | File menu; the **+** beside *Devices* |
+| ⇧⌘N | **New Simulator…**: pick the protocol of a new simulator | File menu; the **+** beside *Simulators* |
+| ⌘K (or ⇧⌘P) | **Command Palette**: every command and connection | View menu; *Search and commands* in the sidebar |
+| ⌘, | **Settings…**: appearance, usage ping, account, data folder | App menu |
+| ⌘M | Minimize (macOS) | Window menu, with Zoom |
+
 | Keys | Action |
 | --- | --- |
-| ⌘K | Command palette |
-| ⌘N / ⇧⌘N | New connection / simulator (pick the protocol) |
 | ⌘Enter | Connect or disconnect the focused pane |
 | ⌘1 … ⌘4 | Points, trend, traffic, log |
 | ⌘5 / ⌘R | Device view (an S7 client's PLC) / read it again |
 | ⌘D / ⇧⌘D | Split right / down |
 | ⌘W | Close pane |
 | ⌘B / ⌘I | Sidebar / inspector |
+| ⌃Tab / ⌃⇧Tab (or ⇧⌘] / ⇧⌘[) | Next / previous tab |
 | ↑ ↓ | Move through points |
 | ⌘L | Type in a serial pane's send bar |
 | ↑ ↓ (send bar) | Walk the sends history |
 | ⌃1 … ⌃9 (send bar) | Send a macro |
 
-On Windows and Linux, Ctrl takes ⌘'s place (Ctrl+K, Ctrl+Shift+D…).
+In every text field: ⌥← ⌥→ move by word and ⌘← ⌘→ to the start or end
+(add ⇧ to select), ⌥⌫ or ⌃⌫ deletes the word before the caret, ⌥⌦ the word
+after it, ⌘⌫ everything before it, ⌘A selects all. Words stop at dots and
+colons (`127.0.0.1`, `host:port`); in a password field the word keys act on
+the whole field. On Windows and Linux: Ctrl+← Ctrl+→ by word,
+Ctrl+Backspace and Ctrl+Delete delete a word, Home and End.
+
+Double-clicking the title bar (the empty end of the tab strip, or the
+sidebar's header) does what System Settings › Desktop & Dock › "Double-click
+a window's title bar to" says on macOS (zoom unless set otherwise), and
+maximises or restores on Windows and Linux.
+
+On Windows and Linux, Ctrl takes ⌘'s place (Ctrl+T, Ctrl+K, Ctrl+Shift+D…);
+there is no menu bar, so the palette lists the app menu's commands
+(Settings, About, Quit).
 
 ## Build
 

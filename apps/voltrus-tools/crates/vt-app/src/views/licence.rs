@@ -171,6 +171,11 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         Sheet::Unlock => unlock_text(model),
         Sheet::Upsell(upsell) => upsell_text(model, upsell),
         Sheet::About => about_text(model),
+        Sheet::Settings => (
+            "Settings".into(),
+            format!("Voltrus Tools {}", env!("CARGO_PKG_VERSION")).into(),
+            Vec::new(),
+        ),
     };
     // The trial-ended screen keeps its lead to one line.
     let one_line = sheet == Sheet::Unlock && licensing.licence == Licence::Expired;
@@ -282,31 +287,8 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                 .collect::<Vec<_>>(),
                         )
                         .when_some(account_row(model, cx), |this, row| this.child(row))
-                        .when(sheet == Sheet::About && licensing.pings(), |this| {
-                            let enabled = licensing.ping_enabled;
-                            this.child(
-                                div()
-                                    .id("usage-ping")
-                                    .child(vt_ui::components::checkbox(
-                                        "usage-ping-check",
-                                        enabled,
-                                        "Send anonymous daily usage ping",
-                                        cx.listener(move |model, _, _, cx| {
-                                            model.set_usage_ping(!enabled, cx);
-                                        }),
-                                        cx,
-                                    ))
-                                    .tooltip(|_, cx| {
-                                        Tooltip::view(
-                                            "Once a day: the app version, the system, the build, \
-                                             the plan and a random install id. Nothing about \
-                                             your connections, devices, data or account. Also \
-                                             off with VOLTRUS_NO_PING=1."
-                                                .into(),
-                                            cx,
-                                        )
-                                    }),
-                            )
+                        .when(sheet == Sheet::Settings, |this| {
+                            this.children(settings_body(model, cx))
                         })
                         .when_some(key_entry(model, sheet, cx), |this, entry| this.child(entry)),
                 )
@@ -345,6 +327,150 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                 .child(footer(model, sheet, cx)),
         )
         .into_any_element()
+}
+
+/// The Settings sheet above the account row: appearance and themes, the
+/// usage ping (sold builds) and the data folder.
+fn settings_body(model: &AppModel, cx: &mut Context<AppModel>) -> Vec<AnyElement> {
+    use vt_app_core::Appearance;
+    use vt_ui::components::{Segment, checkbox, segmented};
+
+    let theme = theme(cx).clone();
+    let ui = &model.workspace.ui;
+    let group = |title: &'static str, cx: &App| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(SPACE_4)
+            .child(section_label(title, cx))
+    };
+    let caption = |text: SharedString| {
+        div()
+            .text_size(FONT_SMALL)
+            .text_color(theme.fg_muted)
+            .child(text)
+    };
+    let mut parts = Vec::new();
+
+    let appearance = ui.appearance;
+    let segments = [
+        ("System", Appearance::System),
+        ("Light", Appearance::Light),
+        ("Dark", Appearance::Dark),
+    ]
+    .into_iter()
+    .map(|(label, option)| {
+        Segment::new(
+            label,
+            appearance == option,
+            cx.listener(move |model, _, window, cx| model.set_appearance(option, window, cx)),
+        )
+    })
+    .collect();
+    parts.push(
+        group("Appearance", cx)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(SPACE_5)
+                    .child(segmented("settings-appearance", segments, cx))
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("settings-theme", "Choose theme…")
+                            .icon(Icon::Palette)
+                            .on_click(cx.listener(|model, _, window, cx| {
+                                model.close_licence_sheet(window, cx);
+                                model.open_palette(crate::model::palette::Mode::Themes, window, cx);
+                            })),
+                    ),
+            )
+            .child(caption(
+                format!(
+                    "Dark theme: {} · Light theme: {}",
+                    ui.dark_theme, ui.light_theme
+                )
+                .into(),
+            ))
+            .into_any_element(),
+    );
+
+    if model.licensing.pings() {
+        let enabled = model.licensing.ping_enabled;
+        parts.push(
+            group("Privacy", cx)
+                .child(
+                    div()
+                        .id("usage-ping")
+                        .child(checkbox(
+                            "usage-ping-check",
+                            enabled,
+                            "Send anonymous daily usage ping",
+                            cx.listener(move |model, _, _, cx| {
+                                model.set_usage_ping(!enabled, cx);
+                            }),
+                            cx,
+                        ))
+                        .tooltip(|_, cx| {
+                            Tooltip::view(
+                                "Once a day: the app version, the system, the build, the plan \
+                                 and a random install id. Nothing about your connections, \
+                                 devices, data or account. Also off with VOLTRUS_NO_PING=1."
+                                    .into(),
+                                cx,
+                            )
+                        }),
+                )
+                .into_any_element(),
+        );
+    }
+
+    let folder: Option<std::path::PathBuf> = model.data_folder();
+    let reveal = if cfg!(target_os = "macos") {
+        "Show in Finder"
+    } else if cfg!(target_os = "windows") {
+        "Show in Explorer"
+    } else {
+        "Open folder"
+    };
+    parts.push(
+        group("Data", cx)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(SPACE_5)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_family(MONO)
+                            .text_size(FONT_SMALL)
+                            .text_color(theme.fg_muted)
+                            .child(truncated_with_tooltip(
+                                "settings-folder",
+                                match &folder {
+                                    Some(folder) => folder.display().to_string(),
+                                    None => "Not saved this session".to_owned(),
+                                },
+                            )),
+                    )
+                    .when_some(folder, |this, folder| {
+                        this.child(
+                            Button::new("settings-reveal", reveal)
+                                .icon(Icon::Folder)
+                                .on_click(move |_, _, cx| cx.reveal_path(&folder)),
+                        )
+                    }),
+            )
+            .child(caption(
+                "Saved connections, layout and settings. Passwords are kept in the system's \
+                 vault, not in this folder."
+                    .into(),
+            ))
+            .into_any_element(),
+    );
+    parts
 }
 
 /// Sold builds: the Voltrus account, with Sign in or Sign out.
@@ -1020,6 +1146,13 @@ fn about_text(model: &AppModel) -> (SharedString, SharedString, Vec<Part>) {
 fn footer(model: &AppModel, sheet: Sheet, cx: &mut Context<AppModel>) -> AnyElement {
     let theme = theme(cx).clone();
     let licensing = &model.licensing;
+    if sheet == Sheet::Settings {
+        let done = Button::new("licence-done", "Done")
+            .primary()
+            .on_click(cx.listener(|model, _, window, cx| model.close_licence_sheet(window, cx)));
+        let buttons = vec![div().flex_1().into_any_element(), done.into_any_element()];
+        return footer_frame(buttons, None, sheet, licensing.licence, &theme, cx);
+    }
     if matches!(sheet, Sheet::Upsell(_)) {
         let mut buttons = vec![div().flex_1().into_any_element()];
         buttons.extend(upsell_buttons(model, "licence-upsell", cx));

@@ -43,6 +43,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
     let row_count = palette::rows(&entries, mode, &query).len();
     let scope = match mode {
         Mode::Commands => "Commands",
+        Mode::Open => "New tab",
         Mode::Themes => "Themes",
     };
 
@@ -167,6 +168,14 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                     ))
                                 },
                             )
+                            // What AI register mapping needs here: Pro, a sign-in, a renewal.
+                            .when(entry.command == Command::FindRegisterMap, |this| {
+                                this.children(super::register_map::access_note(
+                                    "palette-ai",
+                                    model.ai_access(),
+                                    cx,
+                                ))
+                            })
                             .when(!entry.detail.is_empty(), |this| {
                                 this.child(
                                     div()
@@ -202,6 +211,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         .flex()
         .justify_center()
         .pt(px(96.0))
+        .pb(SPACE_8)
         .bg(hsla(0.0, 0.0, 0.0, if theme.dark { 0.45 } else { 0.2 }))
         .on_mouse_down(
             MouseButton::Left,
@@ -215,6 +225,8 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                 .flex_col()
                 .w(px(600.0))
                 .h(px(470.0))
+                // A short window shortens the list rather than cut it off.
+                .max_h_full()
                 .rounded(RADIUS_XL)
                 .bg(theme.elevated)
                 .border_1()
@@ -245,7 +257,22 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                 .child(scope),
                         ),
                 )
-                .child(div().flex_1().min_h_0().py(SPACE_2).child(list))
+                .child(div().flex_1().min_h_0().py(SPACE_2).map(|this| {
+                    if count == 0 && !query.trim().is_empty() {
+                        this.child(
+                            div()
+                                .id("palette-no-results")
+                                .flex()
+                                .items_center()
+                                .h(ROW)
+                                .px(SPACE_8)
+                                .text_color(theme.fg_dim)
+                                .child(format!("No results for “{}”", query.trim())),
+                        )
+                    } else {
+                        this.child(list)
+                    }
+                }))
                 .child(
                     div()
                         .flex()
@@ -287,7 +314,10 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                 .child("Close"),
                         )
                         .child(div().flex_1())
-                        .child(format!("{count} results")),
+                        .child(match count {
+                            1 => "1 result".to_owned(),
+                            count => format!("{count} results"),
+                        }),
                 ),
         )
         .into_any_element()

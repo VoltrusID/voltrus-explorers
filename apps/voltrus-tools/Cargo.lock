@@ -9232,10 +9232,12 @@ dependencies = [
 
 [[package]]
 name = "vt-app"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "async-channel 2.5.0",
  "chrono",
+ "core-foundation 0.10.0",
+ "core-foundation-sys",
  "embed-resource",
  "gpui",
  "tempfile",
@@ -9249,7 +9251,7 @@ dependencies = [
 
 [[package]]
 name = "vt-app-core"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "dirs 7.0.0",
  "regex",
@@ -9262,7 +9264,7 @@ dependencies = [
 
 [[package]]
 name = "vt-engine"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "async-channel 2.5.0",
  "async-nats",
@@ -9300,7 +9302,7 @@ dependencies = [
 
 [[package]]
 name = "vt-protocol"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -9308,7 +9310,7 @@ dependencies = [
 
 [[package]]
 name = "vt-store"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -9326,7 +9328,7 @@ dependencies = [
 
 [[package]]
 name = "vt-ui"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "gpui",
  "unicode-segmentation",

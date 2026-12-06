@@ -255,6 +255,9 @@ pub enum Sheet {
     Upsell(Upsell),
     /// Version, licence state and the software licence.
     About,
+    /// Settings (⌘,): appearance, the usage ping, the Voltrus account and
+    /// the data folder.
+    Settings,
 }
 
 /// How often a running app asks the Voltrus account again.
@@ -557,6 +560,14 @@ impl Licensing {
 
     /// Show cloud services for `user` without asking anyone (demo
     /// screenshots): `cloud` on, or lapsed.
+    /// Demo runs: a sold copy on Community, signed out, so the screenshots
+    /// show the Pro badges.
+    pub(crate) fn preview_community(&mut self) {
+        self.preview = true;
+        self.user = None;
+        self.cloud = false;
+    }
+
     pub(crate) fn preview_cloud(&mut self, user: AccountState, cloud: bool) {
         self.preview = true;
         self.user = Some(user);

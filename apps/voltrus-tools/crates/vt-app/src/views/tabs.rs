@@ -8,8 +8,8 @@ use vt_ui::components::{IconButton, status_dot, truncated_with_tooltip};
 use vt_ui::theme::*;
 
 use super::{caption, state_color};
+use crate::actions::{NewTab, tip};
 use crate::model::AppModel;
-use crate::model::palette::Mode;
 
 /// Tabs share one title width, like a browser's.
 const TAB_TITLE: f32 = 150.0;
@@ -136,13 +136,14 @@ pub fn render(model: &AppModel, window: &Window, cx: &mut Context<AppModel>) -> 
                 .overflow_x_scroll()
                 .children(tabs)
                 .child(
+                    // File › New Tab (⌘T): the same command, the same picker.
                     IconButton::new("open", Icon::Plus)
-                        .tooltip("Open a connection  ⌘K")
-                        .on_click(cx.listener(|model, _, window, cx| {
-                            model.open_palette(Mode::Commands, window, cx);
-                        })),
+                        .tooltip(tip("New tab", &NewTab))
+                        .on_click(cx.listener(|model, _, window, cx| model.new_tab(window, cx))),
                 )
-                .when(caption::DRAWN, |this| this.child(caption::drag_area())),
+                // Drags the window; a double-click zooms it (or what the
+                // system's setting says).
+                .child(caption::drag_area()),
         )
         .when(active.is_some(), |this| {
             this.child(

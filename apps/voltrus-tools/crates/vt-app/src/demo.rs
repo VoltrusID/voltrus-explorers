@@ -6,8 +6,12 @@ use std::time::Duration;
 use gpui::{Context, Window};
 use vt_app_core::{Appearance, ConnectionId, PaneId, PaneView};
 
+use vt_protocol::Role;
+use vt_store::Licence;
+
 use crate::model::AppModel;
 use crate::model::editor::EditorKind;
+use crate::model::licence::Sheet;
 use crate::model::palette::Mode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +104,23 @@ pub enum Scenario {
     HistorianEditor,
     /// Community's limit: a fourth tag asks for Pro.
     HistorianUpsell,
+    /// The "New simulator" menu in the smallest window (960 × 600): it keeps
+    /// inside the window and scrolls.
+    NewSimulatorSmall,
+    /// Community: the "New connection" menu with "Map registers with AI…"
+    /// and its Pro badge.
+    NewConnectionAi,
+    /// The Settings sheet (⌘,).
+    Settings,
+    /// The About sheet, with the app's mark.
+    About,
+    /// Community: a new Modbus connection's editor suggesting the AI
+    /// register map, with the Pro badge.
+    AiCommunity,
+    /// A subscriber: "Find register map…" in a Modbus device's points.
+    AiPro,
+    /// Community: the palette searched for "ai".
+    PaletteAi,
 }
 
 impl Scenario {
@@ -179,7 +200,20 @@ impl Scenario {
         "historian-compare",
         "historian-editor",
         "historian-upsell",
+        "new-simulator-small",
+        "new-connection-ai",
+        "settings",
+        "about",
+        "ai-community",
+        "ai-pro",
+        "palette-ai",
     ];
+
+    /// The window size the scenario is captured at, when not the usual
+    /// 1440 × 900.
+    pub fn window_size(self) -> Option<(f32, f32)> {
+        (self == Self::NewSimulatorSmall).then_some((960.0, 600.0))
+    }
 
     pub fn parse(name: &str) -> Option<Self> {
         Some(match name {
@@ -258,6 +292,13 @@ impl Scenario {
             "historian-compare" => Self::HistorianCompare,
             "historian-editor" => Self::HistorianEditor,
             "historian-upsell" => Self::HistorianUpsell,
+            "new-simulator-small" => Self::NewSimulatorSmall,
+            "new-connection-ai" => Self::NewConnectionAi,
+            "settings" => Self::Settings,
+            "about" => Self::About,
+            "ai-community" => Self::AiCommunity,
+            "ai-pro" => Self::AiPro,
+            "palette-ai" => Self::PaletteAi,
             _ => return None,
         })
     }
@@ -374,6 +415,54 @@ pub fn apply(
         | Scenario::HistorianCompare
         | Scenario::HistorianEditor
         | Scenario::HistorianUpsell => historian(model, scenario, window, cx),
+        Scenario::NewSimulatorSmall => {
+            model.start_demo_plant(cx);
+            model.workspace.ui.inspector_open = false;
+            model.open_new_menu(Role::Simulator, model.new_menu_anchor(), cx);
+        }
+        Scenario::NewConnectionAi => {
+            model.licensing.preview_community();
+            model.apply_licence(Licence::Expired, cx);
+            model.close_licence_sheet(window, cx);
+            model.open_new_menu(Role::Client, model.new_menu_anchor(), cx);
+        }
+        Scenario::Settings => {
+            model.licensing.preview_cloud(preview_user(), true);
+            model.apply_licence(
+                Licence::Pro {
+                    expires_at: None,
+                    source: vt_store::ProSource::Console,
+                    grace: false,
+                },
+                cx,
+            );
+            model.open_licence_sheet(Sheet::Settings, cx);
+        }
+        Scenario::About => model.open_licence_sheet(Sheet::About, cx),
+        Scenario::AiCommunity => {
+            model.licensing.preview_community();
+            model.apply_licence(Licence::Expired, cx);
+            model.close_licence_sheet(window, cx);
+            model.open_editor(EditorKind::Master, None, window, cx);
+        }
+        Scenario::AiPro => {
+            model.licensing.preview_cloud(preview_user(), true);
+            model.workspace.ai_consent = vt_store::ai::CONSENT_VERSION;
+            model.start_demo_plant(cx);
+            model.workspace.ui.inspector_open = false;
+        }
+        Scenario::PaletteAi => {
+            model.licensing.preview_community();
+            model.apply_licence(Licence::Expired, cx);
+            model.close_licence_sheet(window, cx);
+            model.start_demo_plant(cx);
+            model.workspace.ui.inspector_open = false;
+            model.open_palette(Mode::Commands, window, cx);
+            let input = model.palette_mut().map(|palette| palette.input.clone());
+            if let Some(input) = input {
+                input.update(cx, |input, cx| input.set_text("ai", cx));
+            }
+        }
         Scenario::Palette => {
             model.start_demo_plant(cx);
             model.workspace.ui.inspector_open = false;
@@ -577,7 +666,7 @@ fn historian(
         }
         Scenario::HistorianUpsell => {
             model.open_licence_sheet(
-                crate::model::licence::Sheet::Upsell(crate::model::licence::Upsell::Historian(
+                Sheet::Upsell(crate::model::licence::Upsell::Historian(
                     crate::model::historian::HistorianLimit::Tags,
                 )),
                 cx,
@@ -1490,6 +1579,15 @@ fn synced(model: &mut AppModel, scenario: Scenario, cx: &mut Context<AppModel>) 
     model.sync.synced_at = Some(1);
     // The menu of a connection this account made: share it with a team.
     model.open_connection_menu(boiler, gpui::point(gpui::px(150.0), gpui::px(160.0)), cx);
+}
+
+/// The signed-in account the previews show; nothing is sent.
+fn preview_user() -> vt_store::account::AccountState {
+    vt_store::account::AccountState {
+        email: "you@example.com".to_owned(),
+        user_id: "u1".to_owned(),
+        ..vt_store::account::AccountState::default()
+    }
 }
 
 /// A power meter's Modbus editor on the AI register map, answered from the

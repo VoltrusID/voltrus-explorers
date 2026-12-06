@@ -1,8 +1,12 @@
-//! The "+" menu: pick the protocol of a new client or simulator.
+//! The sidebar's "+" menus (⌘N, ⇧⌘N): pick the protocol of a new client or
+//! simulator. The list keeps inside the window and scrolls.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, ElementId, FontWeight, MouseButton, anchored, div, point, px};
+use gpui::{
+    AnyElement, Context, ElementId, FontWeight, MouseButton, Window, anchored, div, point, px,
+};
 use vt_protocol::{Protocol, Role};
+use vt_ui::Icon;
 use vt_ui::components::{protocol_badge, section_label};
 use vt_ui::theme::*;
 
@@ -11,7 +15,7 @@ use crate::model::cnc::is_beta;
 use crate::model::editor::EditorKind;
 use crate::model::{AppModel, Overlay};
 
-pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
+pub fn render(model: &AppModel, window: &Window, cx: &mut Context<AppModel>) -> AnyElement {
     let theme = theme(cx).clone();
     let Overlay::NewMenu { role, at } = model.overlay else {
         return div().into_any_element();
@@ -76,6 +80,53 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                 )
         })
         .collect::<Vec<_>>();
+    // New connections: the AI register map, for a Modbus device whose
+    // registers aren't known yet.
+    let access = model.ai_access();
+    let find_map = (role == Role::Client && access.shown()).then(|| {
+        div()
+            .id("new-menu-register-map")
+            .flex()
+            .items_center()
+            .gap(SPACE_5)
+            .px(SPACE_4)
+            .py(SPACE_3)
+            .rounded(RADIUS_MD)
+            .cursor_pointer()
+            .hover(|style| style.bg(theme.hover))
+            .on_click(cx.listener(|model, _, window, cx| {
+                model.close_overlay(window, cx);
+                model.find_register_map_here(window, cx);
+            }))
+            .child(protocol_badge(Icon::Sparkles, theme.accent, px(28.0)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(SPACE_3)
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child("Find Modbus register map…"),
+                            )
+                            .children(super::register_map::access_note("new-menu-ai", access, cx)),
+                    )
+                    .child(
+                        div()
+                            .text_size(FONT_SMALL)
+                            .text_color(theme.fg_muted)
+                            .child("Name the device; AI finds its registers in the manual"),
+                    ),
+            )
+    });
+    let gap = SPACE_3;
+    let fit = vt_ui::popover::fit(at.y, gap, window.viewport_size().height, SPACE_4);
 
     div()
         .absolute()
@@ -88,15 +139,18 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         .child(
             anchored()
                 .position(at)
-                .offset(point(px(0.0), SPACE_3))
+                .anchor(fit.corner(false))
+                .offset(point(px(0.0), fit.offset_y(gap)))
                 .snap_to_window_with_margin(SPACE_4)
                 .child(
                     div()
+                        // Interaction tests find the menu by this (a no-op outside them).
+                        .debug_selector(|| "new-menu".to_owned())
                         .id("new-menu")
                         .flex()
                         .flex_col()
-                        .gap(SPACE_1)
                         .w(px(340.0))
+                        .max_h(fit.max_height)
                         .p(SPACE_3)
                         .rounded(RADIUS_LG)
                         .bg(theme.elevated)
@@ -104,14 +158,30 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                         .border_color(theme.border_strong)
                         .shadow(theme.shadow(Elevation::Popover))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(div().px(SPACE_4).py(SPACE_2).child(section_label(
+                        .child(div().flex_none().px(SPACE_4).py(SPACE_2).child(section_label(
                             match role {
                                 Role::Client => "New connection",
                                 Role::Simulator => "New simulator",
                             },
                             cx,
                         )))
-                        .children(items),
+                        .child(
+                            div()
+                                .id("new-menu-items")
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_h_0()
+                                .gap(SPACE_1)
+                                .overflow_y_scroll()
+                                .children(items)
+                                .when_some(find_map, |this, row| {
+                                    this.child(
+                                        div().flex_none().mx(SPACE_4).my(SPACE_2).h(px(1.0)).bg(theme.border),
+                                    )
+                                    .child(row)
+                                }),
+                        ),
                 ),
         )
         .into_any_element()

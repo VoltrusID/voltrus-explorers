@@ -133,6 +133,12 @@ impl Render for AppModel {
             .on_action(cx.listener(|model, _: &ChooseTheme, window, cx| {
                 model.open_palette(Mode::Themes, window, cx);
             }))
+            .on_action(cx.listener(|model, _: &NewTab, window, cx| model.new_tab(window, cx)))
+            .on_action(cx.listener(|model, _: &ShowSettings, _, cx| {
+                model.open_licence_sheet(crate::model::licence::Sheet::Settings, cx);
+            }))
+            .on_action(cx.listener(|_, _: &Minimize, window, _| window.minimize_window()))
+            .on_action(cx.listener(|_, _: &Zoom, window, _| window.zoom_window()))
             .on_action(cx.listener(|model, _: &NewConnection, _, cx| {
                 model.open_new_menu(Role::Client, model.new_menu_anchor(), cx);
             }))
@@ -236,9 +242,11 @@ impl Render for AppModel {
                 Overlay::None => this,
                 Overlay::Palette(_) => this.child(palette::render(self, cx)),
                 Overlay::Editor(_) => this.child(editor::render(self, cx)),
-                Overlay::NewMenu { .. } => this.child(new_menu::render(self, cx)),
-                Overlay::PaneMenu { .. } => this.child(pane::menu(self, cx)),
-                Overlay::ConnectionMenu { .. } => this.child(connection_menu::render(self, cx)),
+                Overlay::NewMenu { .. } => this.child(new_menu::render(self, window, cx)),
+                Overlay::PaneMenu { .. } => this.child(pane::menu(self, window, cx)),
+                Overlay::ConnectionMenu { .. } => {
+                    this.child(connection_menu::render(self, window, cx))
+                }
             })
             // Above every overlay: a refused command can come from any of them.
             .child(licence::render(self, cx))

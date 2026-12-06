@@ -8,7 +8,7 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ClickEvent, Div, Element, ElementId, EmptyView,
     FontWeight, GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, ShapedLine,
-    SharedString, Stateful, Style, TextAlign, TextStyle, Window, div, point, px, rgb, size,
+    SharedString, Stateful, Style, TextAlign, TextStyle, Window, div, img, point, px, size,
     transparent_black,
 };
 
@@ -544,23 +544,23 @@ pub fn protocol_badge(glyph: Icon, color: Hsla, size: Pixels) -> impl IntoElemen
 
 /// Voltrus brand green (the logo's stroke).
 pub const BRAND_GREEN: u32 = 0x00e676;
-/// The logo tile's background, as on the app icon.
-pub const BRAND_TILE: u32 = 0x0b0b0d;
 
-/// The Voltrus logo: the green mark on its dark tile, `size` square. Brand
-/// colours are fixed so the logo reads the same in light and dark themes.
+/// The Voltrus Tools mark: the app icon's plate tile (the Voltrus icon
+/// family, direction A), `size` square. Below 32 pt it takes the small
+/// variant (bigger plate, no V-cut detail), as the icon's small slots do.
+/// Brand colours are fixed so the mark reads the same in light and dark
+/// themes.
 pub fn brand_mark(size: Pixels) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(size)
-        .rounded(size * 0.22)
-        .bg(rgb(BRAND_TILE))
-        .border_1()
-        .border_color(gpui::white().alpha(0.08))
-        .child(icon(Icon::Voltrus, size * 0.72, rgb(BRAND_GREEN).into()))
+    img(brand_mark_asset(size)).flex_none().size(size)
+}
+
+/// The bundled image `brand_mark` draws at `size`.
+pub fn brand_mark_asset(size: Pixels) -> &'static str {
+    if size < px(32.0) {
+        "brand/voltrus-tools-small.png"
+    } else {
+        "brand/voltrus-tools.png"
+    }
 }
 
 /// A small uppercase heading over a group of controls.
@@ -835,4 +835,24 @@ pub fn empty_state(
 /// A 1px rule.
 pub fn divider(cx: &App) -> impl IntoElement {
     div().flex_none().h(px(1.0)).w_full().bg(theme(cx).border)
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{AssetSource, px};
+
+    use super::brand_mark_asset;
+    use crate::Assets;
+
+    #[test]
+    fn the_brand_mark_is_the_bundled_plate_icon() {
+        let small = brand_mark_asset(px(28.0));
+        let large = brand_mark_asset(px(48.0));
+        assert_eq!(small, "brand/voltrus-tools-small.png");
+        assert_eq!(large, "brand/voltrus-tools.png");
+        for path in [small, large] {
+            let bytes = Assets.load(path).ok().flatten().expect("bundled");
+            assert!(bytes.starts_with(b"\x89PNG"), "{path} is a PNG");
+        }
+    }
 }

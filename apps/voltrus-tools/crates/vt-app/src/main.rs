@@ -132,7 +132,10 @@ fn main() -> ExitCode {
             }
         };
 
-        let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);
+        let (width, height) = demo
+            .and_then(demo::Scenario::window_size)
+            .unwrap_or((1440.0, 900.0));
+        let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
