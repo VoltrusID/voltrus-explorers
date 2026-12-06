@@ -4,6 +4,7 @@
 pub mod cloud;
 pub mod forms;
 pub mod handoff;
+pub mod remote;
 mod layout;
 pub mod search;
 pub mod secrets;
