@@ -14,9 +14,15 @@ standalone Tauri apps in this repository.
   registers, latency and error counters.
 - **Modbus simulator**: serves a device template (SMA inverter, Schneider
   PM5560, Endress+Hauser flowmeter, ABB analyser, Emerson Daniel flow
-  computer, Raritan PDU) or a plain register image of up to 2000 registers.
-  Template values drift realistically; a value set from the app or written by
-  any master is held until released.
+  computer, Raritan PDU) or a plain register image of up to 2000 registers,
+  over TCP or as a Modbus RTU slave on a real serial port (a USB-RS485
+  adapter on the bus a PLC or HMI polls: port, baud, parity, stop bits and
+  unit ID). Template values drift realistically; a value set from the app or
+  written by any master is held until released. On RTU it frames by length
+  and CRC with the 3.5-character silence as the frame boundary, answers only
+  its unit (broadcast writes are applied, other units' requests and replies
+  are passed over), waits t3.5 before replying and ignores an adapter's echo;
+  the traffic view shows every frame on the line in hex.
 - **MQTT client** (on `mt-mqtt`): host and port, client id, username and
   password, TLS against the system's trust store, keep-alive, wildcard
   subscriptions with QoS. Every concrete topic becomes a point: a number,
@@ -122,7 +128,8 @@ standalone Tauri apps in this repository.
   [docs/windows.md](docs/windows.md#serial-simulator-and-demo)),
   printing its drifting values as `key=value` or CSV lines. It answers
   `HELP`, `READ`, `SET <name> <value>` (held until `RELEASE`) and
-  `RATE <ms>`; a value set from the app is held too.
+  `RATE <ms>`; a value set from the app is held too. A device that speaks
+  Modbus RTU on a real port is the Modbus simulator's RTU option.
 - **CAN client** (on `mt-can`): watches a CAN or CAN FD bus through an SLCAN
   adapter on a serial port (CANable, CANUSB, USBtin), a gs_usb/candleLight USB
   adapter (driven from user space, no driver needed) or, on Linux, a SocketCAN
@@ -141,14 +148,19 @@ standalone Tauri apps in this repository.
   DBC's commands one click away; writing a signal point encodes its message
   (the other signals keep their last values) and sends it.
 - **CAN bus simulator** (`mt-can`'s): plays a diesel genset on a virtual bus
-  inside the app: a J1939 engine ECU (EEC1, ET1, oil pressure, engine hours,
-  DM1), a generator controller, a cooling pump drive, a CANopen I/O node with
+  inside the app, or on a real bus through an SLCAN or gs_usb adapter (bit
+  rate and CAN FD data rate selectable) or, on Linux, a SocketCAN interface:
+  a J1939 engine ECU (EEC1, ET1, oil pressure, engine hours, DM1), a
+  generator controller, a cooling pump drive, a CANopen I/O node with
   heartbeat and SDO answers, OBD-II answers on 7E8 and a 64-byte CAN FD
-  battery pack frame. Its DBC is bundled, so a client decodes it in one
-  click. Its controls (engine running, throttle, breaker, pump, a coolant
-  fault, message rate, the FD frame) act at once, and `ThrottleCommand` or
-  `PumpCommand` frames from a client move it too; its traffic view shows
-  every frame on the bus.
+  battery pack frame (on an adapter only with a CAN FD data rate). Its DBC is
+  bundled, so a client decodes it in one click. Its controls (engine running,
+  throttle, breaker, pump, a coolant fault, message rate, the FD frame) act at
+  once, and `ThrottleCommand` or `PumpCommand` frames from a client or a real
+  node move it too; its traffic view shows every frame it sends and receives.
+  On a real bus it is a node like any ECU: never listen-only, so it
+  acknowledges frames; a missing or unplugged adapter is retried and the
+  controls carry over.
 - **Siemens S7 client** (on `mt-s7`, ISO-on-TCP): host and port, rack and
   slot (with S7-1200/1500, S7-300 and S7-400 presets) and the PDU size to
   ask for. Tags are addresses as engineers write them (`DB1.DBD0`,

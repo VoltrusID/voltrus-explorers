@@ -41,6 +41,8 @@
 
 pub mod client;
 mod link;
+#[cfg(feature = "serial")]
+pub mod rtu;
 pub mod server;
 pub mod simulator;
 pub mod types;
@@ -49,7 +51,9 @@ pub mod types;
 pub use client::ModbusClient;
 pub use server::{SlaveHandles, SlaveState, start_slave_server};
 #[cfg(feature = "serial")]
-pub use server::start_slave_server_rtu;
+pub use rtu::{RtuFrameKind, RtuFrameLog, RtuTiming};
+#[cfg(feature = "serial")]
+pub use server::{RtuSlaveConfig, RtuSlaveHandles, start_rtu_slave, start_slave_server_rtu};
 #[cfg(all(feature = "serial", unix))]
 pub use server::start_slave_server_rtu_virtual;
 pub use simulator::{

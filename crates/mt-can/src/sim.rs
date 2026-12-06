@@ -6,10 +6,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinHandle;
 
 use crate::bus::{BusEvent, CanHandle, CanSender, VirtualBus};
+use crate::error::CanError;
 use crate::dbc::{Dbc, encode_message};
 use crate::frame::CanFrame;
 
@@ -347,8 +348,19 @@ impl Simulator {
     pub fn start_on(mut handle: CanHandle) -> Simulator {
         let events = handle.take_events().expect("fresh handle");
         let state = Arc::new(Mutex::new(SimState::default()));
-        let task = tokio::spawn(run(handle.sender(), events, state.clone()));
+        let task = tokio::spawn(run(handle.sender(), events, state.clone(), None));
         Simulator { state, task, handle: Some(handle) }
+    }
+
+    /// Runs the simulator on an open bus and passes on everything the bus reports: the frames it sends (`Tx`), the
+    /// frames other nodes send (`Rx`), errors, bus status and the bus closing. On a real adapter this is the only
+    /// way to see the bus, since the adapter cannot be opened a second time.
+    pub fn start_tapped(mut handle: CanHandle) -> (Simulator, mpsc::UnboundedReceiver<BusEvent>) {
+        let events = handle.take_events().expect("fresh handle");
+        let state = Arc::new(Mutex::new(SimState::default()));
+        let (tap, tapped) = mpsc::unbounded_channel();
+        let task = tokio::spawn(run(handle.sender(), events, state.clone(), Some(tap)));
+        (Simulator { state, task, handle: Some(handle) }, tapped)
     }
 
     pub async fn state(&self) -> SimState {
@@ -422,7 +434,12 @@ impl Schedule {
     }
 }
 
-async fn run(tx: CanSender, mut events: tokio::sync::mpsc::UnboundedReceiver<BusEvent>, state: Arc<Mutex<SimState>>) {
+async fn run(
+    tx: CanSender,
+    mut events: mpsc::UnboundedReceiver<BusEvent>,
+    state: Arc<Mutex<SimState>>,
+    tap: Option<mpsc::UnboundedSender<BusEvent>>,
+) {
     let dbc = Dbc::parse(SIM_DBC).expect("built-in DBC parses");
     let mut sched: Vec<Schedule> = dbc
         .messages
@@ -445,6 +462,7 @@ async fn run(tx: CanSender, mut events: tokio::sync::mpsc::UnboundedReceiver<Bus
     loop {
         tokio::select! {
             ev = events.recv() => match ev {
+                Some(ev) if tap.as_ref().is_some_and(|tap| tap.send(ev.clone()).is_err()) => break,
                 Some(BusEvent::Frame(f)) => {
                     if let Some(reply) = handle_rx(&dbc, &f.frame, &state).await {
                         let _ = tx.send(reply).await;
@@ -473,8 +491,16 @@ async fn run(tx: CanSender, mut events: tokio::sync::mpsc::UnboundedReceiver<Bus
                     s.sent += out.len() as u64;
                 }
                 for f in out {
-                    if tx.send(f).await.is_err() {
-                        return;
+                    if let Err(e) = tx.send(f).await {
+                        if tx.is_closed() || matches!(e, CanError::Closed) {
+                            return;
+                        }
+                        // A real bus refuses frames for a while (nobody acknowledges, bus off, a full queue): say so
+                        // and try again on the next tick rather than stop.
+                        if let Some(tap) = &tap {
+                            let _ = tap.send(BusEvent::Error(format!("Sending failed: {e}")));
+                        }
+                        break;
                     }
                 }
             }
@@ -711,6 +737,66 @@ mod tests {
         assert!(d.message(0x0CF0_0400, true).is_some());
         assert_eq!(d.message(0x18FE_EE00, true).unwrap().name, "ET1");
         assert_eq!(d.message_by_name("PumpDrive").unwrap().cycle_ms, Some(50));
+    }
+
+    /// The tap sees both sides of the bus: what the genset sends and what other nodes send it.
+    #[tokio::test]
+    async fn the_tap_sees_both_directions() {
+        let bus = VirtualBus::new();
+        let (sim, mut tap) = Simulator::start_tapped(bus.attach());
+        let me = bus.attach();
+        let dbc = Dbc::parse(SIM_DBC).unwrap();
+        let thr = dbc.message_by_name("ThrottleCommand").unwrap();
+        let data = encode_message(thr, &[("Throttle".to_string(), 55.0)].into_iter().collect(), None).unwrap();
+        me.send(CanFrame::new(thr.id, &data).unwrap()).await.unwrap();
+        let (mut tx, mut rx) = (false, false);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while tokio::time::Instant::now() < deadline && !(tx && rx) {
+            let Ok(Some(BusEvent::Frame(f))) = tokio::time::timeout(Duration::from_millis(500), tap.recv()).await else { continue };
+            match f.dir {
+                Direction::Tx => tx |= f.frame.extended && f.frame.id == 0x0CF0_0400,
+                Direction::Rx => rx |= f.frame.id == thr.id,
+            }
+        }
+        assert!(tx && rx, "tx {tx} rx {rx}");
+        assert_eq!(sim.state().await.throttle, 55.0);
+        sim.stop().await;
+    }
+
+    /// On a SocketCAN interface (the host's vcan0, when it is up) another program's frames drive the genset and its
+    /// frames reach that program: what a real node on a real bus sees.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn plays_on_socketcan_for_other_programs() {
+        let up = std::fs::read_to_string("/sys/class/net/vcan0/flags")
+            .ok()
+            .and_then(|flags| u32::from_str_radix(flags.trim().trim_start_matches("0x"), 16).ok())
+            .is_some_and(|flags| flags & 1 != 0);
+        if !up {
+            eprintln!("skipped: no vcan0 that is up");
+            return;
+        }
+        let cfg = crate::bus::InterfaceConfig::Socketcan { ifname: "vcan0".into() };
+        let vbus = VirtualBus::new();
+        let (sim, _tap) = Simulator::start_tapped(crate::bus::open(&cfg, &vbus).await.unwrap());
+        let mut node = crate::bus::open(&cfg, &vbus).await.unwrap();
+        let mut ev = node.take_events().unwrap();
+        let dbc = Dbc::parse(SIM_DBC).unwrap();
+        let pump = dbc.message_by_name("PumpCommand").unwrap();
+        let values = [("Enable".to_string(), 1.0), ("SpeedSetpoint".to_string(), 1200.0)].into_iter().collect();
+        let data = encode_message(pump, &values, None).unwrap();
+        node.send(CanFrame::new(pump.id, &data).unwrap()).await.unwrap();
+        let mut seen_eec1 = false;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while tokio::time::Instant::now() < deadline && !seen_eec1 {
+            let Ok(Some(BusEvent::Frame(f))) = tokio::time::timeout(Duration::from_millis(500), ev.recv()).await else { continue };
+            seen_eec1 |= f.dir == Direction::Rx && f.frame.extended && f.frame.id == 0x0CF0_0400;
+        }
+        assert!(seen_eec1, "the genset's EEC1 reached the other socket");
+        let state = sim.state().await;
+        assert!(state.pump_enabled && state.pump_setpoint == 1200.0, "{state:?}");
+        sim.stop().await;
+        node.close().await;
     }
 
     #[tokio::test]

@@ -385,7 +385,7 @@ impl AppModel {
             return;
         };
         match editor.kind {
-            EditorKind::SerialMonitor | EditorKind::Master => {
+            EditorKind::SerialMonitor | EditorKind::Master | EditorKind::Slave => {
                 let task = cx.spawn(async move |this, cx| {
                     loop {
                         if this
@@ -417,7 +417,9 @@ impl AppModel {
         };
         let wants = match editor.kind {
             EditorKind::SerialMonitor => true,
-            EditorKind::Master => editor.transport == vt_app_core::forms::Transport::Rtu,
+            EditorKind::Master | EditorKind::Slave => {
+                editor.transport == vt_app_core::forms::Transport::Rtu
+            }
             _ => false,
         };
         if !wants || editor.serial.request.is_some() {
@@ -485,7 +487,7 @@ impl AppModel {
         };
         editor.error = None;
         let field = match editor.kind {
-            EditorKind::Master => editor.serial_port.clone(),
+            EditorKind::Master | EditorKind::Slave => editor.serial_port.clone(),
             _ => editor.serial.port.clone(),
         };
         let path = port.path.clone();

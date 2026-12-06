@@ -239,31 +239,15 @@ fn adapter_picker(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
         .into_any_element()
 }
 
-pub fn client(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
-    let theme = theme(cx).clone();
+/// The chosen kind of adapter's own fields: port, serial number and
+/// channel, interface or bus.
+fn adapter_settings(
+    editor: &Editor,
+    kind: CanAdapterKind,
+    cx: &mut Context<AppModel>,
+) -> AnyElement {
     let fields = &editor.can;
-    let kind = fields.kind;
-    let (bitrate, data_bitrate, listen_only) =
-        (fields.bitrate, fields.data_bitrate, fields.listen_only);
-    let dbc = fields.dbc.clone();
-    let summary = fields.dbc_summary.clone();
-
-    let kinds = segmented(
-        "can-kind",
-        CanAdapterKind::available()
-            .into_iter()
-            .map(|option| {
-                Segment::new(
-                    option.name(),
-                    kind == option,
-                    cx.listener(move |model, _, _, cx| model.set_can_adapter_kind(option, cx)),
-                )
-            })
-            .collect(),
-        cx,
-    );
-
-    let settings: AnyElement = match kind {
+    match kind {
         CanAdapterKind::Slcan => div()
             .flex()
             .flex_col()
@@ -330,10 +314,14 @@ pub fn client(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                 cx,
             ))
             .into_any_element(),
-    };
+    }
+}
 
-    let rates = kind.has_bitrate().then(|| {
-        group("Bit rate", cx)
+/// The nominal bit rate and the CAN FD data rate, for SLCAN and gs_usb.
+fn rates(editor: &Editor, cx: &mut Context<AppModel>) -> gpui::Div {
+    let theme = theme(cx).clone();
+    let (bitrate, data_bitrate) = (editor.can.bitrate, editor.can.data_bitrate);
+    group("Bit rate", cx)
             .child(segmented(
                 "can-bitrate",
                 CAN_BITRATES
@@ -378,7 +366,33 @@ pub fn client(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                 "Use the bus's rate: a wrong one fills the log with errors and can disturb the bus. SLCAN firmware takes fixed rates (83.3k and 750k only on CANable).",
                 cx,
             ))
-    });
+}
+
+pub fn client(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
+    let theme = theme(cx).clone();
+    let fields = &editor.can;
+    let kind = fields.kind;
+    let listen_only = fields.listen_only;
+    let dbc = fields.dbc.clone();
+    let summary = fields.dbc_summary.clone();
+
+    let kinds = segmented(
+        "can-kind",
+        CanAdapterKind::available()
+            .into_iter()
+            .map(|option| {
+                Segment::new(
+                    option.name(),
+                    kind == option,
+                    cx.listener(move |model, _, _, cx| model.set_can_adapter_kind(option, cx)),
+                )
+            })
+            .collect(),
+        cx,
+    );
+
+    let settings = adapter_settings(editor, kind, cx);
+    let rates = kind.has_bitrate().then(|| rates(editor, cx));
 
     let dbc_choice = |label: &'static str, selected: bool, choice: CanDbc| {
         Segment::new(
@@ -473,30 +487,84 @@ pub fn simulator(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
     let new = editor.editing.is_none();
     let add_client = editor.add_client;
     let fd = fields.fd;
+    let kind = fields.kind;
+    let virtual_bus = kind == CanAdapterKind::Virtual;
+    // Only a virtual bus or a SocketCAN interface can be shared with a client
+    // in this app; an SLCAN or gs_usb adapter opens once.
+    let shared = matches!(kind, CanAdapterKind::Virtual | CanAdapterKind::Socketcan);
+    let kinds = segmented(
+        "can-sim-kind",
+        CanAdapterKind::available()
+            .into_iter()
+            .map(|option| {
+                Segment::new(
+                    option.name(),
+                    kind == option,
+                    cx.listener(move |model, _, _, cx| model.set_can_adapter_kind(option, cx)),
+                )
+            })
+            .collect(),
+        cx,
+    );
+    let place = if virtual_bus {
+        div()
+            .flex()
+            .flex_col()
+            .gap(SPACE_4)
+            .child(field("Virtual bus", fields.sim_bus.clone(), cx))
+            .child(hint(
+                "A bus inside this app. CAN clients choose it as their adapter by this name.",
+                cx,
+            ))
+            .into_any_element()
+    } else {
+        div()
+            .flex()
+            .flex_col()
+            .gap(SPACE_7)
+            .child(adapter_settings(editor, kind, cx))
+            .child(adapter_picker(editor, cx))
+            .children(kind.has_bitrate().then(|| rates(editor, cx)))
+            .child(hint(
+                "On a real bus the genset is a node like any ECU: it acknowledges every frame and sends its own, so it never opens the adapter listen-only. Use the bus's bit rate, and a terminated bus with at least one other node.",
+                cx,
+            ))
+            .into_any_element()
+    };
     div()
         .flex()
         .flex_col()
         .gap(SPACE_7)
         .child(field("Name", editor.name.clone(), cx))
-        .child(field("Virtual bus", fields.sim_bus.clone(), cx))
-        .child(hint(
-            "A bus inside this app. CAN clients choose it as their adapter by this name.",
-            cx,
-        ))
+        .child(
+            group("Plays on", cx)
+                .child(kinds)
+                .when(!cfg!(target_os = "linux"), |this| {
+                    this.child(hint(
+                        "SocketCAN is Linux only. Here, use SLCAN (no driver needed) or gs_usb.",
+                        cx,
+                    ))
+                })
+                .child(place),
+        )
         .child(
             group("Genset", cx).child(hint(
-                "A diesel genset: J1939 engine ECU (EEC1, ET1, engine hours, DM1), generator controller, cooling pump drive, CANopen I/O node 0x11 with heartbeat and SDO, and OBD-II answers on 7E8. ThrottleCommand (511) and PumpCommand (510) from a client move it.",
+                "A diesel genset: J1939 engine ECU (EEC1, ET1, engine hours, DM1), generator controller, cooling pump drive, CANopen I/O node 0x11 with heartbeat and SDO, and OBD-II answers on 7E8. ThrottleCommand (511) and PumpCommand (510) from a client or a real node move it.",
                 cx,
             )),
         )
         .child(checkbox(
             "can-sim-fd",
             fd,
-            "Send the CAN FD battery pack frame (4A0, 64 bytes, bit rate switch)",
+            if virtual_bus {
+                "Send the CAN FD battery pack frame (4A0, 64 bytes, bit rate switch)"
+            } else {
+                "Send the CAN FD battery pack frame (4A0, 64 bytes) when the bus runs CAN FD"
+            },
             on_edit(cx, |editor| editor.can.fd = !editor.can.fd),
             cx,
         ))
-        .when(new, |this| {
+        .when(new && shared, |this| {
             this.child(checkbox(
                 "can-add-client",
                 add_client,

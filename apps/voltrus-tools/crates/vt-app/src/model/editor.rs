@@ -394,7 +394,11 @@ impl Editor {
             kind,
             editing: id,
             name: input(name, "Name", InputKind::Text, false, cx),
-            transport: master.transport,
+            transport: if kind == EditorKind::Slave {
+                slave.transport
+            } else {
+                master.transport
+            },
             host: input(master.host, "192.168.1.10", InputKind::Text, true, cx),
             port: input(
                 if kind == EditorKind::Slave {
@@ -408,16 +412,38 @@ impl Editor {
                 cx,
             ),
             serial_port: input(
-                master.serial.port.clone(),
+                if kind == EditorKind::Slave {
+                    slave.serial.port.clone()
+                } else {
+                    master.serial.port.clone()
+                },
                 "/dev/tty.usbserial-0001",
                 InputKind::Text,
                 true,
                 cx,
             ),
-            baud: input(master.baud, "9600", unsigned, true, cx),
+            baud: input(
+                if kind == EditorKind::Slave {
+                    slave.baud.clone()
+                } else {
+                    master.baud
+                },
+                "9600",
+                unsigned,
+                true,
+                cx,
+            ),
             data_bits: master.serial.data_bits,
-            parity: master.serial.parity,
-            stop_bits: master.serial.stop_bits,
+            parity: if kind == EditorKind::Slave {
+                slave.serial.parity
+            } else {
+                master.serial.parity
+            },
+            stop_bits: if kind == EditorKind::Slave {
+                slave.serial.stop_bits
+            } else {
+                master.serial.stop_bits
+            },
             unit: input(
                 if kind == EditorKind::Slave {
                     slave.unit_id.clone()
@@ -616,8 +642,17 @@ impl Editor {
     pub fn slave_form(&self, cx: &App) -> SlaveForm {
         SlaveForm {
             name: Self::text(&self.name, cx),
+            transport: self.transport,
             bind: Self::text(&self.bind, cx),
             port: Self::text(&self.port, cx),
+            serial: vt_protocol::SerialLink {
+                port: Self::text(&self.serial_port, cx),
+                baud: 0,
+                data_bits: 8,
+                parity: self.parity,
+                stop_bits: self.stop_bits,
+            },
+            baud: Self::text(&self.baud, cx),
             unit_id: Self::text(&self.unit, cx),
             template: self.template.clone(),
             registers: Self::text(&self.registers, cx),

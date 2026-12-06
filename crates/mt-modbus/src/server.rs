@@ -52,7 +52,7 @@ fn status_entry(message: String) -> SlaveLogEntry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 // `Rtu` is only constructed by the serial-feature start functions.
 #[cfg_attr(not(feature = "serial"), allow(dead_code))]
-enum Transport {
+pub(crate) enum Transport {
     /// Multi-drop serial bus: only the configured unit answers, unit 0 is
     /// broadcast (writes are applied, nothing is ever sent back).
     Rtu,
@@ -68,7 +68,7 @@ enum Addressed {
     Other,
 }
 
-struct SlaveService {
+pub(crate) struct SlaveService {
     data: Arc<Mutex<SlaveState>>,
     log_tx: LogSender,
     unit_id: u8,
@@ -76,8 +76,13 @@ struct SlaveService {
 }
 
 impl SlaveService {
-    fn new(data: Arc<Mutex<SlaveState>>, log_tx: LogSender, unit_id: u8, transport: Transport) -> Self {
+    pub(crate) fn new(data: Arc<Mutex<SlaveState>>, log_tx: LogSender, unit_id: u8, transport: Transport) -> Self {
         Self { data, log_tx, unit_id, transport }
+    }
+
+    #[cfg(feature = "serial")]
+    pub(crate) fn unit_id(&self) -> u8 {
+        self.unit_id
     }
 
     fn addressed(&self, slave: SlaveId) -> Addressed {
@@ -95,7 +100,7 @@ impl SlaveService {
         let _ = self.log_tx.send(SlaveLogEntry { timestamp: now_ms(), function_code, address, quantity, message });
     }
 
-    fn dispatch(&self, slave: SlaveId, request: &Request<'_>) -> Result<Option<Response>, ExceptionCode> {
+    pub(crate) fn dispatch(&self, slave: SlaveId, request: &Request<'_>) -> Result<Option<Response>, ExceptionCode> {
         match self.addressed(slave) {
             Addressed::Me => self.handle(request).map(Some),
             Addressed::Broadcast => {
@@ -332,7 +337,7 @@ fn check_rtu_unit(unit_id: u8) -> anyhow::Result<()> {
     }
 }
 
-#[cfg(feature = "serial")]
+#[cfg(all(feature = "serial", unix))]
 fn spawn_rtu_server(
     stream: SerialStream,
     service: SlaveService,
@@ -353,6 +358,7 @@ fn spawn_rtu_server(
 
 /// Start the slave RTU server on a serial port. Returns `(SlaveState handle, log receiver, shutdown sender)`.
 /// Only requests for `unit_id` are answered; broadcast (unit 0) writes are applied silently.
+/// See [`start_rtu_slave`] for the framing and timing, and for a log of every frame on the line.
 #[cfg(feature = "serial")]
 pub async fn start_slave_server_rtu(
     port_name: &str,
@@ -363,41 +369,84 @@ pub async fn start_slave_server_rtu(
     register_count: u16,
     unit_id: u8,
 ) -> anyhow::Result<SlaveHandles> {
-    check_rtu_unit(unit_id)?;
-    let builder = tokio_serial::new(port_name, baud_rate)
-        .data_bits(match data_bits {
-            5 => serialport::DataBits::Five,
-            6 => serialport::DataBits::Six,
-            7 => serialport::DataBits::Seven,
-            _ => serialport::DataBits::Eight,
-        })
-        .stop_bits(match stop_bits {
+    let config = RtuSlaveConfig {
+        serial: crate::types::RtuSerialConfig { port_name: port_name.to_owned(), baud_rate, data_bits, stop_bits, parity },
+        register_count,
+        unit_id,
+    };
+    let (state, log_rx, _frames, shutdown_tx) = start_rtu_slave(&config).await?;
+    Ok((state, log_rx, shutdown_tx))
+}
+
+/// A Modbus RTU slave on a serial port.
+#[cfg(feature = "serial")]
+#[derive(Debug, Clone)]
+pub struct RtuSlaveConfig {
+    pub serial: crate::types::RtuSerialConfig,
+    pub register_count: u16,
+    /// 1..=247.
+    pub unit_id: u8,
+}
+
+/// What [`start_rtu_slave`] hands back: the register image, the requests it served, every frame
+/// heard on or sent to the line, and the shutdown switch.
+#[cfg(feature = "serial")]
+pub type RtuSlaveHandles = (
+    Arc<Mutex<SlaveState>>,
+    mpsc::UnboundedReceiver<SlaveLogEntry>,
+    mpsc::UnboundedReceiver<crate::rtu::RtuFrameLog>,
+    watch::Sender<bool>,
+);
+
+/// Start a Modbus RTU slave on a real serial port (a USB-RS485 adapter on a bus with a PLC or
+/// HMI master), with the serial line's framing and timing: see [`crate::rtu`].
+///
+/// When the port fails (the adapter is unplugged) the log gets a status entry with the error and
+/// both channels close.
+#[cfg(feature = "serial")]
+pub async fn start_rtu_slave(config: &RtuSlaveConfig) -> anyhow::Result<RtuSlaveHandles> {
+    let RtuSlaveConfig { serial, register_count, unit_id } = config;
+    check_rtu_unit(*unit_id)?;
+    // RTU is 8 data bits (§2.5.1); 7 is the ASCII mode's.
+    let builder = tokio_serial::new(&serial.port_name, serial.baud_rate)
+        .data_bits(serialport::DataBits::Eight)
+        .stop_bits(match serial.stop_bits {
             2 => serialport::StopBits::Two,
             _ => serialport::StopBits::One,
         })
-        .parity(match parity {
+        .parity(match serial.parity {
             RtuParity::None => serialport::Parity::None,
             RtuParity::Odd => serialport::Parity::Odd,
             RtuParity::Even => serialport::Parity::Even,
-        });
-
+        })
+        .flow_control(serialport::FlowControl::None);
     let stream = SerialStream::open(&builder)?;
+    let timing = crate::rtu::RtuTiming::new(serial.baud_rate, 8, serial.parity != RtuParity::None, serial.stop_bits);
 
-    let state = new_state(register_count);
+    let state = new_state(*register_count);
     let (log_tx, log_rx) = mpsc::unbounded_channel();
+    let (frames_tx, frames_rx) = mpsc::unbounded_channel();
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    let service = SlaveService::new(state.clone(), log_tx.clone(), unit_id, Transport::Rtu);
-
-    spawn_rtu_server(
-        stream,
-        service,
-        shutdown_rx,
-        log_tx,
-        format!("RTU slave (unit {unit_id}) started on {port_name} @ {baud_rate} baud"),
-        "RTU server stopped",
+    let service = SlaveService::new(state.clone(), log_tx.clone(), *unit_id, Transport::Rtu);
+    let port = serial.port_name.clone();
+    let started = format!(
+        "RTU slave (unit {unit_id}) on {port} at {} baud, t3.5 = {:.2} ms",
+        serial.baud_rate,
+        timing.t35.as_secs_f64() * 1000.0
     );
+    tokio::spawn(async move {
+        tracing::info!("{started}");
+        let _ = log_tx.send(status_entry(started));
+        let ended = crate::rtu::serve(stream, timing, service, frames_tx, shutdown_rx).await;
+        let message = match ended {
+            Ok(()) => "RTU server stopped".to_owned(),
+            Err(error) => format!("Serial port {port} failed: {error}"),
+        };
+        tracing::info!("{message}");
+        let _ = log_tx.send(status_entry(message));
+    });
 
-    Ok((state, log_rx, shutdown_tx))
+    Ok((state, log_rx, frames_rx, shutdown_tx))
 }
 
 /// Put a terminal fd into raw mode (8 bits, no translation, no echo, no line editing).
