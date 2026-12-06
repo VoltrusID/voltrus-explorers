@@ -531,7 +531,6 @@ fn historian(
     window: &mut Window,
     cx: &mut Context<AppModel>,
 ) {
-    crate::model::historian::force_enable();
     model.workspace.ui.inspector_open = false;
     if scenario == Scenario::HistorianEditor {
         model.open_editor(EditorKind::HistorianClient, None, window, cx);

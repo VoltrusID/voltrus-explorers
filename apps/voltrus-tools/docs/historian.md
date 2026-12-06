@@ -1,6 +1,6 @@
 # Historian client: design note
 
-Status: approved by the owner, 2026-12-05 (decisions below). Phase 1 in progress: see [Build status](#build-status).
+Status: approved by the owner, 2026-12-05 (decisions below). Phase 1 complete (2026-12-06); phase 2 (AVEVA) to come: see [Build status](#build-status).
 
 A Historian connection in Voltrus Tools reads tag history from a SQL-backed
 historian. You connect, pick tags, choose a time range, see a trend and a
@@ -813,7 +813,7 @@ In developer-days for one developer who knows the codebase:
 
 ## Build status
 
-Phase 1, as built so far (no screens yet; nothing appears in any release build):
+Phase 1, as built:
 
 - `crates/mt-historian`: the `Historian` trait, a read-only SQL layer (`db::Db`: PostgreSQL over
   tokio-postgres, MySQL 8 / MariaDB 10.2+ over mysql_async, SQL Server 2012+ over tiberius 0.13, all
@@ -830,15 +830,26 @@ Phase 1, as built so far (no screens yet; nothing appears in any release build):
   complete; a failed or cancelled export leaves nothing behind. Display zone: `local` or an IANA name
   (chrono-tz). Exports run in the read slot, so a new read cancels an export and the reverse.
 - vt-protocol and vt-engine: the session (`SessionSpec::HistorianClient`, `Command::Historian`,
-  `EventKind::Historian`), behind a Cargo feature, `historian`, on both crates. The app does not
-  enable it; the screens' PR turns it on in vt-app once phase 1 is complete. `Protocol::Historian`
-  is not in `Protocol::ALL` until then.
+  `EventKind::Historian`), behind a Cargo feature, `historian`, which vt-app enables;
+  `Protocol::Historian` is in `Protocol::ALL` with it.
+- The screens (`vt-app/src/model/historian.rs`, `views/historian.rs`, the editor in
+  `views/editor/historian.rs`, the form in `vt-app-core/src/forms/historian.rs`): the editor with
+  Test connection (`HistorianRequest::Probe`, answered under a request id without a session), the
+  tag picker beside the picked tags in the Points view, the Trend view in range mode with the table
+  below, the Device view, compare with live, CSV export and saved tag sets (kept in the spec's
+  `tag_sets`). The chart changes are in `vt-ui::chart` (`trend_chart_with`, `ChartOptions`: absolute
+  ticks, cursor, zoom selection; dashed and scaled series; shared lanes).
+- The licence split as in section 4: `Feature::HistorianPro`, `Upsell::Historian(limit)`, and the
+  gate refuses a Community read past 3 tags or 7 days and any Community export as well.
+- Demo scenarios `historian-points`, `-trend`, `-compare`, `-editor`, `-upsell` in the screenshots.
+  The demo's clock is fixed (`HistorianSpec::demo_end_ms`) for stable captures; without a fixed end
+  the demo goes on storing new samples every 5 s while connected (`mt_historian::demo::extend`), so
+  Follow and compare work on it.
 - Tests: unit tests in ci.yml; the Docker integration tests and the feature build in
   `.github/workflows/historian.yml` (Linux). The Ignition cases (`tests/common/ignition.rs`) run
   unchanged on every database: PostgreSQL 16, MySQL 8.4, MariaDB 11.4 and SQL Server 2022.
 
-Left for phase 1: every screen (editor, tag
-picker, range trend, table, device view, compare with live, licence split).
+Left: phase 2, the AVEVA driver (Beta).
 
 Differences from this note, decided while building:
 
@@ -882,6 +893,11 @@ Differences from this note, decided while building:
   logins (see Risks).
 - The Ignition fixture is hand-written. Nothing has been recorded from a real 8.1 or 8.3 gateway
   yet, so 8.3 rests on the 8.1 schema docs.
+- Screens: the table's Step mode reads buckets (their plain means), the same on every backend; the
+  Timescale column fields are text fields (Test reports a missing column) rather than dropdowns
+  filled from `information_schema`; export writes the long format with a local-time column (no
+  wide format yet); the historian's demo is free (it runs no simulator); compare's Δ figures use
+  the chart's samples (two per pixel, near raw for short Follow windows).
 
 ## Room for later backends
 

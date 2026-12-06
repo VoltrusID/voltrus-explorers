@@ -8,7 +8,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, Bounds, Context, Entity, Pixels, Subscription, Task, Window};
@@ -42,30 +41,6 @@ const DAY: i64 = 24 * HOUR;
 const BUCKETS_PER_PIXEL: f32 = 2.0;
 /// A compared live point keeps this many samples (about 24 h at a few a second).
 const COMPARE_SAMPLES: usize = 200_000;
-
-static FORCED: AtomicBool = AtomicBool::new(false);
-
-/// Whether the historian shows in the "+" menu, the welcome screen and the palette. Hidden until
-/// phase 1 is complete: `VOLTRUS_HISTORIAN=1` (or a demo scenario) shows it.
-pub fn enabled() -> bool {
-    FORCED.load(Ordering::Relaxed)
-        || std::env::var("VOLTRUS_HISTORIAN").is_ok_and(|value| !value.is_empty() && value != "0")
-}
-
-/// The protocols the "+" menu, the welcome screen and the palette offer: every one, the historian
-/// only when [`enabled`].
-pub fn protocols() -> Vec<vt_protocol::Protocol> {
-    let mut all = vt_protocol::Protocol::ALL.to_vec();
-    if enabled() && !all.contains(&vt_protocol::Protocol::Historian) {
-        all.push(vt_protocol::Protocol::Historian);
-    }
-    all
-}
-
-/// Shows the historian regardless of `VOLTRUS_HISTORIAN` (the demo scenarios).
-pub fn force_enable() {
-    FORCED.store(true, Ordering::Relaxed);
-}
 
 /// Which Community limit a refused action hit, for the upsell sheet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
