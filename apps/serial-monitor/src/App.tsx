@@ -9,6 +9,9 @@ import {
   ProBadge,
   useLimitNotice, useProStatus,
   pickSavePath,
+  ToolsButton,
+  ToolsHint,
+  type ToolsHandoff,
 } from "@mactools/ui";
 import type { LogEntry } from "@mactools/ui";
 import appIcon from "../src-tauri/icons/128x128.png";
@@ -54,6 +57,14 @@ function App() {
   sessionsRef.current = sessions;
   const nextSessionId = useRef(2);
   const active = sessions.find((s) => s.id === activeId) ?? sessions[0];
+  const toolsParity = active?.config.parity === "even" ? "E" : active?.config.parity === "odd" ? "O" : "N";
+  const toolsSerial: ToolsHandoff | null = active?.connected
+    ? { kind: "serial", serial: active.config.port_name, baud: active.config.baud_rate, parity: toolsParity, stop: active.config.stop_bits }
+    : null;
+  // The hint offers the same line as a Modbus RTU master.
+  const toolsRtu: ToolsHandoff | null = active?.connected
+    ? { kind: "modbus-rtu", serial: active.config.port_name, baud: active.config.baud_rate, parity: toolsParity, stop: active.config.stop_bits }
+    : null;
 
   // Port enumeration
   const [ports, setPorts] = useState<PortInfo[]>([]);
@@ -554,6 +565,7 @@ function App() {
         busyPorts={sessions.filter((s) => s.id !== active.id).map((s) => s.config.port_name)}
         profiles={profiles} setProfiles={setProfiles} applyProfile={applyProfile}
       />
+      <ToolsHint app="serial-monitor" show={!!active?.connected} handoff={toolsRtu} />
       <CaptureSection capture={capture} onStart={startCapture} onStop={stopCapture} />
     </>
   );
@@ -722,7 +734,11 @@ function App() {
         </div>
       )}
 
-      {!isMobile && <StatusBar connected={anyConnected} />}
+      {!isMobile && (
+        <StatusBar connected={anyConnected}>
+          <ToolsButton app="serial-monitor" handoff={toolsSerial} />
+        </StatusBar>
+      )}
 
       <InfoModal show={showInfo} onClose={() => setShowInfo(false)} />
     </div>

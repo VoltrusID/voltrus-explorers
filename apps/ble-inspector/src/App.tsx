@@ -6,6 +6,9 @@ import {
   Button,
   ProAboutRow,
   ReportProblemButton,
+  ToolsButton,
+  ToolsHint,
+  type ToolsHandoff,
   ProBadge,
   useProStatus,
   Dialog,
@@ -640,6 +643,8 @@ function App() {
   );
 
   const isConnected = selectedDevice?.connected ?? false;
+  // BLE device ids are per computer: "Open Voltrus Tools" carries no connection.
+  const toolsHandoff: ToolsHandoff | null = null;
 
   const mainTabs = (
     <Tabs
@@ -659,6 +664,7 @@ function App() {
     selectedDevice ? (
       <div style={{ display: "flex", flexDirection: "column", gap: compact ? 12 : 16 }}>
         {deviceHeader}
+        <ToolsHint app="ble-inspector" show={isConnected} handoff={toolsHandoff} />
         <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
           <label className="vt-check">
             <input
@@ -807,6 +813,7 @@ function App() {
       {!isMobile && (
         <StatusBar connected={isConnected}>
           <span className="vt-statusbar__item">{scanning ? "Scanning" : deviceCountLabel}</span>
+          <ToolsButton app="ble-inspector" handoff={toolsHandoff} />
         </StatusBar>
       )}
       <PresetDialog draft={presetDraft} chars={writableChars} onSave={savePreset} onClose={() => setPresetDraft(null)} />
@@ -842,8 +849,9 @@ function App() {
           </p>
           <div style={{ marginTop: 12 }}>
             <ProAboutRow />
-            <div style={{ marginTop: 8 }}>
+            <div style={{ marginTop: 8, display: "flex", gap: 4, flexWrap: "wrap" }}>
               <ReportProblemButton />
+              <ToolsButton app="ble-inspector" variant="button" />
             </div>
           </div>
         </div>

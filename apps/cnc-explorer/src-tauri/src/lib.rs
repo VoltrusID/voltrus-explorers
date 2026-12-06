@@ -251,7 +251,7 @@ pub fn run() {
             focas_sim_clear_alarm, focas_sim_set_macro,
             open_url,
             mt_store::request_review, mt_store::store_status, mt_store::store_purchase, mt_store::store_restore,
-            mt_store::store_activate, mt_store::store_deactivate, mt_store::usage_ping_state, mt_store::usage_ping_set, mt_store::usage_limit_hit, mt_store::report_problem, mt_store::report_problem_link,
+            mt_store::store_activate, mt_store::store_deactivate, mt_store::usage_ping_state, mt_store::usage_ping_set, mt_store::usage_limit_hit, mt_store::report_problem, mt_store::report_problem_link, mt_store::tools_info, mt_store::tools_open,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

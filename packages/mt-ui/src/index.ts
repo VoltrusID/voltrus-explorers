@@ -89,3 +89,5 @@ export type { AssistantBlock, AssistantContext, AssistantProtocol, AssistantTask
 export { noteDeviceSuccess, noteDeviceError } from "./review";
 export { withUtm, openExternal } from "./links";
 export { TREND_COLORS, nextTrendColor, toLocalChartTime } from "./trend";
+export { ToolsButton, ToolsHint, openInTools, openToolsPanel, useToolsInfo, type ToolsButtonProps, type ToolsHintProps } from "./ToolsUpsell";
+export { EXPLORERS, handoffLink, type ExplorerApp, type ToolsHandoff, type ToolsInfo } from "./toolsCatalog";

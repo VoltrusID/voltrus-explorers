@@ -12,6 +12,9 @@ import {
   LogPanel,
   ProAboutRow,
   ReportProblemButton,
+  ToolsButton,
+  ToolsHint,
+  type ToolsHandoff,
   ProBadge,
   Section,
   Segmented,
@@ -486,6 +489,10 @@ function App() {
   }, [addLog]);
 
   const connected = conn != null;
+  // Voltrus Tools takes the standard bit rates; the adapter itself is picked there.
+  const toolsHandoff: ToolsHandoff | null = connected && form.kind !== "virtual"
+    ? { kind: "can", bitrate: [10000, 20000, 50000, 83333, 100000, 125000, 250000, 500000, 750000, 800000, 1000000].includes(form.bitrate) ? form.bitrate : undefined }
+    : null;
   const canSend = conn?.canSend ?? false;
   const set = (patch: Partial<IfaceForm>) => setForm((f) => ({ ...f, ...patch }));
 
@@ -731,6 +738,7 @@ function App() {
   const busMain = !showBusTabs ? welcome : (
     <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, gap: 8 }}>
       {header}
+      <ToolsHint app="can-explorer" show={connected} handoff={toolsHandoff} />
       {importBar}
       {!connected && (
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
@@ -862,7 +870,9 @@ function App() {
           </div>
         </main>
       </div>
-      <StatusBar connected={connected} label={conn?.description} error={error} />
+      <StatusBar connected={connected} label={conn?.description} error={error}>
+        <ToolsButton app="can-explorer" handoff={toolsHandoff} />
+      </StatusBar>
       {/* An open bus, recording or running simulator is never cut by an update: it installs at quit instead. */}
       <UpdateBanner busy={connected || recording !== null || simRunning} />
 
@@ -889,8 +899,9 @@ function App() {
           <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, marginBottom: 12 }}>
             {appVersion && <div style={{ marginBottom: 8 }}>Version {appVersion}</div>}
             <ProAboutRow />
-            <div style={{ marginTop: 8 }}>
+            <div style={{ marginTop: 8, display: "flex", gap: 4, flexWrap: "wrap" }}>
               <ReportProblemButton />
+              <ToolsButton app="can-explorer" variant="button" />
             </div>
             <div style={{ marginTop: 8 }}>
               <UpdateAboutRow />

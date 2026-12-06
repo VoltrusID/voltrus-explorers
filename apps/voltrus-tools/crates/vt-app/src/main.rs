@@ -89,9 +89,10 @@ fn main() -> ExitCode {
     };
 
     let app = Application::new().with_assets(vt_ui::Assets);
-    // The Voltrus sign-in redirect (voltrus-voltrus-tools://connect) when it
-    // arrives as a deep link: the browser fallback of the sign-in sheet.
-    app.on_open_urls(model::licence::deliver_urls);
+    // Deep links: the Voltrus sign-in redirect (voltrus-voltrus-tools://connect,
+    // the browser fallback of the sign-in sheet) and "Open in Voltrus Tools"
+    // from the Explorers (voltrus-voltrus-tools://open?…).
+    app.on_open_urls(model::handoff::deliver_urls);
     app.run(move |cx: &mut App| {
         let catalog = Rc::new(ThemeCatalog::bundled());
         let initial = catalog.resolve(&boot.workspace.ui.dark_theme, true);
@@ -194,12 +195,11 @@ fn main() -> ExitCode {
 
         // Launches handed over by later instances (Windows), and the
         // deep links this one started with: bring the window forward and
-        // hand the URLs to the Voltrus sign-in (gpui calls `on_open_urls`
-        // on macOS only).
+        // hand the URLs on (gpui calls `on_open_urls` on macOS only).
         let launches = deep_link::receiver();
         cx.spawn(async move |cx| {
             while let Ok(urls) = launches.recv().await {
-                model::licence::deliver_urls(urls);
+                model::handoff::deliver_urls(urls);
                 let _ = window.update(cx, |_, window, _| window.activate_window());
             }
         })

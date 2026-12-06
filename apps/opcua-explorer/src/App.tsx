@@ -26,6 +26,9 @@ import {
   LogPanel,
   ProAboutRow,
   ReportProblemButton,
+  ToolsButton,
+  ToolsHint,
+  type ToolsHandoff,
   ProBadge,
   ValueEditor,
   saveTextFile,
@@ -220,6 +223,7 @@ function App() {
   const unlistenMainRef = useRef<(() => void) | null>(null);
   const [showExport, setShowExport] = useState(false);
   const activeSession = sessions.find((s) => s.id === activeId) ?? null;
+  const toolsHandoff: ToolsHandoff | null = activeSession ? { kind: "opcua", name: activeSession.label, url: activeSession.endpoint } : null;
   const clientConnected = activeSession !== null;
   const clientValues = activeSession?.values ?? [];
   const browsedNodes = activeSession?.browsed ?? [];
@@ -863,6 +867,7 @@ function App() {
               </span>
               <Button size="sm" disabled={browsedNodes.length === 0} onClick={() => readValues(activeSession, browsedNodes)}>Read values</Button>
               <Button size="sm" variant="danger" onClick={() => closeSession(activeSession.id)}>Disconnect</Button>
+              <ToolsHint app="opcua-explorer" show handoff={toolsHandoff} />
             </Section>
           )}
         </>
@@ -1230,7 +1235,11 @@ function App() {
         </div>
       )}
 
-      {!isMobile && <StatusBar connected={sessions.length > 0 || serverOn} latency={0} pollCount={0} error={null} />}
+      {!isMobile && (
+        <StatusBar connected={sessions.length > 0 || serverOn} latency={0} pollCount={0} error={null}>
+          <ToolsButton app="opcua-explorer" handoff={toolsHandoff} />
+        </StatusBar>
+      )}
       {isMobile && showExport && (
         <Dialog open onClose={() => setShowExport(false)} title="Export to CSV">
           <ListGroup>
@@ -1311,8 +1320,9 @@ function App() {
               Part of the <strong style={{ color: "var(--text)" }}>Voltrus</strong> suite by JoyoDigitama
             </p>
             <ProAboutRow />
-            <div style={{ marginTop: 8 }}>
+            <div style={{ marginTop: 8, display: "flex", gap: 4, flexWrap: "wrap" }}>
               <ReportProblemButton />
+              <ToolsButton app="opcua-explorer" variant="button" />
             </div>
           </div>
         </Dialog>

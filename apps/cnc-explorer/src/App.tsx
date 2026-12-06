@@ -12,6 +12,9 @@ import {
   LogPanel,
   ProAboutRow,
   ReportProblemButton,
+  ToolsButton,
+  ToolsHint,
+  type ToolsHandoff,
   ProBadge,
   Section,
   Segmented,
@@ -120,6 +123,11 @@ function App() {
   const [formValues, setFormValues] = useState<FormValues>(DEFAULTS.mtconnect);
   const [formKey, setFormKey] = useState(0);
   const [connected, setConnected] = useState(false);
+  const toolsHandoff: ToolsHandoff | null = mode !== "client" || !connected
+    ? null
+    : connType === "mtconnect"
+      ? { kind: "mtconnect", url: String(formValues.url ?? "") }
+      : { kind: "focas", host: String(formValues.host ?? ""), port: Number(formValues.port) || undefined };
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pollCount, setPollCount] = useState(0);
@@ -616,6 +624,7 @@ function App() {
           {mode === "client" ? clientSidebar : simSidebar}
         </aside>
         <main style={{ display: "flex", flex: 1, flexDirection: "column", overflow: "hidden", padding: 8, minWidth: 0, gap: 8 }}>
+          <ToolsHint app="cnc-explorer" show={mode === "client" && connected} handoff={toolsHandoff} />
           <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
             {mode === "client" ? clientMain : simMain}
           </div>
@@ -643,7 +652,9 @@ function App() {
           </div>
         </main>
       </div>
-      <StatusBar connected={mode === "client" ? connected : simRunning} latency={latency} pollCount={pollCount} error={error} />
+      <StatusBar connected={mode === "client" ? connected : simRunning} latency={latency} pollCount={pollCount} error={error}>
+        <ToolsButton app="cnc-explorer" handoff={toolsHandoff} />
+      </StatusBar>
 
       <Dialog open={showInfo} onClose={() => setShowInfo(false)} title="About CNC Explorer" width={420} footer={(
         <>
@@ -666,8 +677,9 @@ function App() {
           <p style={{ margin: "0 0 12px" }}>Identity, status, axis positions, feed, spindle and servo load, program, alarms, macro variables, parameters, diagnosis and PMC. {BETA_EXPLAINER}.</p>
           <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, marginBottom: 12 }}>
             <ProAboutRow />
-            <div style={{ marginTop: 8 }}>
+            <div style={{ marginTop: 8, display: "flex", gap: 4, flexWrap: "wrap" }}>
               <ReportProblemButton />
+              <ToolsButton app="cnc-explorer" variant="button" />
             </div>
           </div>
           <p style={{ margin: "0 0 8px", fontSize: "var(--fs-xs)", color: "var(--text-muted)" }}>

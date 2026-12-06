@@ -9,6 +9,8 @@ import {
   ProBadge,
   StatusBar,
   StatusDot,
+  ToolsButton,
+  ToolsHint,
   Tabs,
   ValueEditor,
   saveTextFile,
@@ -203,6 +205,12 @@ export default function DevicePanel({ device, active, onLog }: Props) {
 
   const tagsView = (
     <>
+      {plc.connected && (
+        <div style={{ padding: "0 14px" }}>
+          {/* Voltrus Tools has no MC or FINS: the hint opens the app without a connection. */}
+          <ToolsHint app="mc-fins-explorer" show handoff={null} />
+        </div>
+      )}
       {!pro && allTags.length > 0 && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 14px", fontSize: "var(--fs-xs)", color: "var(--text-muted)", borderBottom: "1px solid var(--border)" }}>
           <span>{Math.min(allTags.length, FREE_TAG_LIMIT)} of {FREE_TAG_LIMIT} live tags{lockedCount > 0 ? `, ${lockedCount} not polled` : ""}</span>
@@ -307,7 +315,9 @@ export default function DevicePanel({ device, active, onLog }: Props) {
           </div>
         </main>
       </div>
-      <StatusBar connected={plc.connected} latency={plc.latency} pollCount={plc.pollCount} error={plc.error} />
+      <StatusBar connected={plc.connected} latency={plc.latency} pollCount={plc.pollCount} error={plc.error}>
+        <ToolsButton app="mc-fins-explorer" handoff={null} />
+      </StatusBar>
       {writeDialog}
     </div>
   );

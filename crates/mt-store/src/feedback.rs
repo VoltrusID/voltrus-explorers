@@ -159,7 +159,7 @@ fn os_version() -> Option<String> {
     })
 }
 
-/// macOS: Tauri's default menu with the command added to its Help menu.
+/// macOS: Tauri's default menu with the command, and "Only in Voltrus Tools…", added to its Help menu.
 #[cfg(target_os = "macos")]
 pub(crate) fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>> {
     use tauri::menu::{HELP_SUBMENU_ID, Menu, MenuItem};
@@ -169,6 +169,13 @@ pub(crate) fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<tauri::menu:
         .and_then(|item| item.as_submenu().cloned())
     {
         help.append(&MenuItem::with_id(app, MENU_ID, LABEL, true, None::<&str>)?)?;
+        help.append(&MenuItem::with_id(
+            app,
+            crate::tools::MENU_ID,
+            crate::tools::MENU_LABEL,
+            true,
+            None::<&str>,
+        )?)?;
     }
     Ok(menu)
 }

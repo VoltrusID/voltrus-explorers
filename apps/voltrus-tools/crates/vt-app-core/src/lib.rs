@@ -3,6 +3,7 @@
 
 pub mod cloud;
 pub mod forms;
+pub mod handoff;
 mod layout;
 pub mod search;
 pub mod secrets;

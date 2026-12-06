@@ -11,6 +11,9 @@ import {
   LogPanel,
   ProAboutRow,
   ReportProblemButton,
+  ToolsButton,
+  ToolsHint,
+  type ToolsHandoff,
   ProBadge,
   Section,
   Segmented,
@@ -91,6 +94,8 @@ function App() {
   }, []);
 
   const connected = scan !== null;
+  // Voltrus Tools has no EtherCAT: "Open Voltrus Tools" carries no connection.
+  const toolsHandoff: ToolsHandoff | null = null;
 
   // ── Events from Rust ──
   useEffect(() => {
@@ -499,6 +504,7 @@ function App() {
           EtherCAT init did not complete: {scan.initError}. The list below comes from a raw scan (identity and state only). Check the device the error names, then rescan.
         </Callout>
       )}
+      <ToolsHint app="ethercat-explorer" show={connected} handoff={toolsHandoff} />
       <Tabs
         label="Views"
         value={tab}
@@ -560,7 +566,9 @@ function App() {
           </div>
         </main>
       </div>
-      <StatusBar connected={connected} label={scan?.link} error={error} />
+      <StatusBar connected={connected} label={scan?.link} error={error}>
+        <ToolsButton app="ethercat-explorer" handoff={toolsHandoff} />
+      </StatusBar>
 
       <Dialog open={showInfo} onClose={() => setShowInfo(false)} title="About EtherCAT Explorer" width={480} footer={(
         <>
@@ -582,8 +590,9 @@ function App() {
           </p>
           <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, marginBottom: 12 }}>
             <ProAboutRow />
-            <div style={{ marginTop: 8 }}>
+            <div style={{ marginTop: 8, display: "flex", gap: 4, flexWrap: "wrap" }}>
               <ReportProblemButton />
+              <ToolsButton app="ethercat-explorer" variant="button" />
             </div>
           </div>
           <p style={{ margin: "0 0 12px", fontSize: "var(--fs-xs)", color: "var(--text-muted)" }}>

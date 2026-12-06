@@ -12,6 +12,9 @@ import {
   LogPanel,
   ProAboutRow,
   ReportProblemButton,
+  ToolsButton,
+  ToolsHint,
+  type ToolsHandoff,
   ProBadge,
   Section,
   Segmented,
@@ -96,6 +99,10 @@ function App() {
   const [form, setForm] = useState<HostForm>(HOST_DEFAULTS);
   const [formKey, setFormKey] = useState(0);
   const [connected, setConnected] = useState(false);
+  // Voltrus Tools connects as an active host; a passive (listening) session has no address to carry.
+  const toolsHandoff: ToolsHandoff | null = mode === "client" && connected && form.mode === "active"
+    ? { kind: "secsgem", host: form.host, port: Number(form.port) || undefined, device: Number(form.deviceId) }
+    : null;
   const [listening, setListening] = useState<string | null>(null);
   const [peer, setPeer] = useState("");
   const [loading, setLoading] = useState(false);
@@ -456,6 +463,7 @@ function App() {
   const clientMain = !connected ? welcome : (
     <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, gap: 8 }}>
       {header}
+      <ToolsHint app="secsgem-explorer" show={connected} handoff={toolsHandoff} />
       <Tabs
         label="GEM views"
         value={tab}
@@ -592,7 +600,9 @@ function App() {
           </div>
         </main>
       </div>
-      <StatusBar connected={barConnected} latency={sv.latency} pollCount={sv.polls} error={mode === "client" ? error : null} />
+      <StatusBar connected={barConnected} latency={sv.latency} pollCount={sv.polls} error={mode === "client" ? error : null}>
+        <ToolsButton app="secsgem-explorer" handoff={toolsHandoff} />
+      </StatusBar>
 
       <Dialog open={showInfo} onClose={() => setShowInfo(false)} title="About SECS/GEM Explorer" width={460} footer={(
         <>
@@ -617,8 +627,9 @@ function App() {
           <p style={{ margin: "0 0 12px" }}>A wafer chamber with a control state model, process state, constants with ranges and alarms, for trying a host without a tool.</p>
           <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, marginBottom: 12 }}>
             <ProAboutRow />
-            <div style={{ marginTop: 8 }}>
+            <div style={{ marginTop: 8, display: "flex", gap: 4, flexWrap: "wrap" }}>
               <ReportProblemButton />
+              <ToolsButton app="secsgem-explorer" variant="button" />
             </div>
           </div>
           <p style={{ margin: "0 0 8px", fontSize: "var(--fs-xs)", color: "var(--text-muted)" }}>

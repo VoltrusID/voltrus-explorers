@@ -12,6 +12,7 @@ pub mod cnc;
 pub mod dnp3;
 pub mod editor;
 pub mod enip;
+pub mod handoff;
 pub mod historian;
 pub mod licence;
 pub mod live;
@@ -312,6 +313,7 @@ impl AppModel {
             model.save_without_sync(cx);
         }
         model.start_licensing(cx);
+        model.start_handoffs(cx);
         if let Some(notice) = boot.notice {
             model.show_toast(notice, true, cx);
         }

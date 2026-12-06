@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import { ConnectionForm, Badge, Button, Field, IconButton, ProBadge, Section, Segmented, SheetSelect, useIsPhone, useProStatus } from "@mactools/ui";
+import { ConnectionForm, Badge, Button, Field, IconButton, ProBadge, Section, Segmented, SheetSelect, ToolsHint, useIsPhone, useProStatus } from "@mactools/ui";
+import { useToolsHandoff } from "../toolsHandoff";
 import { ChevronDown, ChevronUp, FileDown, Pencil, Radar, RefreshCw, ScanSearch, Square, X } from "lucide-react";
 import { SaveProfileAsInput } from "../SaveProfileAsInput";
 import { ENDIAN_OPTS, FORMAT_OPTS, VIRTUAL_PORT } from "../constants";
@@ -58,6 +59,7 @@ export function MasterSidebar({
 
   const { requirePro } = useProStatus();
   const phone = useIsPhone();
+  const toolsHandoff = useToolsHandoff();
 
   // iOS has no serial ports — Modbus TCP only.
   const isIos = platform === "ios";
@@ -255,6 +257,7 @@ export function MasterSidebar({
             )}
           </div>
         )}
+        <ToolsHint app="modbus-poll" show={protocol.connected} handoff={toolsHandoff} />
       </Section>
 
       {/* Logging */}
