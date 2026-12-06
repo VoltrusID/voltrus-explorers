@@ -88,6 +88,11 @@ pub enum Scenario {
     /// A lapsed subscription: sync and sharing off with "Renew to use",
     /// team connections kept read-only.
     SyncLapsed,
+    /// Voltrus Remote: the sidebar's sites, one joined (a device behind it
+    /// shows "via Remote"), and another site's card with its join steps.
+    RemoteSites,
+    /// A lapsed subscriber: Remote sites with "Renew to use".
+    RemoteLapsed,
     /// AI register mapping in the Modbus editor, with a canned answer (no
     /// network): blocks with their sources, ready to add as points.
     RegisterMap,
@@ -192,6 +197,8 @@ impl Scenario {
         "can-inspector",
         "can-editor",
         "sync-team",
+        "remote-sites",
+        "remote-lapsed",
         "sync-lapsed",
         "register-map",
         "register-map-lapsed",
@@ -284,6 +291,8 @@ impl Scenario {
             "can-inspector" => Self::CanInspector,
             "can-editor" => Self::CanEditor,
             "sync-team" => Self::SyncTeam,
+            "remote-sites" => Self::RemoteSites,
+            "remote-lapsed" => Self::RemoteLapsed,
             "sync-lapsed" => Self::SyncLapsed,
             "register-map" => Self::RegisterMap,
             "register-map-lapsed" => Self::RegisterMapLapsed,
@@ -407,6 +416,7 @@ pub fn apply(
         | Scenario::CanInspector
         | Scenario::CanEditor => can(model, scenario, window, cx),
         Scenario::SyncTeam | Scenario::SyncLapsed => synced(model, scenario, cx),
+        Scenario::RemoteSites | Scenario::RemoteLapsed => remote_sites(model, scenario, cx),
         Scenario::RegisterMap | Scenario::RegisterMapLapsed => {
             register_map(model, scenario, window, cx);
         }
@@ -1580,6 +1590,110 @@ fn synced(model: &mut AppModel, scenario: Scenario, cx: &mut Context<AppModel>) 
     model.sync.synced_at = Some(1);
     // The menu of a connection this account made: share it with a team.
     model.open_connection_menu(boiler, gpui::point(gpui::px(150.0), gpui::px(160.0)), cx);
+}
+
+/// Voltrus Remote sites of a subscriber and a team, one joined here, with
+/// a Modbus device behind it. Nothing is sent: the account is a preview and
+/// the join steps are the console's, canned.
+fn remote_sites(model: &mut AppModel, scenario: Scenario, cx: &mut Context<AppModel>) {
+    use vt_app_core::remote::{JoinSteps, JoinedSite, Site};
+    use vt_protocol::{ModbusMasterSpec, SessionSpec};
+    use vt_store::account::{AccountState, Team};
+
+    const TEAM: &str = "8d6f0c1e-team-plant-crew";
+    let lapsed = scenario == Scenario::RemoteLapsed;
+    let user = AccountState {
+        teams: vec![Team {
+            id: TEAM.to_owned(),
+            name: "Plant crew".to_owned(),
+            role: "member".to_owned(),
+        }],
+        ..preview_user()
+    };
+    model.licensing.preview_cloud(user, !lapsed);
+    let site = |id: &str, name: &str, team: bool, subnets: &[&str], server: &str| Site {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        team_id: team.then(|| TEAM.to_owned()),
+        login_server: format!("https://{server}"),
+        dashboard_url: Some(format!("https://{}", server.replacen("hs.", "remote.", 1))),
+        subnets: subnets.iter().map(|s| (*s).to_owned()).collect(),
+        notes: None,
+    };
+    let plant_a = site(
+        "site-plant-a",
+        "Plant A gateway",
+        false,
+        &["192.168.10.0/24"],
+        "hs.plant-a.example.com",
+    );
+    model.workspace.remote_joined = vec![JoinedSite {
+        id: plant_a.id.clone(),
+        name: plant_a.name.clone(),
+        subnets: plant_a.subnets.clone(),
+    }];
+    let device = model.workspace.add_connection(
+        "Filler line PLC",
+        SessionSpec::ModbusMaster(ModbusMasterSpec {
+            link: vt_protocol::ModbusLink::Tcp {
+                host: "192.168.10.21".into(),
+                port: 502,
+            },
+            ..ModbusMasterSpec::default()
+        }),
+    );
+    model.workspace.add_connection(
+        "Bench meter",
+        SessionSpec::ModbusMaster(ModbusMasterSpec::default()),
+    );
+    model.workspace.open(device);
+    model.workspace.ui.inspector_open = false;
+    if lapsed {
+        return;
+    }
+    let line_3 = site(
+        "site-line-3",
+        "Line 3 cabinet",
+        true,
+        &["10.20.30.0/24"],
+        "hs.line3.example.com",
+    );
+    model.remote.listed(vec![
+        plant_a,
+        line_3.clone(),
+        site(
+            "site-warehouse",
+            "Warehouse cold store",
+            true,
+            &["172.16.4.0/24"],
+            "hs.coldstore.example.com",
+        ),
+    ]);
+    model.remote.begin_join(&line_3.id);
+    let server = line_3.login_server.clone();
+    model.remote.fetched(
+        &line_3.id,
+        Ok(JoinSteps {
+            command: format!(
+                "tailscale up --login-server={server} --authkey=<ENROLMENT_KEY> --accept-routes"
+            ),
+            steps: vec![
+                "Install the Tailscale client on this computer.".into(),
+                "Ask an admin of this Voltrus Remote install for an engineer-laptop enrolment key \
+                 (Remote dashboard: Add engineer laptop)."
+                    .into(),
+                "Run the command with the key in place of <ENROLMENT_KEY>.".into(),
+            ],
+            limits: vec![
+                "Voltrus cannot issue this key: only an admin of the install holds the \
+                 control-api token."
+                    .into(),
+                "Enrolment keys are single-use and expire (30 minutes by default).".into(),
+            ],
+            needs_key: true,
+        }),
+    );
+    model.open_remote_site(line_3.id, gpui::point(gpui::px(150.0), gpui::px(330.0)), cx);
 }
 
 /// The signed-in account the previews show; nothing is sent.

@@ -1708,6 +1708,9 @@ impl AppModel {
         if had_cloud != self.licensing.cloud {
             // Renewed: sync resumes with the full list. Lapsed: the sidebar
             // shows sync off and team connections read-only.
+            if !self.licensing.cloud {
+                self.remote.lock();
+            }
             self.request_sync(true, cx);
             cx.notify();
         }

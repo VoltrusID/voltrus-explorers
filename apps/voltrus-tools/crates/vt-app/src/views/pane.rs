@@ -141,7 +141,15 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
         Some(detail) => (detail, String::new()),
         None => {
             let mut quiet = String::new();
-            for part in latency.into_iter().chain([connection.spec.endpoint()]) {
+            // A device behind a joined Voltrus Remote site says so.
+            let via_remote = model
+                .remote_site_for(&connection.spec.address())
+                .map(|site| format!("via Remote: {}", site.name));
+            for part in latency
+                .into_iter()
+                .chain([connection.spec.endpoint()])
+                .chain(via_remote)
+            {
                 quiet.push_str(" · ");
                 quiet.push_str(&part);
             }
