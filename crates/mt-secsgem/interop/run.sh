@@ -37,12 +37,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
-wait_port() {
-  for _ in $(seq 1 100); do
-    (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null && return 0
+# Waits for the server's "listening" line. No test connection: secsgem's passive server closes its
+# listening socket after a client that connects and leaves without selecting.
+wait_listening() {
+  for _ in $(seq 1 150); do
+    grep -q "listening" "$1" 2>/dev/null && return 0
     sleep 0.2
   done
-  echo "nothing listens on port $1" >&2
+  echo "the server never said it was listening (see $1)" >&2
   return 1
 }
 
@@ -60,9 +62,7 @@ run_pair() {
   local spid=$!
   disown "$spid"
   pids+=("$spid")
-  local port="${server[-1]}"
-  [[ "${server[*]}" == *gem_sim* ]] && port="${server[1]}"
-  wait_port "$port" || { failed=1; summary+=("$name: server did not start"); return; }
+  wait_listening "$log.server" || { failed=1; summary+=("$name: server did not start"); return; }
   timeout 300 "$@" 2>&1 | tee "$log"
   local status=${PIPESTATUS[0]}
   kill -INT "$spid" 2>/dev/null
