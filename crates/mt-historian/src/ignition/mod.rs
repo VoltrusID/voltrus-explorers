@@ -203,6 +203,15 @@ impl Ignition {
         })
     }
 
+    /// The newest `t_stamp` in the newest raw partition (`None` when it is empty or unreadable).
+    async fn newest_stamp(&self) -> Option<i64> {
+        let d = self.db.dialect();
+        let newest = self.rows(&sql::newest_partition(d)).await.ok()?;
+        let table = partition_name(newest.first()?.first()?).ok()?;
+        let rows = self.rows(&sql::max_stamp(d, &table)).await.ok()?;
+        rows.first()?.first()?.as_i64()
+    }
+
     /// Each tag's newest sample in the given tables (newest table first), for the ids still missing.
     async fn last_samples(
         &self,
@@ -278,17 +287,25 @@ impl Historian for Ignition {
             .rows(&sql::drivers(d))
             .await?
             .iter()
-            .map(|r| {
+            // A gateway's own row (no provider) only owns its partitions: not a tag source.
+            .filter_map(|r| {
                 let name = r[1].as_text().unwrap_or("?");
-                let provider = r[2].as_text().unwrap_or("?");
-                format!("{name}/{provider}")
+                let provider = r[2].as_text().filter(|p| !p.is_empty())?;
+                Some(format!("{name}/{provider}"))
             })
             .collect();
         let span = self.rows(&sql::partition_span(d)).await?;
-        let (partitions, span_ms) = match span.first() {
+        let (partitions, mut span_ms) = match span.first() {
             Some(r) => (r[0].as_i64().unwrap_or(0), r[1].as_i64().zip(r[2].as_i64())),
             None => (0, None),
         };
+        // A partition's end is where it will end, so the newest one ends in the future (a month
+        // ahead with monthly partitions): show its newest row instead.
+        if let Some((first, last)) = span_ms
+            && let Some(stamp) = self.newest_stamp().await
+        {
+            span_ms = Some((first, stamp.clamp(first, last)));
+        }
         let mut details = vec![
             ("Gateways and providers".to_string(), drivers.join(", ")),
             ("Raw partitions".to_string(), partitions.to_string()),

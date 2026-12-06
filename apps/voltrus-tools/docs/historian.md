@@ -80,7 +80,9 @@ The tables used:
   (0 for a raw partition) and `flags`.
 - `sqlt_data_<drvid>_<yyyy>_<mm>` (monthly by default): `tagid`, `intvalue`,
   `floatvalue`, `stringvalue`, `datevalue`, `dataintegrity`, `t_stamp`
-  (Unix ms) and `vtype`.
+  (Unix ms) and `vtype`. Shorter partitions are named
+  `sqlt_data_<drvid>_<start in epoch seconds>` (seen on 8.3.11, which had no
+  `vtype` column).
 
 `datatype` picks the value column: 0 int, 1 float, 2 string, 3 date.
 Renaming a tag, deleting it, or changing its group or type retires its
@@ -119,10 +121,18 @@ WHERE sc.drvid = $1 AND te.tagpath = $2
 
 ```sql
 SELECT pname, start_time, end_time FROM sqlth_partitions
-WHERE drvid = $1 AND blocksize = 0
+WHERE drvid IN (SELECT o.id FROM sqlth_drv o JOIN sqlth_drv t ON o.name = t.name WHERE t.id = $1)
+  AND COALESCE(blocksize, 0) = 0
   AND start_time < $3 AND end_time > $2
 ORDER BY start_time;
 ```
+
+A real 8.3 gateway files its partitions under a `sqlth_drv` row of its own
+with no provider (`''` on PostgreSQL, `NULL` on MariaDB), while the tags'
+tag group points at the `<gateway>/<provider>` row; so the partitions of a
+tag are those of every `sqlth_drv` row with the tag's gateway name. Tag ids
+are unique across the database, so a table of another provider of the same
+gateway only costs a lookup.
 
 Before a `pname` is used as an identifier, it must match
 `^[A-Za-z0-9_]{1,64}$`. If no partition rows exist, the provider is
@@ -864,6 +874,44 @@ Phase 1, as built:
 
 Left: phase 2, the AVEVA driver (Beta).
 
+### Tested against a real gateway
+
+2026-12-06, on the Linux box: Ignition **8.3.11** (`inductiveautomation/ignition:8.3`, trial) with
+SQL tag history (a database connection plus an SQL historian provider, not the Core historian) to
+**PostgreSQL 16** (10-minute partitions) and to **MariaDB 11.4** (15-minute partitions), logging
+six registers of a Modbus TCP simulator (analog values changing every second, booleans, an Int4
+counter) and two memory tags, on change, for 21 minutes. Setup and notes: the SCADA comparison
+lab, `products/ignition/NOTES.md` ("SQL tag history for Voltrus Tools").
+
+| | PostgreSQL 16 | MariaDB 11.4 |
+| --- | --- | --- |
+| Test connection, tag count, providers | ✓ | ✓ |
+| Tag picker: search, folder tree (`hist/pg/…`, lower case as Ignition writes it), retired tags | ✓ | ✓ |
+| Latest values | ✓ (after the fix below) | ✓ (after the fix below) |
+| Range chart, raw and Step (bucketed); Step means and counts equal the SQL | ✓ | ✓ |
+| Reads across 2–3 partitions; seeds from the previous partition | ✓ | ✓ |
+| Quality: 192 Good, 0 Bad (a lost device connection is one Bad row, then a gap) | ✓ | ✓ |
+| Renamed tag: old path retired, new path from the rename | ✓ | ✓ |
+| Compare with live, same Modbus register read by Tools | ✓ 100 % within ±1 NTU, mean \|Δ\| 0.07 | not run |
+| CSV export (engine writer on the real rows) | ✓ | ✓ |
+
+What broke and was fixed: every read came back empty (Points showed each tag Bad with no value)
+because the driver looked for partitions under the tag provider's `sqlth_drv` id; 8.3 keeps them
+under the gateway's provider-less row (above). Test connection also showed the newest partition's
+planned end as the newest stored time; it now reads the newest row. And the chart dropped the seed
+(the row in force at the range's start, which lies before it): Ignition logs on change, so a pump
+state not stored within a 15-minute range showed no line at all. The seed is now drawn at the range's
+start. Booleans are stored as integers (`datatype` 0), so the picker lists them as `int`.
+
+Coverage in CI: `record-real.py` dumped both databases as the gateway created them into
+`tests/historian/ignition/real-pg.sql` and `real-mysql.sql` (database `ignition_real`; the MySQL
+one also loads on MySQL 8.4), and `crates/mt-historian/tests/ignition_real.rs` checks every read
+against those rows. `tests/ignition_live.rs` runs the same checks against a database a gateway is
+writing to (`HISTORIAN_IT_LIVE=postgres://…`).
+
+Not tested against a real gateway: Ignition 8.1, Ignition on SQL Server, MySQL (as opposed to
+MariaDB) written by the gateway, and an unpartitioned provider.
+
 Differences from this note, decided while building:
 
 - Integration tests are gated by `HISTORIAN_IT=1`, not a cargo feature `it`.
@@ -904,8 +952,9 @@ Differences from this note, decided while building:
   them (`winauth` on Windows, `sspi-rs` NTLM on Unix, `integrated-auth-gssapi`), but there is no
   domain-joined SQL Server to test against. This is the main gap for plants that allow only Windows
   logins (see Risks).
-- The Ignition fixture is hand-written. Nothing has been recorded from a real 8.1 or 8.3 gateway
-  yet, so 8.3 rests on the 8.1 schema docs.
+- The Ignition cases run on hand-written fixtures; rows recorded from a real 8.3 gateway are a
+  second fixture (see [Tested against a real gateway](#tested-against-a-real-gateway)). Nothing has
+  been recorded from 8.1 or from Ignition on SQL Server.
 - Screens: the table's Step mode reads buckets (their plain means), the same on every backend; the
   Timescale column fields are text fields (Test reports a missing column) rather than dropdowns
   filled from `information_schema`; export writes the long format with a local-time column (no
