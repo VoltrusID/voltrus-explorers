@@ -297,6 +297,13 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
                 PaneView::Points if matches!(connection.spec, SessionSpec::OpcuaClient(_)) => {
                     super::opcua::points(model, pane_id, connection_id, live, width, scroll.points, cx)
                 }
+                // A historian picks its tags beside them, and charts a time range.
+                PaneView::Points if matches!(connection.spec, SessionSpec::HistorianClient(_)) => {
+                    super::historian::points(model, pane_id, connection_id, live, width, scroll.points, cx)
+                }
+                PaneView::Trend if matches!(connection.spec, SessionSpec::HistorianClient(_)) => {
+                    super::historian::trend(model, pane_id, connection_id, width, cx)
+                }
                 PaneView::Points => {
                     // A Modbus device's points offer the AI register map.
                     let map = (matches!(connection.spec, SessionSpec::ModbusMaster(_))
@@ -319,7 +326,7 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
                 }
                 PaneView::Log => log::render(connection_id, live, width, scroll.log, cx),
                 PaneView::Device => {
-                    super::device::render(connection_id, &connection.spec, live, cx)
+                    super::device::render(model, connection_id, &connection.spec, live, cx)
                 }
             }
         }
@@ -398,6 +405,9 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
                 }
                 (SessionSpec::CanClient(_), _) => {
                     "Connect to watch the bus: decoded signals (or each identifier's frame rate) as points, every frame in the traffic view, frames sent from the inspector."
+                }
+                (SessionSpec::HistorianClient(_), _) => {
+                    "Connect to read the historian's tags. Pick some to see their latest stored values, chart a time range and list its rows."
                 }
                 (SessionSpec::SecsGemClient(_), _) => {
                     "Connect to host the equipment: status variables and equipment constants as points, events and alarms in the log, every message as SML in the traffic view."

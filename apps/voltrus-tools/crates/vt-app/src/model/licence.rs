@@ -64,13 +64,14 @@ pub fn key_bindings() -> Vec<KeyBinding> {
 
 // ── The gate ─────────────────────────────────────────────────────────────
 
-/// Community's free clients: Modbus (TCP and RTU), MQTT and OPC UA. Every
+/// Community's free clients: Modbus (TCP and RTU), MQTT, OPC UA and the
+/// historian (within its limits: [`super::historian::read_limit`]). Every
 /// simulator and every other protocol is Pro.
 pub fn is_free(protocol: Protocol, role: Role) -> bool {
     role == Role::Client
         && matches!(
             protocol,
-            Protocol::Modbus | Protocol::Mqtt | Protocol::Opcua
+            Protocol::Modbus | Protocol::Mqtt | Protocol::Opcua | Protocol::Historian
         )
 }
 
@@ -90,6 +91,8 @@ pub enum Upsell {
     Protocol(Protocol, Role),
     /// "Start demo plant" or a protocol's demo.
     Demo,
+    /// A historian beyond Community's limits.
+    Historian(super::historian::HistorianLimit),
     /// Another Pro action.
     Pro,
 }
@@ -118,7 +121,8 @@ fn session_of(command: &EngineCommand) -> Option<SessionId> {
         | EngineCommand::Ble { session, .. }
         | EngineCommand::Opcua { session, .. }
         | EngineCommand::Can { session, .. }
-        | EngineCommand::ListCanAdapters { session } => Some(*session),
+        | EngineCommand::ListCanAdapters { session }
+        | EngineCommand::Historian { session, .. } => Some(*session),
     }
 }
 
@@ -175,7 +179,29 @@ impl Gate {
             | EngineCommand::Opcua {
                 request: vt_protocol::OpcuaRequest::Endpoints { .. },
                 ..
+            }
+            | EngineCommand::Historian {
+                request: vt_protocol::HistorianRequest::Probe { .. },
+                ..
             } => true,
+            // Community's historian: three tags from the last seven days, no export.
+            EngineCommand::Historian { session, request }
+                if !pro && self.free.borrow().contains(session) =>
+            {
+                use super::historian::{HistorianLimit, read_limit, wall_ms};
+                match request {
+                    vt_protocol::HistorianRequest::Read { tags, start_ms, .. } => {
+                        match read_limit(tags.len(), *start_ms, wall_ms()) {
+                            Some(limit) => refuse(Upsell::Historian(limit)),
+                            None => true,
+                        }
+                    }
+                    vt_protocol::HistorianRequest::Export { .. } => {
+                        refuse(Upsell::Historian(HistorianLimit::Export))
+                    }
+                    _ => true,
+                }
+            }
             EngineCommand::Open { session, spec } => {
                 let (protocol, role) = (spec.protocol(), spec.role());
                 let free = is_free(protocol, role);
@@ -1962,7 +1988,21 @@ mod tests {
             }
             (Protocol::Can, Role::Client) => SessionSpec::CanClient(Default::default()),
             (Protocol::Can, Role::Simulator) => SessionSpec::CanSimulator(Default::default()),
+            (Protocol::Historian, Role::Client) => {
+                SessionSpec::HistorianClient(Box::new(vt_protocol::HistorianSpec::demo()))
+            }
+            // A historian is only ever read.
+            (Protocol::Historian, Role::Simulator) => return None,
         })
+    }
+
+    /// Every protocol, the historian too while it is hidden from the "+" menu.
+    fn every_protocol() -> Vec<Protocol> {
+        let mut all = Protocol::ALL.to_vec();
+        if !all.contains(&Protocol::Historian) {
+            all.push(Protocol::Historian);
+        }
+        all
     }
 
     /// Community keeps exactly the Modbus, MQTT and OPC UA clients; every
@@ -1972,7 +2012,7 @@ mod tests {
     fn community_has_the_free_clients_and_pro_has_everything() {
         let community = Gate::new(Licence::Expired.pro_features());
         let unlocked = Gate::new(Licence::Unlocked.pro_features());
-        for &protocol in Protocol::ALL {
+        for protocol in every_protocol() {
             for role in [Role::Client, Role::Simulator] {
                 let Some(spec) = spec_for(protocol, role) else {
                     continue;
@@ -1981,7 +2021,7 @@ mod tests {
                 let free = matches!(
                     (protocol, role),
                     (
-                        Protocol::Modbus | Protocol::Mqtt | Protocol::Opcua,
+                        Protocol::Modbus | Protocol::Mqtt | Protocol::Opcua | Protocol::Historian,
                         Role::Client
                     )
                 );
@@ -2054,7 +2094,87 @@ mod tests {
                 "{licence:?}"
             );
             assert_eq!(licence.allows(Feature::DemoPlant), pro, "{licence:?}");
+            // A historian opens in every state; its limits lift with Pro.
+            assert!(
+                licence.allows(feature_of(Protocol::Historian, Role::Client)),
+                "{licence:?}"
+            );
+            assert_eq!(licence.allows(Feature::HistorianPro), pro, "{licence:?}");
         }
+    }
+
+    /// Community's historian: three tags from the last seven days, no export; Pro has neither
+    /// limit. Sessions of other protocols get no historian requests through in Community.
+    #[test]
+    fn community_historians_keep_to_their_limits() {
+        use super::super::historian::{COMMUNITY_SPAN_MS, HistorianLimit, wall_ms};
+        use vt_protocol::{HistorianReadMode, HistorianRequest, HistorianTag, HistorianType};
+        let tag = |n: usize| HistorianTag {
+            key: n.to_string(),
+            path: format!("t{n}"),
+            data_type: HistorianType::Float,
+            unit: None,
+            source: None,
+            retired: false,
+        };
+        let read = |tags: usize, back_ms: i64| EngineCommand::Historian {
+            session: SessionId(1),
+            request: HistorianRequest::Read {
+                id: 1,
+                tags: (0..tags).map(tag).collect(),
+                start_ms: wall_ms() - back_ms,
+                end_ms: wall_ms(),
+                mode: HistorianReadMode::Buckets { max: 100 },
+            },
+        };
+        let export = EngineCommand::Historian {
+            session: SessionId(1),
+            request: HistorianRequest::Export {
+                id: 2,
+                tags: vec![tag(0)],
+                start_ms: 0,
+                end_ms: 1,
+                mode: HistorianReadMode::Raw {
+                    seed: false,
+                    row_cap: None,
+                },
+                path: "/tmp/x.csv".into(),
+                zone: None,
+            },
+        };
+        let open = EngineCommand::Open {
+            session: SessionId(1),
+            spec: spec_for(Protocol::Historian, Role::Client).expect("spec"),
+        };
+        let community = Gate::new(Licence::Expired.pro_features());
+        assert!(community.admit(&open));
+        assert!(community.admit(&read(3, 3_600_000)));
+        assert!(!community.admit(&read(4, 3_600_000)));
+        assert_eq!(
+            community.take_refused(),
+            Some(Upsell::Historian(HistorianLimit::Tags))
+        );
+        assert!(!community.admit(&read(1, COMMUNITY_SPAN_MS + 60_000)));
+        assert_eq!(
+            community.take_refused(),
+            Some(Upsell::Historian(HistorianLimit::Range))
+        );
+        assert!(!community.admit(&export));
+        assert_eq!(
+            community.take_refused(),
+            Some(Upsell::Historian(HistorianLimit::Export))
+        );
+        // "Test connection" needs no session.
+        assert!(community.admit(&EngineCommand::Historian {
+            session: SessionId(9),
+            request: HistorianRequest::Probe {
+                spec: Box::new(vt_protocol::HistorianSpec::demo()),
+            },
+        }));
+        let pro = Gate::new(Licence::Unlocked.pro_features());
+        assert!(pro.admit(&open));
+        assert!(pro.admit(&read(16, 30 * 86_400_000)));
+        assert!(pro.admit(&export));
     }
 
     #[test]

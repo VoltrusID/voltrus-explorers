@@ -75,6 +75,8 @@ pub enum Command {
     NatsJetStream,
     NewBleClient,
     BleDemo,
+    NewHistorianClient,
+    HistorianDemo,
     /// The About sheet: the app menu's first item on macOS.
     About,
     /// "Report a problem or suggest something…": an email to support.
@@ -127,6 +129,7 @@ impl Command {
             Self::NewNatsClient => Needs::Session(P::Nats, Client),
             Self::NewNatsServer => Needs::Session(P::Nats, Simulator),
             Self::NewBleClient => Needs::Session(P::Ble, Client),
+            Self::NewHistorianClient => Needs::Session(P::Historian, Client),
             Self::QuickStart
             | Self::MqttDemo
             | Self::BacnetDemo
@@ -281,7 +284,8 @@ pub fn section(command: &Command) -> Section {
         | NewS7Client | NewS7Server | S7Demo | NewMtconnectClient | NewMtconnectAgent
         | MtconnectDemo | NewFocasClient | NewFocasSimulator | FocasDemo | NewSecsGemClient
         | NewSecsGemSimulator | SecsGemDemo | NewCanClient | NewCanSimulator | CanDemo
-        | NewNatsClient | NewNatsServer | NatsDemo | NewBleClient | BleDemo => Section::New,
+        | NewNatsClient | NewNatsServer | NatsDemo | NewBleClient | BleDemo
+        | NewHistorianClient | HistorianDemo => Section::New,
     }
 }
 
@@ -589,6 +593,20 @@ fn commands(model: &AppModel) -> Vec<Entry> {
                 command,
             }),
     );
+    if super::historian::enabled() {
+        entries.push(Entry {
+            title: "New historian connection…".into(),
+            detail: "Read tag history from Ignition or TimescaleDB / PostgreSQL tables".into(),
+            icon: Icon::Plus,
+            command: Command::NewHistorianClient,
+        });
+        entries.push(Entry {
+            title: "Start the historian demo".into(),
+            detail: "A built-in historian with 30 days of a pump, a tank and a motor".into(),
+            icon: Icon::Zap,
+            command: Command::HistorianDemo,
+        });
+    }
     entries.extend(app_menu_entries());
     // In the Help menu on macOS, and here on every system.
     entries.push(Entry {

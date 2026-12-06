@@ -12,6 +12,7 @@ pub mod cnc;
 pub mod dnp3;
 pub mod editor;
 pub mod enip;
+pub mod historian;
 pub mod licence;
 pub mod live;
 pub mod nats;
@@ -168,6 +169,8 @@ pub struct AppModel {
     pub serial_consoles: HashMap<ConnectionId, SerialConsole>,
     /// The inspector's NATS publish/request form and JetStream browsers.
     pub nats: nats::NatsPanel,
+    /// Historian connections: tag pickers, range trends, compare, export.
+    pub historian: historian::HistorianModel,
     _tasks: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
     /// OPC UA browsers and the inspector's typed inputs.
@@ -289,6 +292,7 @@ impl AppModel {
             publish: PublishForm::new(window, cx),
             serial_consoles: HashMap::new(),
             nats: nats::NatsPanel::new(window, cx),
+            historian: historian::HistorianModel::new(window, cx),
             _tasks: vec![pump],
             _subscriptions: subscriptions,
             opcua: opcua::OpcuaModel::new(window, cx),
@@ -374,6 +378,17 @@ impl AppModel {
             }
             event => event,
         };
+        // Historian answers go to its tag picker, chart and table (or the editor's test).
+        let event = match event {
+            Event {
+                session,
+                kind: vt_protocol::EventKind::Historian(answer),
+            } => {
+                self.historian_event(session, answer, cx);
+                return;
+            }
+            event => event,
+        };
         // So does the BLE editor's scan.
         let event = match event {
             Event {
@@ -439,11 +454,15 @@ impl AppModel {
         self.next_session += 1;
         let session = SessionId(self.next_session);
         self.sessions.insert(session, connection);
+        let historian = matches!(spec, SessionSpec::HistorianClient(_));
         self.live
             .entry(connection)
             .or_default()
             .restart(session, vt_engine::sample_interval_ms(&spec));
         self.engine.send(EngineCommand::Open { session, spec });
+        if historian {
+            self.historian_prepare(connection, cx);
+        }
         cx.notify();
     }
 
@@ -699,6 +718,11 @@ impl AppModel {
 
     /// Start a protocol's demo plant.
     pub fn start_demo(&mut self, protocol: Protocol, cx: &mut Context<Self>) {
+        // The demo historian runs no simulator: a free client of a built-in database.
+        if protocol == Protocol::Historian {
+            self.start_historian_demo(cx);
+            return;
+        }
         if !self.pro_allows(licence::Upsell::Demo, cx) {
             return;
         }
@@ -745,6 +769,7 @@ impl AppModel {
             Protocol::Can => {
                 self.start_can_demo(cx);
             }
+            Protocol::Historian => {}
         }
     }
 
@@ -1424,6 +1449,12 @@ impl AppModel {
             Command::NewOpcuaServer => self.open_editor(EditorKind::OpcuaServer, None, window, cx),
             Command::OpcuaDemo => {
                 self.start_opcua_demo(cx);
+            }
+            Command::NewHistorianClient => {
+                self.open_editor(EditorKind::HistorianClient, None, window, cx);
+            }
+            Command::HistorianDemo => {
+                self.start_historian_demo(cx);
             }
             Command::NewDnp3Master => self.open_editor(EditorKind::Dnp3Master, None, window, cx),
             Command::NewDnp3Outstation => {

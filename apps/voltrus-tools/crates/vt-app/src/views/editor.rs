@@ -21,6 +21,7 @@ mod can;
 mod cnc;
 mod dnp3;
 mod enip;
+mod historian;
 mod mqtt;
 mod nats;
 mod opcua;
@@ -103,6 +104,8 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         (EditorKind::CanClient, true) => "Edit CAN connection",
         (EditorKind::CanSimulator, false) => "New CAN bus simulator",
         (EditorKind::CanSimulator, true) => "Edit CAN bus simulator",
+        (EditorKind::HistorianClient, false) => "New historian connection",
+        (EditorKind::HistorianClient, true) => "Edit historian connection",
     };
     let subtitle = match editor.kind {
         EditorKind::Master => "Poll a device over Modbus TCP or RTU.",
@@ -182,6 +185,9 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         EditorKind::CanSimulator => {
             "Play a diesel genset's ECUs on a virtual CAN bus in this app, for its CAN clients."
         }
+        EditorKind::HistorianClient => {
+            "Read stored tag history from an Ignition SQL historian, or TimescaleDB / PostgreSQL tables you map. Nothing is ever written."
+        }
     };
     let map = editor
         .register_map
@@ -223,6 +229,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
             EditorKind::SecsGemSimulator => secsgem::simulator(editor, cx),
             EditorKind::CanClient => can::client(editor, cx),
             EditorKind::CanSimulator => can::simulator(editor, cx),
+            EditorKind::HistorianClient => historian::client(editor, cx),
         }
     };
     let save_label = match (editor.kind, editing.is_some()) {
@@ -255,6 +262,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         (EditorKind::SecsGemSimulator, false) => "Start simulator",
         (EditorKind::CanClient, false) => "Save and connect",
         (EditorKind::CanSimulator, false) => "Start simulator",
+        (EditorKind::HistorianClient, false) => "Save and connect",
     };
     let confirm_delete = editor.confirm_delete;
     let editing = editing.filter(|_| !editor.locked);

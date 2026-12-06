@@ -14,6 +14,7 @@ mod connection_menu;
 mod device;
 mod dnp3;
 mod editor;
+mod historian;
 pub mod inspector;
 mod licence;
 mod log;
@@ -365,6 +366,7 @@ pub(crate) fn protocol_icon(protocol: Protocol) -> Icon {
         Protocol::Focas => Icon::Cog,
         Protocol::SecsGem => Icon::Microchip,
         Protocol::Can => Icon::Car,
+        Protocol::Historian => Icon::Database,
     }
 }
 

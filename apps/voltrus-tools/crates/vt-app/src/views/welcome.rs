@@ -142,7 +142,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                 .child("PROTOCOLS"),
                         )
                         .child(div().flex().flex_col().gap(SPACE_5).children(
-                            Protocol::ALL.iter().copied().map(|protocol| {
+                            crate::model::historian::protocols().into_iter().map(|protocol| {
                                 div()
                                     .flex()
                                     .items_center()
@@ -238,11 +238,15 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                                 .icon(Icon::Play)
                                                 .ghost()
                                                 .compact()
-                                                .tooltip(format!(
-                                                    "A simulated {} plant and a client, side by side{}",
-                                                    protocol.name(),
-                                                    if demo_pro { " (Pro)" } else { "" }
-                                                ))
+                                                .tooltip(if protocol == Protocol::Historian {
+                                                    "A built-in historian with 30 days of a pump, a tank and a motor".to_owned()
+                                                } else {
+                                                    format!(
+                                                        "A simulated {} plant and a client, side by side{}",
+                                                        protocol.name(),
+                                                        if demo_pro { " (Pro)" } else { "" }
+                                                    )
+                                                })
                                                 .on_click(cx.listener(move |model, _, _, cx| {
                                                     model.start_demo(protocol, cx);
                                                 })),
