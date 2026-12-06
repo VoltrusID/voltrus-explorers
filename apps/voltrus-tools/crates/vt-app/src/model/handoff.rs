@@ -50,7 +50,7 @@ pub fn deliver_urls(urls: Vec<String>) {
         }
     }
     if !sign_in.is_empty() {
-        super::licence::deliver_urls(sign_in);
+        licence::deliver_urls(sign_in);
     }
 }
 
