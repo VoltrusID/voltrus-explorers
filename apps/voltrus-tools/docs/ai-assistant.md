@@ -686,6 +686,18 @@ rows (`verified: false`) start unticked; `numbering_assumed` turns on the
 "N of 3 free AI imports left" and, when none apply, the AI Plus line.
 Larger PDFs (the raw-body upload, ≤ 24 MB) and Knowledge Ask are next.
 
+**Built: chat.** The message field runs the agent loop in the app
+(`vt_assist::conversation`): each turn posts the conversation, the tool
+catalogue (`list_connections`, `open_connection`, `show_view`, `connect`,
+`disconnect`, `read_points`, `request_write`) and the app state (connection
+ids `conn-N`, names, protocols, roles, states; no hosts) to `POST
+/api/connect/ai/assist/turn`, parses the `text/event-stream` answer (read
+whole, not streamed into the transcript yet), runs each tool call through
+`act_for_assistant` and the gate, and sends the results back under the exact
+call ids, up to 12 tool rounds per message. `request_write` only parks a
+write: the pending card and the confirmation sheet are the way out. Chat
+needs AI Plus (`may_chat`: not the free imports, not grandfathered Pro).
+
 **Later owner decisions (2026-12-06), superseding the Claude text above.**
 The model runs on **Cloudflare Workers AI** through the console relay
 (owner pick DeepSeek v4.1 flash, maybe Qwen4 35B-A3B later), not on

@@ -1126,3 +1126,129 @@ fn a_pdf_without_an_account_says_what_to_do(cx: &mut TestAppContext) {
         )));
     });
 }
+
+/// A chat turn service that answers with canned event streams, in order, and keeps the requests.
+struct Scripted {
+    answers: std::sync::Mutex<std::collections::VecDeque<String>>,
+    requests: std::sync::Mutex<Vec<serde_json::Value>>,
+}
+
+impl vt_assist::chat::TurnService for Scripted {
+    fn turn(&self, request: &serde_json::Value) -> Result<String, String> {
+        self.requests.lock().expect("lock").push(request.clone());
+        self.answers
+            .lock()
+            .expect("lock")
+            .pop_front()
+            .ok_or_else(|| "no more answers".to_owned())
+    }
+}
+
+fn sse(events: &[(&str, serde_json::Value)]) -> String {
+    events
+        .iter()
+        .map(|(name, data)| format!("event: {name}\ndata: {data}\n\n"))
+        .collect()
+}
+
+/// Chat against a mocked event stream: the assistant reads points, asks for a write, and answers.
+/// Tool results echo the exact call ids; the write only becomes a pending card.
+#[gpui::test]
+fn chat_runs_tools_through_the_gate(cx: &mut TestAppContext) {
+    use serde_json::json;
+
+    use crate::model::assistant::Entry;
+
+    let (model, cx) = open(cx);
+    let client = model
+        .update(cx, |model, cx| model.start_demo_plant(cx))
+        .map(|(client, _)| client)
+        .expect("the demo plant starts");
+    wait(cx, "the client lists its points", |cx| {
+        model.read_with(cx, |model, _| {
+            model
+                .live
+                .get(&client)
+                .is_some_and(|live| live.points.iter().any(|info| info.writable))
+        })
+    });
+    let point = model.read_with(cx, |model, _| {
+        model.live[&client]
+            .points
+            .iter()
+            .find(|info| info.writable)
+            .map(|info| info.name.clone())
+            .expect("a writable point")
+    });
+    let id = format!("conn-{}", client.0);
+    let script = std::sync::Arc::new(Scripted {
+        answers: std::sync::Mutex::new(
+            [
+                sse(&[
+                    ("start", json!({})),
+                    ("text", json!({ "delta": "Reading the inverter first." })),
+                    ("tool_call", json!({ "id": "chatcmpl-tool-1", "name": "read_points", "arguments": { "id": id } })),
+                    ("done", json!({ "stop_reason": "tool_use" })),
+                ]),
+                sse(&[
+                    ("tool_call", json!({ "id": "chatcmpl-tool-2", "name": "request_write", "arguments": { "id": id, "point": point, "value": 3.5 } })),
+                    ("done", json!({ "stop_reason": "tool_use" })),
+                ]),
+                sse(&[
+                    ("text", json!({ "delta": "The write is waiting for your confirmation." })),
+                    ("done", json!({ "stop_reason": "end_turn" })),
+                ]),
+            ]
+            .into_iter()
+            .collect(),
+        ),
+        requests: std::sync::Mutex::new(Vec::new()),
+    });
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| {
+            model.set_turn_service(script.clone());
+            model.open_assistant(window, cx);
+            let input = model.assistant.input.clone().expect("the message field");
+            input.update(cx, |input, cx| {
+                input.set_text("Set the power limit to 3.5", cx)
+            });
+            model.submit_chat(window, cx);
+        });
+    });
+    wait(cx, "the assistant finishes", |cx| {
+        model.read_with(cx, |model, _| {
+            !model.assistant.thinking
+                && model.assistant.transcript.iter().any(|entry| {
+                    matches!(entry, Entry::Reply(text) if text.contains("waiting for your confirmation"))
+                })
+        })
+    });
+    let requests = script.requests.lock().expect("lock").clone();
+    assert_eq!(requests.len(), 3);
+    // No hosts in what the model sees.
+    assert!(!requests[0]["app_state"].to_string().contains("127.0.0.1"));
+    let second = requests[1]["messages"].as_array().expect("messages");
+    assert_eq!(second[1]["tool_calls"][0]["id"], "chatcmpl-tool-1");
+    assert_eq!(second[2]["tool_call_id"], "chatcmpl-tool-1");
+    assert_eq!(second[2]["content"]["ok"], true);
+    let third = requests[2]["messages"].as_array().expect("messages");
+    assert_eq!(third[4]["tool_call_id"], "chatcmpl-tool-2");
+    model.read_with(cx, |model, _| {
+        // The write waits for the user; nothing was sent.
+        assert_eq!(model.assistant.gate.pending().len(), 1);
+        assert!(
+            model
+                .assistant
+                .transcript
+                .iter()
+                .any(|entry| matches!(entry, Entry::Pending { done: None, .. }))
+        );
+        assert!(
+            model
+                .assistant
+                .transcript
+                .iter()
+                .any(|entry| matches!(entry, Entry::Tool { ok: true, .. }))
+        );
+    });
+}

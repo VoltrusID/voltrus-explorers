@@ -153,7 +153,7 @@ fn point_row(
         cx,
     )))
     .child(
-        column(120.0)
+        column(150.0)
             .flex()
             .flex_col()
             .font_family(MONO)
@@ -645,7 +645,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                 cx.listener(|model, _, _, cx| model.toggle_review_all(cx)),
                                 cx,
                             ))
-                            .child(column(120.0).child("ADDRESS"))
+                            .child(column(150.0).child("ADDRESS"))
                             .child(
                                 div()
                                     .flex_1()

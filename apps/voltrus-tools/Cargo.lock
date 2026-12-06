@@ -9325,6 +9325,7 @@ dependencies = [
  "core-foundation-sys",
  "embed-resource",
  "gpui",
+ "serde_json",
  "tempfile",
  "tokio",
  "vt-app-core",

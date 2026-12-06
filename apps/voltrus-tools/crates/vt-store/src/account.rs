@@ -526,6 +526,21 @@ impl Account {
         }
     }
 
+    /// One chat turn of the assistant (`POST /api/connect/ai/assist/turn`):
+    /// the request JSON in, the event-stream body out. AI Plus only; the
+    /// console refuses others with `ai_plus_required`.
+    pub fn assist_turn(&self, request: &serde_json::Value) -> Result<String, crate::ai::AiError> {
+        #[cfg(feature = "connect")]
+        {
+            self.runtime.block_on(self.inner.assist_turn(request))
+        }
+        #[cfg(not(feature = "connect"))]
+        {
+            let _ = request;
+            Err(crate::ai::AiError::SignedOut)
+        }
+    }
+
     /// One register-map lookup (see [`crate::ai`]). Asks the server nothing
     /// unless `entitlements` allow cloud services at `now`: an active
     /// subscription or Team seat.
@@ -931,6 +946,15 @@ mod client {
             payload: &serde_json::Value,
         ) -> Result<serde_json::Value, crate::ai::AiError> {
             mt_connect_core::ai::run(&self.session, "assist_extract", payload)
+                .await
+                .map_err(ai_error)
+        }
+
+        pub async fn assist_turn(
+            &self,
+            request: &serde_json::Value,
+        ) -> Result<String, crate::ai::AiError> {
+            mt_connect_core::ai::run_text(&self.session, "assist_turn", request)
                 .await
                 .map_err(ai_error)
         }
