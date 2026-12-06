@@ -117,7 +117,10 @@ fn data_type(text: &str) -> Option<DataType> {
     Some(match text {
         "uint16" => DataType::U16,
         "int16" => DataType::I16,
-        "int32" | "uint32" => DataType::I32,
+        "int32" => DataType::I32,
+        "uint32" => DataType::U32,
+        "int64" => DataType::I64,
+        "uint64" => DataType::U64,
         "float32" => DataType::F32,
         "float64" => DataType::F64,
         _ => return None,
@@ -129,6 +132,7 @@ fn word_order(text: Option<&str>) -> Option<WordOrder> {
         "big" => Some(WordOrder::Big),
         "little" => Some(WordOrder::Little),
         "swapped" => Some(WordOrder::Swapped),
+        "reversed" => Some(WordOrder::Reversed),
         _ => None,
     }
 }
@@ -245,6 +249,7 @@ pub fn proposal_from_extract(
                         data_type: readable.unwrap_or(DataType::U16),
                         unit: row.unit.clone().unwrap_or_default(),
                         scale: row.scale.filter(|scale| *scale != 0.0).unwrap_or(1.0),
+                        offset: 0.0,
                     },
                     documented_address: printed,
                     word_order: order,
@@ -266,9 +271,6 @@ pub fn proposal_from_extract(
                 "{}: Tools can't read this type",
                 row.printed_type.as_deref().unwrap_or("Unknown type")
             ));
-        }
-        if row.data_type.as_deref() == Some("uint32") {
-            item = item.with_note("UInt32 read as Int32: values above 2147483647 show negative");
         }
         if !row.verified {
             item.confidence = Confidence::Low;
