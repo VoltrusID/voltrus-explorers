@@ -33,6 +33,11 @@ async-channel.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 gpui = "0.2.2"
 
+[dev-dependencies]
+# Interaction tests drive the app in gpui's test windows (src/ui_tests.rs).
+gpui = { version = "0.2.2", features = ["test-support"] }
+tempfile = "3"
+
 # The single-instance pipe (src/deep_link.rs).
 [target.'cfg(windows)'.dependencies]
 tokio = { workspace = true, features = ["io-util"] }

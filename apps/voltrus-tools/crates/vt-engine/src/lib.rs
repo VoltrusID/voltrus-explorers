@@ -25,6 +25,7 @@ mod secsgem;
 mod serial;
 pub mod templates;
 
+pub use emit::{clock_offset_ms, set_demo_clock};
 pub use enip::cip_service_name;
 /// In-app virtual serial ports (`virtual:…`): what the serial device
 /// simulator plays on where there are no pseudo-terminals (Windows).

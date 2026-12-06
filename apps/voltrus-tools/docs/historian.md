@@ -845,9 +845,22 @@ Phase 1, as built:
   The demo's clock is fixed (`HistorianSpec::demo_end_ms`) for stable captures; without a fixed end
   the demo goes on storing new samples every 5 s while connected (`mt_historian::demo::extend`), so
   Follow and compare work on it.
+- The demo line's PLC: a Modbus simulator template the template list doesn't offer
+  (`vt_engine::templates::HISTORIAN_DEMO_LINE`, started by `AppModel::start_historian_line`) whose
+  two registers follow `mt_historian::demo::pump_pressure` and `tank_level`, the functions the demo
+  historian stores for `Line1/Pump1/Pressure` and `Line1/Tank1/Level`. Comparing the two shows a
+  historian that stores what the PLC says: within 0.2 bar, the change over the historian's 30 s
+  storage interval. The `historian-compare` scenario runs it on a demo clock
+  (`vt_engine::set_demo_clock`: the engine's and the app's clock start at 2026-12-01 12:00 UTC), so
+  the capture never depends on the time of day.
 - Tests: unit tests in ci.yml; the Docker integration tests and the feature build in
   `.github/workflows/historian.yml` (Linux). The Ignition cases (`tests/common/ignition.rs`) run
   unchanged on every database: PostgreSQL 16, MySQL 8.4, MariaDB 11.4 and SQL Server 2022.
+  Interaction tests (`vt-app/src/ui_tests.rs`, source builds) drive the screens in gpui test windows
+  with the real engine and the demo historian: tag picking and search with Community's limit, the
+  presets, drag to zoom, the cursor and stepping, Follow, CSV export through the save panel, saved
+  tag sets, and compare with the demo line (they must agree), each Pro feature's upsell in
+  Community.
 
 Left: phase 2, the AVEVA driver (Beta).
 

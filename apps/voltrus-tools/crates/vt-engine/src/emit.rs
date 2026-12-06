@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use vt_protocol::{
@@ -134,10 +135,30 @@ impl Emitter {
     }
 }
 
-pub(crate) fn now_ms() -> u64 {
+/// Added to the system clock: zero, unless a demo run set its own clock ([`set_demo_clock`]).
+static CLOCK_OFFSET_MS: AtomicI64 = AtomicI64::new(0);
+
+fn system_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| {
             u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
         })
+}
+
+/// Runs this process's clock from `start_ms` on, as if the system clock read that now: every
+/// sample's time and the demo historian follow it. For `--demo` scenarios whose screenshots must
+/// not depend on the time of day; the app adds [`clock_offset_ms`] to its own clock too.
+pub fn set_demo_clock(start_ms: i64) {
+    let system = i64::try_from(system_ms()).unwrap_or(i64::MAX);
+    CLOCK_OFFSET_MS.store(start_ms.saturating_sub(system), Ordering::Relaxed);
+}
+
+/// How far [`set_demo_clock`] moved the clock, in ms (0 normally).
+pub fn clock_offset_ms() -> i64 {
+    CLOCK_OFFSET_MS.load(Ordering::Relaxed)
+}
+
+pub(crate) fn now_ms() -> u64 {
+    system_ms().saturating_add_signed(clock_offset_ms())
 }

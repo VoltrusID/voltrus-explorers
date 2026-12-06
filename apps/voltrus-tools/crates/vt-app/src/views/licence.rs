@@ -3,8 +3,9 @@
 //! feature, the About sheet, the Pro badge and the licence item in the
 //! status bar.
 //!
-//! Community (free: the Modbus, MQTT and OPC UA clients) and Pro (every
-//! simulator and protocol, the demo plants) are told apart wherever a
+//! Community (free: the Modbus, MQTT and OPC UA clients, a historian viewer
+//! of 3 tags over the last 7 days) and Pro (every simulator and protocol, the
+//! demo plants, the full historian) are told apart wherever a
 //! protocol is offered. Before the trial starts the sheet says how long it
 //! lasts, what Community keeps when it ends and what Pro costs, as App
 //! Review guideline 3.1.1 asks; the direct download says the same. Prices
@@ -48,10 +49,11 @@ const PROTOCOLS: [&str; 15] = [
 ];
 
 /// What Community keeps, in one line.
-pub const COMMUNITY: &str = "Modbus, MQTT and OPC UA clients stay free";
+pub const COMMUNITY: &str =
+    "Modbus, MQTT and OPC UA clients and a historian viewer (3 tags, last 7 days) stay free";
 
-/// The trial-ended screen's one line.
-pub const TRIAL_ENDED: &str = "You're on Community: Modbus, MQTT and OPC UA clients stay free. \
+/// The trial-ended screen's one line (ellipsised: what stays free comes first).
+pub const TRIAL_ENDED: &str = "Free on Community: Modbus, MQTT, OPC UA clients, historian viewer. \
                                Upgrade for simulators and all protocols.";
 
 /// A small "Pro" pill beside a protocol (or the demo) Community lacks, with
@@ -65,7 +67,7 @@ pub fn pro_badge(id: impl Into<ElementId>, cx: &App) -> impl IntoElement {
         .tooltip(|_, cx| {
             Tooltip::view(
                 "Part of Voltrus Tools Pro. Community includes the Modbus, MQTT and OPC UA \
-                 clients."
+                 clients and a historian viewer."
                     .into(),
                 cx,
             )
@@ -513,7 +515,7 @@ impl Part {
         };
         match self {
             Part::Tiers => {
-                let tier = |name: &'static str, accent: bool, lines: [&'static str; 2]| {
+                let tier = |name: &'static str, accent: bool, lines: [&'static str; 3]| {
                     div()
                         .flex()
                         .flex_col()
@@ -549,6 +551,7 @@ impl Part {
                         false,
                         [
                             "Modbus (TCP and RTU), MQTT and OPC UA clients.",
+                            "A historian viewer: 3 tags, the last 7 days.",
                             "No sign-in. Commercial use allowed.",
                         ],
                     ))
@@ -557,6 +560,7 @@ impl Part {
                         true,
                         [
                             "Every simulator and all 14 protocols, the demo plants.",
+                            "The full historian: 16 tags, any range, CSV, compare.",
                             "Cloud services as they arrive: sync, teams, AI mapping.",
                         ],
                     ))
@@ -754,7 +758,8 @@ fn unlock_text(model: &AppModel) -> (SharedString, SharedString, Vec<Part>) {
                     Icon::Clock,
                     format!(
                         "After {TRIAL_DAYS} days the app stays on Community: the Modbus, MQTT and \
-                         OPC UA clients keep working, for free. Everything you saved stays."
+                         OPC UA clients and the historian viewer keep working, for free. \
+                         Everything you saved stays."
                     )
                     .into(),
                 ),
@@ -833,8 +838,8 @@ fn upsell_text(model: &AppModel, upsell: Upsell) -> (SharedString, SharedString,
     let body = match upsell {
         Upsell::Historian(_) => HISTORIAN_BODY,
         _ => {
-            "Community keeps the Modbus, MQTT and OPC UA clients free. Pro adds every simulator \
-             and protocol."
+            "Community keeps the Modbus, MQTT and OPC UA clients and a historian viewer free. \
+             Pro adds every simulator and protocol."
         }
     };
     (upsell_title(upsell).into(), body.into(), vec![Part::Price])
@@ -876,7 +881,7 @@ pub fn upsell_panel(model: &AppModel, upsell: Upsell, cx: &mut Context<AppModel>
     };
     let body = format!(
         "{price}Try it free for {TRIAL_DAYS} days. Community keeps the Modbus, MQTT and OPC UA \
-         clients free."
+         clients and a historian viewer free."
     );
     empty_state(
         Icon::Lock,

@@ -299,6 +299,7 @@ fn pick_row(
     let hover = theme.hover;
     match row {
         PickRow::Note(text) => div()
+            .debug_selector(|| format!("historian-row-{index}"))
             .id(id)
             .w_full()
             .flex()
@@ -324,6 +325,7 @@ fn pick_row(
             #[allow(clippy::cast_precision_loss)]
             let indent = px(f32::from(SPACE_4) + INDENT * *depth as f32);
             div()
+                .debug_selector(|| format!("historian-row-{index}"))
                 .id(id)
                 .w_full()
                 .flex()
@@ -370,6 +372,7 @@ fn pick_row(
                 HistorianType::Time => "date",
             };
             div()
+                .debug_selector(|| format!("historian-row-{index}"))
                 .id(id)
                 .w_full()
                 .flex()
@@ -453,6 +456,7 @@ fn sets_panel(
         .children(sets.into_iter().enumerate().map(|(index, set)| {
             let hover = theme.hover;
             div()
+                .debug_selector(|| format!("historian-set-{index}"))
                 .id(ElementId::NamedInteger(
                     "historian-set".into(),
                     index as u64,
@@ -719,9 +723,10 @@ pub fn trend(
             scale: compare.scale,
             offset: compare.offset,
             lane: u32::try_from(compare.tag).ok(),
+            // A colour of its own: the two lines lie on top of each other when they agree.
             ..Series::new(
                 format!("{name} · {} (live)", info.name),
-                theme.series(compare.tag),
+                theme.series(compare.tag + 1),
                 history.clone(),
             )
         });
@@ -799,6 +804,7 @@ pub fn trend(
         .collect::<Vec<_>>();
     let status = status_line(state, &theme);
     let chart = div()
+        .debug_selector(|| format!("historian-chart-{}", pane.0))
         .id(ElementId::NamedInteger("historian-chart".into(), pane.0))
         .relative()
         .flex_1()

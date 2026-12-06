@@ -329,6 +329,10 @@ impl Template {
         if tick {
             tick_values(&mut self.simulation);
         }
+        templates::drive(
+            &mut self.simulation,
+            i64::try_from(now_ms()).unwrap_or(i64::MAX),
+        );
         let mut offset = 0;
         for (register, value) in self
             .simulation

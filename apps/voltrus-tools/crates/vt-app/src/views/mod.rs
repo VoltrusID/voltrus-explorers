@@ -279,11 +279,15 @@ impl Render for AppModel {
     }
 }
 
-/// Wall-clock now in milliseconds, the time base of every chart.
+/// Wall-clock now in milliseconds, the time base of every chart: the engine's clock (a demo run
+/// may set its own).
 pub(crate) fn now_ms() -> f64 {
+    #[allow(clippy::cast_precision_loss)]
+    let offset = vt_engine::clock_offset_ms() as f64;
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |elapsed| elapsed.as_secs_f64() * 1000.0)
+        + offset
 }
 
 /// `hh:mm:ss.mmm` of a Unix-epoch millisecond time, in UTC.

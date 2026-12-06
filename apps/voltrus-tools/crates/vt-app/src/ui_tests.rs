@@ -1,0 +1,630 @@
+//! Interaction tests: the app in a gpui test window with the real engine behind it, driven by
+//! simulated clicks, drags and typing on the rendered elements (found by their debug selectors,
+//! which `vt-ui`'s controls take from their element ids). The historian is read from the built-in
+//! demo historian, in a folder of each test's own.
+
+use std::path::Path;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    Bounds, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point,
+};
+use vt_app_core::{ConnectionId, PaneId, PaneView, Workspace};
+use vt_protocol::{HistorianSpec, SessionState};
+use vt_store::Licence;
+use vt_ui::theme::ThemeCatalog;
+
+use crate::model::historian::{HistorianLimit, Preset};
+use crate::model::licence::{Sheet, Upsell};
+use crate::model::{AppModel, Boot};
+
+/// The demo historian's clock in the fixed-clock tests: 2026-12-01 12:00 UTC.
+const END: i64 = 1_796_126_400_000;
+const HOUR: i64 = 3_600_000;
+const DAY: i64 = 24 * HOUR;
+/// How long a test waits for the engine (real time).
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// The app's window, as `main` opens it, without a saved workspace.
+fn open(cx: &mut TestAppContext) -> (Entity<AppModel>, &mut VisualTestContext) {
+    let catalog = Rc::new(ThemeCatalog::bundled());
+    let initial = catalog.resolve("", true);
+    cx.update(|cx| {
+        vt_ui::init(initial, cx);
+        cx.bind_keys(crate::actions::key_bindings());
+    });
+    let (engine, events) = vt_engine::start().expect("the engine starts");
+    let boot = Boot {
+        workspace: Workspace::default(),
+        store: None,
+        secrets: None,
+        migrate: false,
+        notice: None,
+    };
+    let (model, cx) = cx.add_window_view(move |window, cx| {
+        let mut model = AppModel::new(boot, engine, events, catalog, window, cx);
+        model.apply_theme(window, cx);
+        model
+    });
+    (model, cx)
+}
+
+/// Community: what a sold build runs once the trial is over.
+fn community(model: &Entity<AppModel>, cx: &mut VisualTestContext) {
+    model.update(cx, |model, cx| model.apply_licence(Licence::Expired, cx));
+    dismiss(model, cx);
+}
+
+/// Closes the licence sheet, as its ✕ does.
+fn dismiss(model: &Entity<AppModel>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| model.close_licence_sheet(window, cx));
+    });
+    cx.run_until_parked();
+}
+
+/// The demo historian in `dir`, its clock stopped at `end` (or running, `None`), in the focused
+/// pane with `view`. Returns the connection and its pane.
+fn historian(
+    model: &Entity<AppModel>,
+    dir: &Path,
+    end: Option<i64>,
+    view: PaneView,
+    cx: &mut VisualTestContext,
+) -> (ConnectionId, PaneId) {
+    let connection = model.update(cx, |model, cx| {
+        let mut spec = HistorianSpec::demo();
+        spec.db.database = dir.to_string_lossy().into_owned();
+        spec.demo_end_ms = end;
+        let connection = model
+            .start_historian_demo_with(spec, cx)
+            .expect("the demo historian starts");
+        model.set_view(view, cx);
+        connection
+    });
+    let pane = pane_of(model, connection, cx);
+    wait(cx, "the historian connects and lists its tags", |cx| {
+        model.read_with(cx, |model, _| {
+            model
+                .historian
+                .states
+                .get(&connection)
+                .is_some_and(|state| matches!(state.browse, Some(Ok(_))))
+        })
+    });
+    (connection, pane)
+}
+
+fn pane_of(model: &Entity<AppModel>, connection: ConnectionId, cx: &VisualTestContext) -> PaneId {
+    model.read_with(cx, |model, _| {
+        model
+            .workspace
+            .panes
+            .iter()
+            .find(|pane| pane.connection == connection)
+            .map(|pane| pane.id)
+            .expect("the connection has a pane")
+    })
+}
+
+/// Runs the app until `done`, letting the engine (real threads, real time) answer meanwhile.
+fn wait(
+    cx: &mut VisualTestContext,
+    what: &str,
+    mut done: impl FnMut(&mut VisualTestContext) -> bool,
+) {
+    let start = Instant::now();
+    loop {
+        cx.run_until_parked();
+        if done(cx) {
+            return;
+        }
+        assert!(start.elapsed() < PATIENCE, "timed out waiting until {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Waits until no historian read is running or queued for `connection`.
+fn settle(model: &Entity<AppModel>, connection: ConnectionId, cx: &mut VisualTestContext) {
+    wait(cx, "the historian's reads finish", |cx| {
+        model.read_with(cx, |model, _| {
+            model
+                .historian
+                .states
+                .get(&connection)
+                .is_some_and(|state| state.running.is_none() && state.progress.is_none())
+        })
+    });
+}
+
+fn bounds(cx: &mut VisualTestContext, selector: String) -> Bounds<Pixels> {
+    cx.run_until_parked();
+    let selector: &'static str = Box::leak(selector.into_boxed_str());
+    cx.debug_bounds(selector)
+        .unwrap_or_else(|| panic!("nothing rendered as {selector}"))
+}
+
+fn click(cx: &mut VisualTestContext, selector: String) {
+    let center = bounds(cx, selector).center();
+    cx.simulate_click(center, Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// Types `text` into `input`, replacing what it held.
+fn type_into(cx: &mut VisualTestContext, input: &Entity<vt_ui::text_input::TextInput>, text: &str) {
+    cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input.set_text("", cx);
+            input.focus(window);
+        });
+    });
+    cx.run_until_parked();
+    cx.simulate_input(text);
+    cx.run_until_parked();
+}
+
+fn state<R>(
+    model: &Entity<AppModel>,
+    connection: ConnectionId,
+    cx: &VisualTestContext,
+    read: impl FnOnce(&crate::model::historian::HistorianState) -> R,
+) -> R {
+    model.read_with(cx, |model, _| {
+        read(
+            model
+                .historian
+                .states
+                .get(&connection)
+                .expect("historian state"),
+        )
+    })
+}
+
+fn picked(
+    model: &Entity<AppModel>,
+    connection: ConnectionId,
+    cx: &VisualTestContext,
+) -> Vec<String> {
+    state(model, connection, cx, |state| {
+        state.picked.iter().map(|tag| tag.path.clone()).collect()
+    })
+}
+
+fn sheet(model: &Entity<AppModel>, cx: &VisualTestContext) -> Option<Sheet> {
+    model.read_with(cx, |model, _| model.licensing.sheet)
+}
+
+/// The x of `fraction` across the chart's plot area, and a y inside it.
+fn on_plot(
+    model: &Entity<AppModel>,
+    connection: ConnectionId,
+    fraction: f32,
+    cx: &VisualTestContext,
+) -> Point<Pixels> {
+    let plot = state(model, connection, cx, |state| state.plot.get()).expect("the chart painted");
+    point(
+        plot.left() + plot.size.width * fraction,
+        plot.top() + plot.size.height * 0.5,
+    )
+}
+
+#[gpui::test]
+fn picking_tags_searches_and_community_stops_at_three(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (model, cx) = open(cx);
+    community(&model, cx);
+    // A running clock: Community's week is counted back from now.
+    let (connection, _) = historian(&model, dir.path(), None, PaneView::Points, cx);
+    model.update(cx, |model, _| {
+        if let Some(state) = model.historian.states.get_mut(&connection) {
+            state.picked.clear();
+        }
+    });
+
+    // The tree starts with its single top folder open; a click opens a folder below it.
+    let rows = |cx: &VisualTestContext| {
+        state(&model, connection, cx, |state| {
+            state
+                .tree()
+                .iter()
+                .map(|row| match row {
+                    crate::model::historian::TreeRow::Folder { path, .. } => format!("{path}/"),
+                    crate::model::historian::TreeRow::Tag { tag, .. } => tag.path.clone(),
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    let tree = rows(cx);
+    assert_eq!(tree.first().map(String::as_str), Some("Line1/"), "{tree:?}");
+    let pump = tree
+        .iter()
+        .position(|row| row == "Line1/Pump1/")
+        .expect("the pump's folder");
+    click(cx, format!("historian-row-{pump}"));
+    let tree = rows(cx);
+    let pressure = tree
+        .iter()
+        .position(|row| row == "Line1/Pump1/Pressure")
+        .expect("the folder opened");
+    click(cx, format!("historian-row-{pressure}"));
+    assert_eq!(picked(&model, connection, cx), ["Line1/Pump1/Pressure"]);
+
+    // Search lists the matching tags flat.
+    let search = model.read_with(cx, |model, _| {
+        model
+            .historian
+            .search
+            .get(&connection)
+            .cloned()
+            .expect("search field")
+    });
+    type_into(cx, &search, "Line1/");
+    wait(cx, "the search answers", |cx| {
+        state(
+            &model,
+            connection,
+            cx,
+            |state| matches!(&state.found, Some(Ok(tags)) if !tags.is_empty()),
+        )
+    });
+    let found: Vec<String> = state(&model, connection, cx, |state| match &state.found {
+        Some(Ok(tags)) => tags.iter().map(|tag| tag.path.clone()).collect(),
+        _ => Vec::new(),
+    });
+    assert!(found.contains(&"Line1/Tank1/Level".to_owned()), "{found:?}");
+    let row = |path: &str| {
+        found
+            .iter()
+            .position(|found| found == path)
+            .unwrap_or_else(|| panic!("{path} in {found:?}"))
+    };
+    click(cx, format!("historian-row-{}", row("Line1/Tank1/Level")));
+    click(cx, format!("historian-row-{}", row("Line1/Pump1/Running")));
+    assert_eq!(picked(&model, connection, cx).len(), 3);
+    assert_eq!(sheet(&model, cx), None);
+
+    // A fourth tag is Pro: the upsell opens and nothing is added.
+    click(
+        cx,
+        format!("historian-row-{}", row("Line1/Motor1/Temperature")),
+    );
+    assert_eq!(picked(&model, connection, cx).len(), 3);
+    assert_eq!(
+        sheet(&model, cx),
+        Some(Sheet::Upsell(Upsell::Historian(HistorianLimit::Tags)))
+    );
+    dismiss(&model, cx);
+
+    // Clicking a picked tag takes it off again.
+    click(cx, format!("historian-row-{}", row("Line1/Pump1/Running")));
+    assert_eq!(
+        picked(&model, connection, cx),
+        ["Line1/Pump1/Pressure", "Line1/Tank1/Level"]
+    );
+}
+
+#[gpui::test]
+fn presets_drag_to_zoom_the_cursor_and_stepping(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (model, cx) = open(cx);
+    let (connection, pane) = historian(&model, dir.path(), Some(END), PaneView::Trend, cx);
+    settle(&model, connection, cx);
+
+    // 24 h: the fourth preset.
+    click(cx, format!("historian-presets-{}-segment-3", pane.0));
+    let (start, end, preset) = state(&model, connection, cx, |s| (s.start_ms, s.end_ms, s.preset));
+    assert_eq!(
+        (start, end, preset),
+        (END - DAY, END, Some(Preset::Hours24))
+    );
+    settle(&model, connection, cx);
+    let charted = state(&model, connection, cx, |s| {
+        (s.charted, s.series.first().map(|series| series.len()))
+    });
+    assert_eq!(charted.0, Some((END - DAY, END)));
+    assert!(
+        charted.1.is_some_and(|n| n > 100),
+        "pressure line: {charted:?}"
+    );
+
+    // The cursor follows the pointer and reads the time under it.
+    let middle = on_plot(&model, connection, 0.5, cx);
+    cx.simulate_mouse_move(middle, None, Modifiers::none());
+    let cursor = state(&model, connection, cx, |s| s.cursor).expect("a cursor");
+    #[allow(clippy::cast_precision_loss)]
+    let expected = (END - DAY / 2) as f64;
+    assert!(
+        (cursor - expected).abs() < 5.0 * 60_000.0,
+        "{cursor} vs {expected}"
+    );
+    let value = state(&model, connection, cx, |s| {
+        s.series[0].value_at(cursor).map(|(_, v)| v)
+    });
+    assert!(
+        value.is_some_and(|v| (2.0..6.0).contains(&v)),
+        "pressure at the cursor: {value:?}"
+    );
+
+    // Dragging from a quarter to three quarters zooms to that span; the preset goes.
+    let from = on_plot(&model, connection, 0.25, cx);
+    let to = on_plot(&model, connection, 0.75, cx);
+    cx.simulate_mouse_move(from, None, Modifiers::none());
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    let drag = state(&model, connection, cx, |s| s.drag);
+    assert!(drag.is_some(), "the selection shows while dragging");
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    let (start, end, preset, drag) = state(&model, connection, cx, |s| {
+        (s.start_ms, s.end_ms, s.preset, s.drag)
+    });
+    assert_eq!(preset, None);
+    assert_eq!(drag, None);
+    let near = |a: i64, b: i64| (a - b).abs() < 10 * 60_000;
+    assert!(near(start, END - DAY * 3 / 4), "start {start}");
+    assert!(near(end, END - DAY / 4), "end {end}");
+    settle(&model, connection, cx);
+
+    // A click without a drag leaves the range alone.
+    let here = on_plot(&model, connection, 0.5, cx);
+    cx.simulate_click(here, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        state(&model, connection, cx, |s| (s.start_ms, s.end_ms)),
+        (start, end)
+    );
+
+    // ◂ steps one range back; ▸ forward again, never past the demo's clock.
+    let span = end - start;
+    click(cx, format!("historian-back-{}", pane.0));
+    assert_eq!(
+        state(&model, connection, cx, |s| (s.start_ms, s.end_ms)),
+        (start - span, end - span)
+    );
+    click(cx, format!("historian-forward-{}", pane.0));
+    click(cx, format!("historian-forward-{}", pane.0));
+    click(cx, format!("historian-forward-{}", pane.0));
+    assert_eq!(state(&model, connection, cx, |s| s.end_ms), END);
+
+    // The demo's stopped clock can't follow.
+    click(cx, format!("historian-follow-{}", pane.0));
+    assert!(!state(&model, connection, cx, |s| s.follow));
+}
+
+#[gpui::test]
+fn community_reads_only_the_last_week(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (model, cx) = open(cx);
+    community(&model, cx);
+    // A running clock: Community's week is counted back from now.
+    let (connection, pane) = historian(&model, dir.path(), None, PaneView::Trend, cx);
+    settle(&model, connection, cx);
+    click(cx, format!("historian-presets-{}-segment-4", pane.0));
+    assert_eq!(
+        state(&model, connection, cx, |s| s.preset),
+        Some(Preset::Days7)
+    );
+    assert_eq!(sheet(&model, cx), None);
+    click(cx, format!("historian-presets-{}-segment-5", pane.0));
+    assert_eq!(
+        sheet(&model, cx),
+        Some(Sheet::Upsell(Upsell::Historian(HistorianLimit::Range)))
+    );
+    assert_eq!(
+        state(&model, connection, cx, |s| s.preset),
+        Some(Preset::Days7)
+    );
+}
+
+#[gpui::test]
+fn export_writes_the_csv_through_the_save_panel(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let out = tempfile::tempdir().expect("tempdir");
+    let csv = out.path().join("pump.csv");
+    let (model, cx) = open(cx);
+    let (connection, pane) = historian(&model, dir.path(), Some(END), PaneView::Trend, cx);
+    settle(&model, connection, cx);
+    click(cx, format!("historian-presets-{}-segment-1", pane.0));
+    settle(&model, connection, cx);
+
+    click(cx, format!("historian-export-{}", pane.0));
+    assert!(cx.did_prompt_for_new_path(), "the save panel opens");
+    let target = csv.clone();
+    cx.simulate_new_path_selection(move |_| Some(target));
+    wait(cx, "the export ends", |cx| {
+        state(&model, connection, cx, |s| {
+            s.export.as_ref().is_some_and(|job| job.result.is_some())
+        })
+    });
+    let result = state(&model, connection, cx, |s| {
+        s.export.as_ref().and_then(|j| j.result.clone())
+    });
+    let rows = match result {
+        Some(Ok(rows)) => rows,
+        other => panic!("the export failed: {other:?}"),
+    };
+    // An hour of three tags: 120 pressure rows, 60 level rows and the running state's.
+    assert!(rows >= 180, "{rows} rows");
+    let text = std::fs::read_to_string(&csv).expect("the CSV was written");
+    let mut lines = text.lines();
+    let header = lines.next().expect("a header");
+    assert!(
+        header.contains("Line1/Pump1/Pressure") || header.contains("tag"),
+        "{header}"
+    );
+    assert!(lines.count() as u64 >= rows / 3, "rows in the file");
+
+    // Dismissing the result clears it; Community gets the upsell instead of the panel.
+    click(cx, format!("historian-export-close-{}", pane.0));
+    assert!(state(&model, connection, cx, |s| s.export.is_none()));
+    community(&model, cx);
+    click(cx, format!("historian-export-{}", pane.0));
+    assert_eq!(
+        sheet(&model, cx),
+        Some(Sheet::Upsell(Upsell::Historian(HistorianLimit::Export)))
+    );
+}
+
+#[gpui::test]
+fn saved_tag_sets_save_load_and_delete(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (model, cx) = open(cx);
+    let (connection, pane) = historian(&model, dir.path(), Some(END), PaneView::Points, cx);
+    let three = picked(&model, connection, cx);
+    assert_eq!(three.len(), 3);
+
+    click(cx, format!("historian-sets-{}", pane.0));
+    assert!(state(&model, connection, cx, |s| s.sets_open));
+    let name = model.read_with(cx, |model, _| model.historian.set_name.clone());
+    type_into(cx, &name, "Pump line");
+    click(cx, "historian-save-set".to_owned());
+    let sets = |cx: &VisualTestContext| {
+        model.read_with(cx, |model, _| {
+            match model.workspace.connection(connection).map(|c| &c.spec) {
+                Some(vt_protocol::SessionSpec::HistorianClient(spec)) => spec
+                    .tag_sets
+                    .iter()
+                    .map(|set| (set.name.clone(), set.tags.len()))
+                    .collect::<Vec<_>>(),
+                _ => Vec::new(),
+            }
+        })
+    };
+    assert_eq!(sets(cx), [("Pump line".to_owned(), 3)]);
+
+    // Take two tags off, then load the set: all three are back and the panel closes.
+    let tags = state(&model, connection, cx, |s| s.picked.clone());
+    model.update(cx, |model, cx| {
+        model.historian_pick(connection, tags[1].clone(), cx);
+        model.historian_pick(connection, tags[2].clone(), cx);
+    });
+    assert_eq!(picked(&model, connection, cx).len(), 1);
+    click(cx, "historian-set-0".to_owned());
+    assert_eq!(picked(&model, connection, cx), three);
+    assert!(!state(&model, connection, cx, |s| s.sets_open));
+
+    // Delete it.
+    click(cx, format!("historian-sets-{}", pane.0));
+    click(cx, "historian-set-delete-0".to_owned());
+    assert!(sets(cx).is_empty());
+
+    // Community: the sets are Pro.
+    click(cx, format!("historian-sets-{}", pane.0));
+    assert!(!state(&model, connection, cx, |s| s.sets_open));
+    community(&model, cx);
+    click(cx, format!("historian-sets-{}", pane.0));
+    assert!(!state(&model, connection, cx, |s| s.sets_open));
+    assert_eq!(
+        sheet(&model, cx),
+        Some(Sheet::Upsell(Upsell::Historian(HistorianLimit::TagSets)))
+    );
+}
+
+#[gpui::test]
+fn compare_with_the_demo_line_agrees_and_follow_toggles(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (model, cx) = open(cx);
+    // The running demo historian (it goes on storing) and the line PLC serving the same signals.
+    let (connection, pane) = historian(&model, dir.path(), None, PaneView::Trend, cx);
+    let (client, simulator) = model.update(cx, |model, cx| {
+        let line = model.start_historian_line(cx).expect("the line PLC starts");
+        for other in [line.0, line.1] {
+            if let Some(pane) = model
+                .workspace
+                .panes
+                .iter()
+                .find(|pane| pane.connection == other)
+                .map(|pane| pane.id)
+            {
+                model.workspace.close_pane(pane);
+            }
+        }
+        model.focus_pane(pane, cx);
+        line
+    });
+    wait(cx, "the line PLC's client reads its points", |cx| {
+        model.read_with(cx, |model, _| {
+            model.live.get(&client).is_some_and(|live| {
+                live.state == SessionState::Connected && !live.points.is_empty()
+            })
+        })
+    });
+    settle(&model, connection, cx);
+
+    // Follow is on for a running clock; a click stops it, another starts it at now again.
+    assert!(state(&model, connection, cx, |s| s.follow));
+    click(cx, format!("historian-follow-{}", pane.0));
+    assert!(!state(&model, connection, cx, |s| s.follow));
+    click(cx, format!("historian-follow-{}", pane.0));
+    let (follow, end) = state(&model, connection, cx, |s| (s.follow, s.end_ms));
+    assert!(follow);
+    assert!((crate::model::historian::wall_ms() - end).abs() < 5_000);
+    // 15 min.
+    click(cx, format!("historian-presets-{}-segment-0", pane.0));
+    settle(&model, connection, cx);
+
+    // Compare with live: the picker lists the open connections' points.
+    click(cx, format!("historian-compare-{}", pane.0));
+    assert!(state(&model, connection, cx, |s| s.picking_compare));
+    click(cx, format!("compare-{}-0", client.0));
+    let compare = state(&model, connection, cx, |s| s.compare.clone()).expect("comparing");
+    assert_eq!((compare.source, compare.point, compare.tag), (client, 0, 0));
+    assert!(!state(&model, connection, cx, |s| s.picking_compare));
+
+    // The historian stores every 30 s and the PLC moves every second: within 0.2 bar.
+    let tolerance = model.read_with(cx, |model, _| model.historian.tolerance.clone());
+    type_into(cx, &tolerance, "0.2");
+    let tolerance = state(&model, connection, cx, |s| {
+        s.compare.as_ref().map(|c| c.tolerance)
+    });
+    assert_eq!(tolerance, Some(0.2));
+    wait(cx, "live samples to compare", |cx| {
+        model.read_with(cx, |model, _| {
+            model
+                .historian_compare_stats(connection)
+                .is_some_and(|stats| stats.compared >= 8)
+        })
+    });
+    let stats = model
+        .read_with(cx, |model, _| model.historian_compare_stats(connection))
+        .expect("stats");
+    assert!(
+        stats.within.is_some_and(|within| within >= 90.0),
+        "historian and live agree: {stats:?}"
+    );
+    assert!(stats.mean_abs.is_some_and(|mean| mean < 0.15), "{stats:?}");
+    assert!(!stats.stale, "{stats:?}");
+
+    // The tank level against its stored tag; taking off the tag before it keeps the pair.
+    model.update(cx, |model, cx| {
+        model.historian_compare(connection, client, 1, 1, cx)
+    });
+    let pressure = state(&model, connection, cx, |s| s.picked[0].clone());
+    model.update(cx, |model, cx| {
+        model.historian_pick(connection, pressure, cx)
+    });
+    let compare = state(&model, connection, cx, |s| s.compare.clone()).expect("still comparing");
+    assert_eq!(compare.tag, 0);
+    assert_eq!(picked(&model, connection, cx)[0], "Line1/Tank1/Level");
+
+    // Turning Follow off ends the compare (it needs the live window).
+    click(cx, format!("historian-follow-{}", pane.0));
+    assert!(state(&model, connection, cx, |s| s.compare.is_none()));
+    let _ = simulator;
+}
+
+#[gpui::test]
+fn community_compare_opens_the_upsell(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (model, cx) = open(cx);
+    community(&model, cx);
+    let (connection, pane) = historian(&model, dir.path(), None, PaneView::Trend, cx);
+    settle(&model, connection, cx);
+    click(cx, format!("historian-compare-{}", pane.0));
+    assert!(!state(&model, connection, cx, |s| s.picking_compare));
+    assert_eq!(
+        sheet(&model, cx),
+        Some(Sheet::Upsell(Upsell::Historian(HistorianLimit::Compare)))
+    );
+}

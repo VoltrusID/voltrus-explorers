@@ -4,7 +4,8 @@
 //! tag renamed mid-way (its old id retired) and int, float and text tags.
 //!
 //! Values are functions of time plus deterministic noise, so the same end time always gives the same
-//! database (the screenshots stay stable).
+//! database (the screenshots stay stable). [`pump_pressure`] and [`tank_level`] are public: a demo
+//! simulator serving them live reads what this historian stores, so the two can be compared.
 
 use std::path::{Path, PathBuf};
 
@@ -256,6 +257,33 @@ fn maintenance(t: i64) -> bool {
     (2..4).contains(&hour_of(t))
 }
 
+fn round(v: f64, digits: i32) -> f64 {
+    (v * 10f64.powi(digits)).round() / 10f64.powi(digits)
+}
+
+/// The demo line's pump pressure at `t` (bar), as `Line1/Pump1/Pressure` stores it: about 4 bar
+/// while the pump runs, 0.2 during its daily stop (02:00–04:00 UTC).
+pub fn pump_pressure(t: i64) -> f64 {
+    let v = if maintenance(t) {
+        0.2 + 0.02 * noise(t, 1)
+    } else {
+        4.0 + 0.6 * wave(t, DAY) + 0.15 * wave(t, 7 * MINUTE) + 0.05 * noise(t, 1)
+    };
+    round(v, 3)
+}
+
+/// The demo line's tank level at `t` (%), as `Line1/Tank1/Level` stores it: fills over five hours,
+/// drains in one.
+pub fn tank_level(t: i64) -> f64 {
+    let phase = t.rem_euclid(6 * HOUR) as f64 / HOUR as f64;
+    let v = if phase < 5.0 {
+        20.0 + 14.0 * phase
+    } else {
+        90.0 - 70.0 * (phase - 5.0)
+    };
+    round(v + 0.3 * noise(t, 3), 2)
+}
+
 /// One stored row: `intvalue`, `floatvalue`, `stringvalue`, `dataintegrity`.
 type Row = (Option<i64>, Option<f64>, Option<String>, i64);
 
@@ -264,7 +292,6 @@ fn sample(tag: &DemoTag, t: i64, start: i64, end: i64) -> Option<Row> {
     let gap = start + 20 * DAY + 9 * HOUR;
     let bad = start + 12 * DAY + 14 * HOUR;
     let rename = start + 15 * DAY;
-    let round = |v: f64, digits: i32| (v * 10f64.powi(digits)).round() / 10f64.powi(digits);
     let good = 192;
     Some(match tag.id {
         1 => {
@@ -272,31 +299,16 @@ fn sample(tag: &DemoTag, t: i64, start: i64, end: i64) -> Option<Row> {
             if (gap..gap + 3 * HOUR).contains(&t) {
                 return None;
             }
-            let running = !maintenance(t);
-            let v = if running {
-                4.0 + 0.6 * wave(t, DAY) + 0.15 * wave(t, 7 * MINUTE) + 0.05 * noise(t, 1)
-            } else {
-                0.2 + 0.02 * noise(t, 1)
-            };
             // Forty minutes of a failing sensor: stored, but Bad.
             let q = if (bad..bad + 40 * MINUTE).contains(&t) {
                 600
             } else {
                 good
             };
-            (None, Some(round(v, 3)), None, q)
+            (None, Some(pump_pressure(t)), None, q)
         }
         2 => (Some(i64::from(!maintenance(t))), None, None, good),
-        3 => {
-            // Fills over five hours, drains in one.
-            let phase = t.rem_euclid(6 * HOUR) as f64 / HOUR as f64;
-            let v = if phase < 5.0 {
-                20.0 + 14.0 * phase
-            } else {
-                90.0 - 70.0 * (phase - 5.0)
-            };
-            (None, Some(round(v + 0.3 * noise(t, 3), 2)), None, good)
-        }
+        3 => (None, Some(tank_level(t)), None, good),
         4 => {
             let mode = if maintenance(t) {
                 "MANUAL"
@@ -461,6 +473,36 @@ mod tests {
             extend(dir.path(), end, end + 11 * MINUTE).expect("more"),
             2 + 1 + 1 + 1 + 1
         );
+    }
+
+    #[test]
+    fn the_stored_pressure_is_the_live_one() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let end = 1_796_126_400_000; // 2026-12-01 12:00
+        let path = create(dir.path(), end).expect("create");
+        extend(dir.path(), end, end + 5 * MINUTE).expect("extend");
+        let conn = Connection::open(&path).expect("open");
+        let mut stmt = conn
+            .prepare(
+                "SELECT t_stamp, floatvalue FROM sqlt_data_1_2026_12 WHERE tagid = ?1
+                 AND t_stamp >= ?2 ORDER BY t_stamp",
+            )
+            .expect("prepare");
+        for (tag, value) in [(1, pump_pressure as fn(i64) -> f64), (3, tank_level)] {
+            let rows: Vec<(i64, f64)> = stmt
+                .query_map(params![tag, end - 10 * MINUTE], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .expect("query")
+                .collect::<rusqlite::Result<_>>()
+                .expect("rows");
+            assert!(rows.len() >= 10, "tag {tag}: {} rows", rows.len());
+            for (at, stored) in rows {
+                assert_eq!(stored, value(at), "tag {tag} at {at}");
+            }
+        }
+        // Running at noon: about 4 bar.
+        assert!((pump_pressure(end) - 4.0).abs() < 0.3);
     }
 
     #[test]

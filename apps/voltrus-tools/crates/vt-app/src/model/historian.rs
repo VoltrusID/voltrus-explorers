@@ -1205,10 +1205,15 @@ impl AppModel {
                     row.tag -= 1;
                 }
             }
-            if let Some(compare) = &state.compare
-                && compare.tag >= state.picked.len()
-            {
-                state.compare = None;
+            // The compare follows its tag: it ends with it, and moves up when a tag before it goes.
+            match state.compare.as_ref().map(|compare| compare.tag) {
+                Some(tag) if tag == index => state.compare = None,
+                Some(tag) if tag > index => {
+                    if let Some(compare) = state.compare.as_mut() {
+                        compare.tag -= 1;
+                    }
+                }
+                _ => {}
             }
         } else {
             if state.picked.len() >= PRO_TAGS {
@@ -1229,7 +1234,7 @@ impl AppModel {
 
     // ── Range ─────────────────────────────────────────────────────────────
 
-    fn historian_set_range(
+    pub(crate) fn historian_set_range(
         &mut self,
         connection: ConnectionId,
         start_ms: i64,
@@ -1876,6 +1881,16 @@ impl AppModel {
     ) -> Option<ConnectionId> {
         let mut spec = HistorianSpec::demo();
         spec.demo_end_ms = end_ms;
+        self.start_historian_demo_with(spec, cx)
+    }
+
+    /// The demo historian of `spec` (its folder and clock), connected, with three tags picked.
+    pub fn start_historian_demo_with(
+        &mut self,
+        spec: HistorianSpec,
+        cx: &mut Context<Self>,
+    ) -> Option<ConnectionId> {
+        let end_ms = spec.demo_end_ms;
         let connection = self.workspace.add_connection(
             "Demo historian",
             SessionSpec::HistorianClient(Box::new(spec)),
