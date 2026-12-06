@@ -515,3 +515,4 @@ async fn run_session(spec: SessionSpec, control: mpsc::UnboundedReceiver<Control
         SessionSpec::HistorianClient(spec) => historian::run(*spec, control, &out).await,
     }
 }
+// CI timing test
