@@ -1,0 +1,43 @@
+diff --git i/src/main/java/com/shimizukenta/secs/hsms/impl/AbstractHsmsAsynchronousSocketChannelFacade.java w/src/main/java/com/shimizukenta/secs/hsms/impl/AbstractHsmsAsynchronousSocketChannelFacade.java
+index 125feec..7c1ccb7 100644
+--- i/src/main/java/com/shimizukenta/secs/hsms/impl/AbstractHsmsAsynchronousSocketChannelFacade.java
++++ w/src/main/java/com/shimizukenta/secs/hsms/impl/AbstractHsmsAsynchronousSocketChannelFacade.java
+@@ -63,6 +63,14 @@ public abstract class AbstractHsmsAsynchronousSocketChannelFacade implements Clo
+ 		this.config = config;
+ 		this.channel = channel;
+ 		
++	}
++	
++	/**
++	 * Starts the send, receive and linktest tasks. Subclasses call it at the end of their
++	 * constructor, once their own fields are set.
++	 */
++	protected final void startTasks() {
++		
+ 		this.executorService.execute(() -> {
+ 			try {
+ 				this.taskSendMessage();
+diff --git i/src/main/java/com/shimizukenta/secs/hsmsgs/impl/HsmsGsAsynchronousSocketChannelFacade.java w/src/main/java/com/shimizukenta/secs/hsmsgs/impl/HsmsGsAsynchronousSocketChannelFacade.java
+index a095481..16fbbc2 100644
+--- i/src/main/java/com/shimizukenta/secs/hsmsgs/impl/HsmsGsAsynchronousSocketChannelFacade.java
++++ w/src/main/java/com/shimizukenta/secs/hsmsgs/impl/HsmsGsAsynchronousSocketChannelFacade.java
+@@ -18,6 +18,7 @@ public class HsmsGsAsynchronousSocketChannelFacade extends AbstractHsmsAsynchron
+ 		super(config, channel);
+ 		
+ 		this.communicator = communicator;
++		this.startTasks();
+ 	}
+ 
+ 	@Override
+diff --git i/src/main/java/com/shimizukenta/secs/hsmsss/impl/HsmsSsAsynchronousSocketChannelFacade.java w/src/main/java/com/shimizukenta/secs/hsmsss/impl/HsmsSsAsynchronousSocketChannelFacade.java
+index 6d5b2eb..6fa31a8 100644
+--- i/src/main/java/com/shimizukenta/secs/hsmsss/impl/HsmsSsAsynchronousSocketChannelFacade.java
++++ w/src/main/java/com/shimizukenta/secs/hsmsss/impl/HsmsSsAsynchronousSocketChannelFacade.java
+@@ -17,6 +17,7 @@ public class HsmsSsAsynchronousSocketChannelFacade extends AbstractHsmsAsynchron
+ 		
+ 		super(config, channel);
+ 		this.communicator = communicator;
++		this.startTasks();
+ 	}
+ 
+ 	@Override
