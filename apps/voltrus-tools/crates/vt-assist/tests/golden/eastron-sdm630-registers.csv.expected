@@ -1,0 +1,31 @@
+source eastron-sdm630-registers.csv (Csv, 761 bytes)
+group eastron-sdm630-registers (Some(Modbus))
+  [x] #0 high connection eastron-sdm630-registers: Modbus Client
+  [x] #1 high point Modbus Phase 1 line to neutral voltage | IR 0 | Float32 | V doc=30001 scale=1 order=None -> New { item: ItemId(0) }
+      @ row 2: 30001 | 0x0000 | 04 | Phase 1 line to neutral voltage | V | float32
+  [x] #2 high point Modbus Phase 2 line to neutral voltage | IR 2 | Float32 | V doc=30003 scale=1 order=None -> New { item: ItemId(0) }
+      @ row 3: 30003 | 0x0002 | 04 | Phase 2 line to neutral voltage | V | float32
+  [x] #3 high point Modbus Phase 3 line to neutral voltage | IR 4 | Float32 | V doc=30005 scale=1 order=None -> New { item: ItemId(0) }
+      @ row 4: 30005 | 0x0004 | 04 | Phase 3 line to neutral voltage | V | float32
+  [x] #4 high point Modbus Phase 1 current | IR 6 | Float32 | A doc=30007 scale=1 order=None -> New { item: ItemId(0) }
+      @ row 5: 30007 | 0x0006 | 04 | Phase 1 current | A | float32
+  [x] #5 high point Modbus Phase 2 current | IR 8 | Float32 | A doc=30009 scale=1 order=None -> New { item: ItemId(0) }
+      @ row 6: 30009 | 0x0008 | 04 | Phase 2 current | A | float32
+  [x] #6 high point Modbus Phase 3 current | IR 10 | Float32 | A doc=30011 scale=1 order=None -> New { item: ItemId(0) }
+      @ row 7: 30011 | 0x000A | 04 | Phase 3 current | A | float32
+  [x] #7 high point Modbus Total system power | IR 52 | Float32 | W doc=30053 scale=1 order=None -> New { item: ItemId(0) }
+      @ row 8: 30053 | 0x0034 | 04 | Total system power | W | float32
+  [x] #8 high point Modbus Total system power factor | IR 62 | Float32 |  doc=30063 scale=1 order=None -> New { item: ItemId(0) }
+      @ row 9: 30063 | 0x003E | 04 | Total system power factor | float32
+  [x] #9 high point Modbus Frequency of supply voltages | IR 70 | Float32 | Hz doc=30071 scale=1 order=None -> New { item: ItemId(0) }
+      @ row 10: 30071 | 0x0046 | 04 | Frequency of supply voltages | Hz | float32
+  [x] #10 high point Modbus Import active energy | IR 72 | Float32 | kWh doc=30073 scale=1 order=None -> New { item: ItemId(0) }
+      @ row 11: 30073 | 0x0048 | 04 | Import active energy | kWh | float32
+  [x] #11 high point Modbus Export active energy | IR 74 | Float32 | kWh doc=30075 scale=1 order=None -> New { item: ItemId(0) }
+      @ row 12: 30075 | 0x004A | 04 | Export active energy | kWh | float32
+  [x] #12 high point Modbus Line 1 to Line 2 voltage | IR 200 | Float32 | V doc=30201 scale=1 order=None -> New { item: ItemId(0) }
+      @ row 13: 30201 | 0x00C8 | 04 | Line 1 to Line 2 voltage | V | float32
+  [x] #13 high point Modbus Line 2 to Line 3 voltage | IR 202 | Float32 | V doc=30203 scale=1 order=None -> New { item: ItemId(0) }
+      @ row 14: 30203 | 0x00CA | 04 | Line 2 to Line 3 voltage | V | float32
+  [x] #14 high point Modbus Line 3 to Line 1 voltage | IR 204 | Float32 | V doc=30205 scale=1 order=None -> New { item: ItemId(0) }
+      @ row 15: 30205 | 0x00CC | 04 | Line 3 to Line 1 voltage | V | float32

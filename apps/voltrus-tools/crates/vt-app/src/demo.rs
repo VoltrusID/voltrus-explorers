@@ -148,8 +148,21 @@ pub enum Scenario {
     /// Tools can't read and a row without a type.
     AssistantReviewCsv,
     /// The demo plant, and the assistant writing to its client through the
-    /// inspector's write: the write waits in the confirmation sheet.
+    /// inspector's write: the write waits as a card in the assistant panel.
+    AssistantPending,
+    /// The same write's confirmation sheet, opened from the card.
     AssistantConfirm,
+    /// The assistant panel's empty state: what to drop, the sample.
+    AssistantPanel,
+    /// Community: the panel's one-line offer, structured imports still free.
+    AssistantCommunity,
+    /// "Try with a sample": the bundled meter register list in review, the
+    /// sample meter simulator running.
+    AssistantSample,
+    /// The welcome screen's "Map a device from its manual" card.
+    AssistantWelcome,
+    /// A PDF dropped before the assistant service exists: what to do instead.
+    AssistantPdf,
 }
 
 impl Scenario {
@@ -246,7 +259,13 @@ impl Scenario {
         "assistant-review-dbc",
         "assistant-review-eds",
         "assistant-review-csv",
+        "assistant-pending",
         "assistant-confirm",
+        "assistant-panel",
+        "assistant-community",
+        "assistant-sample",
+        "assistant-welcome",
+        "assistant-pdf",
     ];
 
     /// The window size the scenario is captured at, when not the usual
@@ -349,7 +368,13 @@ impl Scenario {
             "assistant-review-dbc" => Self::AssistantReviewDbc,
             "assistant-review-eds" => Self::AssistantReviewEds,
             "assistant-review-csv" => Self::AssistantReviewCsv,
+            "assistant-pending" => Self::AssistantPending,
             "assistant-confirm" => Self::AssistantConfirm,
+            "assistant-panel" => Self::AssistantPanel,
+            "assistant-community" => Self::AssistantCommunity,
+            "assistant-sample" => Self::AssistantSample,
+            "assistant-welcome" => Self::AssistantWelcome,
+            "assistant-pdf" => Self::AssistantPdf,
             _ => return None,
         })
     }
@@ -556,7 +581,32 @@ pub fn apply(
             );
             type_review_address(model, "192.168.1.41", cx);
         }
-        Scenario::AssistantConfirm => assistant_write(model, window, cx),
+        Scenario::AssistantPending => assistant_write(model, false, window, cx),
+        Scenario::AssistantConfirm => assistant_write(model, true, window, cx),
+        Scenario::AssistantPanel => {
+            model.start_demo_plant(cx);
+            model.workspace.ui.inspector_open = false;
+            model.open_assistant(window, cx);
+        }
+        Scenario::AssistantCommunity => {
+            model.licensing.preview_community();
+            model.apply_licence(Licence::Expired, cx);
+            model.close_licence_sheet(window, cx);
+            model.open_assistant(window, cx);
+            let input = model.assistant.input.clone();
+            if let Some(input) = input {
+                input.update(cx, |input, cx| {
+                    input.set_text("Chart the inverter's AC power", cx)
+                });
+            }
+            model.submit_chat(window, cx);
+        }
+        Scenario::AssistantSample => model.try_sample(window, cx),
+        Scenario::AssistantWelcome => {}
+        Scenario::AssistantPdf => {
+            model.open_assistant(window, cx);
+            model.import_document("PM5560_registers.pdf", b"%PDF-1.7\n", window, cx);
+        }
         Scenario::PaletteAi => {
             // The plant first: Community refuses to start it.
             model.start_demo_plant(cx);
@@ -1906,7 +1956,12 @@ fn type_review_address(model: &mut AppModel, address: &str, cx: &mut Context<App
 /// The demo plant's client, and the assistant asking to write 4.5 kW to its
 /// first writable point once the points are in: the write runs through the
 /// inspector's own path and waits in the confirmation sheet.
-fn assistant_write(model: &mut AppModel, window: &mut Window, cx: &mut Context<AppModel>) {
+fn assistant_write(
+    model: &mut AppModel,
+    sheet: bool,
+    window: &mut Window,
+    cx: &mut Context<AppModel>,
+) {
     let Some((client, _)) = model.start_demo_plant(cx) else {
         return;
     };
@@ -1937,6 +1992,9 @@ fn assistant_write(model: &mut AppModel, window: &mut Window, cx: &mut Context<A
                         window,
                         cx,
                     );
+                    if sheet && let Some(first) = model.assistant.gate.pending().first() {
+                        model.open_confirm(first.id, cx);
+                    }
                     true
                 })
                 .unwrap_or(true);

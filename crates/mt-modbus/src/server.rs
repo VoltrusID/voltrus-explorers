@@ -123,11 +123,16 @@ impl SlaveService {
 
     fn handle(&self, req: &Request<'_>) -> Result<Response, ExceptionCode> {
         match req {
-            Request::ReadHoldingRegisters(req_addr, qty) => {
+            // Input registers (FC 04) read the same image as holding registers (FC 03), as most
+            // simulators do: devices whose maps use input registers (meters) answer too.
+            Request::ReadHoldingRegisters(req_addr, qty) | Request::ReadInputRegisters(req_addr, qty) => {
+                let input = matches!(req, Request::ReadInputRegisters(..));
+                let code = if input { 4 } else { 3 };
+                let kind = if input { "input" } else { "holding" };
                 // Quantity is checked before the address (Modbus Application Protocol v1.1b3, §6.3):
                 // a count outside 1..=125 is Illegal Data Value (0x03), whatever the address.
                 if !(1..=MAX_READ_REGISTERS).contains(qty) {
-                    self.log(3, *req_addr, *qty, format!("Read rejected: quantity {qty} outside 1..={MAX_READ_REGISTERS}"));
+                    self.log(code, *req_addr, *qty, format!("Read rejected: quantity {qty} outside 1..={MAX_READ_REGISTERS}"));
                     return Err(ExceptionCode::IllegalDataValue);
                 }
                 let data = self.data.lock().unwrap();
@@ -135,7 +140,7 @@ impl SlaveService {
                 let qty = *qty as usize;
                 if addr.saturating_add(qty) > data.registers.len() {
                     self.log(
-                        3,
+                        code,
                         *req_addr,
                         qty as u16,
                         format!("Read rejected: {}..{} out of range (max {})", addr, addr + qty, data.registers.len()),
@@ -144,12 +149,12 @@ impl SlaveService {
                 }
                 let regs = data.registers[addr..addr + qty].to_vec();
                 self.log(
-                    3,
+                    code,
                     *req_addr,
                     qty as u16,
-                    format!("Read holding regs {}..{} ({} words)", addr, addr + regs.len(), regs.len()),
+                    format!("Read {kind} regs {}..{} ({} words)", addr, addr + regs.len(), regs.len()),
                 );
-                Ok(Response::ReadHoldingRegisters(regs))
+                Ok(if input { Response::ReadInputRegisters(regs) } else { Response::ReadHoldingRegisters(regs) })
             }
             Request::WriteSingleRegister(req_addr, word) => {
                 let mut data = self.data.lock().unwrap();
@@ -707,9 +712,11 @@ mod tests {
     }
 
     #[test]
-    fn test_read_input_registers_returns_illegal_function() {
-        let (_state, service) = make_tcp_service(10);
-        assert_eq!(call(&service, Request::ReadInputRegisters(0, 1)), Err(ExceptionCode::IllegalFunction));
+    fn test_read_input_registers_reads_the_same_image() {
+        let (state, service) = make_tcp_service(10);
+        state.lock().unwrap().registers[2] = 0x1234;
+        assert_eq!(call(&service, Request::ReadInputRegisters(2, 1)), Ok(Response::ReadInputRegisters(vec![0x1234])));
+        assert_eq!(call(&service, Request::ReadInputRegisters(9, 2)), Err(ExceptionCode::IllegalDataAddress));
     }
 
     // ── unit-ID filtering ──
@@ -893,9 +900,9 @@ mod tests {
         // Address past the image: Illegal Data Address (0x02).
         let want = frame(&[0x83, 0x02]);
         assert_eq!(exchange(&mut s, &frame(&[0x03, 0x27, 0x10, 0x00, 0x01]), want.len()).await, want);
-        // A function the device does not implement: Illegal Function (0x01).
-        let want = frame(&[0x84, 0x01]);
-        assert_eq!(exchange(&mut s, &frame(&[0x04, 0x00, 0x08, 0x00, 0x01]), want.len()).await, want);
+        // A function the device does not implement (Read Coils): Illegal Function (0x01).
+        let want = frame(&[0x81, 0x01]);
+        assert_eq!(exchange(&mut s, &frame(&[0x01, 0x00, 0x08, 0x00, 0x01]), want.len()).await, want);
     }
 
     /// Modbus RTU frames (unit, PDU, CRC-16 low byte first) pushed through a pseudo-terminal.

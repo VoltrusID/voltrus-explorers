@@ -12,8 +12,9 @@ use crate::model::AppModel;
 use crate::model::register_map::{AiAccess, Lookup, RegisterMapPanel, common_word_order};
 
 pub const TITLE: &str = "Find register map";
-pub const SUBTITLE: &str = "Look up a device's Modbus registers with AI. You review every block, \
-     with where it came from, before anything is added.";
+pub const SUBTITLE: &str = "Look up a device's Modbus registers with AI by manufacturer and model. \
+     Have the register list (CSV or Excel) or manual? Drop it anywhere in the window instead (⌘L \
+     shows how). You review every block, with where it came from, before anything is added.";
 
 /// What running AI register mapping needs here, beside its entry points:
 /// the Pro badge (Community, the trial), "Sign in to use", "Renew to use" or

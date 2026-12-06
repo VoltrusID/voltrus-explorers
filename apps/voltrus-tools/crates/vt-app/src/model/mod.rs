@@ -1516,7 +1516,9 @@ impl AppModel {
             Command::Quit => cx.quit(),
             Command::Settings => self.open_licence_sheet(licence::Sheet::Settings, cx),
             Command::NewTab => self.new_tab(window, cx),
-            Command::FindRegisterMap => self.find_register_map_here(window, cx),
+            // The assistant's drop flow: a manual or register list first, the
+            // lookup by manufacturer and model second.
+            Command::FindRegisterMap => self.open_assistant(window, cx),
             Command::RegisterLibrary => self.open_register_library(window, cx),
             Command::ReportProblem => cx.open_url(&crate::feedback::mailto_here()),
             Command::OpenForum => cx.open_url(crate::actions::FORUM_URL),

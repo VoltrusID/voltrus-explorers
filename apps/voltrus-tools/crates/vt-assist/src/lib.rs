@@ -1,5 +1,7 @@
 //! The assistant's work that needs no window and no network.
 //!
+//! - [`chat`]: the chat service as a provider-neutral trait (the console
+//!   relay later, a "coming soon" placeholder now) and the tool-call check.
 //! - [`detect`]: what kind of document a dropped file is, from its name and
 //!   its first bytes.
 //! - [`parse`]: deterministic parsers for DBC, EDS, OPC UA NodeSet, BACnet
@@ -19,6 +21,7 @@
 //! See `docs/ai-assistant.md`.
 
 pub mod apply;
+pub mod chat;
 pub mod detect;
 pub mod gate;
 pub mod history;
@@ -29,7 +32,7 @@ pub mod verify;
 pub use detect::{DocKind, detect};
 pub use parse::{ImportError, import};
 pub use proposal::{
-    Change, Citation, Confidence, Decision, DocRef, Group, Item, ItemId, Locator, PointDraft,
-    Proposal, ProposalId, ProposalOrigin, Summary, Tally, Target,
+    Change, Citation, Confidence, Coverage, Decision, DocRef, Group, Item, ItemId, Locator,
+    PointDraft, Proposal, ProposalId, ProposalOrigin, Summary, Tally, Target,
 };
 pub use verify::{PageText, QuoteCheck, check_quote, normalize, verify_quotes};

@@ -184,6 +184,33 @@ fn most_common(orders: &[WordOrder]) -> Option<WordOrder> {
         .filter(|_| !orders.is_empty())
 }
 
+/// Take the document's plain register numbers as starting at `base` (0 or
+/// 1): every Modbus point whose printed address is a plain number moves to
+/// `printed - base`. Modicon and hex addresses don't move: they say their
+/// numbering themselves.
+pub fn set_address_base(proposal: &mut Proposal, base: u16) {
+    if proposal.address_base.is_none() {
+        return;
+    }
+    proposal.address_base = Some(base);
+    for item in proposal.items_mut() {
+        if let Change::Point {
+            point:
+                PointDraft::Modbus {
+                    block,
+                    documented_address: Some(printed),
+                    ..
+                },
+            ..
+        } = &mut item.change
+            && let Ok(number) = printed.trim().replace([',', ' '], "").parse::<u16>()
+            && let Some(start) = number.checked_sub(base)
+        {
+            block.start = start;
+        }
+    }
+}
+
 /// The new-connection items Apply would save, in order.
 pub fn connections(proposal: &Proposal) -> Vec<ItemId> {
     proposal
@@ -288,6 +315,33 @@ mod tests {
             panic!("can");
         };
         assert_eq!(spec.dbc.name(), "toyota_prius_2010_pt.dbc");
+    }
+
+    #[test]
+    fn plain_numbers_shift_with_the_chosen_base() {
+        let csv = "Register,Name,Type\n3000,Current A,FLOAT32\n3002,Current B,FLOAT32\nnote,,\n";
+        let mut proposal = import("pm.csv", csv.as_bytes(), ProposalId(1)).unwrap();
+        assert_eq!(proposal.address_base, Some(0));
+        let coverage = proposal.coverage.clone().unwrap();
+        assert_eq!(
+            (coverage.rows, coverage.read, coverage.unread),
+            (3, 2, vec![4])
+        );
+        set_address_base(&mut proposal, 1);
+        let (_, spec) = build_connection(&proposal, ItemId(0), "10.0.0.1").unwrap();
+        let SessionSpec::ModbusMaster(spec) = spec else {
+            panic!("modbus");
+        };
+        let starts: Vec<u16> = spec.blocks.iter().map(|block| block.start).collect();
+        assert_eq!(starts, [2999, 3001]);
+        set_address_base(&mut proposal, 0);
+        let (_, spec) = build_connection(&proposal, ItemId(0), "10.0.0.1").unwrap();
+        let SessionSpec::ModbusMaster(spec) = spec else {
+            panic!("modbus");
+        };
+        assert_eq!(spec.blocks[0].start, 3000);
+        // Modicon numbers say their numbering: no choice offered.
+        assert_eq!(golden("power-meter-registers.csv").address_base, None);
     }
 
     #[test]
