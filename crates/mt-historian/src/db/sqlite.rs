@@ -49,6 +49,9 @@ impl SqliteDb {
         .map_err(|e| Error::Connect(format!("{}: {e}", path.display())))?;
         conn.pragma_update(None, "query_only", true)
             .map_err(|e| Error::Connect(e.to_string()))?;
+        // The live demo stores new samples while sessions read.
+        conn.busy_timeout(Duration::from_secs(2))
+            .map_err(|e| Error::Connect(e.to_string()))?;
         Ok(SqliteDb {
             interrupt: Arc::new(conn.get_interrupt_handle()),
             conn: Arc::new(Mutex::new(conn)),

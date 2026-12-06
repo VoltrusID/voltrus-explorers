@@ -82,8 +82,11 @@ const TAGS: [DemoTag; 7] = [
 /// demo files there.
 pub fn create(dir: &Path, end_ms: i64) -> Result<PathBuf> {
     let end = end_ms.div_euclid(HOUR) * HOUR;
-    let name = format!("{FILE_PREFIX}v{VERSION}-{end}.sqlite");
-    let path = dir.join(&name);
+    let path = file_path(dir, end);
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     if path.is_file() {
         return Ok(path);
     }
@@ -108,6 +111,100 @@ pub fn create(dir: &Path, end_ms: i64) -> Result<PathBuf> {
         }
     }
     Ok(path)
+}
+
+/// Where [`create`] keeps the demo database for `end_ms` in `dir`.
+pub fn file_path(dir: &Path, end_ms: i64) -> PathBuf {
+    let end = end_ms.div_euclid(HOUR) * HOUR;
+    dir.join(format!("{FILE_PREFIX}v{VERSION}-{end}.sqlite"))
+}
+
+/// Stores what the demo tags did since their newest row, up to `until_ms`: the demo historian made
+/// for `end_ms` (see [`create`]) goes on recording, like a running gateway. New months get their
+/// partition. Returns the rows added.
+pub fn extend(dir: &Path, end_ms: i64, until_ms: i64) -> Result<u64> {
+    let path = file_path(dir, end_ms);
+    let end = end_ms.div_euclid(HOUR) * HOUR;
+    let start = end - DEMO_DAYS * DAY;
+    let fail = |e: rusqlite::Error| Error::Connect(format!("demo historian: {e}"));
+    let mut conn = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .map_err(fail)?;
+    conn.busy_timeout(std::time::Duration::from_secs(2))
+        .map_err(fail)?;
+    let partitions: Vec<(String, i64, i64)> = {
+        let mut stmt = conn
+            .prepare("SELECT pname, start_time, end_time FROM sqlth_partitions ORDER BY start_time")
+            .map_err(fail)?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(fail)?
+            .collect::<std::result::Result<_, _>>()
+            .map_err(fail)?
+    };
+    let tx = conn.transaction().map_err(fail)?;
+    let mut added = 0;
+    for (name, from, to) in months(start, until_ms) {
+        if to <= end {
+            continue;
+        }
+        if !partitions.iter().any(|(p, _, _)| *p == name) {
+            tx.execute(
+                "INSERT INTO sqlth_partitions VALUES (?1, 1, ?2, ?3, 0, 0)",
+                params![name, from, to],
+            )
+            .map_err(fail)?;
+            create_partition(&tx, &name).map_err(fail)?;
+        }
+    }
+    let all: Vec<String> = months(start, until_ms).into_iter().map(|m| m.0).collect();
+    for tag in TAGS.iter().filter(|t| t.id != 6) {
+        // The newest row of this tag, from the newest partition that has one.
+        let mut last = None;
+        for name in all.iter().rev() {
+            let newest: Option<i64> = tx
+                .query_row(
+                    &format!("SELECT MAX(t_stamp) FROM {name} WHERE tagid = ?1"),
+                    params![tag.id],
+                    |r| r.get(0),
+                )
+                .map_err(fail)?;
+            if newest.is_some() {
+                last = newest;
+                break;
+            }
+        }
+        let mut t = last.map_or(end, |l| l + tag.period);
+        while t < until_ms {
+            if let Some((i, f, s, q)) = sample(tag, t, start, end) {
+                let Some((name, _, _)) = months(t, t + 1).into_iter().next() else {
+                    break;
+                };
+                added += tx
+                    .execute(
+                        &format!(
+                            "INSERT OR IGNORE INTO {name} (tagid, intvalue, floatvalue, stringvalue, dataintegrity, t_stamp)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6)"
+                        ),
+                        params![tag.id, i, f, s, q, t],
+                    )
+                    .map_err(fail)? as u64;
+            }
+            t += tag.period;
+        }
+    }
+    tx.commit().map_err(fail)?;
+    Ok(added)
+}
+
+/// A monthly data table as Ignition creates it. `name` is built from numbers.
+fn create_partition(conn: &Connection, name: &str) -> rusqlite::Result<()> {
+    conn.execute_batch(&format!(
+        "CREATE TABLE IF NOT EXISTS {name} (
+             tagid INTEGER NOT NULL, intvalue INTEGER, floatvalue REAL, stringvalue TEXT,
+             datevalue INTEGER, dataintegrity INTEGER, t_stamp INTEGER NOT NULL,
+             PRIMARY KEY (tagid, t_stamp)
+         ) WITHOUT ROWID;
+         CREATE INDEX IF NOT EXISTS {name}t_stampndx ON {name} (t_stamp);"
+    ))
 }
 
 /// The partitions (`sqlt_data_1_<yyyy>_<mm>`) a range touches: (name, month start, month end).
@@ -279,16 +376,7 @@ fn write(path: &Path, end: i64) -> Result<()> {
                 params![name, from, to],
             )
             .map_err(fail)?;
-            // `name` is built from numbers above.
-            tx.execute_batch(&format!(
-                "CREATE TABLE {name} (
-                     tagid INTEGER NOT NULL, intvalue INTEGER, floatvalue REAL, stringvalue TEXT,
-                     datevalue INTEGER, dataintegrity INTEGER, t_stamp INTEGER NOT NULL,
-                     PRIMARY KEY (tagid, t_stamp)
-                 ) WITHOUT ROWID;
-                 CREATE INDEX {name}t_stampndx ON {name} (t_stamp);"
-            ))
-            .map_err(fail)?;
+            create_partition(&tx, &name).map_err(fail)?;
             let mut insert = tx
                 .prepare(&format!(
                     "INSERT INTO {name} (tagid, intvalue, floatvalue, stringvalue, dataintegrity, t_stamp)
@@ -341,6 +429,38 @@ mod tests {
         assert_eq!(noise(42, 1), noise(42, 1));
         assert_ne!(noise(42, 1), noise(43, 1));
         assert!((0..10_000).all(|t| noise(t * 7919, 3).abs() <= 1.0));
+    }
+
+    #[test]
+    fn the_demo_goes_on_storing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let end = 1_796_428_800_000; // 2026-12-05 00:00
+        let path = create(dir.path(), end).expect("create");
+        let count = |table: &str| -> i64 {
+            Connection::open(&path)
+                .expect("open")
+                .query_row(
+                    &format!("SELECT COUNT(*) FROM {table} WHERE t_stamp >= {end}"),
+                    [],
+                    |r| r.get(0),
+                )
+                .expect("count")
+        };
+        assert_eq!(count("sqlt_data_1_2026_12"), 0);
+        // Ten minutes later: 20 pressure rows, 10 each of level, temperature and flow, one running and
+        // one mode row (both on the hour).
+        let added = extend(dir.path(), end, end + 10 * MINUTE).expect("extend");
+        assert_eq!(added, 20 + 10 + 10 + 10 + 1 + 1);
+        assert_eq!(count("sqlt_data_1_2026_12") as u64, added);
+        // Nothing new for the same time; later rows continue from the newest.
+        assert_eq!(
+            extend(dir.path(), end, end + 10 * MINUTE).expect("again"),
+            0
+        );
+        assert_eq!(
+            extend(dir.path(), end, end + 11 * MINUTE).expect("more"),
+            2 + 1 + 1 + 1 + 1
+        );
     }
 
     #[test]

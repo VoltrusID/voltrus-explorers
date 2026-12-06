@@ -4,7 +4,7 @@
 //! Samples live in shared [`History`] buffers the app fills as values arrive,
 //! so painting a frame never copies them.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
@@ -20,7 +20,7 @@ use crate::theme::*;
 #[derive(Debug)]
 pub struct History {
     samples: RefCell<VecDeque<(f64, f64)>>,
-    capacity: usize,
+    capacity: Cell<usize>,
 }
 
 impl History {
@@ -29,15 +29,56 @@ impl History {
     pub fn new(capacity: usize) -> Rc<Self> {
         Rc::new(Self {
             samples: RefCell::new(VecDeque::new()),
-            capacity: capacity.max(2),
+            capacity: Cell::new(capacity.max(2)),
         })
+    }
+
+    /// Keep at most `capacity` samples from now on (dropping the oldest when it shrinks).
+    pub fn set_capacity(&self, capacity: usize) {
+        let capacity = capacity.max(2);
+        self.capacity.set(capacity);
+        let mut samples = self.samples.borrow_mut();
+        while samples.len() > capacity {
+            samples.pop_front();
+        }
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.capacity.get()
+    }
+
+    /// Replace every sample (oldest first), keeping the newest `capacity`.
+    pub fn replace(&self, samples: impl IntoIterator<Item = (f64, f64)>) {
+        let mut buffer = self.samples.borrow_mut();
+        buffer.clear();
+        buffer.extend(samples);
+        while buffer.len() > self.capacity.get() {
+            buffer.pop_front();
+        }
+    }
+
+    /// The samples in `[from_ms, to_ms]`, oldest first.
+    pub fn between(&self, from_ms: f64, to_ms: f64) -> Vec<(f64, f64)> {
+        self.samples
+            .borrow()
+            .iter()
+            .filter(|(at, _)| *at >= from_ms && *at <= to_ms)
+            .copied()
+            .collect()
+    }
+
+    /// The value in force at `at_ms`: the newest sample at or before it.
+    pub fn value_at(&self, at_ms: f64) -> Option<(f64, f64)> {
+        let samples = self.samples.borrow();
+        let index = samples.partition_point(|(at, _)| *at <= at_ms);
+        index.checked_sub(1).and_then(|i| samples.get(i).copied())
     }
 
     /// Append a sample; non-finite values break the line instead of
     /// distorting the scale.
     pub fn push(&self, at_ms: f64, value: f64) {
         let mut samples = self.samples.borrow_mut();
-        if samples.len() == self.capacity {
+        while samples.len() >= self.capacity.get() {
             samples.pop_front();
         }
         samples.push_back((at_ms, value));
@@ -65,6 +106,18 @@ impl History {
             .borrow()
             .iter()
             .filter(|(at, value)| *at >= since_ms && value.is_finite())
+            .fold(None, |range, (_, value)| match range {
+                None => Some((*value, *value)),
+                Some((low, high)) => Some((low.min(*value), high.max(*value))),
+            })
+    }
+
+    /// Smallest and largest finite value in `[since_ms, until_ms]`.
+    pub fn range_between(&self, since_ms: f64, until_ms: f64) -> Option<(f64, f64)> {
+        self.samples
+            .borrow()
+            .iter()
+            .filter(|(at, value)| *at >= since_ms && *at <= until_ms && value.is_finite())
             .fold(None, |range, (_, value)| match range {
                 None => Some((*value, *value)),
                 Some((low, high)) => Some((low.min(*value), high.max(*value))),
@@ -114,6 +167,73 @@ pub struct Series {
     pub history: Rc<History>,
     /// Booleans draw as steps.
     pub stepped: bool,
+    /// Drawn dashed (a live point compared with stored history).
+    pub dashed: bool,
+    /// Drawn as `value * scale + offset`, without copying the samples.
+    pub scale: f64,
+    pub offset: f64,
+    /// Series with the same lane share one when the chart stacks lanes (a live point over the
+    /// history it is compared with); `None` gets a lane of its own.
+    pub lane: Option<u32>,
+}
+
+impl Series {
+    /// A solid, unscaled line.
+    pub fn new(label: impl Into<SharedString>, color: Hsla, history: Rc<History>) -> Self {
+        Self {
+            label: label.into(),
+            color,
+            history,
+            stepped: false,
+            dashed: false,
+            scale: 1.0,
+            offset: 0.0,
+            lane: None,
+        }
+    }
+
+    pub fn stepped(mut self, stepped: bool) -> Self {
+        self.stepped = stepped;
+        self
+    }
+
+    fn map(&self, value: f64) -> f64 {
+        value * self.scale + self.offset
+    }
+
+    /// The drawn value range in `[since, until]`.
+    fn range(&self, since: f64, until: f64) -> Option<(f64, f64)> {
+        self.history.range_between(since, until).map(|(low, high)| {
+            let (a, b) = (self.map(low), self.map(high));
+            (a.min(b), a.max(b))
+        })
+    }
+
+    /// The drawn value in force at `at`.
+    pub fn value_at(&self, at: f64) -> Option<f64> {
+        self.history
+            .value_at(at)
+            .map(|(_, value)| self.map(value))
+            .filter(|value| value.is_finite())
+    }
+}
+
+/// Labels for an absolute time axis: the text for a tick at `at_ms` when ticks are `step_ms` apart.
+pub type TimeLabel = Rc<dyn Fn(f64, f64) -> String>;
+
+/// What a trend over a fixed range draws beyond the lines.
+#[derive(Clone, Default)]
+pub struct ChartOptions {
+    /// Absolute time labels at round ticks (else "-5 min … now").
+    pub labels: Option<TimeLabel>,
+    /// Ticks fall on round times of this zone (its offset from UTC, ms).
+    pub zone_offset_ms: f64,
+    /// A vertical cursor at this time, with each series' value there.
+    pub cursor: Option<f64>,
+    /// A shaded span being dragged to zoom.
+    pub selection: Option<(f64, f64)>,
+    /// Receives the plot area at each paint, for mapping the mouse to time.
+    pub plot: Option<Rc<Cell<Option<Bounds<Pixels>>>>>,
 }
 
 /// The value axis of a trend: padded around the data, never zero-height.
@@ -156,6 +276,17 @@ pub fn format_value(value: f64) -> String {
 /// chart is too short for every lane to get [`MIN_LANE_HEIGHT`], the series
 /// share one axis after all. Nothing paints outside the chart's bounds.
 pub fn trend_chart(series: Vec<Series>, now_ms: f64, window_ms: f64, cx: &App) -> impl IntoElement {
+    trend_chart_with(series, now_ms, window_ms, ChartOptions::default(), cx)
+}
+
+/// [`trend_chart`] with absolute time labels, a cursor, a zoom selection or a dashed series.
+pub fn trend_chart_with(
+    series: Vec<Series>,
+    now_ms: f64,
+    window_ms: f64,
+    options: ChartOptions,
+    cx: &App,
+) -> impl IntoElement {
     let theme = theme(cx).clone();
     canvas(
         |_, _, _| (),
@@ -163,25 +294,139 @@ pub fn trend_chart(series: Vec<Series>, now_ms: f64, window_ms: f64, cx: &App) -
             let since = now_ms - window_ms;
             let ranges: Vec<Option<(f64, f64)>> = series
                 .iter()
-                .map(|series| series.history.range(since))
+                .map(|series| series.range(since, now_ms))
                 .collect();
             let known: Vec<(f64, f64)> = ranges.iter().flatten().copied().collect();
+            let groups = lane_groups(&series);
+            let group_ranges: Vec<Option<(f64, f64)>> = groups
+                .iter()
+                .map(|group| {
+                    group
+                        .iter()
+                        .filter_map(|index| ranges[*index])
+                        .reduce(|(low, high), (l, h)| (low.min(l), high.max(h)))
+                })
+                .collect();
+            let grouped: Vec<(f64, f64)> = group_ranges.iter().flatten().copied().collect();
             let lanes =
-                needs_lanes(&known) && lanes_fit(series.len(), f32::from(bounds.size.height));
+                needs_lanes(&grouped) && lanes_fit(groups.len(), f32::from(bounds.size.height));
+            let frame = Frame {
+                now_ms,
+                window_ms,
+                options: &options,
+            };
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                if lanes {
+                let plot = if lanes {
                     paint_lanes(
-                        &series, &ranges, now_ms, window_ms, &theme, bounds, window, cx,
-                    );
+                        &series,
+                        &groups,
+                        &group_ranges,
+                        &frame,
+                        &theme,
+                        bounds,
+                        window,
+                        cx,
+                    )
                 } else {
-                    paint_shared(
-                        &series, &known, now_ms, window_ms, &theme, bounds, window, cx,
-                    );
+                    paint_shared(&series, &known, &frame, &theme, bounds, window, cx)
+                };
+                if let Some(sink) = &options.plot {
+                    sink.set(Some(plot));
                 }
+                paint_overlays(&series, &frame, plot, &theme, window, cx);
             });
         },
     )
     .size_full()
+}
+
+/// The time span a chart paints and how.
+struct Frame<'a> {
+    now_ms: f64,
+    window_ms: f64,
+    options: &'a ChartOptions,
+}
+
+impl Frame<'_> {
+    fn since(&self) -> f64 {
+        self.now_ms - self.window_ms
+    }
+}
+
+/// The selection and the cursor over the whole plot (every lane), `plot` spanning them.
+fn paint_overlays(
+    series: &[Series],
+    frame: &Frame,
+    plot: Bounds<Pixels>,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let since = frame.since();
+    let x_of = |at: f64| {
+        let x = ((at - since) / frame.window_ms).clamp(0.0, 1.0);
+        plot.left() + plot.size.width * x as f32
+    };
+    if let Some((a, b)) = frame.options.selection {
+        let (left, right) = (x_of(a.min(b)), x_of(a.max(b)));
+        window.paint_quad(fill(
+            Bounds::new(
+                point(left, plot.top()),
+                size((right - left).max(px(1.0)), plot.size.height),
+            ),
+            theme.accent.opacity(0.18),
+        ));
+    }
+    let Some(cursor) = frame.options.cursor else {
+        return;
+    };
+    if cursor < since || cursor > frame.now_ms {
+        return;
+    }
+    let x = x_of(cursor);
+    window.paint_quad(fill(
+        Bounds::new(point(x, plot.top()), size(px(1.0), plot.size.height)),
+        theme.fg_muted,
+    ));
+    // A card beside the cursor: the time, then each series' value there.
+    let mut lines: Vec<(String, Hsla)> = Vec::new();
+    if let Some(labels) = &frame.options.labels {
+        lines.push((labels(cursor, 1000.0), theme.fg));
+    }
+    for line in series {
+        let value = line
+            .value_at(cursor)
+            .map_or_else(|| "—".to_owned(), format_value);
+        lines.push((format!("{value}  {}", line.label), line.color));
+    }
+    let shaped: Vec<ShapedLine> = lines
+        .iter()
+        .map(|(text, color)| shape(text, *color, MONO, window))
+        .collect();
+    let width = shaped
+        .iter()
+        .map(|line| line.width)
+        .fold(px(0.0), |a, b| if b > a { b } else { a })
+        + px(16.0);
+    #[allow(clippy::cast_precision_loss)]
+    let height = px(8.0 + 15.0 * shaped.len() as f32);
+    let left = if x + px(8.0) + width > plot.right() {
+        x - px(8.0) - width
+    } else {
+        x + px(8.0)
+    };
+    let card = Bounds::new(point(left, plot.top() + px(4.0)), size(width, height));
+    window.paint_quad(
+        fill(card, theme.elevated)
+            .corner_radii(px(6.0))
+            .border_widths(px(1.0))
+            .border_color(theme.border_strong),
+    );
+    for (index, line) in shaped.iter().enumerate() {
+        #[allow(clippy::cast_precision_loss)]
+        let y = card.top() + px(4.0 + 15.0 * index as f32);
+        let _ = line.paint(point(card.left() + px(8.0), y), px(14.0), window, cx);
+    }
 }
 
 /// How many times larger one series may be than another before they get
@@ -225,17 +470,16 @@ fn lanes_fit(count: usize, height: f32) -> bool {
     usable >= MIN_LANE_HEIGHT * lanes
 }
 
-#[allow(clippy::too_many_arguments)]
 fn paint_shared(
     series: &[Series],
     ranges: &[(f64, f64)],
-    now_ms: f64,
-    window_ms: f64,
+    frame: &Frame,
     theme: &Theme,
     bounds: Bounds<Pixels>,
     window: &mut Window,
     cx: &mut App,
-) {
+) -> Bounds<Pixels> {
+    let (now_ms, window_ms) = (frame.now_ms, frame.window_ms);
     let since = now_ms - window_ms;
     let range = ranges
         .iter()
@@ -253,7 +497,7 @@ fn paint_shared(
         ),
     );
     paint_grid(plot, low, high, 4, theme, bounds.left(), window, cx);
-    paint_time_labels(plot, window_ms, theme, window, cx);
+    paint_time_labels(plot, frame, theme, window, cx);
     let to_point = |at: f64, value: f64| -> Point<Pixels> {
         let x = ((at - since) / window_ms).clamp(0.0, 1.0);
         let y = ((value - low) / (high - low)).clamp(0.0, 1.0);
@@ -263,25 +507,42 @@ fn paint_shared(
         )
     };
     for line in series {
-        stroke(line, since, &to_point, px(1.75), window);
+        stroke(line, since, now_ms, &to_point, px(1.75), window);
     }
+    plot
+}
+
+/// The series of each lane, in order: those sharing a [`Series::lane`] together.
+fn lane_groups(series: &[Series]) -> Vec<Vec<usize>> {
+    let mut groups: Vec<(Option<u32>, Vec<usize>)> = Vec::new();
+    for (index, line) in series.iter().enumerate() {
+        match groups
+            .iter_mut()
+            .find(|(lane, _)| lane.is_some() && *lane == line.lane)
+        {
+            Some((_, members)) => members.push(index),
+            None => groups.push((line.lane, vec![index])),
+        }
+    }
+    groups.into_iter().map(|(_, members)| members).collect()
 }
 
 #[allow(clippy::too_many_arguments)]
 fn paint_lanes(
     series: &[Series],
+    groups: &[Vec<usize>],
     ranges: &[Option<(f64, f64)>],
-    now_ms: f64,
-    window_ms: f64,
+    frame: &Frame,
     theme: &Theme,
     bounds: Bounds<Pixels>,
     window: &mut Window,
     cx: &mut App,
-) {
+) -> Bounds<Pixels> {
+    let (now_ms, window_ms) = (frame.now_ms, frame.window_ms);
     const HEADER: f32 = 18.0;
     const GAP: f32 = LANE_GAP;
     let since = now_ms - window_ms;
-    let count = series.len().max(1);
+    let count = groups.len().max(1);
     #[allow(clippy::cast_precision_loss)]
     let lanes = count as f32;
     let usable = bounds.size.height - px(TIME_STRIP + GAP * (lanes - 1.0));
@@ -289,7 +550,10 @@ fn paint_lanes(
     let plot_left = bounds.left() + px(LABEL_GUTTER);
     let plot_width = (bounds.size.width - px(LABEL_GUTTER + 8.0)).max(px(10.0));
     let mut last_plot = None;
-    for (index, (line, range)) in series.iter().zip(ranges).enumerate() {
+    for (index, (group, range)) in groups.iter().zip(ranges).enumerate() {
+        let Some(line) = group.first().and_then(|first| series.get(*first)) else {
+            continue;
+        };
         #[allow(clippy::cast_precision_loss)]
         let top = bounds.top() + (lane_height + px(GAP)) * index as f32;
 
@@ -310,9 +574,8 @@ fn paint_lanes(
             cx,
         );
         let latest = line
-            .history
-            .latest()
-            .map_or_else(|| "—".to_owned(), |(_, value)| format_value(value));
+            .value_at(now_ms)
+            .map_or_else(|| "—".to_owned(), format_value);
         let shaped = shape(&latest, theme.fg, MONO, window);
         let _ = shaped.paint(
             point(plot_left + plot_width - shaped.width, top + px(2.0)),
@@ -335,12 +598,21 @@ fn paint_lanes(
                 plot.bottom() - plot.size.height * y as f32,
             )
         };
-        stroke(line, since, &to_point, px(1.75), window);
+        for member in group.iter().filter_map(|index| series.get(*index)) {
+            stroke(member, since, now_ms, &to_point, px(1.75), window);
+        }
         last_plot = Some(plot);
     }
     if let Some(plot) = last_plot {
-        paint_time_labels(plot, window_ms, theme, window, cx);
+        paint_time_labels(plot, frame, theme, window, cx);
     }
+    Bounds::new(
+        point(plot_left, bounds.top()),
+        size(
+            plot_width,
+            last_plot.map_or(bounds.size.height, |plot| plot.bottom() - bounds.top()),
+        ),
+    )
 }
 
 /// Horizontal grid lines with their values in the gutter left of the plot.
@@ -377,16 +649,42 @@ fn paint_grid(
     }
 }
 
-/// The window's span at the left end of the time axis, "now" at the right.
+/// The time axis: the window's span at the left and "now" at the right, or with
+/// [`ChartOptions::labels`] absolute times at round ticks.
 fn paint_time_labels(
     plot: Bounds<Pixels>,
-    window_ms: f64,
+    frame: &Frame,
     theme: &Theme,
     window: &mut Window,
     cx: &mut App,
 ) {
+    if let Some(labels) = &frame.options.labels {
+        let width = f64::from(f32::from(plot.size.width));
+        let step = tick_step(frame.window_ms, width);
+        let offset = frame.options.zone_offset_ms;
+        let since = frame.since();
+        let mut at = ((since + offset) / step).ceil() * step - offset;
+        let mut last_right = f32::NEG_INFINITY;
+        while at <= frame.now_ms {
+            let x = plot.left() + plot.size.width * ((at - since) / frame.window_ms) as f32;
+            let text = shape(&labels(at, step), theme.fg_dim, MONO, window);
+            let left = (x - text.width * 0.5)
+                .max(plot.left())
+                .min(plot.right() - text.width);
+            if f32::from(left) > last_right + 8.0 {
+                window.paint_quad(fill(
+                    Bounds::new(point(x, plot.bottom()), size(px(1.0), px(3.0))),
+                    theme.border_strong,
+                ));
+                let _ = text.paint(point(left, plot.bottom() + px(4.0)), px(14.0), window, cx);
+                last_right = f32::from(left + text.width);
+            }
+            at += step;
+        }
+        return;
+    }
     paint_label(
-        &format_span(window_ms),
+        &format_span(frame.window_ms),
         point(plot.left(), plot.bottom() + px(4.0)),
         theme.fg_dim,
         window,
@@ -401,34 +699,58 @@ fn paint_time_labels(
     );
 }
 
+/// Round tick intervals for an absolute time axis, in ms.
+const TICKS: [f64; 22] = [
+    1e3, 2e3, 5e3, 1e4, 15e3, 3e4, 6e4, 12e4, 3e5, 6e5, 9e5, 18e5, 36e5, 72e5, 108e5, 216e5, 432e5,
+    864e5, 1728e5, 6048e5, 12096e5, 2592e6,
+];
+
+/// The smallest round interval that keeps ticks about 110 px apart on a plot `width_px` wide.
+pub fn tick_step(window_ms: f64, width_px: f64) -> f64 {
+    let wanted = (width_px / 110.0).max(1.0);
+    TICKS
+        .into_iter()
+        .find(|step| window_ms / step <= wanted)
+        .unwrap_or(TICKS[TICKS.len() - 1])
+}
+
 fn stroke(
     series: &Series,
     since: f64,
+    until: f64,
     to_point: &impl Fn(f64, f64) -> Point<Pixels>,
     width: Pixels,
     window: &mut Window,
 ) {
     let samples = series.history.samples.borrow();
     let mut builder = PathBuilder::stroke(width);
+    let mut dashes = Dashes::new(series.dashed);
     let mut drawing = false;
     let mut segments = 0;
     let mut previous: Option<Point<Pixels>> = None;
-    for (at, value) in samples.iter().skip_while(|(at, _)| *at < since) {
+    for (at, value) in samples
+        .iter()
+        .skip_while(|(at, _)| *at < since)
+        .take_while(|(at, _)| *at <= until)
+    {
+        let value = series.map(*value);
         if !value.is_finite() {
             drawing = false;
             continue;
         }
-        let next = to_point(*at, *value);
-        if drawing {
-            if series.stepped
-                && let Some(previous) = previous
-            {
-                builder.line_to(point(next.x, previous.y));
+        let next = to_point(*at, value);
+        if drawing && let Some(previous) = previous {
+            if series.stepped {
+                let corner = point(next.x, previous.y);
+                dashes.line(&mut builder, previous, corner);
+                dashes.line(&mut builder, corner, next);
+            } else {
+                dashes.line(&mut builder, previous, next);
             }
-            builder.line_to(next);
             segments += 1;
         } else {
             builder.move_to(next);
+            dashes.start();
             drawing = true;
         }
         previous = Some(next);
@@ -451,6 +773,57 @@ fn stroke(
     }
     if let Ok(path) = builder.build() {
         window.paint_path(path, series.color);
+    }
+}
+
+/// Draws lines solid, or dashed (5 px on, 4 px off) across segments.
+struct Dashes {
+    dashed: bool,
+    /// Distance into the current dash pattern.
+    phase: f32,
+}
+
+impl Dashes {
+    const ON: f32 = 5.0;
+    const PERIOD: f32 = 9.0;
+
+    fn new(dashed: bool) -> Self {
+        Self { dashed, phase: 0.0 }
+    }
+
+    fn start(&mut self) {
+        self.phase = 0.0;
+    }
+
+    fn line(&mut self, builder: &mut PathBuilder, from: Point<Pixels>, to: Point<Pixels>) {
+        if !self.dashed {
+            builder.line_to(to);
+            return;
+        }
+        let (dx, dy) = (f32::from(to.x - from.x), f32::from(to.y - from.y));
+        let length = dx.hypot(dy);
+        if length <= f32::EPSILON {
+            return;
+        }
+        let mut done = 0.0;
+        while done < length {
+            let on = self.phase < Self::ON;
+            let left = if on {
+                Self::ON - self.phase
+            } else {
+                Self::PERIOD - self.phase
+            };
+            let step = left.min(length - done);
+            let end = done + step;
+            let at = |d: f32| point(from.x + px(dx * d / length), from.y + px(dy * d / length));
+            if on {
+                builder.move_to(at(done));
+                builder.line_to(at(end));
+            }
+            done = end;
+            self.phase = (self.phase + step) % Self::PERIOD;
+        }
+        builder.move_to(to);
     }
 }
 
@@ -517,13 +890,8 @@ pub fn sparkline(
                     bounds.bottom() - px(1.0) - (bounds.size.height - px(2.0)) * y as f32,
                 )
             };
-            let series = Series {
-                label: SharedString::default(),
-                color,
-                history: history.clone(),
-                stepped: false,
-            };
-            stroke(&series, since, &to_point, px(1.25), window);
+            let series = Series::new(SharedString::default(), color, history.clone());
+            stroke(&series, since, now_ms, &to_point, px(1.25), window);
         },
     )
     .size_full()
@@ -576,6 +944,49 @@ mod tests {
         assert_eq!(history.samples.borrow().capacity(), 0);
         history.push(0.0, 1.0);
         assert!(history.samples.borrow().capacity() < 1800);
+    }
+
+    #[test]
+    fn histories_answer_the_value_in_force() {
+        let history = History::new(10);
+        for (at, value) in [(10.0, 1.0), (20.0, 2.0), (30.0, 3.0)] {
+            history.push(at, value);
+        }
+        assert_eq!(history.value_at(5.0), None);
+        assert_eq!(history.value_at(10.0), Some((10.0, 1.0)));
+        assert_eq!(history.value_at(25.0), Some((20.0, 2.0)));
+        assert_eq!(history.between(15.0, 30.0), vec![(20.0, 2.0), (30.0, 3.0)]);
+        assert_eq!(history.range_between(0.0, 20.0), Some((1.0, 2.0)));
+        history.set_capacity(2);
+        assert_eq!(history.len(), 2);
+        history.replace([(1.0, 9.0), (2.0, 8.0), (3.0, 7.0)]);
+        assert_eq!(history.between(0.0, 10.0), vec![(2.0, 8.0), (3.0, 7.0)]);
+        let scaled = Series {
+            scale: 10.0,
+            offset: 1.0,
+            ..Series::new("x", gpui::black(), history)
+        };
+        assert_eq!(scaled.value_at(2.5), Some(81.0));
+        assert_eq!(scaled.range(0.0, 10.0), Some((71.0, 81.0)));
+    }
+
+    #[test]
+    fn a_compared_series_shares_its_lane() {
+        let line = |lane| Series {
+            lane,
+            ..Series::new("x", gpui::black(), History::new(4))
+        };
+        let series = vec![line(Some(0)), line(None), line(None), line(Some(0))];
+        assert_eq!(lane_groups(&series), vec![vec![0, 3], vec![1], vec![2]]);
+    }
+
+    #[test]
+    fn time_ticks_stay_readable() {
+        // An hour on 1100 px: ten ticks at most, so ten minutes apart.
+        assert_eq!(tick_step(3_600_000.0, 1100.0), 600_000.0);
+        // Thirty days on 1100 px: three days is not round, so a week.
+        assert_eq!(tick_step(30.0 * 86_400_000.0, 1100.0), 6048e5);
+        assert_eq!(tick_step(10_000.0, 1100.0), 1000.0);
     }
 
     #[test]

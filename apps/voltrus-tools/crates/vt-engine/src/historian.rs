@@ -38,6 +38,8 @@ const CLIENT_GRACE: Duration = Duration::from_secs(5);
 pub(crate) struct Connections {
     pub(crate) reads: Arc<dyn Historian>,
     pub(crate) meta: Arc<dyn Historian>,
+    /// The demo's storing task, while the session runs.
+    pub(crate) _tail: Option<AbortOnDrop>,
 }
 
 pub(crate) async fn run(
@@ -69,6 +71,10 @@ pub(crate) fn refuse(request: HistorianRequest, out: &Emitter) {
     let error = "Not connected".to_string();
     match request {
         HistorianRequest::Info => out.historian(HistorianEvent::Info(Err(error))),
+        HistorianRequest::Probe { spec } => {
+            let out = out.clone();
+            tokio::spawn(async move { probe(*spec, &out).await });
+        }
         HistorianRequest::Search { .. } | HistorianRequest::Browse { .. } => {
             out.historian(HistorianEvent::Tags(Err(error)));
         }
@@ -150,11 +156,10 @@ async fn open(
 ) -> Result<Arc<dyn Historian>, String> {
     let config = db_config(spec);
     if spec.db.kind == HistorianDbKind::Demo {
-        let dir = match spec.db.database.trim() {
-            "" => std::env::temp_dir().join("voltrus-tools-historian-demo"),
-            folder => std::path::PathBuf::from(folder),
-        };
-        let end = i64::try_from(now_ms()).unwrap_or(i64::MAX);
+        let dir = demo_dir(spec);
+        let end = spec
+            .demo_end_ms
+            .unwrap_or_else(|| i64::try_from(now_ms()).unwrap_or(i64::MAX));
         let demo = Ignition::open_demo(&dir, end, config.statement_timeout, Some(observer))
             .await
             .map_err(|e| e.to_string())?;
@@ -197,9 +202,71 @@ async fn open(
 }
 
 async fn connect(spec: &HistorianSpec, observer: StatementObserver) -> Result<Connections, String> {
-    let meta = open(spec, observer.clone()).await?;
-    let reads = open(spec, observer).await?;
-    Ok(Connections { reads, meta })
+    // A demo without a fixed end goes on storing samples, like a running gateway.
+    let live_demo = spec.db.kind == HistorianDbKind::Demo && spec.demo_end_ms.is_none();
+    let mut spec = spec.clone();
+    if live_demo {
+        spec.demo_end_ms = Some(i64::try_from(now_ms()).unwrap_or(i64::MAX));
+    }
+    let meta = open(&spec, observer.clone()).await?;
+    let reads = open(&spec, observer).await?;
+    let tail = spec
+        .demo_end_ms
+        .filter(|_| live_demo)
+        .map(|end| AbortOnDrop(tokio::spawn(demo_tail(demo_dir(&spec), end))));
+    Ok(Connections {
+        reads,
+        meta,
+        _tail: tail,
+    })
+}
+
+/// The demo historian's folder.
+fn demo_dir(spec: &HistorianSpec) -> std::path::PathBuf {
+    match spec.db.database.trim() {
+        "" => std::env::temp_dir().join("voltrus-tools-historian-demo"),
+        folder => std::path::PathBuf::from(folder),
+    }
+}
+
+/// How often the demo historian stores what happened since.
+const DEMO_TAIL: Duration = Duration::from_secs(5);
+
+async fn demo_tail(dir: std::path::PathBuf, end: i64) {
+    let mut tick = tokio::time::interval(DEMO_TAIL);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        let dir = dir.clone();
+        let now = i64::try_from(now_ms()).unwrap_or(i64::MAX);
+        let stored =
+            tokio::task::spawn_blocking(move || mt_historian::demo::extend(&dir, end, now)).await;
+        if let Ok(Err(error)) = stored {
+            tracing::debug!("demo historian: {error}");
+        }
+    }
+}
+
+/// Aborts a task when dropped.
+pub(crate) struct AbortOnDrop(JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// "Test connection": one connection, `Info`, closed again. Answered under the request's id.
+async fn probe(spec: HistorianSpec, out: &Emitter) {
+    let timeout = Duration::from_millis(spec.query_timeout_ms.max(1)) + CLIENT_GRACE;
+    let observer: StatementObserver = Arc::new(|_| {});
+    let result = tokio::time::timeout(timeout, async {
+        let historian = open(&spec, observer).await?;
+        historian.info().await.map_err(|e| e.to_string())
+    })
+    .await
+    .unwrap_or_else(|_| Err("The historian did not answer in time".into()));
+    out.historian(HistorianEvent::Info(result.map(info_of)));
 }
 
 /// Every statement as a Tx frame (the SQL) and an Rx frame (rows, bytes and time, or the error).
@@ -638,8 +705,9 @@ async fn meta_task(
                 mt_historian::Browse::TooMany(count) => HistorianTags::TooMany { count },
             })));
         }
-        // Handled by the session loop.
-        HistorianRequest::Pick { .. }
+        // Handled by the session loop, or without a session.
+        HistorianRequest::Probe { .. }
+        | HistorianRequest::Pick { .. }
         | HistorianRequest::Read { .. }
         | HistorianRequest::Export { .. }
         | HistorianRequest::Latest
@@ -962,6 +1030,7 @@ mod tests {
         let connections = Connections {
             reads: fake.clone(),
             meta: fake,
+            _tail: None,
         };
         let mut spec = HistorianSpec::ignition("h", "d", "u");
         spec.latest_poll_ms = Some(60_000);
@@ -993,6 +1062,44 @@ mod tests {
                 .send(Control::Historian(request))
                 .expect("session running");
         }
+    }
+
+    /// "Test connection" connects once and answers under the request's id; a bad mapping or an
+    /// unreachable server is an error, not a hang.
+    #[tokio::test]
+    async fn probes_answer_without_a_session() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut spec = HistorianSpec::demo();
+        spec.db.database = dir.path().display().to_string();
+        spec.demo_end_ms = Some(1_796_126_400_000);
+        let (tx, events) = async_channel::unbounded();
+        refuse(
+            HistorianRequest::Probe {
+                spec: Box::new(spec),
+            },
+            &Emitter::new(SessionId(42), tx.clone()),
+        );
+        let event = tokio::time::timeout(Duration::from_secs(20), events.recv())
+            .await
+            .expect("in time")
+            .expect("event");
+        assert_eq!(event.session, SessionId(42));
+        assert!(
+            matches!(&event.kind, EventKind::Historian(HistorianEvent::Info(Ok(i))) if i.tag_count == 6),
+            "{event:?}"
+        );
+        let mut unreachable = HistorianSpec::ignition("127.0.0.1", "ignition", "ro");
+        unreachable.db.port = 1;
+        unreachable.query_timeout_ms = 2_000;
+        probe(unreachable, &Emitter::new(SessionId(43), tx)).await;
+        let event = events.recv().await.expect("event");
+        assert!(
+            matches!(
+                &event.kind,
+                EventKind::Historian(HistorianEvent::Info(Err(_)))
+            ),
+            "{event:?}"
+        );
     }
 
     #[tokio::test]
