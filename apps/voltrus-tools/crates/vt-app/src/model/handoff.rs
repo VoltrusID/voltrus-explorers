@@ -10,7 +10,10 @@ use vt_app_core::handoff::{self, Handoff};
 
 use super::AppModel;
 
-type Queue = (async_channel::Sender<String>, async_channel::Receiver<String>);
+type Queue = (
+    async_channel::Sender<String>,
+    async_channel::Receiver<String>,
+);
 
 fn queue() -> &'static Queue {
     static QUEUE: OnceLock<Queue> = OnceLock::new();
@@ -110,16 +113,15 @@ impl AppModel {
         let message = match existing {
             Some((id, saved)) => {
                 self.open_connection(id, cx);
-                format!("“{saved}” is already saved here; it is open.")
+                format!("“{saved}” was already saved; it is open.")
             }
             None => {
-                let id = self.workspace.add_connection(name.clone(), spec);
+                let id = self.workspace.add_connection(name, spec);
                 self.open_connection(id, cx);
+                // The name is in the sidebar and the tab: the toast stays short.
                 match from {
-                    Some(from) => format!(
-                        "Added “{name}” from {from}. Check it, then press Connect."
-                    ),
-                    None => format!("Added “{name}”. Check it, then press Connect."),
+                    Some(from) => format!("Added from {from}. Press Connect when ready."),
+                    None => "Added. Press Connect when ready.".to_owned(),
                 }
             }
         };

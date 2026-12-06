@@ -195,7 +195,10 @@ fn spec_for(kind: &str, f: &Fields) -> Result<SessionSpec, HandoffError> {
             };
             spec.port = f.num("port", spec.port)?;
             if let Some(path) = f.text("path")? {
-                if !path.chars().all(|c| c.is_ascii_digit() || c == ',' || c == ' ') {
+                if !path
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || c == ',' || c == ' ')
+                {
                     return Err(HandoffError::Field("path"));
                 }
                 spec.route_path = path;
@@ -328,12 +331,19 @@ impl Fields<'_> {
     /// A host name or IP address (IPv6 with or without brackets).
     fn host(&self, key: &'static str) -> Result<String, HandoffError> {
         let host = self.text(key)?.ok_or(HandoffError::Field(key))?;
-        let host = host.trim_start_matches('[').trim_end_matches(']').to_owned();
+        let host = host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_owned();
         let ok = !host.is_empty()
             && host
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '%'));
-        if ok { Ok(host) } else { Err(HandoffError::Field(key)) }
+        if ok {
+            Ok(host)
+        } else {
+            Err(HandoffError::Field(key))
+        }
     }
 
     fn serial(&self) -> Result<SerialLink, HandoffError> {
@@ -428,7 +438,9 @@ mod tests {
         assert!(is_handoff("voltrus-voltrus-tools://open?kind=mqtt&host=a"));
         assert!(is_handoff("VOLTRUS-voltrus-tools://OPEN"));
         assert!(is_handoff("voltrus-voltrus-tools://open/"));
-        assert!(!is_handoff("voltrus-voltrus-tools://connect?code=c1&state=s"));
+        assert!(!is_handoff(
+            "voltrus-voltrus-tools://connect?code=c1&state=s"
+        ));
         assert!(!is_handoff("not a link"));
     }
 
@@ -453,7 +465,8 @@ mod tests {
 
     #[test]
     fn modbus_rtu_reads_the_serial_line() {
-        let handoff = parse_ok("kind=modbus-rtu&serial=%2Fdev%2FttyUSB0&baud=19200&parity=E&stop=1&unit=7");
+        let handoff =
+            parse_ok("kind=modbus-rtu&serial=%2Fdev%2FttyUSB0&baud=19200&parity=E&stop=1&unit=7");
         let Some(SessionSpec::ModbusMaster(spec)) = handoff.spec else {
             panic!()
         };
@@ -461,15 +474,19 @@ mod tests {
             panic!()
         };
         assert_eq!(link.port, "/dev/ttyUSB0");
-        assert_eq!((link.baud, link.parity, link.stop_bits), (19200, Parity::Even, 1));
+        assert_eq!(
+            (link.baud, link.parity, link.stop_bits),
+            (19200, Parity::Even, 1)
+        );
         assert_eq!(spec.unit_id, 7);
         assert_eq!(handoff.name, "Modbus /dev/ttyUSB0");
     }
 
     #[test]
     fn mqtt_takes_topic_and_tls_but_never_credentials() {
-        let handoff =
-            parse_ok("kind=mqtt&host=broker.local&tls=1&topic=plant%2F%2B%2Ftemp&username=u&password=p");
+        let handoff = parse_ok(
+            "kind=mqtt&host=broker.local&tls=1&topic=plant%2F%2B%2Ftemp&username=u&password=p",
+        );
         let Some(SessionSpec::MqttClient(spec)) = handoff.spec else {
             panic!()
         };
@@ -513,11 +530,17 @@ mod tests {
         for (query, error) in [
             ("kind=modbus-tcp&host=a%20b", HandoffError::Field("host")),
             ("kind=modbus-tcp&host=a;rm", HandoffError::Field("host")),
-            ("kind=modbus-tcp&host=a&port=70000", HandoffError::Field("port")),
+            (
+                "kind=modbus-tcp&host=a&port=70000",
+                HandoffError::Field("port"),
+            ),
             ("kind=modbus-tcp", HandoffError::Field("host")),
             ("kind=opcua&url=http%3A%2F%2Fx", HandoffError::Field("url")),
             ("kind=s7&host=a&rack=9", HandoffError::Field("rack or slot")),
-            ("kind=mqtt&host=a&topic=a%2F%23%2Fb", HandoffError::Field("topic")),
+            (
+                "kind=mqtt&host=a&topic=a%2F%23%2Fb",
+                HandoffError::Field("topic"),
+            ),
             ("kind=can&bitrate=12345", HandoffError::Field("bitrate")),
             ("kind=ethercat", HandoffError::Kind("ethercat".into())),
         ] {
