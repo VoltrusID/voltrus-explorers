@@ -57,7 +57,7 @@ jobs:
       # protocol crates, which follow the repository's own style. (Their tests
       # run in ci.yml when they change.)
       - name: Format
-        run: cargo fmt -p vt-protocol -p vt-engine -p vt-app-core -p vt-ui -p vt-app -p vt-assist -- --check
+        run: cargo fmt -p vt-protocol -p vt-engine -p vt-app-core -p vt-ui -p vt-app -p vt-assist -p vt-cli -- --check
 
       - name: Lint
         run: cargo clippy --locked --keep-going --workspace --all-targets -- -D warnings
@@ -95,11 +95,13 @@ jobs:
 
       - name: Build release
         if: env.FULL == 'true'
-        run: cargo build --locked --release -p vt-app
+        run: cargo build --locked --release -p vt-app -p vt-cli
 
       - name: Bundle
         if: env.FULL == 'true'
-        run: scripts/bundle-macos.sh target/release/voltrus-tools dist
+        run: |
+          scripts/bundle-macos.sh target/release/voltrus-tools dist target/release/voltrus
+          "dist/Voltrus Tools.app/Contents/MacOS/voltrus" --version
 
       - name: Screenshots
         if: env.FULL == 'true'
@@ -194,19 +196,21 @@ jobs:
 
       - name: Build release
         if: env.FULL == 'true'
-        run: cargo build --locked --release -p vt-app --features vt-app/license
+        run: cargo build --locked --release -p vt-app -p vt-cli --features vt-app/license,vt-cli/license
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: env.FULL == 'true'
         with:
           name: voltrus-tools-windows
-          path: apps/voltrus-tools/target/release/voltrus-tools.exe
+          path: |
+            apps/voltrus-tools/target/release/voltrus-tools.exe
+            apps/voltrus-tools/target/release/voltrus.exe
           if-no-files-found: error
 
       - name: MSIX
         if: env.FULL == 'true'
         shell: pwsh
-        run: scripts/build-msix.ps1 -Exe target/release/voltrus-tools.exe -Out dist-msix -TestSign
+        run: scripts/build-msix.ps1 -Exe target/release/voltrus-tools.exe -Cli target/release/voltrus.exe -Out dist-msix -TestSign
 
       # The plain exe, then the installed package: a second launch with a
       # deep link hands it to the running instance and exits.
@@ -255,6 +259,12 @@ jobs:
           Wait-Count 1
           Write-Host 'msix: both protocols start the packaged app, and later links go to it'
           Get-Process voltrus-tools | Stop-Process -Force
+          # The app execution alias puts the command-line tool on PATH.
+          $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\voltrus.exe'
+          if (-not (Test-Path $alias)) { throw "no voltrus alias at $alias" }
+          & $alias licence
+          if ($LASTEXITCODE -ne 0) { throw "voltrus licence exited with $LASTEXITCODE" }
+          Write-Host 'msix: voltrus runs through its alias'
           Remove-AppxPackage -Package $package.PackageFullName
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -56,6 +56,7 @@ pub mod connection_vault;
 mod credentials;
 pub mod library;
 pub mod license;
+pub mod local;
 pub mod ping;
 pub mod pricing;
 pub mod remote;
@@ -311,6 +312,9 @@ pub enum Feature {
     /// The historian beyond Community's limits: more than 3 tags on a chart, history older than
     /// 7 days, CSV export, compare with live and saved tag sets. Opening a historian is free.
     HistorianPro,
+    /// The `voltrus` command-line tool and its MCP server for AI agents
+    /// (`vt-cli`): a Pro feature, whatever the protocol.
+    Cli,
     /// The register library: checked device maps from voltrus.id added as a
     /// connection or as points. Browsing it is free; adding from it is one
     /// of Pro's cloud features, as the pricing page sells it: an active

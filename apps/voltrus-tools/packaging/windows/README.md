@@ -19,7 +19,10 @@ CI (`.github/workflows/voltrus-tools.yml`, job `windows`, on main and `full-ci` 
 
 The job also installs the test-signed package on the runner and checks that
 `voltrus-voltrus-tools:` and `voltrus-tools:` links start the packaged app and
-reach the running instance.
+reach the running instance, and the `voltrus` command-line tool runs through
+its app execution alias (`voltrus.exe`, the manifest's second application,
+which has no Start menu entry; `build-msix.ps1 -Cli` adds it, see
+`docs/cli.md`).
 
 ## Package identity (from Partner Center)
 

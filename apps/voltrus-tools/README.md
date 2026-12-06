@@ -312,6 +312,14 @@ standalone Tauri apps in this repository.
   matches words: every word typed has to start a word of the command (or its
   keywords), so "ai" finds **Map registers with AI…** first.
 
+- **Command-line tool and MCP server** (Pro): `voltrus read modbus
+  tcp://plc:502 --hr 3000..3010 --type f32`, OPC UA, S7 and saved
+  connections, `subscribe mqtt`, BACnet and EtherNet/IP scans, simulators,
+  writes that print what they send and need `--yes`, and table, JSON or CSV
+  output. `voltrus mcp` lets Claude, Cursor or VS Code read your saved
+  devices: never a write, never an address you didn't save or allow
+  ([docs/cli.md](docs/cli.md)).
+
 Every protocol in this repository is ported: Modbus, MQTT, BACnet, DNP3,
 EtherNet/IP, serial, CAN, S7, NATS, Bluetooth LE, OPC UA, MTConnect, FANUC
 CNCs and SECS/GEM equipment

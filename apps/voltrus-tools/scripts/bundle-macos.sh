@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 # Wrap the release binary in an app bundle and zip it.
-# Usage: scripts/bundle-macos.sh <binary> <output dir>
+# Usage: scripts/bundle-macos.sh <binary> <output dir> [<voltrus binary>]
+#
+# The optional third binary is the `voltrus` command-line tool (crate vt-cli),
+# shipped as Contents/MacOS/voltrus in the direct download and CI bundles
+# (Voltrus Tools ▸ Install Command-Line Tool… links it into /usr/local/bin).
+# The Mac App Store bundle leaves it out: a sandboxed app can't install it.
 set -euo pipefail
 
 binary="$1"
 out="$2"
+cli="${3:-}"
 here="$(cd "$(dirname "$0")/.." && pwd)"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/Cargo.toml" | head -1)"
 app="$out/Voltrus Tools.app"
@@ -12,6 +18,9 @@ app="$out/Voltrus Tools.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/voltrus-tools"
+if [ -n "$cli" ]; then
+  cp "$cli" "$app/Contents/MacOS/voltrus"
+fi
 
 iconset="$(mktemp -d)/AppIcon.iconset"
 mkdir -p "$iconset"

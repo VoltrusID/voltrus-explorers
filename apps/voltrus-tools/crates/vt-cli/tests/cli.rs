@@ -1,0 +1,236 @@
+//! The `voltrus` binary against a simulator in this process, the way a
+//! person runs it.
+
+mod common;
+
+use std::fs;
+
+use serde_json::Value;
+use vt_app_core::Workspace;
+use vt_protocol::{ModbusLink, ModbusMasterSpec, SessionSpec};
+
+/// Sold builds (the App Store and licence-key CI jobs) have no licence in a
+/// fresh home: every command but `licence` is refused with exit code 3.
+fn sold() -> bool {
+    vt_store::sells()
+}
+
+fn stdout(output: &std::process::Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &std::process::Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn reads_a_modbus_range_as_json_and_csv() {
+    let (_engine, _events, port) = common::modbus_simulator();
+    let home = tempfile::tempdir().unwrap();
+    let target = format!("tcp://127.0.0.1:{port}");
+    let output = common::voltrus(
+        home.path(),
+        &[
+            "read", "modbus", &target, "--unit", "1", "--hr", "0..4", "--type", "f32", "-o", "json",
+        ],
+    );
+    if sold() {
+        assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
+        assert!(stderr(&output).contains("Voltrus Tools Pro"));
+        return;
+    }
+    assert!(output.status.success(), "{}", stderr(&output));
+    let rows: Value = serde_json::from_str(&stdout(&output)).unwrap();
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["name"], "HR 0");
+    assert_eq!(rows[1]["name"], "HR 2");
+    assert_eq!(rows[0]["type"], "Float32");
+    assert_eq!(rows[0]["quality"], "good");
+
+    let output = common::voltrus(
+        home.path(),
+        &[
+            "read",
+            "modbus",
+            &target,
+            "--coil",
+            "0+3",
+            "--samples",
+            "2",
+            "--interval",
+            "100",
+            "-o",
+            "csv",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines[0],
+        "time,name,address,type,value,text,unit,quality,raw"
+    );
+    // Two samples of three coils, one header.
+    assert_eq!(lines.len(), 7, "{text}");
+    assert!(lines[1].contains(",COIL 0,000001,Bool,"));
+}
+
+#[test]
+fn a_write_without_yes_sends_nothing_and_with_yes_is_written_and_logged() {
+    let (_engine, _events, port) = common::modbus_simulator();
+    let home = tempfile::tempdir().unwrap();
+    let target = format!("127.0.0.1:{port}");
+    let write = |yes: bool| {
+        let mut args = vec![
+            "write", "modbus", &target, "--hr", "10", "--type", "f32", "--value", "55.5",
+        ];
+        if yes {
+            args.push("--yes");
+        }
+        common::voltrus(home.path(), &args)
+    };
+    let dry = write(false);
+    if sold() {
+        assert_eq!(dry.status.code(), Some(3));
+        return;
+    }
+    assert_eq!(dry.status.code(), Some(2), "{}", stderr(&dry));
+    assert!(
+        stderr(&dry).contains("Value:   55.5 → registers 425E 0000"),
+        "{}",
+        stderr(&dry)
+    );
+    assert!(stderr(&dry).contains("Nothing was sent"));
+    let read = || {
+        let output = common::voltrus(
+            home.path(),
+            &[
+                "read", "modbus", &target, "--hr", "10", "--type", "f32", "-o", "json",
+            ],
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+        let rows: Value = serde_json::from_str(&stdout(&output)).unwrap();
+        rows[0]["value"].as_f64()
+    };
+    assert_eq!(read(), Some(0.0));
+    let written = write(true);
+    assert!(written.status.success(), "{}", stderr(&written));
+    assert_eq!(read(), Some(55.5));
+    let log_dir = common::data_dir(home.path()).join("cli");
+    if log_dir.exists() {
+        let log: String = fs::read_dir(&log_dir)
+            .unwrap()
+            .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+            .collect();
+        assert!(log.contains("\"action\":\"write\""), "{log}");
+        assert!(log.contains("\"outcome\":\"written\""), "{log}");
+    } else {
+        // Windows keeps its data folder where HOME doesn't move it.
+        if !cfg!(windows) {
+            panic!("no log in {}", log_dir.display());
+        }
+    }
+}
+
+#[test]
+fn an_unreachable_device_fails_with_its_reason() {
+    if sold() {
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    // A port nothing listens on.
+    let port = common::free_port();
+    let output = common::voltrus(
+        home.path(),
+        &[
+            "--timeout",
+            "1500",
+            "read",
+            "modbus",
+            &format!("127.0.0.1:{port}"),
+            "--hr",
+            "0",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(!stderr(&output).is_empty());
+}
+
+#[test]
+fn bad_arguments_exit_with_two() {
+    let home = tempfile::tempdir().unwrap();
+    let output = common::voltrus(
+        home.path(),
+        &["read", "modbus", "host", "--hr", "0", "--type", "u128"],
+    );
+    // Sold builds refuse before reading the arguments' values.
+    assert!(
+        matches!(output.status.code(), Some(2 | 3)),
+        "{:?}",
+        output.status
+    );
+    let output = common::voltrus(home.path(), &["read", "nope"]);
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[cfg(not(windows))]
+#[test]
+fn lists_saved_connections_without_touching_the_workspace() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = common::data_dir(home.path());
+    fs::create_dir_all(&dir).unwrap();
+    let mut workspace = Workspace::default();
+    workspace.add_connection(
+        "Boiler PLC",
+        SessionSpec::ModbusMaster(ModbusMasterSpec {
+            link: ModbusLink::Tcp {
+                host: "10.1.2.3".into(),
+                port: 502,
+            },
+            ..ModbusMasterSpec::default()
+        }),
+    );
+    let text = serde_json::to_string_pretty(&workspace).unwrap();
+    fs::write(dir.join("workspace.json"), &text).unwrap();
+    let output = common::voltrus(home.path(), &["connections", "list", "-o", "json"]);
+    if sold() {
+        assert_eq!(output.status.code(), Some(3));
+        return;
+    }
+    assert!(output.status.success(), "{}", stderr(&output));
+    let list: Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(list[0]["name"], "Boiler PLC");
+    assert_eq!(list[0]["protocol"], "modbus");
+    assert!(
+        list[0]["address"]
+            .as_str()
+            .unwrap()
+            .contains("10.1.2.3:502")
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("workspace.json")).unwrap(),
+        text
+    );
+}
+
+#[test]
+fn the_licence_command_always_answers() {
+    let home = tempfile::tempdir().unwrap();
+    let output = common::voltrus(home.path(), &["licence", "-o", "json"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let licence: Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(licence["cli"], !sold());
+}
+
+#[test]
+fn simulator_templates_are_listed() {
+    let home = tempfile::tempdir().unwrap();
+    let output = common::voltrus(home.path(), &["sim", "list", "-o", "json"]);
+    if sold() {
+        assert_eq!(output.status.code(), Some(3));
+        return;
+    }
+    let list: Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert!(list.as_array().unwrap().iter().any(|t| t["id"] == "pm5560"));
+}
