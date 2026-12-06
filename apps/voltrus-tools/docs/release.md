@@ -26,7 +26,7 @@ Decided by the owner on 2026-12-04; replaces "read-only after the trial".
 | **Fallback licence** | a lapsed subscriber after 12 paid months | every local Pro feature of builds released on or before `fallback.cutoff`, offline, for good |
 
 - When the trial (or Pro) ends the app drops to Community: Pro sessions stop, the free clients keep running, and the
-  Pro sheet shows the trial-ended screen ("Free on Community: …", one line, ellipsised if the window is narrow).
+  Pro sheet shows the trial-ended screen ("Still free: Modbus, MQTT, OPC UA clients, historian viewer. …", one line, ellipsised if the window is narrow).
 - **Order** (`Licence::evaluate_build`, `vt_store::Feature`): the fallback licence (or the old unlock), an active
   Pro/Team subscription (signed entitlement within its 45-day lease, or StoreKit's) or the trial turn every local Pro
   feature on; otherwise Community. The fallback and Pro unlock the same local features; while both hold, the licence

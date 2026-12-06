@@ -53,7 +53,7 @@ pub const COMMUNITY: &str =
     "Modbus, MQTT and OPC UA clients and a historian viewer (3 tags, last 7 days) stay free";
 
 /// The trial-ended screen's one line (ellipsised: what stays free comes first).
-pub const TRIAL_ENDED: &str = "Free on Community: Modbus, MQTT, OPC UA clients, historian viewer. \
+pub const TRIAL_ENDED: &str = "Still free: Modbus, MQTT, OPC UA clients, historian viewer. \
                                Upgrade for simulators and all protocols.";
 
 /// A small "Pro" pill beside a protocol (or the demo) Community lacks, with
