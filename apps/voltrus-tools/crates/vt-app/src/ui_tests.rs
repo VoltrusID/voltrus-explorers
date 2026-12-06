@@ -1010,3 +1010,90 @@ fn a_register_list_needs_its_address(cx: &mut TestAppContext) {
         assert!(model.workspace.connections.is_empty());
     });
 }
+
+/// An assistant action that writes through the inspector's own path: nothing reaches the device,
+/// the write waits in the confirmation sheet, the model path can't release it, and the user's
+/// click sends it once, as shown. Every step is in the session's log.
+#[gpui::test]
+fn assistant_writes_wait_for_the_users_click(cx: &mut TestAppContext) {
+    use vt_assist::gate::{CallId, ConfirmError};
+
+    let (model, cx) = open(cx);
+    let client = model
+        .update(cx, |model, cx| model.start_demo_plant(cx))
+        .map(|(client, _)| client)
+        .expect("the demo plant starts");
+    wait(cx, "the client lists its points", |cx| {
+        model.read_with(cx, |model, _| {
+            model
+                .live
+                .get(&client)
+                .is_some_and(|live| live.points.iter().any(|info| info.writable))
+        })
+    });
+    let point = model.read_with(cx, |model, _| {
+        model.live[&client]
+            .points
+            .iter()
+            .find(|info| info.writable)
+            .map(|info| info.id)
+            .expect("a writable point")
+    });
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| {
+            model.workspace.open(client);
+            model.select_point(client, point, cx);
+            model
+                .write_input
+                .update(cx, |input, cx| input.set_text("42", cx));
+            model.act_for_assistant(
+                "write_point",
+                |model, window, cx| model.write_selected(window, cx),
+                window,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    let id = model.read_with(cx, |model, _| {
+        let pending = model.assistant.gate.pending();
+        assert_eq!(pending.len(), 1);
+        assert!(model.assistant.confirm.is_some());
+        let log = &model.live[&client].log;
+        assert!(
+            log.iter()
+                .any(|entry| entry.message.contains("waiting for your confirmation"))
+        );
+        pending[0].id
+    });
+    // An assistant action can't release it, even with its id.
+    let refused = model.read_with(cx, |model, _| {
+        let _acting = model.assistant.gate.acting_for(CallId(99));
+        model.assistant.gate.confirm(id, None)
+    });
+    assert_eq!(refused, Err(ConfirmError::AssistantActive));
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| {
+            model.confirm_pending(
+                crate::model::assistant::UserClick::from_click(&gpui::ClickEvent::default()),
+                window,
+                cx,
+            );
+        });
+    });
+    wait(cx, "the device takes the write", |cx| {
+        model.read_with(cx, |model, _| {
+            matches!(model.live[&client].write_result, Some((written, Ok(()))) if written == point)
+        })
+    });
+    model.read_with(cx, |model, _| {
+        assert!(model.assistant.gate.pending().is_empty());
+        assert!(model.assistant.confirm.is_none());
+        assert!(
+            model.live[&client]
+                .log
+                .iter()
+                .any(|entry| entry.message.contains("confirmed by you"))
+        );
+    });
+}

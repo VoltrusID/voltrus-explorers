@@ -266,13 +266,18 @@ impl AppModel {
         });
         let subscriptions = vec![write_events, appearance, quit];
         let licensing = licence::Licensing::new(window, cx);
+        let assistant = assistant::Assistant::default();
         let review =
             review::ReviewGate::new(env!("CARGO_PKG_VERSION"), &boot.workspace.review_prompted);
         let mut model = Self {
             workspace: boot.workspace,
             store: boot.store,
             secrets: boot.secrets,
-            engine: licence::GatedEngine::new(engine, licensing.gate.clone()),
+            engine: licence::GatedEngine::new(
+                engine,
+                licensing.gate.clone(),
+                assistant.gate.clone(),
+            ),
             live: HashMap::new(),
             sessions: HashMap::new(),
             next_session: 0,
@@ -322,8 +327,9 @@ impl AppModel {
             launched: Instant::now(),
             ai_available: None,
             library: library::LibraryState::default(),
-            assistant: assistant::Assistant::default(),
+            assistant,
         };
+        model.refresh_approved();
         window.focus(&model.focus);
         if boot.migrate {
             // Passwords from an earlier release move into the vault now;
@@ -1419,6 +1425,10 @@ impl AppModel {
 
     pub fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Escape closes the topmost sheet first: the review sits above overlays.
+        if self.assistant.confirm.is_some() {
+            self.cancel_pending(window, cx);
+            return;
+        }
         if self.assistant.review.is_some() {
             self.close_review(window, cx);
             return;
@@ -1723,6 +1733,9 @@ impl AppModel {
 
     /// The workspace to its file, its secrets to the system's vault.
     fn write_workspace(&mut self) -> Result<(), store::StoreError> {
+        // Every save may add or change a connection the user saved: the
+        // targets the assistant may connect to follow.
+        self.refresh_approved();
         let Some(path) = &self.store else {
             return Ok(());
         };

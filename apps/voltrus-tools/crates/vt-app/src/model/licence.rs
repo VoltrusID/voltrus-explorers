@@ -228,21 +228,32 @@ impl Gate {
     }
 }
 
-/// The engine as the model sees it: every command passes the licence gate.
+/// The engine as the model sees it: every command passes the assistant's
+/// gate (`vt_assist::gate::AssistGate`: an assistant's writes and scans wait
+/// for the user's confirmation), then the licence gate.
 pub struct GatedEngine {
     engine: EngineHandle,
     gate: Rc<Gate>,
+    assist: Rc<vt_assist::gate::AssistGate>,
 }
 
 impl GatedEngine {
-    pub fn new(engine: EngineHandle, gate: Rc<Gate>) -> Self {
-        Self { engine, gate }
+    pub fn new(
+        engine: EngineHandle,
+        gate: Rc<Gate>,
+        assist: Rc<vt_assist::gate::AssistGate>,
+    ) -> Self {
+        Self {
+            engine,
+            gate,
+            assist,
+        }
     }
 
-    /// Queue a command. Returns `false` when the licence refuses it or the
-    /// engine has shut down.
+    /// Queue a command. Returns `false` when the assistant's gate parks or
+    /// refuses it, the licence refuses it, or the engine has shut down.
     pub fn send(&self, command: EngineCommand) -> bool {
-        self.gate.admit(&command) && self.engine.send(command)
+        self.assist.admit(&command) && self.gate.admit(&command) && self.engine.send(command)
     }
 }
 
@@ -1953,7 +1964,7 @@ mod tests {
     fn the_gated_engine_drops_refused_commands() {
         let (engine, _events) = vt_engine::start().unwrap();
         let gate = Rc::new(Gate::new(false));
-        let gated = GatedEngine::new(engine, gate.clone());
+        let gated = GatedEngine::new(engine, gate.clone(), Rc::default());
         assert!(!gated.send(open_s7(1)));
         assert!(gate.take_refused().is_some());
         assert!(gated.send(EngineCommand::Close {
