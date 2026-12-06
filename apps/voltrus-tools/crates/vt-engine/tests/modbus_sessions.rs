@@ -263,8 +263,9 @@ fn a_simulator_listens_on_ipv6_loopback() {
 
 /// A simulator answering Modbus RTU on a serial port, polled by a master on
 /// the other end of the line. There is no RS-485 adapter on CI: a pty pair is
-/// the same tty a USB adapter gives, minus the wire.
-#[cfg(unix)]
+/// the same tty a USB adapter gives, minus the wire. Linux only: macOS
+/// ptys reject the serial ioctls the port opener issues ("Not a typewriter").
+#[cfg(target_os = "linux")]
 #[test]
 fn a_simulator_answers_rtu_on_a_serial_port_and_holds_what_a_master_writes() {
     use mt_modbus::rtu::{crc16, with_crc};
