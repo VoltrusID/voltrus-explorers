@@ -54,12 +54,15 @@ fn lock_note(cx: &mut Context<AppModel>) -> AnyElement {
     callout(
         Icon::Lock,
         theme.warning,
-        "Search and preview every map for free. Adding a map as a connection or as points, \
-         with its addresses, types, word order, scale and units filled in, needs an active \
-         Voltrus Tools Pro subscription or the trial.",
+        "Searching and previewing is free; adding a map needs an active Pro subscription or the trial.",
         cx,
     )
-    .child(super::licence::pro_badge("library-lock-pro", cx))
+    .child(
+        // The subscribe page; store builds open the Pro sheet instead.
+        Button::new("library-see-plans", "See plans")
+            .ghost()
+            .on_click(cx.listener(|model, _, _, cx| model.see_plans(cx))),
+    )
     .into_any_element()
 }
 
