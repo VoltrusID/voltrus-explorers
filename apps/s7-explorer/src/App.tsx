@@ -12,6 +12,7 @@ import {
   PhoneTabBar,
   ProAboutRow,
   ReportProblemButton,
+  ToolsButton,
   ProBadge,
   Section,
   StatusDot,
@@ -372,8 +373,9 @@ function App() {
             S7-1500 and TIA Portal are trademarks of Siemens AG. S7 Explorer is an independent tool and is not affiliated with or endorsed by Siemens.
           </p>
           <ProAboutRow />
-          <div style={{ marginTop: 8 }}>
+          <div style={{ marginTop: 8, display: "flex", gap: 4, flexWrap: "wrap" }}>
             <ReportProblemButton />
+            <ToolsButton app="s7-explorer" variant="button" />
           </div>
         </div>
       </Dialog>

@@ -13,6 +13,9 @@ import {
   LogPanel,
   ProAboutRow,
   ReportProblemButton,
+  ToolsButton,
+  ToolsHint,
+  type ToolsHandoff,
   ProBadge,
   Section,
   Segmented,
@@ -179,6 +182,9 @@ function App() {
     host: "192.168.1.100", port: 20000, masterAddress: 1, outstationAddress: 10, pollInterval: 1000,
   });
   const [formKey, setFormKey] = useState(0);
+  const toolsHandoff: ToolsHandoff | null = mode === "master" && String(tcpFormValues.host ?? "").trim()
+    ? { kind: "dnp3", name: activeConnProfile ?? undefined, host: String(tcpFormValues.host).trim(), port: Number(tcpFormValues.port) || 20000, master: Number(tcpFormValues.masterAddress), outstation: Number(tcpFormValues.outstationAddress) }
+    : null;
 
   // Outstation state
   const [osRunning, setOsRunning] = useState(false);
@@ -654,6 +660,7 @@ function App() {
               connected={protocol.connected}
               loading={protocol.loading}
             />
+            <ToolsHint app="dnp3-explorer" show={protocol.connected} handoff={toolsHandoff} />
           </Section>
 
           <Section
@@ -993,7 +1000,11 @@ function App() {
         </div>
       )}
 
-      {!isMobile && <StatusBar connected={mode === "master" ? protocol.connected : osRunning} latency={protocol.latency} pollCount={protocol.pollCount} error={protocol.error} />}
+      {!isMobile && (
+        <StatusBar connected={mode === "master" ? protocol.connected : osRunning} latency={protocol.latency} pollCount={protocol.pollCount} error={protocol.error}>
+          <ToolsButton app="dnp3-explorer" handoff={toolsHandoff} />
+        </StatusBar>
+      )}
 
       {editingPoint && (() => {
         const matchPt = points.find((p) => p.name === editingPoint);
@@ -1053,8 +1064,9 @@ function App() {
           <p style={{ margin: "0 0 12px" }}>Run a DNP3 outstation server to simulate a device. Load device templates, auto-simulate live data.</p>
           <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, marginBottom: 12 }}>
             <ProAboutRow />
-            <div style={{ marginTop: 8 }}>
+            <div style={{ marginTop: 8, display: "flex", gap: 4, flexWrap: "wrap" }}>
               <ReportProblemButton />
+              <ToolsButton app="dnp3-explorer" variant="button" />
             </div>
           </div>
           <span style={{ color: "var(--text-muted)" }}>Part of the </span>

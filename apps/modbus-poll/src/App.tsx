@@ -20,7 +20,9 @@ import {
   useAssistantAccess,
   saveTextFile,
   openTextFile,
+  ToolsButton,
 } from "@mactools/ui";
+import { useToolsHandoff } from "./toolsHandoff";
 import { ChartLine, Moon, Sun } from "lucide-react";
 import appIcon from "../src-tauri/icons/128x128.png";
 import TrafficPanel from "./TrafficPanel";
@@ -83,6 +85,7 @@ function App() {
   const activeId = useStore((s) => s.activeSessionId);
   const sessionCount = useStore((s) => s.sessions.length);
   const rt = useConnRuntime((s) => s.byId[activeId] ?? IDLE);
+  const toolsHandoff = useToolsHandoff();
   // The Assistant: a tab beside Blocks on desktop, a sheet from More on a phone. Absent when it is off for the account.
   const assistantAccess = useAssistantAccess();
   const [rightTab, setRightTab] = useState<"blocks" | "assistant">("blocks");
@@ -721,7 +724,11 @@ function App() {
         </div>
       )}
 
-      {!isMobile && <StatusBar connected={mode === "master" ? rt.connected : slaveRunning} latency={rt.latency} pollCount={rt.pollCount} error={rt.error} />}
+      {!isMobile && (
+        <StatusBar connected={mode === "master" ? rt.connected : slaveRunning} latency={rt.latency} pollCount={rt.pollCount} error={rt.error}>
+          <ToolsButton app="modbus-poll" handoff={toolsHandoff} />
+        </StatusBar>
+      )}
 
       {editingTag && (
         <ValueEditor

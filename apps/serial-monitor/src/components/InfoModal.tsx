@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
-import { Button, Dialog, ProAboutRow, ReportProblemButton, useProStatus } from "@mactools/ui";
+import { Button, Dialog, ProAboutRow, ReportProblemButton, ToolsButton, useProStatus } from "@mactools/ui";
 
 interface InfoModalProps {
   show: boolean;
@@ -64,8 +64,9 @@ export function InfoModal({ show, onClose }: InfoModalProps) {
         <strong style={{ color: "var(--text)" }}>JoyoDigitama</strong>
       </div>
       <ProAboutRow />
-      <div style={{ marginTop: 8 }}>
+      <div style={{ marginTop: 8, display: "flex", gap: 4, flexWrap: "wrap" }}>
         <ReportProblemButton />
+        <ToolsButton app="serial-monitor" variant="button" />
       </div>
     </Dialog>
   );

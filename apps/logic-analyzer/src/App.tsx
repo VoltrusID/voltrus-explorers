@@ -12,6 +12,9 @@ import {
   LogPanel,
   ProAboutRow,
   ReportProblemButton,
+  ToolsButton,
+  ToolsHint,
+  type ToolsHandoff,
   ProBadge,
   Section,
   Segmented,
@@ -109,6 +112,9 @@ function App() {
   const [stack, setStack] = useState<StackItem[]>([]);
   const stackRef = useRef(stack);
   stackRef.current = stack;
+  // The hint is for captures decoded as Modbus RTU or CAN: buses Voltrus Tools can talk to directly.
+  const decodedBus = stack.some((d) => d.view && (d.config.kind === "modbusRtu" || d.config.kind === "can"));
+  const toolsHandoff: ToolsHandoff | null = null;
   const nextId = useRef(1);
   /** The stack came from a simulator scenario and has not been edited: replace it when the scenario changes. */
   const autoStack = useRef<ScenarioId | null>(null);
@@ -640,6 +646,7 @@ function App() {
           )}
           {info ? (
             <>
+              <ToolsHint app="logic-analyzer" show={!running && decodedBus} handoff={toolsHandoff} />
               {measureBar}
               <Waveform
                 info={info}
@@ -685,7 +692,9 @@ function App() {
           </div>
         </main>
       </div>
-      <StatusBar connected={running} label={running ? (progress?.phase === "waiting" ? "Waiting for trigger" : "Capturing") : info ? `${fmtSamples(info.samples)} samples · ${info.source}` : "Idle"} error={error} />
+      <StatusBar connected={running} label={running ? (progress?.phase === "waiting" ? "Waiting for trigger" : "Capturing") : info ? `${fmtSamples(info.samples)} samples · ${info.source}` : "Idle"} error={error}>
+        <ToolsButton app="logic-analyzer" handoff={toolsHandoff} />
+      </StatusBar>
 
       <DecoderDialog
         open={editing != null}
@@ -749,8 +758,9 @@ function App() {
           </p>
           <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, marginBottom: 12 }}>
             <ProAboutRow />
-            <div style={{ marginTop: 8 }}>
+            <div style={{ marginTop: 8, display: "flex", gap: 4, flexWrap: "wrap" }}>
               <ReportProblemButton />
+              <ToolsButton app="logic-analyzer" variant="button" />
             </div>
           </div>
           <p style={{ margin: "0 0 12px", fontSize: "var(--fs-xs)", color: "var(--text-muted)" }}>

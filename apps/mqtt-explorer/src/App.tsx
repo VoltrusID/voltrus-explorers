@@ -20,6 +20,9 @@ import {
   ProBadge,
   ProAboutRow,
   ReportProblemButton,
+  ToolsButton,
+  ToolsHint,
+  type ToolsHandoff,
   useProStatus,
   saveTextFile,
   SheetSelect,
@@ -174,6 +177,9 @@ function App() {
   const clientTopicValues = active.topicValues;
   const blinkingClientTopics = active.blinking;
   const clientEndpoint = active.endpoint;
+  const toolsHandoff: ToolsHandoff | null = clientEndpoint
+    ? { kind: "mqtt", name: active.label, host: clientEndpoint.ip, port: clientEndpoint.port, tls: active.form.tls, topic: active.subscriptions[0]?.topic }
+    : null;
   const clientRtt = active.rtt;
   const [subscribeTopic, setSubscribeTopic] = useState("");
   const [publishTopic, setPublishTopic] = useState("");
@@ -1344,6 +1350,7 @@ function App() {
               connected={clientConnected}
               loading={clientLoading}
             />
+            <ToolsHint app="mqtt-explorer" show={clientConnected} handoff={toolsHandoff} />
         </Section>
 
         <Section title="Advanced">
@@ -1852,7 +1859,11 @@ function App() {
         </div>
       )}
 
-      {!isMobile && <StatusBar connected={isConnected} device={mode === "client" ? clientEndpoint : brokerRunning ? { ip: "localhost", port: brokerPort } : null} latency={mode === "client" ? clientRtt ?? undefined : undefined} error={clientError} />}
+      {!isMobile && (
+        <StatusBar connected={isConnected} device={mode === "client" ? clientEndpoint : brokerRunning ? { ip: "localhost", port: brokerPort } : null} latency={mode === "client" ? clientRtt ?? undefined : undefined} error={clientError}>
+          <ToolsButton app="mqtt-explorer" handoff={mode === "client" ? toolsHandoff : null} />
+        </StatusBar>
+      )}
       {editingTopic && (
         <ValueEditor
           address={editingTopic}
@@ -1921,8 +1932,9 @@ function App() {
             Part of the <strong style={{ color: "var(--text)" }}>Voltrus</strong> suite by JoyoDigitama
           </p>
           <ProAboutRow />
-          <div style={{ marginTop: 8 }}>
+          <div style={{ marginTop: 8, display: "flex", gap: 4, flexWrap: "wrap" }}>
             <ReportProblemButton />
+            <ToolsButton app="mqtt-explorer" variant="button" />
           </div>
         </div>
       </Dialog>

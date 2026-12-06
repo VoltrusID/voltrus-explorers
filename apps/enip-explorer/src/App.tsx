@@ -38,6 +38,9 @@ import {
   Tabs,
   ProAboutRow,
   ReportProblemButton,
+  ToolsButton,
+  ToolsHint,
+  type ToolsHandoff,
   ProBadge,
   useLimitNotice, useProStatus,
   saveTextFile,
@@ -253,8 +256,13 @@ const FREE_POLL_TAGS = 10;
 
 function App() {
   const protocol = useProtocol<EnipConfig, CipTag, unknown>("enip");
+  // The last connection that succeeded, for "Open in Voltrus Tools" (the form keeps no state of its own).
+  const [lastConfig, setLastConfig] = useState<EnipConfig | null>(null);
   const { requirePro, openUpsell, pro, status: proStatus } = useProStatus();
   const [mode, setMode] = useState<"scanner" | "adapter">("scanner");
+  const toolsHandoff: ToolsHandoff | null = mode === "scanner" && lastConfig
+    ? { kind: "enip", host: lastConfig.host, port: lastConfig.port, path: lastConfig.route_path ?? undefined }
+    : null;
   const [leftWidth, setLeftWidth] = useState(260);
   const [rightWidth, setRightWidth] = useState(220);
   const [tableHeight, setTableHeight] = useState(300);
@@ -395,7 +403,7 @@ function App() {
     const config: EnipConfig = { host: String(values.host), port: Number(values.port), route_path: route || null };
     addLog("info", `Connecting to ${config.host}:${config.port}\u2026`);
     const ok = await protocol.connect(config);
-    if (ok) addLog("rx", "Connected");
+    if (ok) { addLog("rx", "Connected"); setLastConfig(config); }
   }, [protocol, addLog]);
 
   const handleDisconnect = useCallback(() => {
@@ -412,7 +420,7 @@ function App() {
     const config: EnipConfig = { host, port };
     addLog("info", `Connecting to ${host}:${port}…`);
     const ok = await protocol.connect(config);
-    if (ok) addLog("rx", "Connected");
+    if (ok) { addLog("rx", "Connected"); setLastConfig(config); }
   }, [protocol, addLog]);
 
   const handleBrowseTags = useCallback(async () => {
@@ -675,6 +683,7 @@ function App() {
               connected={protocol.connected}
               loading={protocol.loading}
             />
+            <ToolsHint app="enip-explorer" show={protocol.connected} handoff={toolsHandoff} />
           </Section>
 
           <Section title="Tools">
@@ -1020,7 +1029,11 @@ function App() {
         </div>
       )}
 
-      {!isMobile && <StatusBar connected={isConnected} latency={protocol.latency} pollCount={protocol.pollCount} error={protocol.error} />}
+      {!isMobile && (
+        <StatusBar connected={isConnected} latency={protocol.latency} pollCount={protocol.pollCount} error={protocol.error}>
+          <ToolsButton app="enip-explorer" handoff={toolsHandoff} />
+        </StatusBar>
+      )}
       {editingTag && (
         <ValueEditor
           address={editingTag.name}
@@ -1091,8 +1104,9 @@ function App() {
               Run an EtherNet/IP server to simulate a PLC. Other clients can browse and read/write tags.
             </div>
             <ProAboutRow />
-            <div style={{ marginTop: 8 }}>
+            <div style={{ marginTop: 8, display: "flex", gap: 4, flexWrap: "wrap" }}>
               <ReportProblemButton />
+              <ToolsButton app="enip-explorer" variant="button" />
             </div>
           </div>
         </Dialog>

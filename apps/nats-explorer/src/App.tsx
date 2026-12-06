@@ -41,6 +41,9 @@ import {
   ProBadge,
   ProAboutRow,
   ReportProblemButton,
+  ToolsButton,
+  ToolsHint,
+  type ToolsHandoff,
   saveTextFile,
   useProStatus,
   type Column,
@@ -213,6 +216,9 @@ export default function App() {
   const [subTopic, setSubTopic] = useState("demo.>");
   const [subQueue, setSubQueue] = useState("");
   const [subs, setSubs] = useState<{ sid: string; subject: string; queue?: string }[]>([]);
+  const toolsHandoff: ToolsHandoff | null = mode === "client" && clientConnected
+    ? { kind: "nats", host: clientHost, port: clientPort, tls: clientTls, subject: subs[0]?.subject }
+    : null;
   const [pubSubject, setPubSubject] = useState("demo.subject");
   const [pubPayload, setPubPayload] = useState("");
   const [pubHeaders, setPubHeaders] = useState<[string, string][]>([]);
@@ -1690,8 +1696,9 @@ export default function App() {
           Part of the <strong style={{ color: "var(--text)" }}>Voltrus</strong> suite by JoyoDigitama
         </p>
         <ProAboutRow />
-        <div style={{ marginTop: 8 }}>
+        <div style={{ marginTop: 8, display: "flex", gap: 4, flexWrap: "wrap" }}>
           <ReportProblemButton />
+          <ToolsButton app="nats-explorer" variant="button" />
         </div>
       </div>
     </Dialog>
@@ -1796,6 +1803,7 @@ export default function App() {
         {/* Center */}
         <main style={{ display: "flex", flex: 1, flexDirection: "column", minWidth: 0, padding: 8, gap: 0 }}>
           {sectionTabs}
+          <ToolsHint app="nats-explorer" show={mode === "client" && clientConnected} handoff={toolsHandoff} />
           {view === "kv" ? (
             <div style={{ flex: 1, minHeight: 0 }}>
               <KvPanel connected={clientConnected} addLog={addLog} />
@@ -1844,7 +1852,9 @@ export default function App() {
         connected={mode === "client" ? clientConnected : serverRunning}
         error={clientError}
         device={mode === "client" ? { ip: clientHost, port: clientPort } : { ip: "127.0.0.1", port: serverPort }}
-      />
+      >
+        <ToolsButton app="nats-explorer" handoff={toolsHandoff} />
+      </StatusBar>
 
         {aboutDialog}
         {saveProfileDialog}

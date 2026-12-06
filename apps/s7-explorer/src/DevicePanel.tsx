@@ -10,6 +10,9 @@ import {
   ProBadge,
   StatusBar,
   StatusDot,
+  ToolsButton,
+  ToolsHint,
+  type ToolsHandoff,
   PageTitle,
   Tabs,
   ValueEditor,
@@ -53,6 +56,7 @@ interface Props {
 
 export default function DevicePanel({ device, active, onLog, phoneChips, onRemove, onLoadSim }: Props) {
   const s7 = useS7Device(device.id);
+  const toolsHandoff: ToolsHandoff = { kind: "s7", name: device.label, host: device.host, port: device.port, rack: device.rack, slot: device.slot };
   const { pro, requirePro } = useProStatus();
   const updateDevice = useStore((st) => st.updateDevice);
   const renameDevice = useStore((st) => st.renameDevice);
@@ -277,6 +281,7 @@ export default function DevicePanel({ device, active, onLog, phoneChips, onRemov
           connected={s7.connected}
           loading={s7.loading}
         />
+        <ToolsHint app="s7-explorer" show={s7.connected} handoff={toolsHandoff} />
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <label className="vt-label" htmlFor={`poll-${device.id}`} style={{ marginBottom: 0 }}>Poll interval (ms)</label>
           <input
@@ -447,7 +452,9 @@ export default function DevicePanel({ device, active, onLog, phoneChips, onRemov
           </div>
         </main>
       </div>
-      <StatusBar connected={s7.connected} latency={s7.latency} pollCount={s7.pollCount} error={s7.error} />
+      <StatusBar connected={s7.connected} latency={s7.latency} pollCount={s7.pollCount} error={s7.error}>
+        <ToolsButton app="s7-explorer" handoff={toolsHandoff} />
+      </StatusBar>
 
       {writeDialog}
     </div>

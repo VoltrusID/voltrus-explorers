@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
-import { Button, Dialog, ListGroup, ListRow, ProAboutRow, ReportProblemButton, useIsPhone, useProStatus } from "@mactools/ui";
+import { Button, Dialog, ListGroup, ListRow, ProAboutRow, ReportProblemButton, ToolsButton, useIsPhone, useProStatus } from "@mactools/ui";
 import { useStore } from "../store";
 
 interface Props {
@@ -37,6 +37,7 @@ export function InfoDialog({ toggleTheme }: Props) {
           </ListGroup>
           {status?.store && <ProAboutRow />}
           <ReportProblemButton block />
+          <ToolsButton app="modbus-poll" variant="button" block />
           {status && !status.store && (
             <Button block onClick={() => invoke("open_url", { url: "https://github.com/VoltrusID/voltrus-explorers" })}>
               Source on GitHub
@@ -106,8 +107,9 @@ export function InfoDialog({ toggleTheme }: Props) {
             </Button>
           </div>
         )}
-        <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, marginBottom: 12 }}>
+        <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, marginBottom: 12, display: "flex", gap: 4, flexWrap: "wrap" }}>
           <ReportProblemButton />
+          <ToolsButton app="modbus-poll" variant="button" />
         </div>
         <Button block onClick={() => setShowInfo(false)}>Close</Button>
       </div>

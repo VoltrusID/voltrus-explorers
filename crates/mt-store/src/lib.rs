@@ -18,6 +18,8 @@
 //! `usage_ping_set` and `usage_limit_hit` are registered in every build.
 //! Every build also registers `report_problem` and `report_problem_link` (see [`feedback`]): the About dialog's
 //! "Report a problem or suggest something…", also in the Help menu on macOS.
+//! And `tools_info` and `tools_open` (see [`tools`]): the "Only in Voltrus Tools" panel and "Open in Voltrus Tools",
+//! also in the Help menu on macOS.
 
 #[cfg(any(
     all(feature = "store", feature = "keys"),
@@ -39,12 +41,14 @@ pub mod license;
 pub mod ping;
 mod receipt;
 mod review;
+pub mod tools;
 
 use serde::{Deserialize, Serialize};
 
 pub use feedback::{report_problem, report_problem_link};
 pub use receipt::{InstalledReceipt, installed_receipt, original_application_version};
 pub use review::request_review;
+pub use tools::{tools_info, tools_open};
 
 /// `license` section of `store.json`: how a direct-download build sells Pro by licence key.
 #[derive(Debug, Clone, Deserialize)]
@@ -288,6 +292,9 @@ pub fn setup<R: tauri::Runtime>(
     let builder = builder.menu(feedback::menu).on_menu_event(|app, event| {
         if event.id().0 == feedback::MENU_ID {
             let _ = feedback::open(app);
+        } else if event.id().0 == tools::MENU_ID {
+            use tauri::Emitter as _;
+            let _ = app.emit(tools::PANEL_EVENT, ());
         }
     });
     builder

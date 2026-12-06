@@ -25,6 +25,9 @@ import {
   ProBadge,
   ProAboutRow,
   ReportProblemButton,
+  ToolsButton,
+  ToolsHint,
+  type ToolsHandoff,
   ConnectButton,
   useAssistantAccess,
   useProStatus,
@@ -156,6 +159,9 @@ function App() {
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const connected = devices.length > 0;
   const connectedDevice = devices.find((d) => deviceKeyOf(d) === activeKey) ?? null;
+  const toolsHandoff: ToolsHandoff | null = connectedDevice
+    ? { kind: "bacnet", host: connectedDevice.ip, port: connectedDevice.port, device: connectedDevice.device_id }
+    : null;
   const openKeys = devices.map(deviceKeyOf);
   const trend = useBacnetTrend(activeKey, openKeys, (message) => addLog("error", message));
   const trendKeys = new Set(trend.series.map((s) => s.key));
@@ -621,6 +627,7 @@ function App() {
               : undefined
           }
         />
+        <ToolsHint app="bacnet-explorer" show={connected} handoff={toolsHandoff} />
         {connected && !isMobile && (
           <Tabs
             label="View"
@@ -1080,7 +1087,9 @@ function App() {
           connected={connected}
           error={protocol.error}
           device={connectedDevice}
-        />
+        >
+          <ToolsButton app="bacnet-explorer" handoff={toolsHandoff} />
+        </StatusBar>
       )}
 
       {isMobile && (
@@ -1131,8 +1140,9 @@ function App() {
             Part of the <strong style={{ color: "var(--text)" }}>Voltrus</strong> suite by JoyoDigitama
           </p>
           <ProAboutRow />
-          <div style={{ marginTop: 8 }}>
+          <div style={{ marginTop: 8, display: "flex", gap: 4, flexWrap: "wrap" }}>
             <ReportProblemButton />
+            <ToolsButton app="bacnet-explorer" variant="button" />
           </div>
         </div>
       </Dialog>
