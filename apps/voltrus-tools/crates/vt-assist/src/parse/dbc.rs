@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use mt_can::Dbc;
-use vt_protocol::{CanClientSpec, CanDbc, Protocol, SessionSpec};
+use vt_protocol::{CAN_VIRTUAL_BUS, CanAdapter, CanClientSpec, CanDbc, Protocol, SessionSpec};
 
 use super::{clip, count};
 use crate::proposal::{
@@ -22,6 +22,9 @@ pub fn read(text: &str, stem: &str, proposal: &mut Proposal) -> Result<(), Strin
             Change::NewConnection {
                 name: stem.to_owned(),
                 spec: SessionSpec::CanClient(CanClientSpec {
+                    adapter: CanAdapter::Virtual {
+                        bus: CAN_VIRTUAL_BUS.into(),
+                    },
                     dbc: CanDbc::File {
                         name: file,
                         text: text.to_owned(),
@@ -32,7 +35,7 @@ pub fn read(text: &str, stem: &str, proposal: &mut Proposal) -> Result<(), Strin
             },
             Confidence::High,
         )
-        .with_note("Choose the CAN adapter and bit rate when you save it"),
+        .with_note("Listens on the in-app virtual bus until you edit it to choose your CAN adapter and bit rate"),
     ];
     let mut multiplexed = 0;
     for message in &dbc.messages {

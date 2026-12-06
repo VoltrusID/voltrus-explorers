@@ -1,7 +1,7 @@
 source toyota_prius_2010_pt.dbc (Dbc, 7330 bytes)
 group 26 messages · 78 signals (Some(Can))
   [x] #0 high connection toyota_prius_2010_pt: Can Client dbc=toyota_prius_2010_pt.dbc
-      note: Choose the CAN adapter and bit rate when you save it
+      note: Listens on the in-app virtual bus until you edit it to choose your CAN adapter and bit rate
   [x] #1 high point Can KINEMATICS.ACCEL_Y | 0x24 |  |  -> New { item: ItemId(0) }
       @ line 40: SG_ ACCEL_Y : 33|10@0+ (1,-512) [0|65535] "" XXX
   [x] #2 high point Can KINEMATICS.STEERING_TORQUE | 0x24 |  |  -> New { item: ItemId(0) }
