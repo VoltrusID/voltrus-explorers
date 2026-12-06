@@ -1371,11 +1371,16 @@ impl AppModel {
             .connections
             .iter()
             .map(|connection| {
+                // The state's name only: its details carry addresses.
                 let state = match self.live.get(&connection.id) {
-                    Some(live) if live.session.is_some() => {
-                        format!("{:?}", live.state).to_lowercase()
-                    }
-                    _ => "disconnected".to_owned(),
+                    Some(live) if live.session.is_some() => match live.state {
+                        vt_protocol::SessionState::Connecting => "connecting",
+                        vt_protocol::SessionState::Connected => "connected",
+                        vt_protocol::SessionState::Listening { .. } => "listening",
+                        vt_protocol::SessionState::Reconnecting { .. } => "reconnecting",
+                        vt_protocol::SessionState::Closed { .. } => "disconnected",
+                    },
+                    _ => "disconnected",
                 };
                 serde_json::json!({
                     "id": format!("conn-{}", connection.id.0),
