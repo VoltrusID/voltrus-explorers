@@ -1802,6 +1802,7 @@ mod sync_tests {
     }
 }
 
+#[cfg(test)]
 #[cfg(feature = "connect")]
 mod remote_tests {
     use mt_connect_core::testutil::{MockServer, Reply, Req, json};
