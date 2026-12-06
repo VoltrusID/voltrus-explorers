@@ -557,6 +557,16 @@ impl Licensing {
 
     /// The account client and what it is entitled to now, when a sync pass
     /// may run: a live sold build, signed in, with cloud services.
+    /// The signed-in Voltrus account of a sold copy, whatever its plan
+    /// (the free AI imports are everyone's).
+    pub(crate) fn signed_in_account(&self) -> Option<Arc<Account>> {
+        if !self.live() {
+            return None;
+        }
+        self.user.as_ref()?;
+        self.account.clone()
+    }
+
     pub(crate) fn cloud_account(&self) -> Option<(Arc<Account>, Entitlements, i64, String)> {
         if !self.live() || !self.cloud {
             return None;

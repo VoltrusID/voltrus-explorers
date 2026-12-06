@@ -675,6 +675,17 @@ Estimate: 5 developer-days (M0).
 
 ## Decisions (2026-12-06)
 
+**Built: drop a PDF manual.** The panel sends a dropped PDF (≤ 6 MB, base64
+in JSON) to `POST /api/connect/ai/assist/extract` (`pdf_rows`, contract in
+voltrus-ai `docs/api.md`) after the consent card (Cloudflare Workers AI;
+the file isn't stored). `vt_assist::remote` turns the rows into a proposal
+and runs the quote check again against the returned `page_text`; scanned
+rows (`verified: false`) start unticked; `numbering_assumed` turns on the
+0 / 1 choice. Who may call it comes from `/api/connect/ai/status`
+(`plan_mode`, `ai_plus`, `grandfathered`, `free_imports`): the app shows
+"N of 3 free AI imports left" and, when none apply, the AI Plus line.
+Larger PDFs (the raw-body upload, ≤ 24 MB) and Knowledge Ask are next.
+
 **Later owner decisions (2026-12-06), superseding the Claude text above.**
 The model runs on **Cloudflare Workers AI** through the console relay
 (owner pick DeepSeek v4.1 flash, maybe Qwen4 35B-A3B later), not on
