@@ -14,6 +14,12 @@ vt-app-core = { path = "../vt-app-core" }
 serde.workspace = true
 # A document's identity in a proposal's sources.
 sha2 = "0.10"
+# DBC files, with the parser the engine decodes frames with.
+mt-can = { path = "../../../../crates/mt-can" }
+# OPC UA NodeSet and GSDML.
+quick-xml = "0.39"
+# xlsx, xlsm, xls and ods register lists.
+calamine = { version = "0.39", default-features = false }
 
 [dev-dependencies]
 serde_json.workspace = true

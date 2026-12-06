@@ -1,0 +1,11 @@
+source boiler.NodeSet2.xml (NodeSet, 3818 bytes)
+note Node ids use the file's namespace numbers (ns=1 is urn:voltrus:demo:boiler). Check them against the server's namespace array
+note Not proposed: 1 type definition, 1 type member and 1 property
+group urn:voltrus:demo:boiler (Some(Opcua))
+  [x] #0 high connection boiler.NodeSet2: Opcua Client
+  [x] #1 medium point Opcua Boiler1.Pressure | ns=1;i=6001 | Double |  -> New { item: ItemId(0) }
+      @ ns=1;i=6001: 1:Pressure
+  [x] #2 medium point Opcua Boiler1.Drum.Level | ns=1;s=Boiler1.Drum.Level | Double |  -> New { item: ItemId(0) }
+      @ ns=1;s=Boiler1.Drum.Level: 1:Level
+  [x] #3 medium point Opcua Boiler1.Burner on | ns=1;i=6003 | Boolean |  -> New { item: ItemId(0) }
+      @ ns=1;i=6003: 1:BurnerOn

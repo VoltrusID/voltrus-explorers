@@ -254,26 +254,16 @@ fn looks_like_ede(text: &str) -> bool {
     })
 }
 
-/// At least two lines with the same number (two or more) of one separator.
+/// At least two lines with the same number (one or more) of one separator.
 fn looks_like_table(text: &str) -> bool {
     let lines: Vec<&str> = text
         .lines()
         .filter(|line| !line.trim().is_empty())
-        .take(20)
+        .take(30)
         .collect();
-    if lines.len() < 2 {
-        return false;
-    }
-    [',', ';', '\t', '|'].iter().any(|&sep| {
-        let count = |line: &str| line.matches(sep).count();
-        let first = count(lines[0]);
-        first >= 1
-            && lines[1..]
-                .iter()
-                .filter(|line| count(line) == first)
-                .count()
-                >= 1
-    })
+    [',', ';', '\t', '|']
+        .iter()
+        .any(|&sep| crate::parse::table::common_count(&lines, sep).1 >= 2)
 }
 
 #[cfg(test)]

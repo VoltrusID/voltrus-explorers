@@ -2,6 +2,8 @@
 //!
 //! - [`detect`]: what kind of document a dropped file is, from its name and
 //!   its first bytes.
+//! - [`parse`]: deterministic parsers for DBC, EDS, OPC UA NodeSet, BACnet
+//!   EDE, GSDML and register tables (CSV, spreadsheets), offline and free.
 //! - [`proposal`]: what the assistant suggests (connections, points,
 //!   simulators, read-only device summaries), each item with a confidence
 //!   and the place in the document it came from.
@@ -11,10 +13,12 @@
 //! See `docs/ai-assistant.md`.
 
 pub mod detect;
+pub mod parse;
 pub mod proposal;
 pub mod verify;
 
 pub use detect::{DocKind, detect};
+pub use parse::{ImportError, import};
 pub use proposal::{
     Change, Citation, Confidence, Decision, DocRef, Group, Item, ItemId, Locator, PointDraft,
     Proposal, ProposalId, ProposalOrigin, Summary, Tally, Target,

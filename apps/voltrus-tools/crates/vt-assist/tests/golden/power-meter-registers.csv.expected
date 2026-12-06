@@ -1,0 +1,25 @@
+source power-meter-registers.csv (Csv, 518 bytes)
+note Skipped 1 row without a register address
+group power-meter-registers (Some(Modbus))
+  [x] #0 high connection power-meter-registers: Modbus Client
+  [x] #1 high point Modbus Voltage L1-N | HR 0 | Float32 | V doc=40001 scale=1 order=Some(Big) -> New { item: ItemId(0) }
+      @ row 5: 40001 | Voltage L1-N | FLOAT32 | V | 1 | ABCD
+  [x] #2 high point Modbus Voltage L2-N | HR 2 | Float32 | V doc=40003 scale=1 order=Some(Big) -> New { item: ItemId(0) }
+      @ row 6: 40003 | Voltage L2-N | FLOAT32 | V | 1 | ABCD
+  [x] #3 high point Modbus Voltage L3-N | HR 4 | Float32 | V doc=40005 scale=1 order=Some(Big) -> New { item: ItemId(0) }
+      @ row 7: 40005 | Voltage L3-N | FLOAT32 | V | 1 | ABCD
+  [x] #4 high point Modbus Current L1 | HR 6 | Float32 | A doc=40007 scale=1 order=Some(Big) -> New { item: ItemId(0) }
+      @ row 8: 40007 | Current L1 | FLOAT32 | A | 1 | ABCD
+  [x] #5 high point Modbus Frequency | HR 20 | UInt16 | Hz doc=40021 scale=0.01 order=None -> New { item: ItemId(0) }
+      @ row 9: 40021 | Frequency | UINT16 | Hz | /100
+  [x] #6 high point Modbus Power factor | HR 21 | Int16 |  doc=40022 scale=0.001 order=None -> New { item: ItemId(0) }
+      @ row 10: 40022 | Power factor | INT16 | 0.001
+  [x] #7 high point Modbus Active power, total | HR 22 | Int32 | W doc=40023 scale=1 order=Some(Little) -> New { item: ItemId(0) }
+      @ row 11: 40023 | Active power, total | INT32 | W | 1 | CDAB
+  [x] #8 high point Modbus Run hours | HR 24 | UInt32 | h doc=40025 scale=1 order=Some(Little) -> New { item: ItemId(0) }
+      @ row 12: 40025 | Run hours | UINT32 | h | 1 | CDAB
+  [x] #9 high point Modbus Active energy import | HR 26 | UInt64 | Wh doc=40027 scale=1 order=None -> New { item: ItemId(0) }
+      @ row 13: 40027 | Active energy import | UINT64 | Wh | 1
+  [x] #10 medium point Modbus Device status | HR 30 | UInt16 |  doc=40031 scale=1 order=None -> New { item: ItemId(0) }
+      @ row 14: 40031 | Device status
+      note: Type not given: read as UInt16

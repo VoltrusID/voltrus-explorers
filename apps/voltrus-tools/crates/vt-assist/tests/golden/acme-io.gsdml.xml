@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand-written for the vt-assist golden tests (not a real product). -->
+<ISO15745Profile xmlns="http://www.profibus.com/GSDML/2003/11/DeviceProfile" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <ProfileHeader>
+    <ProfileIdentification>PROFILE_for_PROFINET_IO_Devices</ProfileIdentification>
+    <ProfileRevision>1.00</ProfileRevision>
+    <ProfileName>Device Profile for PROFINET IO Devices</ProfileName>
+    <ProfileSource>PROFIBUS Nutzerorganisation e. V. (PNO)</ProfileSource>
+    <ProfileClassID>Device</ProfileClassID>
+    <ISO15745Reference>
+      <ISO15745Part>4</ISO15745Part>
+      <ISO15745Edition>1</ISO15745Edition>
+      <ProfileTechnology>GSDML</ProfileTechnology>
+    </ISO15745Reference>
+  </ProfileHeader>
+  <ProfileBody>
+    <DeviceIdentity VendorID="0xFDE8" DeviceID="0x0102">
+      <InfoText TextId="IDT_INFO_Device"/>
+      <VendorName Value="ACME Automation"/>
+    </DeviceIdentity>
+    <DeviceFunction>
+      <Family MainFamily="I/O" ProductFamily="ACME IO-8"/>
+    </DeviceFunction>
+    <ApplicationProcess>
+      <DeviceAccessPointList>
+        <DeviceAccessPointItem ID="DAP1" PhysicalSlots="0..4" ModuleIdentNumber="0x00000001" MinDeviceInterval="32" DNS_CompatibleName="acme-io-8" FixedInSlots="0" ObjectUUID_LocalIndex="1">
+          <ModuleInfo>
+            <Name TextId="IDT_NAME_DAP"/>
+            <InfoText TextId="IDT_INFO_DAP"/>
+            <OrderNumber Value="IO8-PN"/>
+          </ModuleInfo>
+          <UseableModules>
+            <ModuleItemRef ModuleItemTarget="IDM_DI8" AllowedInSlots="1..4"/>
+            <ModuleItemRef ModuleItemTarget="IDM_AI4" AllowedInSlots="1..4"/>
+            <ModuleItemRef ModuleItemTarget="IDM_DO8" AllowedInSlots="1..4"/>
+          </UseableModules>
+        </DeviceAccessPointItem>
+      </DeviceAccessPointList>
+      <ModuleList>
+        <ModuleItem ID="IDM_DI8" ModuleIdentNumber="0x00000010">
+          <ModuleInfo><Name TextId="IDT_NAME_DI8"/><InfoText TextId="IDT_INFO_DI8"/></ModuleInfo>
+          <VirtualSubmoduleList>
+            <VirtualSubmoduleItem ID="IDSM_DI8" SubmoduleIdentNumber="0x0001">
+              <IOData><Input><DataItem DataType="Unsigned8" TextId="IDT_DATA_DI"/></Input></IOData>
+              <ModuleInfo><Name TextId="IDT_NAME_DI8"/></ModuleInfo>
+            </VirtualSubmoduleItem>
+          </VirtualSubmoduleList>
+        </ModuleItem>
+        <ModuleItem ID="IDM_AI4" ModuleIdentNumber="0x00000020">
+          <ModuleInfo><Name TextId="IDT_NAME_AI4"/></ModuleInfo>
+          <VirtualSubmoduleList>
+            <VirtualSubmoduleItem ID="IDSM_AI4" SubmoduleIdentNumber="0x0002">
+              <IOData>
+                <Input>
+                  <DataItem DataType="Integer16" TextId="IDT_DATA_AI1"/>
+                  <DataItem DataType="Integer16" TextId="IDT_DATA_AI2"/>
+                  <DataItem DataType="Integer16" TextId="IDT_DATA_AI3"/>
+                  <DataItem DataType="Integer16" TextId="IDT_DATA_AI4"/>
+                </Input>
+              </IOData>
+              <ModuleInfo><Name TextId="IDT_NAME_AI4"/></ModuleInfo>
+            </VirtualSubmoduleItem>
+          </VirtualSubmoduleList>
+        </ModuleItem>
+        <ModuleItem ID="IDM_DO8" ModuleIdentNumber="0x00000030">
+          <ModuleInfo><Name TextId="IDT_NAME_DO8"/></ModuleInfo>
+          <VirtualSubmoduleList>
+            <VirtualSubmoduleItem ID="IDSM_DO8" SubmoduleIdentNumber="0x0003">
+              <IOData><Output><DataItem DataType="Unsigned8" TextId="IDT_DATA_DO"/></Output></IOData>
+              <ModuleInfo><Name TextId="IDT_NAME_DO8"/></ModuleInfo>
+            </VirtualSubmoduleItem>
+          </VirtualSubmoduleList>
+        </ModuleItem>
+      </ModuleList>
+    </ApplicationProcess>
+    <ExternalTextList>
+      <PrimaryLanguage>
+        <Text TextId="IDT_INFO_Device" Value="ACME IO-8 compact PROFINET I/O station"/>
+        <Text TextId="IDT_NAME_DAP" Value="IO-8 PN"/>
+        <Text TextId="IDT_INFO_DAP" Value="Interface module"/>
+        <Text TextId="IDT_NAME_DI8" Value="DI 8x24VDC"/>
+        <Text TextId="IDT_INFO_DI8" Value="8 digital inputs"/>
+        <Text TextId="IDT_NAME_AI4" Value="AI 4x U/I"/>
+        <Text TextId="IDT_NAME_DO8" Value="DO 8x24VDC/0.5A"/>
+        <Text TextId="IDT_DATA_DI" Value="Inputs"/>
+        <Text TextId="IDT_DATA_AI1" Value="Channel 1"/>
+        <Text TextId="IDT_DATA_AI2" Value="Channel 2"/>
+        <Text TextId="IDT_DATA_AI3" Value="Channel 3"/>
+        <Text TextId="IDT_DATA_AI4" Value="Channel 4"/>
+        <Text TextId="IDT_DATA_DO" Value="Outputs"/>
+      </PrimaryLanguage>
+    </ExternalTextList>
+  </ProfileBody>
+</ISO15745Profile>
