@@ -798,6 +798,7 @@ fn lapsed_remote_sites_say_renew(cx: &mut TestAppContext) {
         let plc = model.workspace.connections[0].spec.address();
         assert!(model.remote_site_for(&plc).is_some());
     });
+}
 
 /// A Voltrus Commissioning link opens the new-connection editor filled in from the link, and
 /// nothing is saved or connected until Save and connect; then the point is selected.
