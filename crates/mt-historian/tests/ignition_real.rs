@@ -151,6 +151,35 @@ async fn recorded(h: Ignition, db: Box<dyn Db>, e: Expect) {
     );
 }
 
+/// A read starting in the last PostgreSQL partition still gets the pump state stored in the first:
+/// on-change history can leave a slow tag's value in force several partitions back.
+#[tokio::test]
+async fn seeds_reach_back_over_several_partitions() {
+    require_db!();
+    let c = config("HISTORIAN_IGNITION_PG", "127.0.0.1:55432");
+    let h = Ignition::connect_pg(&c, IgnitionOptions::default(), None)
+        .await
+        .expect("connects");
+    let run = common::ignition::tag(&h, "hist/pg/p101a_run").await;
+    // The third partition starts at 11:05:14.072 UTC; p101a_run last changed at 10:49:38.614.
+    let start = 1_796_555_114_100;
+    let (chunks, _) = common::ignition::raw(
+        &h,
+        &ReadRequest {
+            tags: vec![run],
+            start_ms: start,
+            end_ms: END,
+            seed: true,
+            row_cap: None,
+        },
+    )
+    .await;
+    let samples = common::ignition::collect(&chunks, 0);
+    assert_eq!(samples.len(), 1, "{samples:?}");
+    assert_eq!(samples[0].at_ms, 1_796_554_178_614);
+    assert_eq!(samples[0].value, Value::Int(1));
+}
+
 #[tokio::test]
 async fn postgres_rows_from_a_real_gateway() {
     require_db!();

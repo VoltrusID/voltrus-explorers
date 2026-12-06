@@ -901,7 +901,8 @@ under the gateway's provider-less row (above). Test connection also showed the n
 planned end as the newest stored time; it now reads the newest row. And the chart dropped the seed
 (the row in force at the range's start, which lies before it): Ignition logs on change, so a pump
 state not stored within a 15-minute range showed no line at all. The seed is now drawn at the range's
-start. Booleans are stored as integers (`datatype` 0), so the picker lists them as `int`.
+start. The seed also looked back only two partitions; with 15-minute partitions a pump state stored
+an hour earlier was missed, so it now looks back up to 24, stopping once every tag has one. Booleans are stored as integers (`datatype` 0), so the picker lists them as `int`.
 
 Coverage in CI: `record-real.py` dumped both databases as the gateway created them into
 `tests/historian/ignition/real-pg.sql` and `real-mysql.sql` (database `ignition_real`; the MySQL

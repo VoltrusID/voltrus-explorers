@@ -26,6 +26,10 @@ use crate::{BROWSE_LIMIT, CHUNK_SAMPLES, CancelHandle, ChunkSink, Error, Histori
 const PARTITIONS_PER_STATEMENT: usize = 3;
 /// How far back the latest value looks, in partitions.
 const LATEST_PARTITIONS: u32 = 24;
+/// How far back a read's seed looks, in partitions. Ignition stores on change, and a gateway's
+/// partitions can be minutes long, so a slow tag's value in force can be many partitions back; the
+/// lookup stops at the first partition that has every tag's seed.
+const SEED_PARTITIONS: u32 = 24;
 /// The data table of a provider without partitioning (from the docs; not yet seen on a real system).
 const UNPARTITIONED_TABLE: &str = "sqlth_1_data";
 /// `sqlth_partitions.flags` bit: the partition holds no seed values.
@@ -371,7 +375,12 @@ impl Historian for Ignition {
         for (group, tables) in &work {
             if req.seed {
                 let seed_tables = self
-                    .tables_before(group.drvid, req.start_ms.saturating_add(1), 2, true)
+                    .tables_before(
+                        group.drvid,
+                        req.start_ms.saturating_add(1),
+                        SEED_PARTITIONS,
+                        true,
+                    )
                     .await?;
                 let mut seeds: Vec<(usize, Sample)> = self
                     .last_samples(group, &seed_tables, Some(req.start_ms))
