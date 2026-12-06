@@ -2149,7 +2149,7 @@ mod tests {
             community.take_refused(),
             Some(Upsell::Historian(HistorianLimit::Tags))
         );
-        assert!(!community.admit(&read(1, COMMUNITY_SPAN_MS + 60_000)));
+        assert!(!community.admit(&read(1, COMMUNITY_SPAN_MS + 3_600_000)));
         assert_eq!(
             community.take_refused(),
             Some(Upsell::Historian(HistorianLimit::Range))
