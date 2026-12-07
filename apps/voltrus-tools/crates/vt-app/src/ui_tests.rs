@@ -1565,7 +1565,14 @@ fn the_assistant_offers_ai_plus_with_app_store_plans(cx: &mut TestAppContext) {
     });
 
     ai_plus_buyer(&model, true, cx);
-    assert!(cx.debug_bounds("ai-plus-yearly").is_none());
+    cx.update(|window, _| window.refresh());
+    model.read_with(cx, |model, _| {
+        assert!(model.ai_plus_active());
+        assert_eq!(
+            crate::views::ai_plus_text(model).0.as_ref(),
+            "AI Plus is active"
+        );
+    });
     click(cx, "ai-plus-done".into());
     assert_eq!(sheet(&model, cx), None);
 }
