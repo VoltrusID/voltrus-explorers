@@ -73,7 +73,10 @@ if curl -fsS --max-time 20 https://console.voltrus.id/api/public/products -o "$p
 else
   echo "::warning::the console's price list could not be fetched; previews show no prices"
 fi
-for preview in not-started trial expired upsell unlocked gate pro fallback; do
+# The AI Plus sheet (App Review's screenshot of the in-app purchase) with the
+# US App Store's display prices, as StoreKit shows them there.
+export VOLTRUS_TOOLS_AI_PLUS_PRICES='$9.99|$99.99'
+for preview in not-started trial expired upsell unlocked gate pro fallback ai-plus; do
   "$binary" --licence-preview "$preview" &
   pid=$!
   id=""
