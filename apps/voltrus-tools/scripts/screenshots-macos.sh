@@ -32,7 +32,7 @@ for scenario in welcome points trend traffic simulator editor palette light \
   new-simulator-small new-connection-ai settings about ai-community ai-pro palette-ai \
   assistant-review-dbc assistant-review-eds assistant-review-csv assistant-pending \
   assistant-confirm assistant-panel assistant-community assistant-sample assistant-welcome \
-  assistant-pdf; do
+  assistant-pdf assistant-pdf-consent assistant-pdf-review assistant-chat; do
   "$binary" --demo "$scenario" &
   pid=$!
   id=""

@@ -1,7 +1,8 @@
 //! The assistant's work that needs no window and no network.
 //!
-//! - [`chat`]: the chat service as a provider-neutral trait (the console
-//!   relay later, a "coming soon" placeholder now) and the tool-call check.
+//! - [`chat`]: the chat service as a provider-neutral trait and the
+//!   tool-call check; [`conversation`]: the agent loop as data (requests,
+//!   the event stream, tool rounds).
 //! - [`detect`]: what kind of document a dropped file is, from its name and
 //!   its first bytes.
 //! - [`parse`]: deterministic parsers for DBC, EDS, OPC UA NodeSet, BACnet
@@ -15,6 +16,8 @@
 //! - [`proposal`]: what the assistant suggests (connections, points,
 //!   simulators, read-only device summaries), each item with a confidence
 //!   and the place in the document it came from.
+//! - [`remote`]: a PDF manual's rows from the assistant service into a
+//!   proposal, with the quote check run again here.
 //! - [`verify`]: the quote check that keeps a model-made item only when the
 //!   text it quotes is really in the document.
 //!
@@ -22,11 +25,13 @@
 
 pub mod apply;
 pub mod chat;
+pub mod conversation;
 pub mod detect;
 pub mod gate;
 pub mod history;
 pub mod parse;
 pub mod proposal;
+pub mod remote;
 pub mod verify;
 
 pub use detect::{DocKind, detect};

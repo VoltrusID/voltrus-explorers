@@ -21,7 +21,7 @@ use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{AppContext as _, ClickEvent, Context, Entity, Subscription, Window};
-use vt_app_core::ConnectionId;
+use vt_app_core::{ConnectionId, PaneView};
 use vt_assist::gate::{AssistGate, CallId, Decision, Edit, Outcome, Pending, target_of};
 use vt_assist::proposal::{Change, ItemId, PointDraft, Proposal, ProposalId};
 use vt_assist::{DocKind, ImportError, apply, history};
@@ -72,6 +72,10 @@ impl UserClick {
 pub enum Entry {
     /// What the user typed.
     User(String),
+    /// What the assistant answered.
+    Reply(String),
+    /// A tool the assistant ran: "Opened Boiler PLC", and whether it worked.
+    Tool { summary: String, ok: bool },
     /// A line from the app: what happened, what's missing, what to do.
     Notice { text: String, tone: Tone },
     /// A document read into a proposal; `done` once applied or discarded.
@@ -80,6 +84,8 @@ pub enum Entry {
         file: String,
         done: Option<String>,
     },
+    /// Reading this PDF sends it to the assistant service: agree first.
+    Consent { file: String },
     /// A write or scan the assistant asked for, waiting for the user;
     /// `done` once sent or dropped.
     Pending {
@@ -131,16 +137,17 @@ pub enum AssistantPlan {
 
 impl AssistantPlan {
     /// The one-line explanation shown on every AI entry point that can't run.
-    pub fn offer(self) -> Option<String> {
+    pub fn offer(self, gating: AiGating) -> Option<String> {
         let what =
             "Map a device's registers from its manual and ask the assistant to work in the app";
-        match (self, AI_GATING) {
+        match (self, gating) {
             (Self::Ready, _) => None,
             (Self::Upsell, AiGating::ProIncludesAi) => {
                 Some(format!("{what}: included in Voltrus Tools Pro."))
             }
             (Self::Upsell, AiGating::AiPlus) => Some(format!(
-                "{what}: with AI Plus. Everyone gets {FREE_AI_IMPORTS} free AI imports."
+                "{what}: with AI Plus, coming soon. Everyone gets {FREE_AI_IMPORTS} free AI \
+                 imports; yours are used."
             )),
             (Self::SignIn, _) => Some(format!(
                 "{what}: sign in with your Voltrus account to use it with your Pro subscription."
@@ -152,12 +159,26 @@ impl AssistantPlan {
 }
 
 /// Everything the assistant keeps while the app runs.
+#[derive(Default)]
 pub struct Assistant {
     pub transcript: Vec<Entry>,
     /// The panel's message field (made with the window).
     pub input: Option<Entity<TextInput>>,
-    /// The chat behind the panel: the console client later, a placeholder now.
-    pub chat: Box<dyn vt_assist::chat::ChatService>,
+    /// The chat so far, as the service sees it.
+    pub conversation: vt_assist::conversation::Conversation,
+    /// A test's or demo's turn service instead of the account's.
+    pub service: Option<std::sync::Arc<dyn vt_assist::chat::TurnService>>,
+    /// A chat turn is on its way.
+    pub thinking: bool,
+    /// The console's AI status for this account (plan, free imports), once asked.
+    pub status: Option<vt_store::ai::AiStatus>,
+    /// A dropped PDF waiting for the consent card's answer.
+    pub pending_pdf: Option<(String, Vec<u8>)>,
+    /// The PDF the assistant service is reading now.
+    pub reading: Option<String>,
+    /// A proposal to open in the review at the next frame (an answer that
+    /// arrived without a window at hand).
+    pub review_wanted: Option<ProposalId>,
     /// Shared with the engine wrapper (`licence::GatedEngine`).
     pub gate: Rc<AssistGate>,
     pub confirm: Option<Confirm>,
@@ -166,22 +187,6 @@ pub struct Assistant {
     pub proposals: Vec<Proposal>,
     pub review: Option<Review>,
     next_proposal: u64,
-}
-
-impl Default for Assistant {
-    fn default() -> Self {
-        Self {
-            transcript: Vec::new(),
-            input: None,
-            chat: Box::new(vt_assist::chat::Unavailable),
-            gate: Rc::default(),
-            confirm: None,
-            next_call: 0,
-            proposals: Vec::new(),
-            review: None,
-            next_proposal: 0,
-        }
-    }
 }
 
 impl Assistant {
@@ -309,6 +314,9 @@ impl AppModel {
                 });
                 self.open_review(id, window, cx);
             }
+            Err(ImportError::NeedsModel {
+                kind: DocKind::Pdf, ..
+            }) => self.read_pdf(name, bytes, window, cx),
             Err(ImportError::NeedsModel { kind, .. }) => {
                 let text = match kind {
                     DocKind::Pdf => format!(
@@ -837,7 +845,10 @@ impl AppModel {
                 }
                 if let Some(reading) = live.and_then(|live| live.readings.get(*point as usize)) {
                     let unit = info.map(|info| info.unit.as_str()).unwrap_or_default();
-                    lines.push(("Current value", format!("{} {unit}", reading.value)));
+                    lines.push((
+                        "Current value",
+                        format!("{} {unit}", short_number(reading.value)),
+                    ));
                 }
                 lines.push(("Requested value", value.to_string()));
                 if let (Some(saved), Some(info)) = (saved, info)
@@ -945,20 +956,246 @@ impl AppModel {
             AiAccess::Upsell => AssistantPlan::Upsell,
             AiAccess::Unavailable => AssistantPlan::Unavailable,
         };
-        match AI_GATING {
+        // The console's answer wins: AI Plus, grandfathered Pro, or free
+        // imports left.
+        if let Some(status) = &self.assistant.status {
+            return if !status.enabled {
+                AssistantPlan::Unavailable
+            } else if status.may_extract() {
+                AssistantPlan::Ready
+            } else {
+                AssistantPlan::Upsell
+            };
+        }
+        match self.ai_gating() {
             AiGating::ProIncludesAi => pro,
-            AiGating::AiPlus if self.has_ai_plus() => AssistantPlan::Ready,
-            AiGating::AiPlus => AssistantPlan::Upsell,
+            // Signed in, status not known yet: the free imports may be left.
+            AiGating::AiPlus if self.licensing.signed_in_account().is_some() => {
+                AssistantPlan::Ready
+            }
+            AiGating::AiPlus => AssistantPlan::SignIn,
         }
     }
 
-    /// The `ai_plus` entitlement from the console's `/me`. The console
-    /// doesn't send it yet, so nobody has it.
-    fn has_ai_plus(&self) -> bool {
-        false
+    /// How AI is sold: the console's `plan_mode` once known, else [`AI_GATING`].
+    pub fn ai_gating(&self) -> AiGating {
+        match self
+            .assistant
+            .status
+            .as_ref()
+            .and_then(|status| status.plan_mode.as_deref())
+        {
+            Some("addon") => AiGating::AiPlus,
+            Some("pro") => AiGating::ProIncludesAi,
+            _ => AI_GATING,
+        }
+    }
+
+    /// "2 of 3 free AI imports left", for accounts living on the free imports.
+    pub fn free_imports_line(&self) -> Option<String> {
+        let status = self.assistant.status.as_ref()?;
+        if status.ai_plus || status.grandfathered {
+            return None;
+        }
+        let left = status.free_left?;
+        let limit = status.free_limit.unwrap_or(FREE_AI_IMPORTS);
+        Some(format!("{left} of {limit} free AI imports left"))
+    }
+
+    /// Ask the console for the plan and the free imports (signed in only).
+    pub fn refresh_assist_status(&mut self, cx: &mut Context<Self>) {
+        let Some(account) = self.licensing.signed_in_account() else {
+            return;
+        };
+        super::licence::off_thread(
+            cx,
+            move || account.assist_status(),
+            |model, status, cx| {
+                if let Ok(status) = status {
+                    model.assistant.status = Some(status);
+                    cx.notify();
+                }
+            },
+        );
+    }
+
+    /// A dropped PDF: to the assistant service, after the consent and the
+    /// plan allow it; otherwise what to do instead.
+    fn read_pdf(&mut self, name: &str, bytes: &[u8], window: &mut Window, cx: &mut Context<Self>) {
+        self.open_assistant(window, cx);
+        let fallback = "Meanwhile, drop the register table as a CSV or Excel file, or look the \
+                        device up by manufacturer and model.";
+        let notice = |text: String| Entry::Notice {
+            text,
+            tone: Tone::Warn,
+        };
+        if bytes.len() > vt_assist::remote::MAX_PDF_BYTES {
+            self.assistant.transcript.push(notice(format!(
+                "“{name}” is larger than 6 MB, more than the assistant takes in one go. Save just \
+                 the register-table pages as a PDF and drop that. {fallback}"
+            )));
+            return;
+        }
+        if self.licensing.signed_in_account().is_none() {
+            self.assistant.transcript.push(notice(format!(
+                "“{name}”: reading PDF manuals needs a Voltrus account (Settings › Sign in); \
+                 everyone gets {FREE_AI_IMPORTS} free AI imports. {fallback}"
+            )));
+            return;
+        }
+        if let Some(offer) = self.assistant_plan().offer(self.ai_gating()) {
+            self.assistant.transcript.push(Entry::Notice {
+                text: format!("“{name}”: {offer} {fallback}"),
+                tone: Tone::Upsell,
+            });
+            return;
+        }
+        if self.assistant.reading.is_some() {
+            self.assistant.transcript.push(notice(
+                "One PDF at a time: wait for the one being read.".into(),
+            ));
+            return;
+        }
+        if self.workspace.ai_consent < vt_store::ai::CONSENT_VERSION {
+            self.assistant.pending_pdf = Some((name.to_owned(), bytes.to_vec()));
+            self.assistant.transcript.push(Entry::Consent {
+                file: name.to_owned(),
+            });
+            cx.notify();
+            return;
+        }
+        self.send_pdf(name.to_owned(), bytes.to_vec(), cx);
+    }
+
+    /// Open a review that was asked for without a window at hand (an
+    /// answer from the assistant service). Called while rendering.
+    pub fn sync_review_wanted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.assistant.review.is_none()
+            && let Some(id) = self.assistant.review_wanted.take()
+        {
+            self.open_review(id, window, cx);
+        }
+    }
+
+    /// Demo runs: the consent card for `name`, as a drop would show it.
+    pub fn show_pdf_consent(&mut self, name: &str, bytes: &[u8], cx: &mut Context<Self>) {
+        self.assistant.pending_pdf = Some((name.to_owned(), bytes.to_vec()));
+        self.assistant.transcript.push(Entry::Consent {
+            file: name.to_owned(),
+        });
+        cx.notify();
+    }
+
+    /// Demo runs: a recorded assistant-service answer for `name`, in review.
+    pub fn show_extract_answer(
+        &mut self,
+        name: &str,
+        answer: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = self.assistant.next_id();
+        let value = serde_json_value(answer);
+        if let Ok(proposal) = vt_assist::remote::proposal_from_extract(id, name, b"%PDF", &value) {
+            self.assistant.proposals.push(proposal);
+            self.assistant.transcript.push(Entry::Proposal {
+                id,
+                file: name.to_owned(),
+                done: None,
+            });
+            self.open_review(id, window, cx);
+        }
+    }
+
+    /// The consent card's "Agree and read".
+    pub fn agree_and_read(&mut self, cx: &mut Context<Self>) {
+        self.workspace.ai_consent = vt_store::ai::CONSENT_VERSION;
+        self.save_without_sync(cx);
+        self.assistant
+            .transcript
+            .retain(|entry| !matches!(entry, Entry::Consent { .. }));
+        if let Some((name, bytes)) = self.assistant.pending_pdf.take() {
+            self.send_pdf(name, bytes, cx);
+        }
+        cx.notify();
+    }
+
+    /// The consent card's "Not now".
+    pub fn decline_pdf(&mut self, cx: &mut Context<Self>) {
+        self.assistant.pending_pdf = None;
+        self.assistant
+            .transcript
+            .retain(|entry| !matches!(entry, Entry::Consent { .. }));
+        self.assistant.transcript.push(Entry::Notice {
+            text: "Nothing was sent. Drop the register table as a CSV or Excel file to map it on \
+                   this computer."
+                .into(),
+            tone: Tone::Info,
+        });
+        cx.notify();
+    }
+
+    fn send_pdf(&mut self, name: String, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        let Some(account) = self.licensing.signed_in_account() else {
+            return;
+        };
+        self.assistant.reading = Some(name.clone());
+        self.assistant.transcript.push(Entry::Notice {
+            text: format!(
+                "Reading “{name}” with the assistant service. A long manual takes up to a minute."
+            ),
+            tone: Tone::Info,
+        });
+        cx.notify();
+        let id = self.assistant.next_id();
+        super::licence::off_thread(
+            cx,
+            {
+                let name = name.clone();
+                let bytes = bytes.clone();
+                move || account.assist_extract(&name, &bytes)
+            },
+            move |model, answer, cx| {
+                model.assistant.reading = None;
+                match answer {
+                    Ok(value) => {
+                        match vt_assist::remote::proposal_from_extract(id, &name, &bytes, &value) {
+                            Ok(proposal) => {
+                                let points = proposal.tally().selected.saturating_sub(1);
+                                model.record_history(&history::Entry::note(
+                                    now_ms(),
+                                    "import",
+                                    format!("{name}: read by the assistant service, {points} points selected"),
+                                ));
+                                model.assistant.proposals.push(proposal);
+                                model.assistant.transcript.push(Entry::Proposal {
+                                    id,
+                                    file: name.clone(),
+                                    done: None,
+                                });
+                                model.assistant.review_wanted = Some(id);
+                            }
+                            Err(message) => model.assistant.transcript.push(Entry::Notice {
+                                text: format!("“{name}”: {message}"),
+                                tone: Tone::Warn,
+                            }),
+                        }
+                    }
+                    Err(error) => model.assistant.transcript.push(Entry::Notice {
+                        text: format!("“{name}”: {}", error.message()),
+                        tone: Tone::Warn,
+                    }),
+                }
+                model.refresh_assist_status(cx);
+                cx.notify();
+            },
+        );
     }
 
     pub fn open_assistant(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.assistant.status.is_none() {
+            self.refresh_assist_status(cx);
+        }
         self.workspace.ui.assistant_open = true;
         self.ensure_assistant_input(window, cx);
         self.save_quietly();
@@ -995,36 +1232,6 @@ impl AppModel {
         );
         self._subscriptions.push(subscription);
         self.assistant.input = Some(input);
-    }
-
-    /// The message field's Enter: chat isn't there yet, and says so (or
-    /// says what unlocks it).
-    pub fn submit_chat(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some(input) = self.assistant.input.clone() else {
-            return;
-        };
-        let text = input.read(cx).value().trim().to_owned();
-        if text.is_empty() {
-            return;
-        }
-        input.update(cx, |input, cx| input.set_text("", cx));
-        self.assistant.transcript.push(Entry::User(text.clone()));
-        if let Some(offer) = self.assistant_plan().offer() {
-            self.assistant.transcript.push(Entry::Notice {
-                text: format!("{offer} Dropping device files works in every plan."),
-                tone: Tone::Upsell,
-            });
-        } else if let Err(why) = self
-            .assistant
-            .chat
-            .send(&[vt_assist::chat::Message::User { text }])
-        {
-            self.assistant.transcript.push(Entry::Notice {
-                text: why,
-                tone: Tone::Info,
-            });
-        }
-        cx.notify();
     }
 
     /// "Choose file…": the system's file picker, then the import.
@@ -1102,3 +1309,391 @@ impl AppModel {
 pub const SAMPLE_NAME: &str = "eastron-sdm630-registers.csv";
 pub const SAMPLE_CSV: &[u8] =
     include_bytes!("../../../vt-assist/tests/golden/eastron-sdm630-registers.csv");
+
+fn serde_json_value(text: &str) -> vt_assist::remote::Value {
+    vt_assist::remote::parse_answer(text)
+}
+
+/// The signed-in account as the chat's turn service.
+struct AccountTurns(std::sync::Arc<vt_store::account::Account>);
+
+impl vt_assist::chat::TurnService for AccountTurns {
+    fn turn(&self, request: &serde_json::Value) -> Result<String, String> {
+        self.0.assist_turn(request).map_err(|error| match error {
+            vt_store::ai::AiError::AiPlusRequired | vt_store::ai::AiError::EntitlementRequired => {
+                CHAT_NEEDS_AI_PLUS.to_owned()
+            }
+            other => other.message(),
+        })
+    }
+}
+
+/// Why chat can't run for an account without AI Plus.
+pub const CHAT_NEEDS_AI_PLUS: &str = "Chat that works in the app needs AI Plus, which is coming \
+     soon. Dropping manuals and device files works now.";
+
+/// Run `job` off the window's thread, then `done` with the window at hand.
+fn off_thread_in<T: Send + 'static>(
+    window: &mut Window,
+    cx: &mut Context<AppModel>,
+    job: impl FnOnce() -> T + Send + 'static,
+    done: impl FnOnce(&mut AppModel, T, &mut Window, &mut Context<AppModel>) + 'static,
+) {
+    let (answer, answered) = async_channel::bounded(1);
+    std::thread::spawn(move || {
+        let _ = answer.send_blocking(job());
+    });
+    cx.spawn_in(window, async move |this, cx| {
+        if let Ok(result) = answered.recv().await {
+            let _ = this.update_in(cx, |model, window, cx| done(model, result, window, cx));
+        }
+    })
+    .detach();
+}
+
+impl AppModel {
+    /// The chat's turn service: a test's, or the signed-in account's.
+    fn turn_service(&self) -> Option<std::sync::Arc<dyn vt_assist::chat::TurnService>> {
+        if let Some(service) = &self.assistant.service {
+            return Some(service.clone());
+        }
+        let account = self.licensing.signed_in_account()?;
+        Some(std::sync::Arc::new(AccountTurns(account)))
+    }
+
+    /// Tests and demos: answer chat turns with `service`.
+    pub fn set_turn_service(&mut self, service: std::sync::Arc<dyn vt_assist::chat::TurnService>) {
+        self.assistant.service = Some(service);
+    }
+
+    /// The app as the model may see it: connection ids, names, protocols,
+    /// roles and states. Never hosts, ports or credentials.
+    fn app_state(&self) -> serde_json::Value {
+        let connections: Vec<serde_json::Value> = self
+            .workspace
+            .connections
+            .iter()
+            .map(|connection| {
+                // The state's name only: its details carry addresses.
+                let state = match self.live.get(&connection.id) {
+                    Some(live) if live.session.is_some() => match live.state {
+                        vt_protocol::SessionState::Connecting => "connecting",
+                        vt_protocol::SessionState::Connected => "connected",
+                        vt_protocol::SessionState::Listening { .. } => "listening",
+                        vt_protocol::SessionState::Reconnecting { .. } => "reconnecting",
+                        vt_protocol::SessionState::Closed { .. } => "disconnected",
+                    },
+                    _ => "disconnected",
+                };
+                serde_json::json!({
+                    "id": format!("conn-{}", connection.id.0),
+                    "name": connection.name,
+                    "protocol": connection.spec.protocol().name(),
+                    "role": format!("{:?}", connection.spec.role()).to_lowercase(),
+                    "state": state,
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "app": "voltrus-tools",
+            "summary": format!("{} saved connections.", connections.len()),
+            "connections": connections,
+        })
+    }
+
+    fn connection_by_tool_id(&self, arguments: &serde_json::Value) -> Option<ConnectionId> {
+        let id = arguments.get("id")?.as_str()?;
+        let number: u64 = id.strip_prefix("conn-")?.parse().ok()?;
+        self.workspace
+            .connection(ConnectionId(number))
+            .map(|connection| connection.id)
+    }
+
+    /// The message field's Enter: one user message, then turns until the
+    /// assistant is done.
+    pub fn submit_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(input) = self.assistant.input.clone() else {
+            return;
+        };
+        let text = input.read(cx).value().trim().to_owned();
+        if text.is_empty() || self.assistant.thinking {
+            return;
+        }
+        input.update(cx, |input, cx| input.set_text("", cx));
+        self.assistant.transcript.push(Entry::User(text.clone()));
+        let Some(service) = self.turn_service() else {
+            self.assistant.transcript.push(Entry::Notice {
+                text: "Chat needs a Voltrus account with AI Plus (Settings › Sign in). Dropping \
+                       device files works in every plan."
+                    .into(),
+                tone: Tone::Upsell,
+            });
+            cx.notify();
+            return;
+        };
+        if self.assistant.service.is_none()
+            && self
+                .assistant
+                .status
+                .as_ref()
+                .is_some_and(|status| !status.may_chat())
+        {
+            self.assistant.transcript.push(Entry::Notice {
+                text: CHAT_NEEDS_AI_PLUS.into(),
+                tone: Tone::Upsell,
+            });
+            cx.notify();
+            return;
+        }
+        if self.assistant.conversation.id.is_empty() {
+            self.assistant.conversation =
+                vt_assist::conversation::Conversation::new(format!("c_{}", now_ms()));
+        }
+        self.assistant.conversation.user(text);
+        self.run_turn(service, window, cx);
+    }
+
+    fn run_turn(
+        &mut self,
+        service: std::sync::Arc<dyn vt_assist::chat::TurnService>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let request = self.assistant.conversation.request(self.app_state());
+        self.assistant.thinking = true;
+        cx.notify();
+        let next_service = service.clone();
+        off_thread_in(
+            window,
+            cx,
+            move || service.turn(&request),
+            move |model, answer, window, cx| {
+                model.assistant.thinking = false;
+                let body = match answer {
+                    Ok(body) => body,
+                    Err(message) => {
+                        model.assistant.transcript.push(Entry::Notice {
+                            text: message,
+                            tone: Tone::Warn,
+                        });
+                        cx.notify();
+                        return;
+                    }
+                };
+                let events = vt_assist::conversation::parse_sse(&body);
+                let next = model.assistant.conversation.apply(&events);
+                if let Some(vt_assist::conversation::Turn::Assistant { text, .. }) = model
+                    .assistant
+                    .conversation
+                    .turns
+                    .iter()
+                    .rev()
+                    .find(|turn| matches!(turn, vt_assist::conversation::Turn::Assistant { .. }))
+                    && !text.trim().is_empty()
+                    && matches!(
+                        next,
+                        vt_assist::conversation::Next::RunTools(_)
+                            | vt_assist::conversation::Next::Done
+                    )
+                {
+                    model
+                        .assistant
+                        .transcript
+                        .push(Entry::Reply(text.trim().to_owned()));
+                }
+                match next {
+                    vt_assist::conversation::Next::Done => {}
+                    vt_assist::conversation::Next::Failed(message) => {
+                        model.assistant.transcript.push(Entry::Notice {
+                            text: message,
+                            tone: Tone::Warn,
+                        });
+                    }
+                    vt_assist::conversation::Next::RunTools(calls) => {
+                        for call in calls {
+                            let result = model.run_tool(&call, window, cx);
+                            model.assistant.conversation.result(&call.id, result);
+                        }
+                        model.run_turn(next_service, window, cx);
+                    }
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// One tool call, as the assistant: engine commands go through the
+    /// gate, writes become pending cards. Returns the result for the model.
+    fn run_tool(
+        &mut self,
+        call: &vt_assist::conversation::Call,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> serde_json::Value {
+        use serde_json::json;
+        let connection = self.connection_by_tool_id(&call.arguments);
+        let name = connection
+            .and_then(|id| self.workspace.connection(id))
+            .map(|saved| saved.name.clone())
+            .unwrap_or_default();
+        let (summary, result) = match (call.name.as_str(), connection) {
+            ("list_connections", _) => (
+                "Listed the connections".to_owned(),
+                json!({ "ok": true, "connections": self.app_state()["connections"] }),
+            ),
+            (_, None) => (
+                format!("{}: no such connection", call.name.replace('_', " ")),
+                json!({ "ok": false, "error": "no connection with that id; call list_connections" }),
+            ),
+            ("open_connection", Some(id)) => {
+                self.workspace.open(id);
+                self.save(cx);
+                (
+                    format!("Opened {name}"),
+                    json!({ "ok": true, "opened": name }),
+                )
+            }
+            ("show_view", Some(id)) => {
+                let view = match call
+                    .arguments
+                    .get("view")
+                    .and_then(serde_json::Value::as_str)
+                {
+                    Some("trend") => PaneView::Trend,
+                    Some("traffic") => PaneView::Traffic,
+                    Some("log") => PaneView::Log,
+                    _ => PaneView::Points,
+                };
+                self.workspace.open(id);
+                self.set_view(view, cx);
+                (
+                    format!("Showed {name}'s {}", view.name().to_lowercase()),
+                    json!({ "ok": true }),
+                )
+            }
+            ("connect", Some(id)) => {
+                self.act_for_assistant("connect", |model, _, cx| model.connect(id, cx), window, cx);
+                let running = self.is_running(id);
+                (
+                    if running {
+                        format!("Connected {name}")
+                    } else {
+                        format!("Didn't connect {name}")
+                    },
+                    if running {
+                        json!({ "ok": true })
+                    } else {
+                        json!({ "ok": false, "error": "not connected: refused or not allowed" })
+                    },
+                )
+            }
+            ("disconnect", Some(id)) => {
+                self.act_for_assistant(
+                    "disconnect",
+                    |model, _, cx| model.disconnect(id, cx),
+                    window,
+                    cx,
+                );
+                (format!("Disconnected {name}"), json!({ "ok": true }))
+            }
+            ("read_points", Some(id)) => {
+                match self.live.get(&id).filter(|live| live.session.is_some()) {
+                    None => (
+                        format!("{name} isn't connected"),
+                        json!({ "ok": false, "error": "not connected; call connect first" }),
+                    ),
+                    Some(live) => {
+                        let points: Vec<serde_json::Value> = live
+                        .points
+                        .iter()
+                        .take(80)
+                        .map(|info| {
+                            json!({
+                                "name": info.name,
+                                "address": info.address,
+                                "value": live.readings.get(info.id as usize).map(|reading| reading.value),
+                                "unit": info.unit,
+                                "writable": info.writable,
+                            })
+                        })
+                        .collect();
+                        (
+                            format!("Read {} points of {name}", points.len()),
+                            json!({ "ok": true, "points": points }),
+                        )
+                    }
+                }
+            }
+            ("request_write", Some(id)) => {
+                self.request_write_tool(id, &name, &call.arguments, window, cx)
+            }
+            (other, Some(_)) => (
+                format!("{other}: not available"),
+                json!({ "ok": false, "error": "unknown tool" }),
+            ),
+        };
+        let ok = result.get("ok").and_then(serde_json::Value::as_bool) != Some(false);
+        self.assistant.transcript.push(Entry::Tool { summary, ok });
+        result
+    }
+
+    fn request_write_tool(
+        &mut self,
+        id: ConnectionId,
+        name: &str,
+        arguments: &serde_json::Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (String, serde_json::Value) {
+        use serde_json::json;
+        let wanted = arguments
+            .get("point")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_lowercase();
+        let value = arguments.get("value").and_then(serde_json::Value::as_f64);
+        let found = self.live.get(&id).and_then(|live| {
+            let session = live.session?;
+            live.points
+                .iter()
+                .find(|info| {
+                    info.name.to_lowercase() == wanted || info.address.to_lowercase() == wanted
+                })
+                .map(|info| (session, info.id, info.name.clone()))
+        });
+        let (Some((session, point, label)), Some(value)) = (found, value) else {
+            return (
+                format!("Couldn't find that point on {name}"),
+                json!({ "ok": false, "error": "no such point, or not connected; call read_points" }),
+            );
+        };
+        self.act_for_assistant(
+            "request_write",
+            |model, _, _| {
+                model.engine.send(EngineCommand::Write {
+                    session,
+                    point,
+                    value,
+                });
+            },
+            window,
+            cx,
+        );
+        (
+            format!("Asked to write {value} to {label} on {name}"),
+            json!({ "ok": true, "status": "waiting for the user to confirm it in Voltrus Tools; nothing was sent yet" }),
+        )
+    }
+}
+
+/// A reading for the confirmation sheet: at most four decimals, no trailing zeros.
+fn short_number(value: f64) -> String {
+    let text = format!("{value:.4}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if text.is_empty() || text == "-" {
+        "0".to_owned()
+    } else {
+        text.to_owned()
+    }
+}

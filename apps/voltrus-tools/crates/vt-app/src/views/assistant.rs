@@ -4,7 +4,6 @@
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, ElementId, FontWeight, Hsla, SharedString, div, px};
-use vt_assist::chat::ChatStatus;
 use vt_ui::Icon;
 use vt_ui::components::{Button, pill};
 use vt_ui::theme::*;
@@ -156,10 +155,14 @@ fn empty_state(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                     "CSV, Excel and device files are read on this computer: free in every plan, \
                      and offline.",
                 )
-                .child(
-                    "PDF manuals and photos are read by the assistant service, which is coming \
-                     soon. Until then, drop the register table as CSV or Excel.",
-                )
+                .child(match model.free_imports_line() {
+                    Some(line) => format!(
+                        "PDF manuals are read with AI by the assistant service ({line})."
+                    ),
+                    None => "PDF manuals are read with AI by the assistant service; a Voltrus \
+                             account gets 3 free AI imports."
+                        .to_owned(),
+                })
                 .child(
                     div()
                         .id("assistant-lookup")
@@ -175,7 +178,7 @@ fn empty_state(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                         .child("Or look the device up by manufacturer and model…"),
                 ),
         )
-        .children(plan.offer().map(|offer| offer_card(plan, offer, cx)))
+        .children(plan.offer(model.ai_gating()).map(|offer| offer_card(plan, offer, cx)))
         .into_any_element()
 }
 
@@ -245,6 +248,28 @@ fn entry(model: &AppModel, index: usize, entry: &Entry, cx: &mut Context<AppMode
                     .text_size(FONT_SMALL)
                     .child(text.clone()),
             )
+            .into_any_element(),
+        Entry::Reply(text) => div()
+            .max_w(px(320.0))
+            .text_size(FONT_SMALL)
+            .child(text.clone())
+            .into_any_element(),
+        Entry::Tool { summary, ok } => div()
+            .flex()
+            .items_center()
+            .gap(SPACE_3)
+            .text_size(FONT_SMALL)
+            .text_color(theme.fg_muted)
+            .child(vt_ui::icon(
+                if *ok {
+                    Icon::CircleCheck
+                } else {
+                    Icon::CircleX
+                },
+                ICON_SM,
+                if *ok { theme.success } else { theme.danger },
+            ))
+            .child(summary.clone())
             .into_any_element(),
         Entry::Notice { text, tone } => {
             let (icon, color) = match tone {
@@ -350,6 +375,57 @@ fn entry(model: &AppModel, index: usize, entry: &Entry, cx: &mut Context<AppMode
             })
             .into_any_element()
         }
+        Entry::Consent { file } => card(
+            ElementId::NamedInteger("assistant-card".into(), index as u64),
+            theme.accent,
+            &theme,
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(SPACE_4)
+                .child(vt_ui::icon(Icon::Sparkles, ICON_MD, theme.accent))
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(format!("Read “{file}” with AI?")),
+                ),
+        )
+        .child(
+            div()
+                .text_size(FONT_SMALL)
+                .text_color(theme.fg_muted)
+                .child(
+                    "Reading a PDF sends the file through Voltrus to an AI model run by Cloudflare \
+                 Workers AI. Voltrus doesn't keep the file: only its fingerprint, the rows found \
+                 and the cost. Device files and CSV or Excel lists never leave this computer.",
+                ),
+        )
+        .children(model.free_imports_line().map(|line| {
+            div()
+                .text_size(FONT_SMALL)
+                .text_color(theme.fg_muted)
+                .child(format!("This uses one AI import ({line})."))
+        }))
+        .child(
+            div()
+                .flex()
+                .gap(SPACE_4)
+                .child(
+                    Button::new("assistant-consent-agree", "Agree and read")
+                        .primary()
+                        .compact()
+                        .on_click(cx.listener(|model, _, _, cx| model.agree_and_read(cx))),
+                )
+                .child(
+                    Button::new("assistant-consent-decline", "Not now")
+                        .ghost()
+                        .compact()
+                        .on_click(cx.listener(|model, _, _, cx| model.decline_pdf(cx))),
+                ),
+        )
+        .into_any_element(),
         Entry::Pending { id, summary, done } => {
             let id = *id;
             card(
@@ -422,14 +498,22 @@ fn dots_count(confidence: vt_assist::Confidence, count: usize, theme: &Theme) ->
 }
 
 fn status_line(model: &AppModel) -> SharedString {
-    match (model.assistant_plan(), model.assistant.chat.status()) {
-        (AssistantPlan::Ready, ChatStatus::ComingSoon) => vt_assist::chat::COMING_SOON.into(),
-        (AssistantPlan::Ready, ChatStatus::Offline) => "Offline: device files still import.".into(),
-        (AssistantPlan::Ready, ChatStatus::Ready { imports_left, .. }) => match imports_left {
-            Some(left) => format!("{left} AI imports left this month").into(),
-            None => "Ask anything about your connections.".into(),
-        },
-        (plan, _) => plan.offer().unwrap_or_default().into(),
+    if model.assistant.thinking {
+        return "Thinking…".into();
+    }
+    let chat = model
+        .assistant
+        .status
+        .as_ref()
+        .is_some_and(vt_store::ai::AiStatus::may_chat)
+        || model.assistant.service.is_some();
+    match (model.assistant_plan(), model.free_imports_line()) {
+        _ if chat => "Ask about your connections, or drop a manual.".into(),
+        (AssistantPlan::Ready, Some(line)) => {
+            format!("{line}. Chat that works in the app needs AI Plus.").into()
+        }
+        (AssistantPlan::Ready, None) => "Ask about your connections, or drop a manual.".into(),
+        (plan, _) => plan.offer(model.ai_gating()).unwrap_or_default().into(),
     }
 }
 
@@ -530,6 +614,16 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                 .p(SPACE_6)
                 .border_t_1()
                 .border_color(theme.border)
+                .children(model.assistant.reading.as_ref().map(|file| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(SPACE_3)
+                        .text_size(FONT_SMALL)
+                        .text_color(theme.accent)
+                        .child(vt_ui::icon(Icon::RefreshCw, ICON_SM, theme.accent))
+                        .child(format!("Reading {file}…"))
+                }))
                 .children(model.assistant.input.clone())
                 .child(
                     div()

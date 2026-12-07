@@ -161,8 +161,16 @@ pub enum Scenario {
     AssistantSample,
     /// The welcome screen's "Map a device from its manual" card.
     AssistantWelcome,
-    /// A PDF dropped before the assistant service exists: what to do instead.
+    /// A PDF dropped while signed out: what to do instead.
     AssistantPdf,
+    /// Chat with the assistant (a recorded answer): it opens the demo
+    /// plant's client, charts it and says what it did.
+    AssistantChat,
+    /// A dropped PDF waiting for the consent card's answer.
+    AssistantPdfConsent,
+    /// A PDF manual's rows from the assistant service in review: page
+    /// citations, an unreadable type, a scanned row, the 0 / 1 choice.
+    AssistantPdfReview,
 }
 
 impl Scenario {
@@ -266,6 +274,9 @@ impl Scenario {
         "assistant-sample",
         "assistant-welcome",
         "assistant-pdf",
+        "assistant-chat",
+        "assistant-pdf-consent",
+        "assistant-pdf-review",
     ];
 
     /// The window size the scenario is captured at, when not the usual
@@ -375,6 +386,9 @@ impl Scenario {
             "assistant-sample" => Self::AssistantSample,
             "assistant-welcome" => Self::AssistantWelcome,
             "assistant-pdf" => Self::AssistantPdf,
+            "assistant-chat" => Self::AssistantChat,
+            "assistant-pdf-consent" => Self::AssistantPdfConsent,
+            "assistant-pdf-review" => Self::AssistantPdfReview,
             _ => return None,
         })
     }
@@ -603,6 +617,17 @@ pub fn apply(
         }
         Scenario::AssistantSample => model.try_sample(window, cx),
         Scenario::AssistantWelcome => {}
+        Scenario::AssistantPdfConsent => {
+            model.open_assistant(window, cx);
+            model.show_pdf_consent("PM-300_user_manual.pdf", b"%PDF-1.7\n", cx);
+        }
+        Scenario::AssistantPdfReview => {
+            model.open_assistant(window, cx);
+            let answer = include_str!("../../vt-assist/tests/golden/assist-extract-sample.json");
+            model.show_extract_answer("PM-300_user_manual.pdf", answer, window, cx);
+            type_review_address(model, "192.168.1.42", cx);
+        }
+        Scenario::AssistantChat => assistant_chat(model, window, cx),
         Scenario::AssistantPdf => {
             model.open_assistant(window, cx);
             model.import_document("PM5560_registers.pdf", b"%PDF-1.7\n", window, cx);
@@ -2004,4 +2029,52 @@ fn assistant_write(
         }
     })
     .detach();
+}
+
+/// Recorded chat turns for the chat screenshot: no network.
+struct RecordedTurns(std::sync::Mutex<Vec<String>>);
+
+impl vt_assist::chat::TurnService for RecordedTurns {
+    fn turn(&self, _request: &serde_json::Value) -> Result<String, String> {
+        let mut answers = self.0.lock().map_err(|_| "poisoned".to_owned())?;
+        if answers.is_empty() {
+            return Err("no more recorded answers".into());
+        }
+        Ok(answers.remove(0))
+    }
+}
+
+fn assistant_chat(model: &mut AppModel, window: &mut Window, cx: &mut Context<AppModel>) {
+    let Some((client, _)) = model.start_demo_plant(cx) else {
+        return;
+    };
+    model.workspace.ui.inspector_open = false;
+    let id = format!("conn-{}", client.0);
+    let event = |name: &str, data: serde_json::Value| format!("event: {name}\ndata: {data}\n\n");
+    let answers = vec![
+        [
+            event("start", serde_json::json!({})),
+            event("text", serde_json::json!({ "delta": "Opening the inverter and its trend." })),
+            event("tool_call", serde_json::json!({ "id": "t1", "name": "open_connection", "arguments": { "id": id } })),
+            event("tool_call", serde_json::json!({ "id": "t2", "name": "show_view", "arguments": { "id": id, "view": "trend" } })),
+            event("done", serde_json::json!({ "stop_reason": "tool_use" })),
+        ]
+        .concat(),
+        [
+            event("text", serde_json::json!({ "delta": "The inverter's trend is open. AC power follows DC power with the usual conversion loss; the grid frequency holds at 50 Hz." })),
+            event("done", serde_json::json!({ "stop_reason": "end_turn" })),
+        ]
+        .concat(),
+    ];
+    model.set_turn_service(std::sync::Arc::new(RecordedTurns(std::sync::Mutex::new(
+        answers,
+    ))));
+    model.open_assistant(window, cx);
+    let input = model.assistant.input.clone();
+    if let Some(input) = input {
+        input.update(cx, |input, cx| {
+            input.set_text("Chart the inverter's power", cx)
+        });
+    }
+    model.submit_chat(window, cx);
 }

@@ -62,6 +62,7 @@ impl Render for AppModel {
         self.sync_pane_views(cx);
         self.sync_licence_sheet(window, cx);
         self.sync_serial_consoles(window, cx);
+        self.sync_review_wanted(window, cx);
         let theme = theme(cx).clone();
         let ui = self.workspace.ui.clone();
         let has_tabs = self.workspace.active_tab().is_some();

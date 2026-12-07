@@ -17,8 +17,12 @@ use crate::session::Session;
 const AI_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// UI task name -> console path. Anything else is refused, so a script bug can not reach other endpoints.
-const TASKS: [(&str, &str); 5] = [
+const TASKS: [(&str, &str); 7] = [
     ("register_map", "/api/connect/ai/register-map"),
+    // Voltrus Tools' assistant: a dropped PDF manual's register rows and page text.
+    ("assist_extract", "/api/connect/ai/assist/extract"),
+    // One chat turn; the answer is a `text/event-stream` body (see `run_text`).
+    ("assist_turn", "/api/connect/ai/assist/turn"),
     ("manual_blocks", "/api/connect/ai/manual-blocks"),
     ("diagnose", "/api/connect/ai/diagnose"),
     ("decode", "/api/connect/ai/decode"),
@@ -80,6 +84,23 @@ pub async fn run(session: &Session, task: &str, payload: &Value) -> Result<Value
     Err(AiFailure { quota: body.get("quota").cloned(), ..AiFailure::new(res.status, code, message) })
 }
 
+/// [`run`] for tasks that answer with text instead of JSON (the assistant's chat turn streams
+/// `text/event-stream`): the whole body once the answer is complete. Refusals come back as for
+/// [`run`].
+pub async fn run_text(session: &Session, task: &str, payload: &Value) -> Result<String, AiFailure> {
+    let Some((_, path)) = TASKS.iter().find(|(name, _)| *name == task) else {
+        return Err(AiFailure::new(0, "unknown_task", format!("Unknown assistant task: {task}")));
+    };
+    let res = session.request_within(Method::POST, path, Some(payload), Some(AI_TIMEOUT)).await.map_err(AiFailure::from_error)?;
+    if res.ok() {
+        return Ok(res.body);
+    }
+    let body: Value = serde_json::from_str(&res.body).unwrap_or(Value::Null);
+    let code = body.get("error").and_then(Value::as_str).unwrap_or("error");
+    let message = body.get("message").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| res.error().to_string());
+    Err(AiFailure { quota: body.get("quota").cloned(), ..AiFailure::new(res.status, code, message) })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,6 +130,20 @@ mod tests {
         let reqs = server.requests.lock();
         assert_eq!(reqs[1].authorization.as_deref(), Some("Bearer a1"));
         assert_eq!(reqs[1].json()["protocol"], "modbus");
+    }
+
+    #[tokio::test]
+    async fn a_chat_turn_returns_the_event_stream_text() {
+        let server = MockServer::start(|req| match req.path.as_str() {
+            "/api/connect/ai/assist/turn" => {
+                crate::testutil::Reply(200, "event: done\ndata: {\"stop_reason\":\"end_turn\"}\n\n".into())
+            }
+            _ => json(404, json!({ "error": "not_found" })),
+        })
+        .await;
+        let s = session(&server.base);
+        let body = run_text(&s, "assist_turn", &json!({ "messages": [] })).await.unwrap();
+        assert!(body.contains("end_turn"));
     }
 
     #[tokio::test]

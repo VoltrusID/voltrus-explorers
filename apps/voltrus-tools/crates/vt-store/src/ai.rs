@@ -289,12 +289,64 @@ pub struct AiStatus {
     pub quota: Option<Quota>,
     /// Room left under the console's global monthly cap.
     pub capacity: bool,
+    /// How AI is sold now: `addon` (AI Plus) or `pro`; `None` from older
+    /// consoles.
+    pub plan_mode: Option<String>,
+    /// The AI Plus add-on.
+    pub ai_plus: bool,
+    /// A Pro subscriber kept on AI at the AI Plus switch.
+    pub grandfathered: bool,
+    /// Free AI imports left of [`AiStatus::free_limit`] (everyone gets 3).
+    pub free_left: Option<u32>,
+    pub free_limit: Option<u32>,
 }
 
 impl AiStatus {
+    /// Whether a dropped manual may be sent: AI Plus, grandfathered Pro,
+    /// Pro in `pro` mode, or a free import left.
+    pub fn may_extract(&self) -> bool {
+        self.ai_plus
+            || self.grandfathered
+            || (self.plan_mode.as_deref() == Some("pro") && self.entitled)
+            || self.free_left.is_some_and(|left| left > 0)
+            || (self.plan_mode.is_none() && self.entitled)
+    }
+
+    /// Whether chat may run: AI Plus (own or a team pool seat), or a paid
+    /// Pro in `pro` mode. Not the free imports, not grandfathered Pro.
+    pub fn may_chat(&self) -> bool {
+        self.ai_plus || (self.plan_mode.as_deref() == Some("pro") && self.entitled)
+    }
+
     pub fn from_json(value: &Value) -> Self {
         let enabled = value.get("enabled").and_then(Value::as_bool) == Some(true);
+        // The plan fields sit at the top level, or in the knowledge
+        // service's object (`knowledge`).
+        let field = |name: &str| {
+            value
+                .get(name)
+                .or_else(|| value.pointer(&format!("/knowledge/{name}")))
+                .cloned()
+        };
+        let free = field("free_imports");
+        let count = |value: Option<&Value>| {
+            value
+                .and_then(Value::as_u64)
+                .and_then(|n| u32::try_from(n).ok())
+        };
+        let (free_left, free_limit) = match &free {
+            Some(Value::Object(_)) => (
+                count(free.as_ref().and_then(|free| free.get("left"))),
+                count(free.as_ref().and_then(|free| free.get("limit"))),
+            ),
+            other => (count(other.as_ref()), None),
+        };
         Self {
+            plan_mode: field("plan_mode").and_then(|mode| mode.as_str().map(str::to_owned)),
+            ai_plus: field("ai_plus").and_then(|flag| flag.as_bool()) == Some(true),
+            grandfathered: field("grandfathered").and_then(|flag| flag.as_bool()) == Some(true),
+            free_left,
+            free_limit,
             enabled,
             entitled: enabled && value.get("entitled").and_then(Value::as_bool) != Some(false),
             quota: value
@@ -407,6 +459,8 @@ pub enum AiError {
     Refused(String),
     /// Voltrus could not be reached.
     Unreachable(String),
+    /// AI needs the AI Plus add-on, and the free imports are used.
+    AiPlusRequired,
 }
 
 impl AiError {
@@ -435,6 +489,9 @@ impl AiError {
             Self::Unreachable(_) => {
                 "Voltrus could not be reached. Check the connection and try again.".into()
             }
+            Self::AiPlusRequired => "Reading manuals with AI needs AI Plus, which is coming soon. \
+                 Your 3 free AI imports are used."
+                .into(),
         }
     }
 
@@ -446,6 +503,14 @@ impl AiError {
         match code {
             "not_signed_in" | "invalid_token" => Self::SignedOut,
             "entitlement_required" => Self::EntitlementRequired,
+            "ai_plus_required" => Self::AiPlusRequired,
+            "too_many_pages" => Self::Refused(
+                "That PDF has too many pages to read at once. Drop just the register-table pages."
+                    .into(),
+            ),
+            "unreadable_pdf" => Self::Refused("That PDF can't be read.".into()),
+            "no_registers" => Self::Refused("No register table was found in that document.".into()),
+            "cap_exceeded" | "global_cap" => Self::CapacityExceeded { resets_at },
             "ai_unavailable" if status == 403 => Self::Unavailable,
             "ai_unavailable" => Self::Busy(
                 "The assistant is not reachable right now. This request was not counted; try again in a moment."
@@ -691,6 +756,25 @@ mod tests {
         }));
         assert!(status.enabled && status.entitled && !status.capacity);
         assert_eq!(status.quota.unwrap().text.remaining, 0);
+    }
+
+    #[test]
+    fn status_reads_the_plan() {
+        let status = AiStatus::from_json(&json!({
+            "enabled": true, "entitled": false, "plan_mode": "addon", "ai_plus": false,
+            "grandfathered": false, "free_imports": { "used": 1, "limit": 3, "left": 2 }
+        }));
+        assert_eq!((status.free_left, status.free_limit), (Some(2), Some(3)));
+        assert!(status.may_extract());
+        let used = AiStatus::from_json(&json!({
+            "enabled": true, "knowledge": { "plan_mode": "addon", "free_imports": 0 }
+        }));
+        assert_eq!(used.plan_mode.as_deref(), Some("addon"));
+        assert!(!used.may_extract());
+        assert_eq!(
+            AiError::from_refusal(402, "ai_plus_required", "", None),
+            AiError::AiPlusRequired
+        );
     }
 
     #[test]
