@@ -251,6 +251,54 @@ impl Session {
         }
         Ok(second)
     }
+
+    /// [`Session::request_within`] whose answer is read as it arrives. A 401 is retried once with a
+    /// refreshed token before anything is read; other statuses come back as they are.
+    pub async fn open_within(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        timeout: std::time::Duration,
+    ) -> Result<reqwest::Response, ConnectError> {
+        let token = self.access_token(None).await?;
+        let first = self.api.open_within(method.clone(), path, Some(&token), body, timeout).await?;
+        if first.status().as_u16() != 401 {
+            return Ok(first);
+        }
+        drop(first);
+        let token = self.access_token(Some(&token)).await?;
+        let second = self.api.open_within(method, path, Some(&token), body, timeout).await?;
+        if second.status().as_u16() == 401 {
+            let mut cache = self.cache.lock().await;
+            self.store(&mut cache, None)?;
+            return Err(ConnectError::NotSignedIn);
+        }
+        Ok(second)
+    }
+
+    /// An authorized raw-body POST ([`Api::send_bytes_within`]), with the same 401 retry.
+    pub async fn request_bytes_within(
+        &self,
+        path: &str,
+        content_type: &str,
+        bytes: &[u8],
+        timeout: std::time::Duration,
+    ) -> Result<RawResponse, ConnectError> {
+        let token = self.access_token(None).await?;
+        let first = self.api.send_bytes_within(path, Some(&token), content_type, bytes, timeout).await?;
+        if first.status != 401 {
+            return Ok(first);
+        }
+        let token = self.access_token(Some(&token)).await?;
+        let second = self.api.send_bytes_within(path, Some(&token), content_type, bytes, timeout).await?;
+        if second.status == 401 {
+            let mut cache = self.cache.lock().await;
+            self.store(&mut cache, None)?;
+            return Err(ConnectError::NotSignedIn);
+        }
+        Ok(second)
+    }
 }
 
 #[cfg(test)]

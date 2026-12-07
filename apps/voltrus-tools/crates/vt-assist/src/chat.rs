@@ -14,7 +14,22 @@ use serde_json::Value;
 /// implementation is the signed-in Voltrus account; tests use a canned
 /// stream. Blocking: the app calls it off the window's thread.
 pub trait TurnService: Send + Sync {
+    /// The whole body, once the turn ended.
     fn turn(&self, request: &Value) -> Result<String, String>;
+
+    /// The body as it arrives: each piece goes to `chunk`, which returns
+    /// `false` to stop reading (the user stopped the answer; `Ok` then).
+    /// An `Err` after some pieces means the stream broke: what arrived
+    /// before it stands. Services that can't stream send one piece.
+    fn turn_stream(
+        &self,
+        request: &Value,
+        chunk: &mut dyn FnMut(&str) -> bool,
+    ) -> Result<(), String> {
+        let body = self.turn(request)?;
+        chunk(&body);
+        Ok(())
+    }
 }
 
 /// The tools the model may call, and what each does. None of them confirms,

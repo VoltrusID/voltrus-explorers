@@ -9,7 +9,7 @@ use vt_ui::components::{Button, pill};
 use vt_ui::theme::*;
 
 use crate::model::AppModel;
-use crate::model::assistant::{AssistantPlan, Entry, Tone};
+use crate::model::assistant::{AiWork, AssistantPlan, Entry, Tone};
 
 fn step(
     number: &'static str,
@@ -252,7 +252,14 @@ fn entry(model: &AppModel, index: usize, entry: &Entry, cx: &mut Context<AppMode
         Entry::Reply(text) => div()
             .max_w(px(320.0))
             .text_size(FONT_SMALL)
-            .child(text.clone())
+            .map(|this| {
+                if model.assistant.streaming == Some(index) {
+                    // Still arriving.
+                    this.child(format!("{text} ▍"))
+                } else {
+                    this.child(text.clone())
+                }
+            })
             .into_any_element(),
         Entry::Tool { summary, ok } => div()
             .flex()
@@ -375,7 +382,10 @@ fn entry(model: &AppModel, index: usize, entry: &Entry, cx: &mut Context<AppMode
             })
             .into_any_element()
         }
-        Entry::Consent { file } => card(
+        Entry::ColumnMap { id, file, done } => {
+            column_map_card(model, index, *id, file, done.as_deref(), cx)
+        }
+        Entry::Consent { file, what } => card(
             ElementId::NamedInteger("assistant-card".into(), index as u64),
             theme.accent,
             &theme,
@@ -386,21 +396,30 @@ fn entry(model: &AppModel, index: usize, entry: &Entry, cx: &mut Context<AppMode
                 .items_center()
                 .gap(SPACE_4)
                 .child(vt_ui::icon(Icon::Sparkles, ICON_MD, theme.accent))
-                .child(
-                    div()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(format!("Read “{file}” with AI?")),
-                ),
+                .child(div().font_weight(FontWeight::MEDIUM).child(match what {
+                    AiWork::Pdf => format!("Read “{file}” with AI?"),
+                    AiWork::Columns => format!("Map the columns of “{file}” with AI?"),
+                })),
         )
         .child(
             div()
                 .text_size(FONT_SMALL)
                 .text_color(theme.fg_muted)
-                .child(
-                    "Reading a PDF sends the file through Voltrus to an AI model run by Cloudflare \
-                 Workers AI. Voltrus doesn't keep the file: only its fingerprint, the rows found \
-                 and the cost. Device files and CSV or Excel lists never leave this computer.",
-                ),
+                .child(match what {
+                    AiWork::Pdf => {
+                        "Reading a PDF sends the file through Voltrus to an AI model run \
+                         by Cloudflare Workers AI. Voltrus doesn't keep the file: only its \
+                         fingerprint, the rows found and the cost. Device files and CSV or Excel \
+                         lists are read on this computer."
+                    }
+                    AiWork::Columns => {
+                        "Tools couldn't tell which column holds what. Mapping them \
+                         sends the header row and the first 5 rows through Voltrus to an AI \
+                         model run by Cloudflare Workers AI; the rest of the file stays on this \
+                         computer, and every row is read here. Voltrus keeps only the cost. The \
+                         mapping is remembered here for lists with the same header."
+                    }
+                }),
         )
         .children(model.free_imports_line().map(|line| {
             div()
@@ -413,10 +432,16 @@ fn entry(model: &AppModel, index: usize, entry: &Entry, cx: &mut Context<AppMode
                 .flex()
                 .gap(SPACE_4)
                 .child(
-                    Button::new("assistant-consent-agree", "Agree and read")
-                        .primary()
-                        .compact()
-                        .on_click(cx.listener(|model, _, _, cx| model.agree_and_read(cx))),
+                    Button::new(
+                        "assistant-consent-agree",
+                        match what {
+                            AiWork::Pdf => "Agree and read",
+                            AiWork::Columns => "Agree and map",
+                        },
+                    )
+                    .primary()
+                    .compact()
+                    .on_click(cx.listener(|model, _, _, cx| model.agree_and_read(cx))),
                 )
                 .child(
                     Button::new("assistant-consent-decline", "Not now")
@@ -497,9 +522,159 @@ fn dots_count(confidence: vt_assist::Confidence, count: usize, theme: &Theme) ->
         .child(count.to_string())
 }
 
+/// The assistant's mapping of a register list's columns: each field, the
+/// column it was found in and a sample value; then use it or discard it.
+fn column_map_card(
+    model: &AppModel,
+    index: usize,
+    id: u64,
+    file: &str,
+    done: Option<&str>,
+    cx: &mut Context<AppModel>,
+) -> AnyElement {
+    let theme = theme(cx).clone();
+    let review = model.column_review(id);
+    card(
+        ElementId::NamedInteger("assistant-card".into(), index as u64),
+        theme.accent,
+        &theme,
+    )
+    .child(
+        div()
+            .flex()
+            .items_center()
+            .gap(SPACE_4)
+            .child(vt_ui::icon(Icon::Sparkles, ICON_MD, theme.accent))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .font_weight(FontWeight::MEDIUM)
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(format!("Columns of {file}")),
+            )
+            .child(pill(
+                if review.is_some_and(|review| review.remembered) {
+                    "Remembered"
+                } else {
+                    "AI"
+                },
+                theme.fg_muted,
+            )),
+    )
+    .children(review.map(|review| {
+        let lines = review.mapping.lines(&review.table);
+        div()
+            .flex()
+            .flex_col()
+            .gap(SPACE_2)
+            .text_size(FONT_SMALL)
+            .children(lines.into_iter().map(|(field, header, example)| {
+                div()
+                    .flex()
+                    .gap(SPACE_4)
+                    .child(
+                        div()
+                            .w(px(96.0))
+                            .flex_none()
+                            .text_color(theme.fg_muted)
+                            .child(field),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .whitespace_nowrap()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(format!("“{header}”")),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(96.0))
+                            .whitespace_nowrap()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .font_family(MONO)
+                            .text_color(theme.fg_dim)
+                            .child(example),
+                    )
+            }))
+            .child(div().pt(SPACE_2).text_color(theme.fg_muted).child(
+                match review.mapping.numbering {
+                    vt_assist::parse::table::AiNumbering::OneBased => {
+                        "Register numbers start at 1."
+                    }
+                    vt_assist::parse::table::AiNumbering::ZeroBased => {
+                        "Register numbers are protocol addresses (start at 0)."
+                    }
+                    vt_assist::parse::table::AiNumbering::Unknown => {
+                        "The list doesn't say whether register numbers start at 0 or 1."
+                    }
+                },
+            ))
+            .when(!review.mapping.notes.is_empty(), |this| {
+                this.child(
+                    div()
+                        .text_color(theme.fg_muted)
+                        .child(review.mapping.notes.clone()),
+                )
+            })
+            .when(review.remembered, |this| {
+                this.child(
+                    div()
+                        .text_color(theme.fg_dim)
+                        .child("Mapped before for this header: nothing was sent."),
+                )
+            })
+    }))
+    .map(|this| match done {
+        Some(done) => this.child(
+            div()
+                .text_size(FONT_SMALL)
+                .text_color(theme.success)
+                .child(done.to_owned()),
+        ),
+        None => this.child(
+            div()
+                .flex()
+                .gap(SPACE_4)
+                .child(
+                    Button::new(
+                        ElementId::NamedInteger("assistant-columns-use".into(), index as u64),
+                        "Use these columns",
+                    )
+                    .primary()
+                    .compact()
+                    .on_click(cx.listener(move |model, _, window, cx| {
+                        model.use_column_map(id, window, cx);
+                    })),
+                )
+                .child(
+                    Button::new(
+                        ElementId::NamedInteger("assistant-columns-discard".into(), index as u64),
+                        "Discard",
+                    )
+                    .ghost()
+                    .compact()
+                    .on_click(cx.listener(move |model, _, _, cx| {
+                        model.discard_column_map(id, cx);
+                    })),
+                ),
+        ),
+    })
+    .into_any_element()
+}
+
 fn status_line(model: &AppModel) -> SharedString {
     if model.assistant.thinking {
-        return "Thinking…".into();
+        return if model.assistant.streaming.is_some() {
+            "Answering…".into()
+        } else {
+            "Thinking…".into()
+        };
     }
     let chat = model
         .assistant
@@ -590,6 +765,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .track_scroll(&model.assistant.scroll)
                 .map(|this| {
                     if empty {
                         this.child(empty_state(model, cx))
@@ -627,9 +803,31 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                 .children(model.assistant.input.clone())
                 .child(
                     div()
-                        .text_size(FONT_CAPTION)
-                        .text_color(theme.fg_dim)
-                        .child(status_line(model)),
+                        .flex()
+                        .items_center()
+                        .gap(SPACE_4)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(FONT_CAPTION)
+                                .text_color(theme.fg_dim)
+                                .child(status_line(model)),
+                        )
+                        .when(model.assistant.thinking, |this| {
+                            this.child(
+                                Button::new("assistant-stop", "Stop")
+                                    .icon(Icon::Square)
+                                    .ghost()
+                                    .compact()
+                                    .tooltip(
+                                        "Stop the answer: what arrived stays, nothing more runs",
+                                    )
+                                    .on_click(cx.listener(|model, _, _, cx| {
+                                        model.stop_turn(cx);
+                                    })),
+                            )
+                        }),
                 ),
         )
         .into_any_element()

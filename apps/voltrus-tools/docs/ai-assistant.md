@@ -675,8 +675,9 @@ Estimate: 5 developer-days (M0).
 
 ## Decisions (2026-12-06)
 
-**Built: drop a PDF manual.** The panel sends a dropped PDF (≤ 6 MB, base64
-in JSON) to `POST /api/connect/ai/assist/extract` (`pdf_rows`, contract in
+**Built: drop a PDF manual.** The panel sends a dropped PDF (≤ 24 MB, the raw
+`application/pdf` body with `?mode=pdf_rows`, since 1.2.0; ≤ 6 MB base64 in
+JSON before) to `POST /api/connect/ai/assist/extract` (`pdf_rows`, contract in
 voltrus-ai `docs/api.md`) after the consent card (Cloudflare Workers AI;
 the file isn't stored). `vt_assist::remote` turns the rows into a proposal
 and runs the quote check again against the returned `page_text`; scanned
@@ -684,15 +685,34 @@ rows (`verified: false`) start unticked; `numbering_assumed` turns on the
 0 / 1 choice. Who may call it comes from `/api/connect/ai/status`
 (`plan_mode`, `ai_plus`, `grandfathered`, `free_imports`): the app shows
 "N of 3 free AI imports left" and, when none apply, the AI Plus line.
-Larger PDFs (the raw-body upload, ≤ 24 MB) and Knowledge Ask are next.
+Knowledge Ask is next.
+
+**Built (1.2.0): unknown CSV and Excel columns.** When no header row of a
+dropped register list is recognised, `vt_assist::parse::table::unmapped`
+picks the table (the header and its first 5 rows holding numbers, cells cut
+to 80 characters, at most 40 columns) and, under the same rules as a PDF
+(signed in, AI Plus or a free AI import, a consent card of its own:
+`ai_columns_consent`), the panel sends only those to `assist/extract`
+(`map_columns`). The answer (`AiMapping`: the column of address, name, type,
+unit, scale, register table, register count and access; the numbering; the
+word order) shows as a card with each field, its column and a sample value;
+"Use these columns" reads every row on this computer with that mapping
+(`import_mapped`) into the usual review. Mappings are kept by header
+signature (`h1:` + SHA-256 of the normalised header cells, in order) in
+`assistant-columns.json` in the data folder: a list with a header seen
+before maps without a request, a consent or an import. Discarding a mapping
+forgets it.
 
 **Built: chat.** The message field runs the agent loop in the app
 (`vt_assist::conversation`): each turn posts the conversation, the tool
 catalogue (`list_connections`, `open_connection`, `show_view`, `connect`,
 `disconnect`, `read_points`, `request_write`) and the app state (connection
 ids `conn-N`, names, protocols, roles, states; no hosts) to `POST
-/api/connect/ai/assist/turn`, parses the `text/event-stream` answer (read
-whole, not streamed into the transcript yet), runs each tool call through
+/api/connect/ai/assist/turn`, reads the `text/event-stream` answer as it
+arrives (`vt_assist::conversation::SseParser`; since 1.2.0 the text shows in
+the transcript delta by delta, with a Stop button; a stopped or broken stream
+keeps what arrived, says why, and runs none of its tool calls), runs each
+tool call of a complete turn through
 `act_for_assistant` and the gate, and sends the results back under the exact
 call ids, up to 12 tool rounds per message. `request_write` only parks a
 write: the pending card and the confirmation sheet are the way out. Chat

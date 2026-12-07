@@ -23,9 +23,9 @@ use crate::proposal::{
 };
 use crate::verify::{PageText, verify_quotes};
 
-/// The largest PDF the app sends (the JSON request carries it in base64,
-/// under the service's 8 MB body limit).
-pub const MAX_PDF_BYTES: usize = 6 * 1024 * 1024;
+/// The largest PDF the app sends: the service's limit (`KB_DOC_MAX_BYTES`,
+/// 24 MB). It goes as the raw request body, not base64.
+pub const MAX_PDF_BYTES: usize = 24 * 1024 * 1024;
 
 #[derive(Debug, Default, Deserialize)]
 struct Device {
@@ -127,11 +127,12 @@ fn data_type(text: &str) -> Option<DataType> {
     })
 }
 
-fn word_order(text: Option<&str>) -> Option<WordOrder> {
+pub(crate) fn word_order(text: Option<&str>) -> Option<WordOrder> {
     match text? {
         "big" => Some(WordOrder::Big),
-        "little" => Some(WordOrder::Little),
-        "swapped" => Some(WordOrder::Swapped),
+        // The service's "swapped" is low word first (CD AB): Tools' Little.
+        "little" | "swapped" => Some(WordOrder::Little),
+        "byte_swapped" => Some(WordOrder::Swapped),
         "reversed" => Some(WordOrder::Reversed),
         _ => None,
     }

@@ -589,9 +589,14 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                         .text_color(theme.fg_muted)
                                         .child(protocol_name(proposal))
                                         .child("·")
-                                        .child(match proposal.origin {
+                                        .child(match &proposal.origin {
                                             vt_assist::ProposalOrigin::Parser => {
                                                 "Read on this computer, no AI"
+                                            }
+                                            vt_assist::ProposalOrigin::Model { call }
+                                                if call == "assist_map_columns" =>
+                                            {
+                                                "Columns mapped with AI, every row read here"
                                             }
                                             _ => "Read with AI, checked against the pages here",
                                         })

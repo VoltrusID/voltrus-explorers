@@ -499,29 +499,40 @@ impl Account {
     }
 
     /// A dropped PDF manual's register rows and page text
-    /// (`POST /api/connect/ai/assist/extract`, mode `pdf_rows`). The console
+    /// (`POST /api/connect/ai/assist/extract?mode=pdf_rows`). The console
     /// decides who may (AI Plus, grandfathered Pro, or a free import) and
-    /// counts it. `pdf` goes base64 in the JSON body.
-    pub fn assist_extract(
-        &self,
-        name: &str,
-        pdf: &[u8],
-    ) -> Result<serde_json::Value, crate::ai::AiError> {
+    /// counts it. `pdf` goes as the raw body (up to 24 MB, no base64).
+    pub fn assist_extract(&self, pdf: &[u8]) -> Result<serde_json::Value, crate::ai::AiError> {
         #[cfg(feature = "connect")]
         {
-            use base64::Engine as _;
-            let payload = serde_json::json!({
-                "mode": "pdf_rows",
-                "pdf": {
-                    "name": name,
-                    "data": base64::engine::general_purpose::STANDARD.encode(pdf),
-                },
-            });
-            self.runtime.block_on(self.inner.assist_extract(&payload))
+            self.runtime.block_on(self.inner.assist_extract(pdf))
         }
         #[cfg(not(feature = "connect"))]
         {
-            let _ = (name, pdf);
+            let _ = pdf;
+            Err(crate::ai::AiError::SignedOut)
+        }
+    }
+
+    /// Which column of a register list holds what
+    /// (`POST /api/connect/ai/assist/extract`, mode `map_columns`): only the
+    /// header and a few sample rows are sent. Same rules as a PDF.
+    pub fn assist_map_columns(
+        &self,
+        header: &[String],
+        sample: &[Vec<String>],
+    ) -> Result<serde_json::Value, crate::ai::AiError> {
+        #[cfg(feature = "connect")]
+        {
+            let payload = serde_json::json!({
+                "mode": "map_columns",
+                "table": { "header": header, "sample_rows": sample },
+            });
+            self.runtime.block_on(self.inner.assist_json(&payload))
+        }
+        #[cfg(not(feature = "connect"))]
+        {
+            let _ = (header, sample);
             Err(crate::ai::AiError::SignedOut)
         }
     }
@@ -530,13 +541,29 @@ impl Account {
     /// the request JSON in, the event-stream body out. AI Plus only; the
     /// console refuses others with `ai_plus_required`.
     pub fn assist_turn(&self, request: &serde_json::Value) -> Result<String, crate::ai::AiError> {
+        let mut body = String::new();
+        self.assist_turn_stream(request, &mut |piece| {
+            body.push_str(piece);
+            true
+        })?;
+        Ok(body)
+    }
+
+    /// [`Account::assist_turn`] as it arrives: each piece of the body goes
+    /// to `chunk`, which returns `false` to stop reading.
+    pub fn assist_turn_stream(
+        &self,
+        request: &serde_json::Value,
+        chunk: &mut dyn FnMut(&str) -> bool,
+    ) -> Result<(), crate::ai::AiError> {
         #[cfg(feature = "connect")]
         {
-            self.runtime.block_on(self.inner.assist_turn(request))
+            self.runtime
+                .block_on(self.inner.assist_turn_stream(request, chunk))
         }
         #[cfg(not(feature = "connect"))]
         {
-            let _ = request;
+            let _ = (request, chunk);
             Err(crate::ai::AiError::SignedOut)
         }
     }
@@ -943,6 +970,21 @@ mod client {
 
         pub async fn assist_extract(
             &self,
+            pdf: &[u8],
+        ) -> Result<serde_json::Value, crate::ai::AiError> {
+            mt_connect_core::ai::run_bytes(
+                &self.session,
+                "assist_extract",
+                "?mode=pdf_rows",
+                "application/pdf",
+                pdf,
+            )
+            .await
+            .map_err(ai_error)
+        }
+
+        pub async fn assist_json(
+            &self,
             payload: &serde_json::Value,
         ) -> Result<serde_json::Value, crate::ai::AiError> {
             mt_connect_core::ai::run(&self.session, "assist_extract", payload)
@@ -950,11 +992,12 @@ mod client {
                 .map_err(ai_error)
         }
 
-        pub async fn assist_turn(
+        pub async fn assist_turn_stream(
             &self,
             request: &serde_json::Value,
-        ) -> Result<String, crate::ai::AiError> {
-            mt_connect_core::ai::run_text(&self.session, "assist_turn", request)
+            chunk: &mut dyn FnMut(&str) -> bool,
+        ) -> Result<(), crate::ai::AiError> {
+            mt_connect_core::ai::run_stream(&self.session, "assist_turn", request, chunk)
                 .await
                 .map_err(ai_error)
         }

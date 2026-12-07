@@ -23,6 +23,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use gpui::{AppContext as _, ClickEvent, Context, Entity, Subscription, Window};
 use vt_app_core::{ConnectionId, PaneView};
 use vt_assist::gate::{AssistGate, CallId, Decision, Edit, Outcome, Pending, target_of};
+use vt_assist::parse::table::{AiMapping, Unmapped};
 use vt_assist::proposal::{Change, ItemId, PointDraft, Proposal, ProposalId};
 use vt_assist::{DocKind, ImportError, apply, history};
 use vt_protocol::{
@@ -84,8 +85,16 @@ pub enum Entry {
         file: String,
         done: Option<String>,
     },
-    /// Reading this PDF sends it to the assistant service: agree first.
-    Consent { file: String },
+    /// Reading this PDF, or mapping this list's columns, sends it (or its
+    /// header and a few rows) to the assistant service: agree first.
+    Consent { file: String, what: AiWork },
+    /// The assistant's mapping of a register list's columns, to check
+    /// before the rows are read with it; `done` once used or discarded.
+    ColumnMap {
+        id: u64,
+        file: String,
+        done: Option<String>,
+    },
     /// A write or scan the assistant asked for, waiting for the user;
     /// `done` once sent or dropped.
     Pending {
@@ -94,6 +103,50 @@ pub enum Entry {
         done: Option<String>,
     },
 }
+
+/// What a consent card asks to send.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AiWork {
+    /// The whole PDF, read with AI.
+    Pdf,
+    /// A register list's header and a few rows, to map its columns.
+    Columns,
+}
+
+/// Work for the assistant service waiting for the consent card.
+pub enum PendingAi {
+    Pdf {
+        name: String,
+        bytes: Vec<u8>,
+    },
+    Columns {
+        name: String,
+        bytes: Vec<u8>,
+        table: Unmapped,
+    },
+}
+
+/// A register list's column mapping, shown for review before it is used.
+pub struct ColumnReview {
+    pub id: u64,
+    pub name: String,
+    pub bytes: Vec<u8>,
+    pub table: Unmapped,
+    pub mapping: AiMapping,
+    /// From the mapping cache: nothing was sent this time.
+    pub remembered: bool,
+}
+
+/// One piece of a streaming chat turn, from the reading thread.
+enum TurnPiece {
+    Chunk(String),
+    /// The user pressed Stop.
+    Stopped,
+    End(Result<(), String>),
+}
+
+/// Why a turn ended early when the user pressed Stop.
+pub const STOPPED: &str = "You stopped the answer.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -170,12 +223,28 @@ pub struct Assistant {
     pub service: Option<std::sync::Arc<dyn vt_assist::chat::TurnService>>,
     /// A chat turn is on its way.
     pub thinking: bool,
+    /// The transcript entry the answer streams into.
+    pub streaming: Option<usize>,
+    /// Stops the turn on its way: the flag the reading thread checks, and
+    /// the line to the turn's loop.
+    stop: Option<(
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+        async_channel::Sender<TurnPiece>,
+    )>,
+    /// The transcript's scroll, kept at the bottom as answers stream in.
+    pub scroll: gpui::ScrollHandle,
     /// The console's AI status for this account (plan, free imports), once asked.
     pub status: Option<vt_store::ai::AiStatus>,
-    /// A dropped PDF waiting for the consent card's answer.
-    pub pending_pdf: Option<(String, Vec<u8>)>,
-    /// The PDF the assistant service is reading now.
+    /// A dropped PDF or register list waiting for the consent card's answer.
+    pub pending_ai: Option<PendingAi>,
+    /// The file the assistant service is reading now.
     pub reading: Option<String>,
+    /// Column mappings waiting for review.
+    pub column_reviews: Vec<ColumnReview>,
+    next_column_review: u64,
+    /// Column mappings by header signature (`assistant-columns.json` in
+    /// the data folder): a list with a header seen before costs nothing.
+    column_cache: Option<std::collections::BTreeMap<String, AiMapping>>,
     /// A proposal to open in the review at the next frame (an answer that
     /// arrived without a window at hand).
     pub review_wanted: Option<ProposalId>,
@@ -317,6 +386,10 @@ impl AppModel {
             Err(ImportError::NeedsModel {
                 kind: DocKind::Pdf, ..
             }) => self.read_pdf(name, bytes, window, cx),
+            Err(ImportError::NeedsModel {
+                kind: kind @ (DocKind::Csv | DocKind::Spreadsheet),
+                ..
+            }) => self.map_columns(name, bytes, kind, window, cx),
             Err(ImportError::NeedsModel { kind, .. }) => {
                 let text = match kind {
                     DocKind::Pdf => format!(
@@ -1031,7 +1104,7 @@ impl AppModel {
         };
         if bytes.len() > vt_assist::remote::MAX_PDF_BYTES {
             self.assistant.transcript.push(notice(format!(
-                "“{name}” is larger than 6 MB, more than the assistant takes in one go. Save just \
+                "“{name}” is larger than 24 MB, more than the assistant takes in one go. Save just \
                  the register-table pages as a PDF and drop that. {fallback}"
             )));
             return;
@@ -1057,14 +1130,309 @@ impl AppModel {
             return;
         }
         if self.workspace.ai_consent < vt_store::ai::CONSENT_VERSION {
-            self.assistant.pending_pdf = Some((name.to_owned(), bytes.to_vec()));
-            self.assistant.transcript.push(Entry::Consent {
-                file: name.to_owned(),
-            });
-            cx.notify();
+            self.ask_consent(
+                PendingAi::Pdf {
+                    name: name.to_owned(),
+                    bytes: bytes.to_vec(),
+                },
+                cx,
+            );
             return;
         }
         self.send_pdf(name.to_owned(), bytes.to_vec(), cx);
+    }
+
+    /// Take the consent card away (the streaming answer keeps its place).
+    fn remove_consent_cards(&mut self) {
+        let consent = |entry: &Entry| matches!(entry, Entry::Consent { .. });
+        if let Some(at) = self.assistant.streaming.as_mut() {
+            *at -= self
+                .assistant
+                .transcript
+                .iter()
+                .take(*at)
+                .filter(|entry| consent(entry))
+                .count();
+        }
+        self.assistant.transcript.retain(|entry| !consent(entry));
+    }
+
+    /// Show the consent card for `work` (one at a time: a newer drop
+    /// replaces the card).
+    fn ask_consent(&mut self, work: PendingAi, cx: &mut Context<Self>) {
+        let (file, what) = match &work {
+            PendingAi::Pdf { name, .. } => (name.clone(), AiWork::Pdf),
+            PendingAi::Columns { name, .. } => (name.clone(), AiWork::Columns),
+        };
+        self.remove_consent_cards();
+        self.assistant.pending_ai = Some(work);
+        self.assistant
+            .transcript
+            .push(Entry::Consent { file, what });
+        cx.notify();
+    }
+
+    /// Why the AI can't run for this copy, as a transcript notice; `None`
+    /// when it can (signed in, the plan allows, nothing else being read).
+    fn ai_refusal(&self, name: &str, fallback: &str) -> Option<Entry> {
+        let notice = |text: String| Entry::Notice {
+            text,
+            tone: Tone::Warn,
+        };
+        if self.licensing.signed_in_account().is_none() {
+            return Some(notice(format!(
+                "“{name}”: this needs a Voltrus account (Settings › Sign in); everyone gets \
+                 {FREE_AI_IMPORTS} free AI imports. {fallback}"
+            )));
+        }
+        if let Some(offer) = self.assistant_plan().offer(self.ai_gating()) {
+            return Some(Entry::Notice {
+                text: format!("“{name}”: {offer} {fallback}"),
+                tone: Tone::Upsell,
+            });
+        }
+        if self.assistant.reading.is_some() {
+            return Some(notice(
+                "One file at a time: wait for the one being read.".into(),
+            ));
+        }
+        None
+    }
+
+    /// A CSV or Excel register list whose header Tools couldn't map: a
+    /// mapping remembered for this header, or (after the plan and the
+    /// consent allow it) the assistant service maps the columns from the
+    /// header and a few rows. Either way the mapping is shown for review.
+    fn map_columns(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        kind: DocKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_assistant(window, cx);
+        let fallback = "Or name the columns Address, Name and Type (or Register, Description, \
+                        Data type) and drop it again.";
+        let table = match vt_assist::parse::table::unmapped(kind, bytes) {
+            Ok(Some(table)) => table,
+            Ok(None) => {
+                self.assistant.transcript.push(Entry::Notice {
+                    text: format!(
+                        "“{name}”: Tools found no table of register numbers in it. Name the \
+                         columns Address, Name and Type (or Register, Description, Data type) \
+                         and drop it again."
+                    ),
+                    tone: Tone::Warn,
+                });
+                cx.notify();
+                return;
+            }
+            Err(error) => {
+                self.assistant.transcript.push(Entry::Notice {
+                    text: error.to_string(),
+                    tone: Tone::Warn,
+                });
+                cx.notify();
+                return;
+            }
+        };
+        if let Some(mapping) = self.cached_columns(&table.signature()) {
+            self.add_column_review(name.to_owned(), bytes.to_vec(), table, mapping, true);
+            cx.notify();
+            return;
+        }
+        if let Some(refusal) = self.ai_refusal(
+            name,
+            &format!("Tools couldn't tell which column holds the register addresses. {fallback}"),
+        ) {
+            self.assistant.transcript.push(refusal);
+            cx.notify();
+            return;
+        }
+        let work = PendingAi::Columns {
+            name: name.to_owned(),
+            bytes: bytes.to_vec(),
+            table,
+        };
+        if self.workspace.ai_columns_consent < vt_store::ai::COLUMNS_CONSENT_VERSION {
+            self.ask_consent(work, cx);
+            return;
+        }
+        self.send_columns(work, cx);
+    }
+
+    /// The column mappings remembered on this computer.
+    fn column_cache(&mut self) -> &mut std::collections::BTreeMap<String, AiMapping> {
+        if self.assistant.column_cache.is_none() {
+            let loaded = self
+                .data_dir()
+                .and_then(|dir| std::fs::read(dir.join(COLUMN_CACHE)).ok())
+                .and_then(|text| serde_json::from_slice(&text).ok())
+                .unwrap_or_default();
+            self.assistant.column_cache = Some(loaded);
+        }
+        self.assistant.column_cache.get_or_insert_default()
+    }
+
+    fn cached_columns(&mut self, signature: &str) -> Option<AiMapping> {
+        self.column_cache().get(signature).cloned()
+    }
+
+    /// Remember (or, with `None`, forget) the mapping of a header.
+    pub(crate) fn remember_columns(&mut self, signature: String, mapping: Option<AiMapping>) {
+        let cache = self.column_cache();
+        match mapping {
+            Some(mapping) => {
+                cache.insert(signature, mapping);
+            }
+            None => {
+                cache.remove(&signature);
+            }
+        }
+        let text = serde_json::to_vec_pretty(&*cache).unwrap_or_default();
+        // The cache is a convenience: a full disk mustn't stop the import.
+        if let Some(dir) = self.data_dir() {
+            let _ = std::fs::write(dir.join(COLUMN_CACHE), text);
+        }
+    }
+
+    fn add_column_review(
+        &mut self,
+        name: String,
+        bytes: Vec<u8>,
+        table: Unmapped,
+        mapping: AiMapping,
+        remembered: bool,
+    ) {
+        self.assistant.next_column_review += 1;
+        let id = self.assistant.next_column_review;
+        self.assistant.transcript.push(Entry::ColumnMap {
+            id,
+            file: name.clone(),
+            done: None,
+        });
+        self.assistant.column_reviews.push(ColumnReview {
+            id,
+            name,
+            bytes,
+            table,
+            mapping,
+            remembered,
+        });
+    }
+
+    fn send_columns(&mut self, work: PendingAi, cx: &mut Context<Self>) {
+        let PendingAi::Columns { name, bytes, table } = work else {
+            return;
+        };
+        let Some(account) = self.licensing.signed_in_account() else {
+            return;
+        };
+        self.assistant.reading = Some(name.clone());
+        cx.notify();
+        let (header, sample) = (table.header.clone(), table.sample.clone());
+        super::licence::off_thread(
+            cx,
+            move || account.assist_map_columns(&header, &sample),
+            move |model, answer, cx| {
+                model.assistant.reading = None;
+                let mapped = answer
+                    .map_err(|error| error.message())
+                    .and_then(|value| AiMapping::from_answer(&value, table.header.len()));
+                match mapped {
+                    Ok(mapping) => {
+                        model.record_history(&history::Entry::note(
+                            now_ms(),
+                            "import",
+                            format!("{name}: columns mapped by the assistant service"),
+                        ));
+                        model.remember_columns(table.signature(), Some(mapping.clone()));
+                        model.add_column_review(name, bytes, table, mapping, false);
+                    }
+                    Err(message) => model.assistant.transcript.push(Entry::Notice {
+                        text: format!("“{name}”: {message}"),
+                        tone: Tone::Warn,
+                    }),
+                }
+                model.refresh_assist_status(cx);
+                cx.notify();
+            },
+        );
+    }
+
+    pub fn column_review(&self, id: u64) -> Option<&ColumnReview> {
+        self.assistant
+            .column_reviews
+            .iter()
+            .find(|review| review.id == id)
+    }
+
+    fn finish_column_review(&mut self, id: u64, outcome: &str) -> Option<ColumnReview> {
+        for entry in &mut self.assistant.transcript {
+            if let Entry::ColumnMap { id: card, done, .. } = entry
+                && *card == id
+            {
+                *done = Some(outcome.to_owned());
+            }
+        }
+        let index = self
+            .assistant
+            .column_reviews
+            .iter()
+            .position(|review| review.id == id)?;
+        Some(self.assistant.column_reviews.remove(index))
+    }
+
+    /// The mapping card's "Use these columns": every row read here with
+    /// the mapping, into the usual review.
+    pub fn use_column_map(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(review) = self.finish_column_review(id, "Used") else {
+            return;
+        };
+        let proposal_id = self.assistant.next_id();
+        match vt_assist::parse::table::import_mapped(
+            &review.name,
+            &review.bytes,
+            proposal_id,
+            &review.table,
+            &review.mapping,
+        ) {
+            Ok(proposal) => {
+                let tally = proposal.tally();
+                self.record_history(&history::Entry::note(
+                    now_ms(),
+                    "import",
+                    format!(
+                        "{}: {} items with the assistant's columns, {} selected",
+                        review.name,
+                        proposal.items().count(),
+                        tally.selected
+                    ),
+                ));
+                self.assistant.proposals.push(proposal);
+                self.assistant.transcript.push(Entry::Proposal {
+                    id: proposal_id,
+                    file: review.name,
+                    done: None,
+                });
+                self.open_review(proposal_id, window, cx);
+            }
+            Err(error) => self.assistant.transcript.push(Entry::Notice {
+                text: format!("“{}”: {error}", review.name),
+                tone: Tone::Warn,
+            }),
+        }
+        cx.notify();
+    }
+
+    /// The mapping card's "Discard": the mapping is forgotten too, so the
+    /// next drop asks again.
+    pub fn discard_column_map(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(review) = self.finish_column_review(id, "Discarded") {
+            self.remember_columns(review.table.signature(), None);
+        }
+        cx.notify();
     }
 
     /// Open a review that was asked for without a window at hand (an
@@ -1079,11 +1447,13 @@ impl AppModel {
 
     /// Demo runs: the consent card for `name`, as a drop would show it.
     pub fn show_pdf_consent(&mut self, name: &str, bytes: &[u8], cx: &mut Context<Self>) {
-        self.assistant.pending_pdf = Some((name.to_owned(), bytes.to_vec()));
-        self.assistant.transcript.push(Entry::Consent {
-            file: name.to_owned(),
-        });
-        cx.notify();
+        self.ask_consent(
+            PendingAi::Pdf {
+                name: name.to_owned(),
+                bytes: bytes.to_vec(),
+            },
+            cx,
+        );
     }
 
     /// Demo runs: a recorded assistant-service answer for `name`, in review.
@@ -1109,23 +1479,27 @@ impl AppModel {
 
     /// The consent card's "Agree and read".
     pub fn agree_and_read(&mut self, cx: &mut Context<Self>) {
-        self.workspace.ai_consent = vt_store::ai::CONSENT_VERSION;
-        self.save_without_sync(cx);
-        self.assistant
-            .transcript
-            .retain(|entry| !matches!(entry, Entry::Consent { .. }));
-        if let Some((name, bytes)) = self.assistant.pending_pdf.take() {
-            self.send_pdf(name, bytes, cx);
+        self.remove_consent_cards();
+        match self.assistant.pending_ai.take() {
+            Some(PendingAi::Pdf { name, bytes }) => {
+                self.workspace.ai_consent = vt_store::ai::CONSENT_VERSION;
+                self.save_without_sync(cx);
+                self.send_pdf(name, bytes, cx);
+            }
+            Some(work @ PendingAi::Columns { .. }) => {
+                self.workspace.ai_columns_consent = vt_store::ai::COLUMNS_CONSENT_VERSION;
+                self.save_without_sync(cx);
+                self.send_columns(work, cx);
+            }
+            None => {}
         }
         cx.notify();
     }
 
     /// The consent card's "Not now".
     pub fn decline_pdf(&mut self, cx: &mut Context<Self>) {
-        self.assistant.pending_pdf = None;
-        self.assistant
-            .transcript
-            .retain(|entry| !matches!(entry, Entry::Consent { .. }));
+        self.assistant.pending_ai = None;
+        self.remove_consent_cards();
         self.assistant.transcript.push(Entry::Notice {
             text: "Nothing was sent. Drop the register table as a CSV or Excel file to map it on \
                    this computer."
@@ -1151,9 +1525,8 @@ impl AppModel {
         super::licence::off_thread(
             cx,
             {
-                let name = name.clone();
                 let bytes = bytes.clone();
-                move || account.assist_extract(&name, &bytes)
+                move || account.assist_extract(&bytes)
             },
             move |model, answer, cx| {
                 model.assistant.reading = None;
@@ -1310,6 +1683,9 @@ pub const SAMPLE_NAME: &str = "eastron-sdm630-registers.csv";
 pub const SAMPLE_CSV: &[u8] =
     include_bytes!("../../../vt-assist/tests/golden/eastron-sdm630-registers.csv");
 
+/// The column-mapping cache's file in the data folder.
+const COLUMN_CACHE: &str = "assistant-columns.json";
+
 fn serde_json_value(text: &str) -> vt_assist::remote::Value {
     vt_assist::remote::parse_answer(text)
 }
@@ -1319,37 +1695,32 @@ struct AccountTurns(std::sync::Arc<vt_store::account::Account>);
 
 impl vt_assist::chat::TurnService for AccountTurns {
     fn turn(&self, request: &serde_json::Value) -> Result<String, String> {
-        self.0.assist_turn(request).map_err(|error| match error {
-            vt_store::ai::AiError::AiPlusRequired | vt_store::ai::AiError::EntitlementRequired => {
-                CHAT_NEEDS_AI_PLUS.to_owned()
-            }
-            other => other.message(),
-        })
+        self.0.assist_turn(request).map_err(turn_error)
+    }
+
+    fn turn_stream(
+        &self,
+        request: &serde_json::Value,
+        chunk: &mut dyn FnMut(&str) -> bool,
+    ) -> Result<(), String> {
+        self.0
+            .assist_turn_stream(request, chunk)
+            .map_err(turn_error)
+    }
+}
+
+fn turn_error(error: vt_store::ai::AiError) -> String {
+    match error {
+        vt_store::ai::AiError::AiPlusRequired | vt_store::ai::AiError::EntitlementRequired => {
+            CHAT_NEEDS_AI_PLUS.to_owned()
+        }
+        other => other.message(),
     }
 }
 
 /// Why chat can't run for an account without AI Plus.
 pub const CHAT_NEEDS_AI_PLUS: &str = "Chat that works in the app needs AI Plus, which is coming \
      soon. Dropping manuals and device files works now.";
-
-/// Run `job` off the window's thread, then `done` with the window at hand.
-fn off_thread_in<T: Send + 'static>(
-    window: &mut Window,
-    cx: &mut Context<AppModel>,
-    job: impl FnOnce() -> T + Send + 'static,
-    done: impl FnOnce(&mut AppModel, T, &mut Window, &mut Context<AppModel>) + 'static,
-) {
-    let (answer, answered) = async_channel::bounded(1);
-    std::thread::spawn(move || {
-        let _ = answer.send_blocking(job());
-    });
-    cx.spawn_in(window, async move |this, cx| {
-        if let Ok(result) = answered.recv().await {
-            let _ = this.update_in(cx, |model, window, cx| done(model, result, window, cx));
-        }
-    })
-    .detach();
-}
 
 impl AppModel {
     /// The chat's turn service: a test's, or the signed-in account's.
@@ -1453,73 +1824,155 @@ impl AppModel {
         self.run_turn(service, window, cx);
     }
 
+    /// One turn: the answer streams into the transcript as it arrives; its
+    /// tool calls run (through the gate) only once the turn is complete.
     fn run_turn(
         &mut self,
         service: std::sync::Arc<dyn vt_assist::chat::TurnService>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        use std::sync::atomic::{AtomicBool, Ordering};
         let request = self.assistant.conversation.request(self.app_state());
         self.assistant.thinking = true;
+        self.assistant.streaming = None;
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let (pieces, arriving) = async_channel::unbounded();
+        self.assistant.stop = Some((stop.clone(), pieces.clone()));
         cx.notify();
         let next_service = service.clone();
-        off_thread_in(
-            window,
-            cx,
-            move || service.turn(&request),
-            move |model, answer, window, cx| {
-                model.assistant.thinking = false;
-                let body = match answer {
-                    Ok(body) => body,
-                    Err(message) => {
-                        model.assistant.transcript.push(Entry::Notice {
-                            text: message,
-                            tone: Tone::Warn,
-                        });
-                        cx.notify();
-                        return;
-                    }
-                };
-                let events = vt_assist::conversation::parse_sse(&body);
-                let next = model.assistant.conversation.apply(&events);
-                if let Some(vt_assist::conversation::Turn::Assistant { text, .. }) = model
-                    .assistant
-                    .conversation
-                    .turns
-                    .iter()
-                    .rev()
-                    .find(|turn| matches!(turn, vt_assist::conversation::Turn::Assistant { .. }))
-                    && !text.trim().is_empty()
-                    && matches!(
-                        next,
-                        vt_assist::conversation::Next::RunTools(_)
-                            | vt_assist::conversation::Next::Done
-                    )
-                {
-                    model
-                        .assistant
-                        .transcript
-                        .push(Entry::Reply(text.trim().to_owned()));
-                }
-                match next {
-                    vt_assist::conversation::Next::Done => {}
-                    vt_assist::conversation::Next::Failed(message) => {
-                        model.assistant.transcript.push(Entry::Notice {
-                            text: message,
-                            tone: Tone::Warn,
-                        });
-                    }
-                    vt_assist::conversation::Next::RunTools(calls) => {
-                        for call in calls {
-                            let result = model.run_tool(&call, window, cx);
-                            model.assistant.conversation.result(&call.id, result);
+        std::thread::spawn(move || {
+            let result = service.turn_stream(&request, &mut |piece| {
+                !stop.load(Ordering::Relaxed)
+                    && pieces
+                        .send_blocking(TurnPiece::Chunk(piece.to_owned()))
+                        .is_ok()
+            });
+            let _ = pieces.send_blocking(TurnPiece::End(result));
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let mut parser = vt_assist::conversation::SseParser::default();
+            let mut events = Vec::new();
+            while let Ok(piece) = arriving.recv().await {
+                let end = match piece {
+                    TurnPiece::Chunk(text) => {
+                        let new = parser.push(&text);
+                        let delta: String = new
+                            .iter()
+                            .filter_map(|event| match event {
+                                vt_assist::conversation::TurnEvent::Text(delta) => {
+                                    Some(delta.as_str())
+                                }
+                                _ => None,
+                            })
+                            .collect();
+                        events.extend(new);
+                        if !delta.is_empty()
+                            && this
+                                .update(cx, |model, cx| model.stream_text(&delta, cx))
+                                .is_err()
+                        {
+                            return;
                         }
-                        model.run_turn(next_service, window, cx);
+                        continue;
                     }
+                    TurnPiece::Stopped => Err(STOPPED.to_owned()),
+                    TurnPiece::End(result) => result,
+                };
+                events.extend(parser.finish());
+                let service = next_service.clone();
+                let _ = this.update_in(cx, |model, window, cx| {
+                    model.end_turn(&events, end, service, window, cx);
+                });
+                return;
+            }
+        })
+        .detach();
+    }
+
+    /// Text that arrived: into the answer's transcript entry.
+    fn stream_text(&mut self, delta: &str, cx: &mut Context<Self>) {
+        match self.assistant.streaming {
+            Some(index) => {
+                if let Some(Entry::Reply(text)) = self.assistant.transcript.get_mut(index) {
+                    text.push_str(delta);
                 }
-                cx.notify();
-            },
-        );
+            }
+            None if !delta.trim().is_empty() => {
+                self.assistant
+                    .transcript
+                    .push(Entry::Reply(delta.trim_start().to_owned()));
+                self.assistant.streaming = Some(self.assistant.transcript.len() - 1);
+            }
+            None => return,
+        }
+        self.assistant.scroll.scroll_to_bottom();
+        cx.notify();
+    }
+
+    /// The panel's Stop while an answer streams: what arrived stays, its
+    /// tool calls don't run.
+    pub fn stop_turn(&mut self, cx: &mut Context<Self>) {
+        if let Some((flag, pieces)) = self.assistant.stop.take() {
+            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+            let _ = pieces.try_send(TurnPiece::Stopped);
+        }
+        cx.notify();
+    }
+
+    /// A turn's stream ended (complete, broken, refused or stopped).
+    fn end_turn(
+        &mut self,
+        events: &[vt_assist::conversation::TurnEvent],
+        end: Result<(), String>,
+        service: std::sync::Arc<dyn vt_assist::chat::TurnService>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use vt_assist::conversation::Next;
+        self.assistant.thinking = false;
+        self.assistant.stop = None;
+        let streamed = self.assistant.streaming.take();
+        let mut next = self.assistant.conversation.apply(events);
+        // The stream ended before `done`: say why it really did.
+        if let (Next::Failed(message), Err(why)) = (&mut next, end)
+            && message == vt_assist::conversation::CUT_OFF
+        {
+            *message = why;
+        }
+        // The answer as kept: trimmed, or gone if only blanks arrived.
+        if let Some(index) = streamed
+            && let Some(Entry::Reply(text)) = self.assistant.transcript.get_mut(index)
+        {
+            let trimmed = text.trim().to_owned();
+            if trimmed.is_empty() {
+                self.assistant.transcript.remove(index);
+            } else {
+                *text = trimmed;
+            }
+        }
+        match next {
+            Next::Done => {}
+            Next::Failed(message) => {
+                self.assistant.transcript.push(Entry::Notice {
+                    text: if streamed.is_some() && message != STOPPED {
+                        format!("The answer stopped early: {message}")
+                    } else {
+                        message
+                    },
+                    tone: Tone::Warn,
+                });
+            }
+            Next::RunTools(calls) => {
+                for call in calls {
+                    let result = self.run_tool(&call, window, cx);
+                    self.assistant.conversation.result(&call.id, result);
+                }
+                self.run_turn(service, window, cx);
+            }
+        }
+        self.assistant.scroll.scroll_to_bottom();
+        cx.notify();
     }
 
     /// One tool call, as the assistant: engine commands go through the

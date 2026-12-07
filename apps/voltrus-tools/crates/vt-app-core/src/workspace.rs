@@ -152,6 +152,10 @@ pub struct Workspace {
     /// never asked).
     #[serde(skip_serializing_if = "is_zero")]
     pub ai_consent: u32,
+    /// The consent note for sending a register list's header and a few rows
+    /// to have its columns mapped, agreed to (0: never asked).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub ai_columns_consent: u32,
     /// Voltrus Remote sites this computer joined, with their networks.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub remote_joined: Vec<crate::remote::JoinedSite>,
