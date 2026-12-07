@@ -210,6 +210,14 @@ fn a_client_decodes_the_simulators_frames_into_signal_points() {
             .is_some_and(|point| e.client.payloads[point.id as usize].starts_with("Closed"))
     });
     // The traffic view names the identifier, its kind, DLC and message.
+    // Each flush sends new points and payloads before its traffic, and
+    // `until` stops at the event that satisfies it, so a frame whose point
+    // was just added can still be one event away: wait for the trace too.
+    engine.until("EEC1 and the CAN FD battery frame in the trace", |e| {
+        let trace = &e.client.traffic;
+        trace.iter().any(|frame| frame.summary.contains("EEC1"))
+            && trace.iter().any(|frame| frame.summary.contains("FD BRS"))
+    });
     let eec1 = engine
         .client
         .traffic
@@ -223,14 +231,6 @@ fn a_client_decodes_the_simulators_frames_into_signal_points() {
     );
     assert_eq!(eec1.direction, Direction::Rx);
     assert_eq!(eec1.detail.split(' ').count(), 8);
-    assert!(
-        engine
-            .client
-            .traffic
-            .iter()
-            .any(|frame| frame.summary.contains("FD BRS")),
-        "the CAN FD battery frame"
-    );
 }
 
 #[test]
@@ -310,9 +310,13 @@ fn frames_messages_and_signal_writes_reach_the_simulator() {
         "{sent:?}"
     );
     // What the client sent shows in its traffic (out) and the simulator's (in).
-    assert!(engine.client.traffic.iter().any(|frame| {
-        frame.direction == Direction::Tx && frame.summary.contains("ThrottleCommand")
-    }));
+    // The client's trace goes out on its next flush, which the simulator's
+    // value need not wait for.
+    engine.until("the command in the client's trace", |e| {
+        e.client.traffic.iter().any(|frame| {
+            frame.direction == Direction::Tx && frame.summary.contains("ThrottleCommand")
+        })
+    });
     engine.until("the command in the simulator's trace", |e| {
         e.simulator.traffic.iter().any(|frame| {
             frame.direction == Direction::Rx && frame.summary.contains("ThrottleCommand")
