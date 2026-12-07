@@ -195,7 +195,10 @@ impl Rng {
 }
 
 impl EnipSimDevice {
-    /// Start the simulator: launches the ENIP TCP server + tick engine.
+    /// Start the simulator: launches the ENIP TCP server, the UDP discovery
+    /// responder on the same port number, and the tick engine. Both sockets
+    /// are bound when this returns. `port` 0 picks a free port; read it back
+    /// with [`EnipSimDevice::port`].
     pub async fn start<F1, F2, F3>(
         port: u16,
         bind_addr: String,
@@ -225,13 +228,34 @@ impl EnipSimDevice {
             })
             .collect();
 
-        let config = EnipServerConfig {
-            port,
-            bind_addr: bind_addr.clone(),
-        };
         let mut all_tags = tags;
         all_tags.extend(udt_tags);
-        let (state, mut log_rx, shutdown_tx) = start_enip_server(config, all_tags, templates).await?;
+
+        // Discovery (UDP ListIdentity) answers on the same port number as the
+        // TCP listener: the reply's source port is what the scanner records as
+        // the connectable port. Bind it here, before returning, so a caller can
+        // discover the sim as soon as `start` resolves. Port 0 picks a port
+        // that is free for both UDP and TCP.
+        let mut attempt = 0;
+        let (state, mut log_rx, shutdown_tx, udp, port) = loop {
+            attempt += 1;
+            let udp = tokio::net::UdpSocket::bind((bind_addr.as_str(), port)).await;
+            let try_port = match (&udp, port) {
+                (Ok(sock), 0) => sock.local_addr()?.port(),
+                (Err(e), 0) => return Err(anyhow::anyhow!("discovery socket: {e}")),
+                _ => port,
+            };
+            let config = EnipServerConfig {
+                port: try_port,
+                bind_addr: bind_addr.clone(),
+            };
+            match start_enip_server(config, all_tags.clone(), templates.clone()).await {
+                Ok((state, log_rx, shutdown_tx)) => break (state, log_rx, shutdown_tx, udp.ok(), try_port),
+                // The UDP port's TCP twin was taken: pick another pair.
+                Err(_) if port == 0 && attempt < 20 => continue,
+                Err(e) => return Err(e),
+            }
+        };
 
         let running = Arc::new(AtomicBool::new(true));
         let on_tick: TickFn = Arc::new(on_tick);
@@ -336,20 +360,15 @@ impl EnipSimDevice {
         // UDP ListIdentity responder — lets device discovery find the sim on the
         // same port as the TCP listener (44818). The reply's source port equals
         // the bind port, so the scanner records the connectable TCP port.
-        let udp_shutdown = shutdown_tx.subscribe();
-        let udp_bind = format!("{}:{}", bind_addr, port);
-        let udp_port = port;
-        tokio::spawn(async move {
+        // If the UDP port was busy the sim still works over TCP.
+        if let Some(sock) = udp {
+            let udp_shutdown = shutdown_tx.subscribe();
             let ip = bind_addr
                 .parse::<std::net::Ipv4Addr>()
                 .map(|a| a.octets())
                 .unwrap_or([0, 0, 0, 0]);
-            let sock = match tokio::net::UdpSocket::bind(udp_bind).await {
-                Ok(s) => s,
-                Err(_) => return, // port busy/unavailable — sim still works over TCP
-            };
-            answer_list_identity(sock, ip, udp_port, udp_shutdown, |_, _, _| {}).await;
-        });
+            tokio::spawn(answer_list_identity(sock, ip, port, udp_shutdown, |_, _, _| {}));
+        }
 
         Ok(EnipSimDevice {
             state,
