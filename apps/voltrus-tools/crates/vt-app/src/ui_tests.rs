@@ -1023,12 +1023,16 @@ fn assistant_writes_wait_for_the_users_click(cx: &mut TestAppContext) {
         .update(cx, |model, cx| model.start_demo_plant(cx))
         .map(|(client, _)| client)
         .expect("the demo plant starts");
-    wait(cx, "the client lists its points", |cx| {
+    // The client lists its points as soon as it opens, before it has reached
+    // the simulator (which may not be listening yet: then it retries after a
+    // back-off). A write sent meanwhile is answered "Not connected", so wait
+    // for the link the write needs.
+    wait(cx, "the client connects to the simulator", |cx| {
         model.read_with(cx, |model, _| {
-            model
-                .live
-                .get(&client)
-                .is_some_and(|live| live.points.iter().any(|info| info.writable))
+            model.live.get(&client).is_some_and(|live| {
+                live.state == SessionState::Connected
+                    && live.points.iter().any(|info| info.writable)
+            })
         })
     });
     let point = model.read_with(cx, |model, _| {
@@ -1087,15 +1091,18 @@ fn assistant_writes_wait_for_the_users_click(cx: &mut TestAppContext) {
             );
         });
     });
-    // The device answers the one write that was sent (on a loaded runner the
-    // simulator may answer with an error: what matters is that it came from
-    // the user's click, once).
+    // The device takes the one write that was sent, from the user's click.
     wait(cx, "the device answers the write", |cx| {
         model.read_with(cx, |model, _| {
             matches!(&model.live[&client].write_result, Some((written, _)) if *written == point)
         })
     });
     model.read_with(cx, |model, _| {
+        assert_eq!(
+            model.live[&client].write_result,
+            Some((point, Ok(()))),
+            "the device takes the write"
+        );
         assert!(model.assistant.gate.pending().is_empty());
         assert!(model.assistant.confirm.is_none());
         assert!(
@@ -1167,12 +1174,16 @@ fn chat_runs_tools_through_the_gate(cx: &mut TestAppContext) {
         .update(cx, |model, cx| model.start_demo_plant(cx))
         .map(|(client, _)| client)
         .expect("the demo plant starts");
-    wait(cx, "the client lists its points", |cx| {
+    // The client lists its points as soon as it opens, before it has reached
+    // the simulator (which may not be listening yet: then it retries after a
+    // back-off). A write sent meanwhile is answered "Not connected", so wait
+    // for the link the write needs.
+    wait(cx, "the client connects to the simulator", |cx| {
         model.read_with(cx, |model, _| {
-            model
-                .live
-                .get(&client)
-                .is_some_and(|live| live.points.iter().any(|info| info.writable))
+            model.live.get(&client).is_some_and(|live| {
+                live.state == SessionState::Connected
+                    && live.points.iter().any(|info| info.writable)
+            })
         })
     });
     let point = model.read_with(cx, |model, _| {
