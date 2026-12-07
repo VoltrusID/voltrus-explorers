@@ -1,0 +1,65 @@
+PASS | GetServerDirectory | ["simpleIOGenericIO"]
+PASS | GetLogicalDeviceDirectory | simpleIOGenericIO: ["GGIO1", "LLN0", "LPHD1"]
+PASS | LN directory URCB | ["EventsIndexed01", "EventsIndexed02", "EventsIndexed03", "EventsRCBPreConf01", "EventsRCB01"]
+PASS | LN directory BRCB | ["EventsBRCBPreConf01", "EventsBRCB01", "Measurements01", "Measurements02", "Measurements03"]
+PASS | LN directory DataSet | ["Events", "Events2", "Measurements"]
+PASS | Read MX float | AnIn1.mag.f = 0.9995736
+PASS | Read quality | Quality(0)
+PASS | Read UtcTime | [6b, 16, ba, ea, 9d, b2, 2d, 80]
+PASS | Write DC string | accepted (server may refuse by access policy)
+PASS | URCB read RCB | RcbHandle { object_reference: "simpleIOGenericIO/LLN0$RP$EventsRCB01", is_buffered: false, rpt_id: Some("Events1"), rpt_ena: Some(false), resv: Some(false), dat
+PASS | URCB enable + GI + integrity reports | 3 reports in 2.5 s; GI write: None; first: Some("seq=Some(0) entry=None values=4 reasons=[ReasonForInclusion(GI), ReasonForInclusion(GI)]")
+PASS | BRCB read RCB | RcbHandle { object_reference: "simpleIOGenericIO/LLN0$BR$EventsBRCB01", is_buffered: true, rpt_id: Some("Events2"), rpt_ena: Some(false), resv: None, data_set_r
+PASS | BRCB enable + GI + integrity reports | 3 reports in 2.5 s; GI write: None; first: Some("seq=Some(0) entry=None values=4 reasons=[ReasonForInclusion(GI), ReasonForInclusion(GI)]")
+PASS | Control SPCSO1 DirectNormal | ctlModel read Ok(1); oper=Success; stVal=Ok(true)
+PASS | Control SPCSO2 SboNormal | ctlModel read Ok(2); select=Success, oper=Success; stVal=Ok(true)
+PASS | Control SPCSO3 DirectEnhanced | ctlModel read Ok(3); oper=Success; stVal=Ok(true)
+PASS | Control SPCSO4 SboEnhanced | ctlModel read Ok(4); SBOw=Success, oper=Success; stVal=Ok(true)
+PASS | Refused select reported | Failure { add_cause: Unknown, last_appl_error: None } add_cause=Some(Unknown)
+PASS | Operate without select refused | Failure { add_cause: ObjectNotSelected, last_appl_error: Some(LastApplError { ctl_obj: "simpleIOGenericIO/GGIO1$CO$SPCSO2$Oper", error: NoError, origin: OriginValue { or_cat: 3, or_ident: [] }, ctl_num: 1, add_cause: ObjectNotSelected }) } add_cause=Some(ObjectNotSelected)
+PASS | SCL parse+resolve | libiec61850/demos/beaglebone/beagle_demo.icd (23719 bytes, 11 ms)
+PASS | SCL parse+resolve | libiec61850/demos/beaglebone/beagle_demo.iid (23717 bytes, 12 ms)
+FAIL | SCL parse+resolve | libiec61850/dotnet/server_example_access_control/simpleIO_access_control.icd: SCL error at line 172, col 13 (SCL/IED/AccessPoint/Server/LDevice/LN0/SampledValueControl @smpRate): attribute `smpRate` is required but was not provided
+PASS | SCL parse+resolve | libiec61850/dotnet/server_goose_publisher/simpleIO_direct_control_goose.cid (12079 bytes, 6 ms)
+PASS | SCL parse+resolve | libiec61850/dotnet/tests/simpleIO_control_tests.scd (18506 bytes, 10 ms)
+PASS | SCL parse+resolve | libiec61850/dotnet/tests/test.icd (13201 bytes, 6 ms)
+PASS | SCL parse+resolve | libiec61850/examples/iec61850_9_2_LE_example/sv.icd (5209 bytes, 2 ms)
+PASS | SCL parse+resolve | libiec61850/examples/server_example_61400_25/wtur.cid (13543 bytes, 7 ms)
+PASS | SCL parse+resolve | libiec61850/examples/server_example_basic_io/simpleIO_direct_control.cid (14807 bytes, 6 ms)
+PASS | SCL parse+resolve | libiec61850/examples/server_example_basic_io/simpleIO_direct_control.icd (12201 bytes, 5 ms)
+PASS | SCL parse+resolve | libiec61850/examples/server_example_complex_array/mhai_array.cid (11277 bytes, 5 ms)
+PASS | SCL parse+resolve | libiec61850/examples/server_example_config_file/simpleIO_direct_control_goose.cid (11076 bytes, 5 ms)
+PASS | SCL parse+resolve | libiec61850/examples/server_example_control/simpleIO_control_tests.cid (14941 bytes, 6 ms)
+PASS | SCL parse+resolve | libiec61850/examples/server_example_deadband/cid_example_deadband.cid (17739 bytes, 6 ms)
+PASS | SCL parse+resolve | libiec61850/examples/server_example_files/simpleIO_direct_control.cid (12255 bytes, 5 ms)
+PASS | SCL parse+resolve | libiec61850/examples/server_example_goose/simpleIO_direct_control_goose.cid (12354 bytes, 5 ms)
+PASS | SCL parse+resolve | libiec61850/examples/server_example_logging/simpleIO_direct_control.cid (11360 bytes, 5 ms)
+PASS | SCL parse+resolve | libiec61850/examples/server_example_password_auth/simpleIO_direct_control.cid (9377 bytes, 4 ms)
+PASS | SCL parse+resolve | libiec61850/examples/server_example_service_tracking/simpleIO_ltrk_tests.icd (32118 bytes, 21 ms)
+FAIL | SCL parse+resolve | libiec61850/examples/server_example_setting_groups/sg_demo.cid: SCL error at line 220, col 3 (SCL/DataTypeTemplates/DOType): `DOType` has a duplicate `id="SPS"`; the first is at line 128, col 3
+PASS | SCL parse+resolve | libiec61850/examples/server_example_simple/sampleModel_with_dataset.cid (7468 bytes, 5 ms)
+PASS | SCL parse+resolve | libiec61850/examples/server_example_substitution/substitution_example.cid (8747 bytes, 5 ms)
+PASS | SCL parse+resolve | libiec61850/examples/server_example_threadless/simpleIO_direct_control.cid (10701 bytes, 15 ms)
+PASS | SCL parse+resolve | libiec61850/examples/server_example_write_handler/complexModel.cid (13977 bytes, 21 ms)
+PASS | SCL parse+resolve | libiec61850/tools/model_generator/complexModel.icd (13647 bytes, 7 ms)
+PASS | SCL parse+resolve | libiec61850/tools/model_generator_dotnet/Tools/ICDFiles/cid_example_deadband.cid (17298 bytes, 7 ms)
+PASS | SCL parse+resolve | libiec61850/tools/model_generator_dotnet/Tools/ICDFiles/complexModel.icd (13307 bytes, 6 ms)
+PASS | SCL parse+resolve | libiec61850/tools/model_generator_dotnet/Tools/ICDFiles/genericIO.icd (5312 bytes, 2 ms)
+PASS | SCL parse+resolve | libiec61850/tools/model_generator_dotnet/Tools/ICDFiles/inverter3ph.icd (7046 bytes, 3 ms)
+PASS | SCL parse+resolve | libiec61850/tools/model_generator_dotnet/Tools/ICDFiles/inverter_with_report.icd (10443 bytes, 5 ms)
+FAIL | SCL parse+resolve | libiec61850/tools/model_generator_dotnet/Tools/ICDFiles/sampleModel_errors.icd: SCL error at line 20, col 5 (SCL/IED/AccessPoint @name): attribute `name` is required but was not provided
+PASS | SCL parse+resolve | libiec61850/tools/model_generator_dotnet/Tools/ICDFiles/sampleModel.icd (6521 bytes, 7 ms)
+PASS | SCL parse+resolve | libiec61850/tools/model_generator_dotnet/Tools/ICDFiles/sampleModel_with_dataset.icd (8311 bytes, 4 ms)
+PASS | SCL parse+resolve | libiec61850/tools/model_generator_dotnet/Tools/ICDFiles/simpleIO_control_tests.cid (14609 bytes, 8 ms)
+PASS | SCL parse+resolve | libiec61850/tools/model_generator_dotnet/Tools/ICDFiles/simpleIO_direct_control.cid (11976 bytes, 6 ms)
+PASS | SCL parse+resolve | libiec61850/tools/model_generator_dotnet/Tools/ICDFiles/simpleIO_direct_control_goose.cid (12079 bytes, 7 ms)
+PASS | SCL parse+resolve | libiec61850/tools/model_generator_dotnet/Tools/ICDFiles/simpleIO_direct_control_goose.scd (10736 bytes, 5 ms)
+PASS | SCL parse+resolve | libiec61850/tools/model_generator_dotnet/Tools/ICDFiles/simpleIO_direct_control.icd (11894 bytes, 5 ms)
+PASS | SCL parse+resolve | libiec61850/tools/model_generator_dotnet/Tools/ICDFiles/simpleIO_ltrk_tests.icd (31463 bytes, 16 ms)
+PASS | SCL parse+resolve | libiec61850/tools/model_generator/genericIO.icd (5455 bytes, 2 ms)
+PASS | SCL parse+resolve | libiec61850/tools/model_generator/inverter3ph.icd (7227 bytes, 3 ms)
+PASS | SCL parse+resolve | libiec61850/tools/model_generator/inverter_with_report.icd (10713 bytes, 4 ms)
+FAIL | SCL parse+resolve | libiec61850/tools/model_generator/sampleModel_errors.icd: SCL error at line 20, col 5 (SCL/IED/AccessPoint @name): attribute `name` is required but was not provided
+PASS | SCL parse+resolve | libiec61850/tools/model_generator/sampleModel.icd (6692 bytes, 3 ms)
+PASS | SCL parse+resolve | libiec61850/tools/model_generator/sampleModel_with_dataset.icd (8519 bytes, 3 ms)
+PASS | SCL parse+resolve | libiec61850/tools/model_generator/simpleIO_direct_control_goose.scd (10988 bytes, 5 ms)
