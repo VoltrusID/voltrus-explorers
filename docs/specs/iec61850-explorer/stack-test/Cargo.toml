@@ -1,0 +1,11 @@
+[package]
+name = "iec61850-stack-test"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+iec61850-client = "0.4.0"
+iec61850-mms = "0.4.0"
+iec61850-model = "0.4.0"
+iec61850-scl = "0.4.0"
+tokio = { version = "1", features = ["full"] }
