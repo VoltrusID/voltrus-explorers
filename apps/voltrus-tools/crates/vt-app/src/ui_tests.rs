@@ -1255,3 +1255,229 @@ fn chat_runs_tools_through_the_gate(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// A chat turn service that streams its pieces one by one; it waits for the test before the rest
+/// and then fails as a broken connection would.
+struct Trickle {
+    first: String,
+    rest: String,
+    release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+    fail: Option<String>,
+}
+
+impl vt_assist::chat::TurnService for Trickle {
+    fn turn(&self, _request: &serde_json::Value) -> Result<String, String> {
+        Err("streams only".into())
+    }
+
+    fn turn_stream(
+        &self,
+        _request: &serde_json::Value,
+        chunk: &mut dyn FnMut(&str) -> bool,
+    ) -> Result<(), String> {
+        if !chunk(&self.first) {
+            return Ok(());
+        }
+        let _ = self
+            .release
+            .lock()
+            .expect("lock")
+            .recv_timeout(Duration::from_secs(10));
+        if !chunk(&self.rest) {
+            return Ok(());
+        }
+        self.fail.clone().map_or(Ok(()), Err)
+    }
+}
+
+fn trickle_chat(
+    cx: &mut VisualTestContext,
+    model: &Entity<AppModel>,
+    service: std::sync::Arc<Trickle>,
+) {
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| {
+            model.set_turn_service(service);
+            model.open_assistant(window, cx);
+            let input = model.assistant.input.clone().expect("the message field");
+            input.update(cx, |input, cx| input.set_text("Open the meter", cx));
+            model.submit_chat(window, cx);
+        });
+    });
+}
+
+/// The answer shows while it streams; a stream that breaks keeps what arrived, says why, and runs
+/// none of the tool calls that came before the break.
+#[gpui::test]
+fn a_streamed_answer_shows_as_it_arrives_and_a_broken_one_runs_nothing(cx: &mut TestAppContext) {
+    use serde_json::json;
+
+    use crate::model::assistant::Entry;
+
+    let (model, cx) = open(cx);
+    let (release, released) = std::sync::mpsc::channel();
+    let service = std::sync::Arc::new(Trickle {
+        first: sse(&[
+            ("start", json!({})),
+            ("text", json!({ "delta": "Opening the meter" })),
+        ]),
+        rest: sse(&[
+            ("text", json!({ "delta": " now." })),
+            (
+                "tool_call",
+                json!({ "id": "t1", "name": "list_connections", "arguments": {} }),
+            ),
+        ]),
+        release: std::sync::Mutex::new(released),
+        fail: Some("The connection broke.".into()),
+    });
+    trickle_chat(cx, &model, service);
+    wait(cx, "the first words show while the turn runs", |cx| {
+        model.read_with(cx, |model, _| {
+            model.assistant.thinking
+                && model.assistant.streaming.is_some()
+                && model
+                    .assistant
+                    .transcript
+                    .iter()
+                    .any(|entry| matches!(entry, Entry::Reply(text) if text == "Opening the meter"))
+        })
+    });
+    release.send(()).expect("release");
+    wait(cx, "the turn ends", |cx| {
+        model.read_with(cx, |model, _| !model.assistant.thinking)
+    });
+    model.read_with(cx, |model, _| {
+        let transcript = &model.assistant.transcript;
+        assert!(
+            transcript
+                .iter()
+                .any(|entry| matches!(entry, Entry::Reply(text) if text == "Opening the meter now."))
+        );
+        assert!(transcript.iter().any(
+            |entry| matches!(entry, Entry::Notice { text, .. } if text.contains("The connection broke."))
+        ));
+        // The call before the break never ran.
+        assert!(!transcript.iter().any(|entry| matches!(entry, Entry::Tool { .. })));
+        assert!(model.assistant.streaming.is_none());
+        assert!(matches!(
+            model.assistant.conversation.turns.last(),
+            Some(vt_assist::conversation::Turn::Assistant { calls, .. }) if calls.is_empty()
+        ));
+    });
+}
+
+/// Stop ends the turn at once: what arrived stays, nothing more is read or run.
+#[gpui::test]
+fn stop_keeps_what_arrived(cx: &mut TestAppContext) {
+    use serde_json::json;
+
+    use crate::model::assistant::{Entry, STOPPED};
+
+    let (model, cx) = open(cx);
+    let (release, released) = std::sync::mpsc::channel();
+    let service = std::sync::Arc::new(Trickle {
+        first: sse(&[("text", json!({ "delta": "Half an" }))]),
+        rest: sse(&[
+            ("text", json!({ "delta": " answer" })),
+            (
+                "tool_call",
+                json!({ "id": "t1", "name": "list_connections", "arguments": {} }),
+            ),
+            ("done", json!({ "stop_reason": "tool_use" })),
+        ]),
+        release: std::sync::Mutex::new(released),
+        fail: None,
+    });
+    trickle_chat(cx, &model, service);
+    wait(cx, "the first words show", |cx| {
+        model.read_with(cx, |model, _| model.assistant.streaming.is_some())
+    });
+    model.update(cx, |model, cx| model.stop_turn(cx));
+    wait(cx, "the turn stops", |cx| {
+        model.read_with(cx, |model, _| !model.assistant.thinking)
+    });
+    let _ = release.send(());
+    cx.run_until_parked();
+    model.read_with(cx, |model, _| {
+        let transcript = &model.assistant.transcript;
+        assert!(
+            transcript
+                .iter()
+                .any(|entry| matches!(entry, Entry::Reply(text) if text == "Half an"))
+        );
+        assert!(
+            transcript
+                .iter()
+                .any(|entry| matches!(entry, Entry::Notice { text, .. } if text == STOPPED))
+        );
+        assert!(
+            !transcript
+                .iter()
+                .any(|entry| matches!(entry, Entry::Tool { .. }))
+        );
+    });
+}
+
+/// A register list with headers Tools doesn't know: without an account nothing is sent; with a
+/// mapping remembered for that header, the mapping shows for review and is used without asking
+/// anyone.
+#[gpui::test]
+fn unknown_columns_use_a_remembered_mapping_or_say_what_to_do(cx: &mut TestAppContext) {
+    use crate::model::assistant::Entry;
+
+    const LIST: &[u8] =
+        b"Nr.;Bezeichnung;Datentyp;Einheit\n30001;Spannung L1;FLOAT;V\n30003;Spannung L2;FLOAT;V\n";
+    let (model, cx) = open(cx);
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| {
+            model.import_document("liste.csv", LIST, window, cx);
+        });
+    });
+    model.read_with(cx, |model, _| {
+        assert!(model.assistant.reading.is_none());
+        assert!(model.assistant.transcript.iter().any(|entry| matches!(
+            entry,
+            Entry::Notice { text, .. } if text.contains("Voltrus account")
+        )));
+    });
+
+    let table = vt_assist::parse::table::unmapped(vt_assist::DocKind::Csv, LIST)
+        .expect("reads")
+        .expect("a table");
+    let answer = serde_json::json!({
+        "columns": { "address": 0, "name": 1, "type": 2, "unit": 3 },
+        "numbering": "one_based", "word_order": "unknown", "notes": ""
+    });
+    let mapping = vt_assist::parse::table::AiMapping::from_answer(&answer, table.header.len())
+        .expect("a mapping");
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| {
+            model.remember_columns(table.signature(), Some(mapping));
+            model.import_document("liste-2.csv", LIST, window, cx);
+        });
+    });
+    let id = model.read_with(cx, |model, _| {
+        model
+            .assistant
+            .transcript
+            .iter()
+            .find_map(|entry| match entry {
+                Entry::ColumnMap { id, done: None, .. } => Some(*id),
+                _ => None,
+            })
+            .expect("a mapping card")
+    });
+    model.read_with(cx, |model, _| {
+        assert!(model.column_review(id).expect("the review").remembered);
+        assert!(model.assistant.pending_ai.is_none());
+    });
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| model.use_column_map(id, window, cx));
+    });
+    model.read_with(cx, |model, _| {
+        let proposal = model.assistant.reviewed().expect("the review sheet");
+        assert_eq!(proposal.tally().selected, 3);
+        assert!(model.column_review(id).is_none());
+    });
+}

@@ -119,6 +119,55 @@ impl Api {
         Ok(RawResponse { status, body })
     }
 
+    /// A request whose answer is read as it arrives ([`reqwest::Response::chunk`]); the status is not
+    /// checked here. `timeout` covers the whole answer.
+    pub async fn open_within(
+        &self,
+        method: Method,
+        path: &str,
+        bearer: Option<&str>,
+        body: Option<&Value>,
+        timeout: Duration,
+    ) -> Result<reqwest::Response, ConnectError> {
+        let mut req = self
+            .http
+            .request(method, format!("{}{}", self.base, path))
+            .header("accept", "text/event-stream, application/json")
+            .timeout(timeout);
+        if let Some(token) = bearer {
+            req = req.bearer_auth(token);
+        }
+        if let Some(body) = body {
+            req = req.json(body);
+        }
+        req.send().await.map_err(|e| ConnectError::Network(e.without_url().to_string()))
+    }
+
+    /// A raw body (a PDF) instead of JSON; the answer is JSON.
+    pub async fn send_bytes_within(
+        &self,
+        path: &str,
+        bearer: Option<&str>,
+        content_type: &str,
+        bytes: &[u8],
+        timeout: Duration,
+    ) -> Result<RawResponse, ConnectError> {
+        let mut req = self
+            .http
+            .post(format!("{}{}", self.base, path))
+            .header("accept", "application/json")
+            .header("content-type", content_type)
+            .body(bytes.to_vec())
+            .timeout(timeout);
+        if let Some(token) = bearer {
+            req = req.bearer_auth(token);
+        }
+        let res = req.send().await.map_err(|e| ConnectError::Network(e.without_url().to_string()))?;
+        let status = res.status().as_u16();
+        let body = res.text().await.map_err(|e| ConnectError::Network(e.without_url().to_string()))?;
+        Ok(RawResponse { status, body })
+    }
+
     async fn post_form(&self, path: &str, params: &[(&str, &str)]) -> Result<RawResponse, ConnectError> {
         let form = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(params).finish();
         let res = self

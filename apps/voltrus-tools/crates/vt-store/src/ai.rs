@@ -19,6 +19,9 @@ use serde_json::Value;
 
 /// Bump when the consent text changes: everyone is asked again.
 pub const CONSENT_VERSION: u32 = 1;
+/// Bump when the column-mapping consent text changes (a register list's
+/// header and a few rows sent to have its columns mapped).
+pub const COLUMNS_CONSENT_VERSION: u32 = 1;
 /// The longest manual text the console reads.
 pub const MAX_MANUAL_TEXT: usize = 30_000;
 

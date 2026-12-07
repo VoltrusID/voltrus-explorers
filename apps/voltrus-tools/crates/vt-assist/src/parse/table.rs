@@ -540,9 +540,15 @@ pub fn read(
     if mapped.is_empty() {
         return Err(ImportError::NeedsModel {
             kind,
-            reason: "Tools couldn't tell which column holds the register addresses. Mapping the columns needs the assistant service, which is coming soon".into(),
+            reason: "Tools couldn't tell which column holds the register addresses".into(),
         });
     }
+    fill(mapped, stem, proposal);
+    Ok(())
+}
+
+/// The rows under each mapped header, as points of one new connection.
+fn fill(mapped: Vec<(&Table, usize, Mapping)>, stem: &str, proposal: &mut Proposal) {
     let connection = ItemId(0);
     let mut items = vec![Item::new(
         connection,
@@ -607,9 +613,7 @@ pub fn read(
     }
     if unknown_numbering {
         proposal.address_base = Some(0);
-        proposal.notes.push(
-            "The file doesn't say whether its register numbers start at 0 or 1: they are used as printed. If values look shifted by one register, choose 1".into(),
-        );
+        proposal.notes.push(UNKNOWN_NUMBERING.into());
     }
     proposal.coverage = Some(Coverage {
         rows,
@@ -621,7 +625,295 @@ pub fn read(
         protocol: Some(Protocol::Modbus),
         items,
     });
-    Ok(())
+}
+
+const UNKNOWN_NUMBERING: &str = "The file doesn't say whether its register numbers start at 0 or 1: they are used as printed. If values look shifted by one register, choose 1";
+
+// ---- tables Tools can't map: the assistant service maps the columns ----------------------------
+
+/// Sample rows sent with the header when the assistant service maps the
+/// columns: the rest of the file never leaves this computer.
+pub const SAMPLE_ROWS: usize = 5;
+/// Columns sent at most, and characters per cell.
+const SEND_COLUMNS: usize = 40;
+const SEND_CELL: usize = 80;
+
+/// A register list whose header Tools couldn't map: the header and the few
+/// rows the assistant service gets, and where they are in the file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unmapped {
+    /// Empty for CSV.
+    pub sheet: String,
+    /// Row index of the header (0 = the file's first row).
+    pub header_row: usize,
+    pub header: Vec<String>,
+    pub sample: Vec<Vec<String>>,
+}
+
+impl Unmapped {
+    /// The key of this header in the mapping cache: the same column names
+    /// (case, spacing and punctuation aside) in the same order.
+    pub fn signature(&self) -> String {
+        header_signature(&self.header)
+    }
+}
+
+/// The cache key of a header row (see [`Unmapped::signature`]).
+pub fn header_signature(header: &[String]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    for cell in header {
+        hash.update(words(cell).as_bytes());
+        hash.update([0x1f]);
+    }
+    let digest = hash.finalize();
+    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("h1:{hex}")
+}
+
+fn has_number(row: &[String]) -> bool {
+    row.iter().any(|cell| parse_number(cell).is_some())
+}
+
+fn filled(row: &[String]) -> usize {
+    row.iter().filter(|cell| !cell.trim().is_empty()).count()
+}
+
+fn send_cells(row: &[String], columns: usize) -> Vec<String> {
+    row.iter()
+        .take(columns)
+        .map(|cell| clip(cell.trim(), SEND_CELL))
+        .collect()
+}
+
+/// The table to have mapped, when no header in the file is recognised: in
+/// the sheet with the most rows holding a number, the first row (of its
+/// first 25) with two or more filled cells, one of them text, followed by
+/// rows holding numbers. `None` when nothing looks like a table.
+pub fn unmapped(kind: DocKind, bytes: &[u8]) -> Result<Option<Unmapped>, ImportError> {
+    let tables = sheets(kind, bytes)?;
+    let best = tables
+        .iter()
+        .filter_map(|table| {
+            let header_row = table
+                .rows
+                .iter()
+                .take(25)
+                .enumerate()
+                .position(|(index, row)| {
+                    filled(row) >= 2
+                        && row
+                            .iter()
+                            .any(|cell| !cell.trim().is_empty() && parse_number(cell).is_none())
+                        && table
+                            .rows
+                            .iter()
+                            .skip(index + 1)
+                            .filter(|row| filled(row) > 0)
+                            .take(SAMPLE_ROWS)
+                            .any(|row| has_number(row))
+                })?;
+            let numbered = table
+                .rows
+                .iter()
+                .skip(header_row + 1)
+                .filter(|row| has_number(row))
+                .count();
+            Some((numbered, table, header_row))
+        })
+        .max_by_key(|(numbered, ..)| *numbered);
+    let Some((_, table, header_row)) = best else {
+        return Ok(None);
+    };
+    let header = &table.rows[header_row];
+    // Up to the last filled header cell.
+    let columns = header
+        .iter()
+        .rposition(|cell| !cell.trim().is_empty())
+        .map_or(0, |last| last + 1)
+        .min(SEND_COLUMNS);
+    let sample = table
+        .rows
+        .iter()
+        .skip(header_row + 1)
+        .filter(|row| has_number(row))
+        .take(SAMPLE_ROWS)
+        .map(|row| send_cells(row, columns))
+        .collect();
+    Ok(Some(Unmapped {
+        sheet: table.sheet.clone(),
+        header_row,
+        header: send_cells(header, columns),
+        sample,
+    }))
+}
+
+/// How the register numbers in a mapped column count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiNumbering {
+    OneBased,
+    ZeroBased,
+    Unknown,
+}
+
+/// The assistant service's column mapping (`map_columns`), as Tools uses it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AiMapping {
+    pub mapping: Mapping,
+    /// Read/write access: shown in the review, not used.
+    #[serde(default)]
+    pub access: Option<usize>,
+    pub numbering: AiNumbering,
+    /// The device's word order, when the table says.
+    #[serde(default)]
+    pub word_order: Option<WordOrder>,
+    /// The service's note for the engineer.
+    #[serde(default)]
+    pub notes: String,
+}
+
+impl AiMapping {
+    /// The service's answer (`{ columns: { address, name, ... }, numbering,
+    /// word_order, notes }`) for a header of `width` columns.
+    pub fn from_answer(answer: &serde_json::Value, width: usize) -> Result<Self, String> {
+        let column = |key: &str| {
+            answer
+                .pointer(&format!("/columns/{key}"))
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|n| usize::try_from(n).ok())
+                .filter(|&n| n < width)
+        };
+        let text = |key: &str| {
+            answer
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+        };
+        let Some(address) = column("address") else {
+            return Err(
+                "The assistant found no column of register addresses in this table.".into(),
+            );
+        };
+        let numbering = match text("numbering") {
+            "one_based" => AiNumbering::OneBased,
+            "zero_based" => AiNumbering::ZeroBased,
+            _ => AiNumbering::Unknown,
+        };
+        Ok(Self {
+            mapping: Mapping {
+                address,
+                name: column("name").or_else(|| column("description")),
+                data_type: column("type"),
+                unit: column("unit"),
+                scale: column("scale"),
+                area: column("area"),
+                words: column("words"),
+                word_order: None,
+                zero_based: numbering == AiNumbering::ZeroBased,
+            },
+            access: column("access"),
+            numbering,
+            word_order: crate::remote::word_order(Some(text("word_order"))),
+            notes: clip(text("notes").trim(), 300),
+        })
+    }
+
+    /// What each mapped column is, for the review: the field, the column's
+    /// header and the first sample value.
+    pub fn lines(&self, table: &Unmapped) -> Vec<(&'static str, String, String)> {
+        let m = &self.mapping;
+        [
+            ("Address", Some(m.address)),
+            ("Name", m.name),
+            ("Type", m.data_type),
+            ("Unit", m.unit),
+            ("Scale", m.scale),
+            ("Register table", m.area),
+            ("Registers", m.words),
+            ("Access", self.access),
+        ]
+        .into_iter()
+        .filter_map(|(field, column)| {
+            let column = column?;
+            let header = table.header.get(column).cloned().unwrap_or_default();
+            let example = table
+                .sample
+                .iter()
+                .find_map(|row| {
+                    row.get(column)
+                        .filter(|cell| !cell.trim().is_empty())
+                        .cloned()
+                })
+                .unwrap_or_default();
+            Some((field, header, example))
+        })
+        .collect()
+    }
+}
+
+/// `bytes` read with `ai`'s mapping of the table at `table` (a register
+/// list whose header Tools couldn't map), into a proposal numbered `id`.
+/// Every row is still read by this code: the model only named the columns.
+pub fn import_mapped(
+    name: &str,
+    bytes: &[u8],
+    id: crate::proposal::ProposalId,
+    table: &Unmapped,
+    ai: &AiMapping,
+) -> Result<Proposal, ImportError> {
+    let kind = crate::detect(name, bytes);
+    if !matches!(kind, DocKind::Csv | DocKind::Spreadsheet) {
+        return Err(ImportError::Unknown);
+    }
+    let tables = sheets(kind, bytes)?;
+    let Some(sheet) = tables.iter().find(|sheet| sheet.sheet == table.sheet) else {
+        return Err(ImportError::Empty { kind });
+    };
+    let mut proposal = Proposal::new(
+        id,
+        crate::proposal::ProposalOrigin::Model {
+            call: "assist_map_columns".into(),
+        },
+    );
+    proposal
+        .sources
+        .push(crate::proposal::DocRef::new(name, bytes, kind));
+    let stem = super::stem(name);
+    fill(
+        vec![(sheet, table.header_row, ai.mapping.clone())],
+        &stem,
+        &mut proposal,
+    );
+    if ai.numbering == AiNumbering::OneBased && proposal.address_base == Some(0) {
+        // Plain numbers the assistant read as starting at 1.
+        crate::apply::set_address_base(&mut proposal, 1);
+        proposal.notes.retain(|note| note != UNKNOWN_NUMBERING);
+        proposal.notes.push(
+            "The assistant read the register numbers as starting at 1. If values look shifted by one register, choose 0".into(),
+        );
+    }
+    if let Some(order) = ai.word_order {
+        for item in proposal.items_mut() {
+            if let Change::NewConnection {
+                spec: SessionSpec::ModbusMaster(spec),
+                ..
+            } = &mut item.change
+            {
+                spec.word_order = order;
+            }
+        }
+    }
+    if !ai.notes.is_empty() {
+        proposal.notes.push(format!("The assistant: {}", ai.notes));
+    }
+    if !proposal
+        .items()
+        .any(|item| !matches!(item.change, Change::NewConnection { .. }))
+    {
+        return Err(ImportError::Empty { kind });
+    }
+    Ok(proposal)
 }
 
 fn row_item(
@@ -797,5 +1089,157 @@ mod tests {
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[1], strings(&["1", "x;y", "two\nlines"]));
         assert_eq!(rows[2][1], "say \"hi\"");
+    }
+
+    const GERMAN: &str = "Registerliste XYZ\nNr.;Bezeichnung;Datentyp;Einheit;Faktor;Zugriff\n30001;Spannung L1;FLOAT;V;1;R\n30003;Spannung L2;FLOAT;V;1;R\n;Sollwerte;;;;\n40001;Sollwert;UINT;%;0.1;RW\n";
+
+    fn german_answer() -> serde_json::Value {
+        serde_json::json!({
+            "mode": "map_columns",
+            "columns": { "address": 0, "name": 1, "type": 2, "unit": 3, "scale": 4, "access": 5, "words": null, "area": null, "description": null },
+            "numbering": "one_based",
+            "word_order": "swapped",
+            "notes": "German headers; 3xxxx and 4xxxx numbers."
+        })
+    }
+
+    #[test]
+    fn an_unknown_header_goes_out_with_a_few_rows_only() {
+        let bytes = GERMAN.as_bytes();
+        assert!(matches!(
+            crate::import("liste.csv", bytes, crate::ProposalId(1)),
+            Err(ImportError::NeedsModel { .. })
+        ));
+        let table = unmapped(DocKind::Csv, bytes).unwrap().unwrap();
+        assert_eq!(table.header_row, 1);
+        assert_eq!(table.header[0], "Nr.");
+        assert_eq!(table.header.len(), 6);
+        // The section title has no number: not a sample.
+        assert_eq!(table.sample.len(), 3);
+        assert_eq!(table.sample[2][1], "Sollwert");
+        // Case, spacing and punctuation don't change the signature; order does.
+        assert_eq!(
+            table.signature(),
+            header_signature(&strings(&[
+                "NR",
+                " bezeichnung",
+                "DATENTYP",
+                "einheit",
+                "Faktor",
+                "zugriff"
+            ]))
+        );
+        assert_ne!(
+            table.signature(),
+            header_signature(&strings(&[
+                "Bezeichnung",
+                "Nr.",
+                "Datentyp",
+                "Einheit",
+                "Faktor",
+                "Zugriff"
+            ]))
+        );
+        // Nothing table-like: nothing to send.
+        assert_eq!(
+            unmapped(DocKind::Csv, b"just a note\nand another").unwrap(),
+            None
+        );
+        // Many rows: still five samples.
+        let long: String = std::iter::once("Nr.;Bezeichnung\n".to_owned())
+            .chain((0..100).map(|i| format!("{i};Wert {i}\n")))
+            .collect();
+        assert_eq!(
+            unmapped(DocKind::Csv, long.as_bytes())
+                .unwrap()
+                .unwrap()
+                .sample
+                .len(),
+            SAMPLE_ROWS
+        );
+    }
+
+    #[test]
+    fn the_assistants_mapping_reads_every_row_here() {
+        let bytes = GERMAN.as_bytes();
+        let table = unmapped(DocKind::Csv, bytes).unwrap().unwrap();
+        let ai = AiMapping::from_answer(&german_answer(), table.header.len()).unwrap();
+        assert_eq!(ai.access, Some(5));
+        assert_eq!(ai.word_order, Some(WordOrder::Little));
+        let lines = ai.lines(&table);
+        assert_eq!(lines[0], ("Address", "Nr.".to_owned(), "30001".to_owned()));
+        assert!(
+            lines
+                .iter()
+                .any(|(field, header, _)| *field == "Access" && header == "Zugriff")
+        );
+
+        let proposal =
+            import_mapped("liste.csv", bytes, crate::ProposalId(2), &table, &ai).unwrap();
+        assert!(matches!(
+            proposal.origin,
+            crate::ProposalOrigin::Model { .. }
+        ));
+        let blocks: Vec<RegisterBlock> = proposal
+            .items()
+            .filter_map(|item| match &item.change {
+                Change::Point {
+                    point: PointDraft::Modbus { block, .. },
+                    ..
+                } => Some(block.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(blocks.len(), 3);
+        // Modicon numbers: the area and the zero-based address come from the number.
+        assert_eq!(
+            (blocks[0].area, blocks[0].start, blocks[0].data_type),
+            (Area::Input, 0, DataType::F32)
+        );
+        assert_eq!(
+            (blocks[2].area, blocks[2].start, blocks[2].scale),
+            (Area::Holding, 0, 0.1)
+        );
+        let spec = proposal.items().find_map(|item| match &item.change {
+            Change::NewConnection {
+                spec: SessionSpec::ModbusMaster(spec),
+                ..
+            } => Some(spec.word_order),
+            _ => None,
+        });
+        assert_eq!(spec, Some(WordOrder::Little));
+        assert!(
+            proposal
+                .notes
+                .iter()
+                .any(|note| note.contains("German headers"))
+        );
+    }
+
+    #[test]
+    fn plain_numbers_the_assistant_reads_as_one_based_shift_down() {
+        let bytes = b"Nr.;Bezeichnung\n100;A\n102;B\n";
+        let table = unmapped(DocKind::Csv, bytes).unwrap().unwrap();
+        let answer = serde_json::json!({ "columns": { "address": 0, "name": 1 }, "numbering": "one_based", "word_order": "unknown", "notes": "" });
+        let ai = AiMapping::from_answer(&answer, table.header.len()).unwrap();
+        let proposal = import_mapped("x.csv", bytes, crate::ProposalId(3), &table, &ai).unwrap();
+        assert_eq!(proposal.address_base, Some(1));
+        let starts: Vec<u16> = proposal
+            .items()
+            .filter_map(|item| match &item.change {
+                Change::Point {
+                    point: PointDraft::Modbus { block, .. },
+                    ..
+                } => Some(block.start),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(starts, [99, 101]);
+        assert!(!proposal.notes.iter().any(|note| note == UNKNOWN_NUMBERING));
+        // No address column, or one outside the header: refused.
+        let none = serde_json::json!({ "columns": { "address": null, "name": 1 } });
+        assert!(AiMapping::from_answer(&none, 2).is_err());
+        let outside = serde_json::json!({ "columns": { "address": 7 } });
+        assert!(AiMapping::from_answer(&outside, 2).is_err());
     }
 }

@@ -33,89 +33,124 @@ pub enum TurnEvent {
     Error(String),
 }
 
-/// The events of a `text/event-stream` body (`event: <name>` and one
+/// The events of a whole `text/event-stream` body (`event: <name>` and one
 /// `data: <JSON>` line each, blank lines between).
 pub fn parse_sse(body: &str) -> Vec<TurnEvent> {
-    let mut events = Vec::new();
-    let mut name = String::new();
-    let mut data = String::new();
-    let flush = |name: &mut String, data: &mut String, events: &mut Vec<TurnEvent>| {
-        if !name.is_empty() || !data.is_empty() {
-            let value: Value = serde_json::from_str(data).unwrap_or(Value::Null);
-            let text = |key: &str| {
-                value
-                    .get(key)
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned()
-            };
-            let event = match name.as_str() {
-                "start" => Some(TurnEvent::Start),
-                "text" => Some(TurnEvent::Text(text("delta"))),
-                "tool_call" => Some(TurnEvent::ToolCall {
-                    id: text("id"),
-                    name: text("name"),
-                    arguments: match value.get("arguments") {
-                        // Arguments may come as a JSON string.
-                        Some(Value::String(raw)) => {
-                            serde_json::from_str(raw).unwrap_or(Value::Null)
-                        }
-                        Some(other) => other.clone(),
-                        None => json!({}),
-                    },
-                }),
-                "done" => Some(TurnEvent::Done {
-                    stop_reason: text("stop_reason"),
-                    dropped: value
-                        .get("dropped")
-                        .and_then(Value::as_array)
-                        .map(|dropped| {
-                            dropped
-                                .iter()
-                                .map(|item| {
-                                    format!(
-                                        "{} ({})",
-                                        item.get("name").and_then(Value::as_str).unwrap_or("?"),
-                                        item.get("reason").and_then(Value::as_str).unwrap_or("?")
-                                    )
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                    cost_usd: value
-                        .pointer("/usage/turn_cost_usd")
-                        .and_then(Value::as_f64),
-                }),
-                "error" => Some(TurnEvent::Error({
-                    let message = text("message");
-                    if message.is_empty() {
-                        text("error")
-                    } else {
-                        message
-                    }
-                })),
-                _ => None,
-            };
-            events.extend(event);
+    let mut parser = SseParser::default();
+    let mut events = parser.push(body);
+    events.extend(parser.finish());
+    events
+}
+
+/// The event stream read as it arrives: chunks may split lines and events
+/// anywhere; each complete event comes out once.
+#[derive(Debug, Default)]
+pub struct SseParser {
+    /// The part of the last line that hasn't ended yet.
+    line: String,
+    name: String,
+    data: String,
+}
+
+impl SseParser {
+    /// The events `chunk` completes.
+    pub fn push(&mut self, chunk: &str) -> Vec<TurnEvent> {
+        let mut events = Vec::new();
+        self.line.push_str(chunk);
+        while let Some(end) = self.line.find('\n') {
+            let line: String = self.line.drain(..=end).collect();
+            self.take_line(line.trim_end_matches(['\n', '\r']), &mut events);
         }
-        name.clear();
-        data.clear();
-    };
-    for line in body.lines() {
-        let line = line.trim_end_matches('\r');
+        events
+    }
+
+    /// The stream ended: the event still open, if any.
+    pub fn finish(&mut self) -> Vec<TurnEvent> {
+        let mut events = Vec::new();
+        let rest = std::mem::take(&mut self.line);
+        if !rest.is_empty() {
+            self.take_line(rest.trim_end_matches('\r'), &mut events);
+        }
+        self.flush(&mut events);
+        events
+    }
+
+    fn take_line(&mut self, line: &str, events: &mut Vec<TurnEvent>) {
         if line.is_empty() {
-            flush(&mut name, &mut data, &mut events);
+            self.flush(events);
         } else if let Some(rest) = line.strip_prefix("event:") {
-            rest.trim().clone_into(&mut name);
+            rest.trim().clone_into(&mut self.name);
         } else if let Some(rest) = line.strip_prefix("data:") {
-            if !data.is_empty() {
-                data.push('\n');
+            if !self.data.is_empty() {
+                self.data.push('\n');
             }
-            data.push_str(rest.trim_start());
+            self.data.push_str(rest.trim_start());
         }
     }
-    flush(&mut name, &mut data, &mut events);
-    events
+
+    fn flush(&mut self, events: &mut Vec<TurnEvent>) {
+        if !self.name.is_empty() || !self.data.is_empty() {
+            events.extend(event(&self.name, &self.data));
+        }
+        self.name.clear();
+        self.data.clear();
+    }
+}
+
+fn event(name: &str, data: &str) -> Option<TurnEvent> {
+    let value: Value = serde_json::from_str(data).unwrap_or(Value::Null);
+    let text = |key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
+    match name {
+        "start" => Some(TurnEvent::Start),
+        "text" => Some(TurnEvent::Text(text("delta"))),
+        "tool_call" => Some(TurnEvent::ToolCall {
+            id: text("id"),
+            name: text("name"),
+            arguments: match value.get("arguments") {
+                // Arguments may come as a JSON string.
+                Some(Value::String(raw)) => serde_json::from_str(raw).unwrap_or(Value::Null),
+                Some(other) => other.clone(),
+                None => json!({}),
+            },
+        }),
+        "done" => Some(TurnEvent::Done {
+            stop_reason: text("stop_reason"),
+            dropped: value
+                .get("dropped")
+                .and_then(Value::as_array)
+                .map(|dropped| {
+                    dropped
+                        .iter()
+                        .map(|item| {
+                            format!(
+                                "{} ({})",
+                                item.get("name").and_then(Value::as_str).unwrap_or("?"),
+                                item.get("reason").and_then(Value::as_str).unwrap_or("?")
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            cost_usd: value
+                .pointer("/usage/turn_cost_usd")
+                .and_then(Value::as_f64),
+        }),
+        "error" => Some(TurnEvent::Error({
+            let message = text("message");
+            if message.is_empty() {
+                text("error")
+            } else {
+                message
+            }
+        })),
+        _ => None,
+    }
 }
 
 /// A tool the app offers: name, description and a JSON schema.
@@ -188,6 +223,9 @@ pub fn tools_json() -> Value {
             .collect(),
     )
 }
+
+/// Why a turn failed when its stream ended before `done` with no error.
+pub const CUT_OFF: &str = "The assistant's answer was cut off.";
 
 /// One message the app keeps.
 #[derive(Clone, Debug, PartialEq)]
@@ -300,7 +338,14 @@ impl Conversation {
             }
         }
         let Some(stop) = stop else {
-            return Next::Failed("The assistant's answer was cut off.".into());
+            // What arrived stays in the conversation; its calls never run.
+            if !text.is_empty() {
+                self.turns.push(Turn::Assistant {
+                    text,
+                    calls: Vec::new(),
+                });
+            }
+            return Next::Failed(CUT_OFF.into());
         };
         self.turns.push(Turn::Assistant {
             text,
@@ -459,6 +504,59 @@ mod tests {
         assert_eq!(conversation.apply(&parse_sse(TOOL_TURN)), Next::Done);
         conversation.user("again");
         assert_eq!(conversation.rounds, 0);
+    }
+
+    #[test]
+    fn chunks_split_anywhere_give_the_same_events() {
+        let whole = parse_sse(TOOL_TURN);
+        for size in [1, 2, 3, 7, 16, 64] {
+            let mut parser = SseParser::default();
+            let mut events = Vec::new();
+            let bytes = TOOL_TURN.as_bytes();
+            for piece in bytes.chunks(size) {
+                events.extend(parser.push(std::str::from_utf8(piece).unwrap()));
+            }
+            events.extend(parser.finish());
+            assert_eq!(events, whole, "{size}");
+        }
+        // The first text event comes out as soon as its blank line arrives.
+        let mut parser = SseParser::default();
+        assert!(
+            parser
+                .push("event: text\ndata: {\"delta\":\"Hel")
+                .is_empty()
+        );
+        assert_eq!(
+            parser.push("lo\"}\n\nevent: te"),
+            [TurnEvent::Text("Hello".into())]
+        );
+        // A stream without a final blank line still ends its last event.
+        assert_eq!(
+            parse_sse("event: done\ndata: {\"stop_reason\":\"end_turn\"}"),
+            [TurnEvent::Done {
+                stop_reason: "end_turn".into(),
+                dropped: Vec::new(),
+                cost_usd: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_cut_off_answer_keeps_its_text_and_runs_no_call() {
+        let mut conversation = Conversation::new("c_4");
+        conversation.user("hi");
+        let cut = "event: text\ndata: {\"delta\":\"Opening the \"}\n\nevent: tool_call\ndata: {\"id\":\"t1\",\"name\":\"open_connection\",\"arguments\":{\"id\":\"conn-1\"}}\n\n";
+        assert_eq!(
+            conversation.apply(&parse_sse(cut)),
+            Next::Failed(CUT_OFF.into())
+        );
+        assert_eq!(
+            conversation.turns.last(),
+            Some(&Turn::Assistant {
+                text: "Opening the ".into(),
+                calls: Vec::new(),
+            })
+        );
     }
 
     #[test]
