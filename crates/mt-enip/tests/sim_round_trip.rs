@@ -37,18 +37,18 @@ fn cfg(port: u16) -> EnipConfig {
 
 #[tokio::test]
 async fn sim_server_client_round_trip() {
-    let port: u16 = 44820;
     let points = vec![
         pt("speed", "Program:Sim.Speed", "real", 50.0, false, false),
         pt("cmd", "Program:Sim.Cmd", "real", 0.0, true, false),
         pt("run", "Program:Sim.Run", "bool", 1.0, false, true),
     ];
 
-    let dev = EnipSimDevice::start(port, "127.0.0.1".into(), points, vec![], vec![], |_| {}, |_, _| {}, |_| {})
+    let dev = EnipSimDevice::start(0, "127.0.0.1".into(), points, vec![], vec![], |_| {}, |_, _| {}, |_| {})
         .await
         .expect("start sim");
-    // Let the listener + accept loop come up.
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    // Port 0 above: the sim picks a free port (a fixed one in the ephemeral
+    // range can be taken on a busy runner). The listener is bound on return.
+    let port = dev.port();
     assert!(dev.is_running());
 
     let cfg = cfg(port);
@@ -84,11 +84,11 @@ async fn sim_server_client_round_trip() {
 
 #[tokio::test]
 async fn sim_set_by_name_overrides_writable() {
-    let port: u16 = 44821;
     let points = vec![pt("cmd", "Program:Sim.Cmd", "real", 0.0, true, false)];
-    let dev = EnipSimDevice::start(port, "127.0.0.1".into(), points, vec![], vec![], |_| {}, |_, _| {}, |_| {})
+    let dev = EnipSimDevice::start(0, "127.0.0.1".into(), points, vec![], vec![], |_| {}, |_, _| {}, |_| {})
         .await
         .expect("start sim");
+    let port = dev.port();
     tokio::time::sleep(Duration::from_millis(200)).await;
 
     // Manual override via the sim handle (control-panel path).

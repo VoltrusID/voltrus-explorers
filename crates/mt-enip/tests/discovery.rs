@@ -27,9 +27,11 @@ fn pt(key: &str, name: &str, dt: &str, base: f64) -> SimPointDef {
 
 #[tokio::test]
 async fn sim_responds_to_list_identity() {
-    let port: u16 = 44850;
+    // Port 0: the sim picks a port free for both UDP and TCP. A fixed port in
+    // the ephemeral range (as 44850 was) collides with other sockets on a busy
+    // runner ("Address already in use").
     let dev = EnipSimDevice::start(
-        port,
+        0,
         "127.0.0.1".into(),
         vec![pt("a", "Program:Sim.A", "dint", 1.0)],
         vec![],
@@ -40,9 +42,10 @@ async fn sim_responds_to_list_identity() {
     )
     .await
     .expect("start sim");
+    let port = dev.port();
+    assert_ne!(port, 0);
 
-    // Give the UDP identity responder a moment to bind.
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    // `start` returns with the identity responder already bound: no wait.
 
     let sock = tokio::net::UdpSocket::bind("127.0.0.1:0")
         .await
