@@ -73,7 +73,21 @@ pub const PRO_MONTHLY: &str = "com.joyodigitama.voltrustools.connect.monthly";
 /// Voltrus Tools Pro, yearly, in the same subscription group.
 pub const PRO_YEARLY: &str = "com.joyodigitama.voltrustools.connect.yearly";
 pub const SUBSCRIPTIONS: [&str; 2] = [PRO_MONTHLY, PRO_YEARLY];
-pub const PRODUCTS: [&str; 4] = [TRIAL_PRODUCT, UNLOCK_PRODUCT, PRO_MONTHLY, PRO_YEARLY];
+/// AI Plus, monthly: the per-seat AI add-on, an auto-renewable subscription
+/// in its own group ("Voltrus Tools AI Plus"), so it is held beside Pro. It
+/// grants the account's `ai_plus` (the console decides), never Pro.
+pub const AI_PLUS_MONTHLY: &str = "com.joyodigitama.voltrustools.aiplus.monthly";
+/// AI Plus, yearly, in the AI Plus group.
+pub const AI_PLUS_YEARLY: &str = "com.joyodigitama.voltrustools.aiplus.yearly";
+pub const AI_PLUS: [&str; 2] = [AI_PLUS_MONTHLY, AI_PLUS_YEARLY];
+pub const PRODUCTS: [&str; 6] = [
+    TRIAL_PRODUCT,
+    UNLOCK_PRODUCT,
+    PRO_MONTHLY,
+    PRO_YEARLY,
+    AI_PLUS_MONTHLY,
+    AI_PLUS_YEARLY,
+];
 
 pub const TRIAL_DAYS: i64 = 14;
 const DAY: i64 = 86_400;
@@ -605,7 +619,12 @@ impl Cache {
     }
 
     /// A purchase StoreKit just verified. `expires` is a subscription's end.
+    /// AI Plus changes nothing here: it isn't Pro, and the account says
+    /// whether AI is on.
     pub fn purchased(&mut self, product: &str, original: i64, expires: Option<i64>) {
+        if AI_PLUS.contains(&product) {
+            return;
+        }
         if SUBSCRIPTIONS.contains(&product) {
             if let Some(expires) = expires {
                 self.entitlements.store_pro = Some(
@@ -744,6 +763,10 @@ pub struct Prices {
     pub yearly: Option<String>,
     /// Team seats, licence builds only (bought in the console).
     pub team: Option<String>,
+    /// AI Plus, monthly and yearly: StoreKit's display price, store builds
+    /// only (the direct download buys it in the console).
+    pub ai_plus_monthly: Option<String>,
+    pub ai_plus_yearly: Option<String>,
 }
 
 /// One StoreKit answer.
@@ -753,9 +776,14 @@ pub struct Snapshot {
     pub prices: Prices,
     /// The newest App Store signature time among the entitlements.
     pub signed: Option<i64>,
-    /// The signed transactions (JWS) of the Pro subscriptions, to link to the
-    /// Voltrus account (`POST /api/connect/app-store/transactions`).
+    /// The signed transactions (JWS) of the Pro and AI Plus subscriptions,
+    /// to link to the Voltrus account (`POST
+    /// /api/connect/app-store/transactions`).
     pub transactions: Vec<String>,
+    /// The expiry of an AI Plus subscription StoreKit verified on this Mac.
+    /// The account's `ai_plus` (from the console, once linked) is what
+    /// unlocks AI; this only says a subscription was found.
+    pub ai_plus: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -796,6 +824,8 @@ impl Snapshot {
                 monthly: answer.prices.get(PRO_MONTHLY).cloned(),
                 yearly: answer.prices.get(PRO_YEARLY).cloned(),
                 team: None,
+                ai_plus_monthly: answer.prices.get(AI_PLUS_MONTHLY).cloned(),
+                ai_plus_yearly: answer.prices.get(AI_PLUS_YEARLY).cloned(),
             },
             ..Self::default()
         };
@@ -810,6 +840,15 @@ impl Snapshot {
                         .store_pro
                         .map_or(expires, |known| known.max(expires)),
                 );
+                if let Some(jws) = owned.jws {
+                    snapshot.transactions.push(jws);
+                }
+            } else if AI_PLUS.contains(&owned.product.as_str()) {
+                let Some(expires) = owned.expires else {
+                    continue;
+                };
+                snapshot.ai_plus =
+                    Some(snapshot.ai_plus.map_or(expires, |known| known.max(expires)));
                 if let Some(jws) = owned.jws {
                     snapshot.transactions.push(jws);
                 }
@@ -1047,6 +1086,7 @@ mod tests {
             prices: Prices::default(),
             signed: Some(T0 + 20 * DAY),
             transactions: Vec::new(),
+            ai_plus: None,
         });
         // The local clock says day 2, the App Store signed on day 20.
         assert_eq!(cache.licence(T0 + 2 * DAY), Licence::Expired);
@@ -1162,6 +1202,7 @@ mod tests {
             prices: Prices::default(),
             signed: Some(T0),
             transactions: Vec::new(),
+            ai_plus: None,
         });
         assert_eq!(reloaded.licence(T0 + DAY), four_days_left);
 
@@ -1578,6 +1619,30 @@ mod tests {
                 jws: Some("j".into())
             })
         );
+    }
+
+    #[test]
+    fn ai_plus_in_the_bridge_answer_is_linked_but_never_pro() {
+        let snapshot = Snapshot::from_bridge(&format!(
+            r#"{{"entitlements":[
+                {{"product":"{AI_PLUS_YEARLY}","original":{T0},"signed":{T0},"expires":{},"jws":"eyJ.ai.y"}},
+                {{"product":"{AI_PLUS_MONTHLY}","original":{T0},"signed":{T0},"expires":{},"jws":"eyJ.ai.m"}}
+              ],
+              "prices":{{"{AI_PLUS_MONTHLY}":"$9.99","{AI_PLUS_YEARLY}":"$99.99","{PRO_YEARLY}":"$99.99"}}}}"#,
+            T0 + 365 * DAY,
+            T0 + 30 * DAY
+        ))
+        .unwrap();
+        assert_eq!(snapshot.entitlements.store_pro, None);
+        assert_eq!(snapshot.ai_plus, Some(T0 + 365 * DAY));
+        assert_eq!(snapshot.transactions, vec!["eyJ.ai.y", "eyJ.ai.m"]);
+        assert_eq!(snapshot.prices.ai_plus_monthly.as_deref(), Some("$9.99"));
+        assert_eq!(snapshot.prices.ai_plus_yearly.as_deref(), Some("$99.99"));
+        let mut cache = Cache::default();
+        cache.update(&snapshot);
+        cache.purchased(AI_PLUS_MONTHLY, T0, Some(T0 + 30 * DAY));
+        assert_eq!(cache.entitlements.store_pro, None);
+        assert_eq!(cache.licence(T0), Licence::NotStarted);
     }
 
     #[test]

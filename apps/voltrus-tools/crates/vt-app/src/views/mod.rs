@@ -4,6 +4,9 @@
 //! their own [`cached::CachedView`]s, so a pane that animates (a live trend)
 //! redraws itself and this thin shell, not the whole window.
 
+mod ai_plus;
+#[cfg(test)]
+pub(crate) use ai_plus::prices as ai_plus_prices;
 mod assistant;
 mod ble;
 pub mod cached;

@@ -271,6 +271,9 @@ pub enum Sheet {
     /// Settings (⌘,): appearance, the usage ping, the Voltrus account and
     /// the data folder.
     Settings,
+    /// AI Plus, the per-seat AI add-on: what it adds, its App Store plans
+    /// (store builds) or the console checkout (the direct download).
+    AiPlus,
 }
 
 /// How often a running app asks the Voltrus account again.
@@ -290,6 +293,9 @@ pub enum Busy {
     /// Store builds: buying Pro monthly or yearly.
     Monthly,
     Yearly,
+    /// Store builds: buying AI Plus monthly or yearly.
+    AiPlusMonthly,
+    AiPlusYearly,
     /// Licence-key builds: activating the key in the field.
     Activate,
     /// Licence-key builds: moving the key here from another Mac.
@@ -320,6 +326,11 @@ pub enum Preview {
     Pro,
     /// The Pro sheet of a lapsed subscriber whose fallback covers this build.
     Fallback,
+    /// The AI Plus sheet of a signed-in Pro subscriber whose free AI imports
+    /// are used (the App Review screenshot of the in-app purchase). Prices
+    /// come from `VOLTRUS_TOOLS_AI_PLUS_PRICES` ("<monthly>|<yearly>", the
+    /// App Store's display prices), else none, as offline.
+    AiPlus,
 }
 
 impl Preview {
@@ -332,6 +343,7 @@ impl Preview {
         "gate",
         "pro",
         "fallback",
+        "ai-plus",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -344,6 +356,7 @@ impl Preview {
             "gate" => Self::Gate,
             "pro" => Self::Pro,
             "fallback" => Self::Fallback,
+            "ai-plus" => Self::AiPlus,
             _ => return None,
         })
     }
@@ -383,12 +396,12 @@ pub struct Licensing {
     /// Voltrus Tools Pro: the console, the pricing page and the plans.
     pub pro_config: ProConfig,
     /// The Voltrus account client (sold builds); `None` elsewhere.
-    account: Option<Arc<Account>>,
+    pub(super) account: Option<Arc<Account>>,
     /// The signed-in Voltrus account, as last confirmed; `None` when signed
     /// out.
     pub user: Option<AccountState>,
     /// Store builds: the subscription to buy once the sign-in it needs ends.
-    pending_purchase: Option<&'static str>,
+    pub(super) pending_purchase: Option<&'static str>,
     /// When the account was last asked, for the daily check.
     last_sync: Option<Instant>,
     /// A refused App Store link was reported this session.
@@ -523,7 +536,7 @@ impl Licensing {
     }
 
     /// Whether the licence is really judged and saved (not a preview).
-    fn live(&self) -> bool {
+    pub(super) fn live(&self) -> bool {
         vt_store::sells() && !self.preview
     }
 
@@ -683,6 +696,19 @@ fn restore_message(
         _ => "No active subscription was found for this Apple ID.".to_owned(),
     };
     (message, false)
+}
+
+/// What Restore Purchases adds about an AI Plus subscription it found.
+fn ai_plus_restore_line(found: bool, signed_in: bool, active: bool) -> Option<&'static str> {
+    match (found, signed_in, active) {
+        (false, ..) => None,
+        (true, false, _) => Some("AI Plus was found: sign in with your Voltrus account to use it."),
+        (true, true, true) => Some("Restored: AI Plus is active."),
+        (true, true, false) => Some(
+            "AI Plus was restored, but Voltrus could not confirm it yet. Try Check again in a \
+             moment.",
+        ),
+    }
 }
 
 /// "1 day", "9 days".
@@ -923,6 +949,14 @@ impl AppModel {
             self.activate_key(false, cx);
             return;
         }
+        if self.licensing.sheet == Some(Sheet::AiPlus) {
+            if self.ai_plus_active() {
+                self.close_licence_sheet(window, cx);
+            } else {
+                self.buy_ai_plus(vt_store::AI_PLUS_YEARLY, window, cx);
+            }
+            return;
+        }
         match (self.licensing.sheet, self.licensing.licence) {
             (Some(Sheet::Unlock | Sheet::Upsell(_)), Licence::NotStarted) => self.start_trial(cx),
             (Some(Sheet::Upsell(_)), _) => self.open_licence_sheet(Sheet::Unlock, cx),
@@ -980,7 +1014,8 @@ impl AppModel {
     /// Store builds, signed in: buy `product` with the account's
     /// `appAccountToken`. StoreKit's verified purchase unlocks at once; the
     /// signed transaction then goes to the account.
-    fn purchase_subscription(&mut self, product: &'static str, cx: &mut Context<Self>) {
+    pub(super) fn purchase_subscription(&mut self, product: &'static str, cx: &mut Context<Self>) {
+        let ai_plus = vt_store::AI_PLUS.contains(&product);
         let token = self
             .licensing
             .user
@@ -998,10 +1033,11 @@ impl AppModel {
             cx.notify();
             return;
         };
-        self.licensing.busy = Some(if product == PRO_MONTHLY {
-            Busy::Monthly
-        } else {
-            Busy::Yearly
+        self.licensing.busy = Some(match product {
+            PRO_MONTHLY => Busy::Monthly,
+            vt_store::AI_PLUS_MONTHLY => Busy::AiPlusMonthly,
+            vt_store::AI_PLUS_YEARLY => Busy::AiPlusYearly,
+            _ => Busy::Yearly,
         });
         self.licensing.notice = None;
         cx.notify();
@@ -1011,6 +1047,9 @@ impl AppModel {
             move |model, result, cx| {
                 model.licensing.busy = None;
                 match result {
+                    Ok(Outcome::Purchased { jws, .. }) if ai_plus => {
+                        model.link_ai_plus(jws.into_iter().collect(), cx);
+                    }
                     Ok(Outcome::Purchased {
                         original,
                         expires,
@@ -1169,6 +1208,9 @@ impl AppModel {
                             format!("Signed in as {email}.")
                         };
                         match (model.licensing.licence, pending) {
+                            (_, Some(product)) if vt_store::AI_PLUS.contains(&product) => {
+                                model.purchase_subscription(product, cx);
+                            }
                             (Licence::Pro { .. }, _) => {
                                 model.licensing.sheet = None;
                                 model.licensing.focus_main = true;
@@ -1338,6 +1380,9 @@ impl AppModel {
                 // At launch, after a sign-in and daily: the teams or the
                 // entitlement may have changed, so read the full list.
                 self.request_sync(true, cx);
+                if self.licensing.sheet == Some(Sheet::AiPlus) {
+                    self.refresh_assist_status(cx);
+                }
             }
             Refresh::SignedOut => {
                 if self.licensing.user.take().is_some() {
@@ -1462,13 +1507,24 @@ impl AppModel {
                     (Ok(_), Some(account)) => Some((Linked::default(), account.refresh())),
                     _ => None,
                 };
-                (restored, linked)
+                // AI Plus: the console's answer once the restored subscription is linked.
+                let ai = match (&restored, &account) {
+                    (Ok(snapshot), Some(account)) if snapshot.ai_plus.is_some() => {
+                        account.assist_status().ok()
+                    }
+                    _ => None,
+                };
+                (restored, linked, ai)
             },
-            |model, (restored, linked), cx| {
+            |model, (restored, linked, ai), cx| {
                 model.licensing.busy = None;
                 match restored {
                     Ok(snapshot) => {
-                        let found = !snapshot.transactions.is_empty();
+                        let found = snapshot.entitlements.store_pro.is_some();
+                        let ai_found = snapshot.ai_plus.is_some();
+                        if let Some(status) = ai {
+                            model.assistant.status = Some(status);
+                        }
                         model.licensing.cache.update(&snapshot);
                         if snapshot.prices != Prices::default() {
                             model.licensing.prices = snapshot.prices;
@@ -1486,12 +1542,23 @@ impl AppModel {
                             .as_ref()
                             .map(|user| user.email.clone())
                             .filter(|email| !email.is_empty());
-                        let (message, failed) = restore_message(
+                        let (mut message, failed) = restore_message(
                             model.licensing.licence,
                             found,
                             email.as_deref(),
                             refusal,
                         );
+                        if let Some(line) = ai_plus_restore_line(
+                            ai_found,
+                            model.licensing.user.is_some(),
+                            model.ai_plus_active(),
+                        ) {
+                            message = if !failed && message.starts_with("No active subscription") {
+                                line.to_owned()
+                            } else {
+                                format!("{message} {line}")
+                            };
+                        }
                         model.licensing.notice = Some((message.into(), failed));
                     }
                     Err(StoreError::Cancelled) => {}
@@ -1835,6 +1902,33 @@ impl AppModel {
                 if let Some((_, simulator)) = started {
                     self.connect(simulator, cx);
                 }
+            }
+            Preview::AiPlus => {
+                let prices = std::env::var("VOLTRUS_TOOLS_AI_PLUS_PRICES").unwrap_or_default();
+                let mut prices = prices.split('|').map(str::trim).filter(|p| !p.is_empty());
+                self.licensing.prices.ai_plus_monthly = prices.next().map(str::to_owned);
+                self.licensing.prices.ai_plus_yearly = prices.next().map(str::to_owned);
+                self.licensing.user = Some(AccountState {
+                    email: "you@example.com".to_owned(),
+                    ..AccountState::default()
+                });
+                self.apply_licence(
+                    Licence::Pro {
+                        expires_at: Some(unix_now() + 200 * DAY),
+                        source: ProSource::AppStore,
+                        grace: false,
+                    },
+                    cx,
+                );
+                self.assistant.status = Some(vt_store::ai::AiStatus {
+                    enabled: true,
+                    plan_mode: Some("addon".to_owned()),
+                    free_left: Some(0),
+                    free_limit: Some(3),
+                    capacity: true,
+                    ..vt_store::ai::AiStatus::default()
+                });
+                self.open_licence_sheet(Sheet::AiPlus, cx);
             }
             Preview::Pro | Preview::Fallback => {
                 let user = AccountState {
@@ -2304,6 +2398,22 @@ mod tests {
             assert!(!gate.admit(&command), "{command:?} passed in Community");
             assert!(gate.take_refused().is_some());
         }
+    }
+
+    #[test]
+    fn restore_explains_ai_plus() {
+        assert_eq!(ai_plus_restore_line(false, true, false), None);
+        assert!(
+            ai_plus_restore_line(true, false, false).is_some_and(|line| line.contains("sign in"))
+        );
+        assert_eq!(
+            ai_plus_restore_line(true, true, true),
+            Some("Restored: AI Plus is active.")
+        );
+        assert!(
+            ai_plus_restore_line(true, true, false)
+                .is_some_and(|line| line.contains("Check again"))
+        );
     }
 
     #[test]

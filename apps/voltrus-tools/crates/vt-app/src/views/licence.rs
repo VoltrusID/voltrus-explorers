@@ -171,6 +171,10 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         Sheet::Unlock => unlock_text(model),
         Sheet::Upsell(upsell) => upsell_text(model, upsell),
         Sheet::About => about_text(model),
+        Sheet::AiPlus => {
+            let (title, lead) = super::ai_plus::text(model);
+            (title, lead, vec![Part::AiPlus])
+        }
         Sheet::Settings => (
             "Settings".into(),
             format!("Voltrus Tools {}", env!("CARGO_PKG_VERSION")).into(),
@@ -288,7 +292,8 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                         )
                         .when_some(account_row(model, cx), |this, row| this.child(row))
                         .when(sheet == Sheet::Settings, |this| {
-                            this.children(settings_body(model, cx))
+                            this.children(super::ai_plus::settings_row(model, cx))
+                                .children(settings_body(model, cx))
                         })
                         .when_some(key_entry(model, sheet, cx), |this, entry| this.child(entry)),
                 )
@@ -619,6 +624,8 @@ enum Part {
     Note(Icon, SharedString),
     /// A heading and paragraphs.
     Section(&'static str, Vec<SharedString>),
+    /// What AI Plus adds and its plans (the AI Plus sheet).
+    AiPlus,
 }
 
 /// How the plans work, under them.
@@ -822,6 +829,7 @@ impl Part {
                         .child(text),
                 )
                 .into_any_element(),
+            Part::AiPlus => super::ai_plus::body(model, cx),
             Part::Section(heading, paragraphs) => div()
                 .flex()
                 .flex_col()
@@ -1164,6 +1172,16 @@ fn footer(model: &AppModel, sheet: Sheet, cx: &mut Context<AppModel>) -> AnyElem
         let buttons = vec![div().flex_1().into_any_element(), done.into_any_element()];
         return footer_frame(buttons, None, sheet, licensing.licence, &theme, cx);
     }
+    if sheet == Sheet::AiPlus {
+        let (buttons, fine_print, subscribes) = super::ai_plus::footer(model, cx);
+        // Enter's hint: "subscribe" while AI Plus can be bought, else "done".
+        let licence = if subscribes {
+            Licence::Expired
+        } else {
+            Licence::Unrestricted
+        };
+        return footer_frame(buttons, fine_print, sheet, licence, &theme, cx);
+    }
     if matches!(sheet, Sheet::Upsell(_)) {
         let mut buttons = vec![div().flex_1().into_any_element()];
         buttons.extend(upsell_buttons(model, "licence-upsell", cx));
@@ -1427,9 +1445,8 @@ fn primary_hint(sheet: Sheet, licence: Licence) -> &'static str {
     match (sheet, licence) {
         (Sheet::Unlock | Sheet::Upsell(_), Licence::NotStarted) => "start trial",
         (Sheet::Upsell(_), _) => "upgrade",
-        (Sheet::Unlock, Licence::Trial { .. } | Licence::Expired | Licence::Fallback { .. }) => {
-            "subscribe"
-        }
+        (Sheet::Unlock, Licence::Trial { .. } | Licence::Expired | Licence::Fallback { .. })
+        | (Sheet::AiPlus, Licence::Expired) => "subscribe",
         _ => "done",
     }
 }

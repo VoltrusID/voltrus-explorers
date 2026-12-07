@@ -9,7 +9,7 @@ use vt_ui::components::{Button, pill};
 use vt_ui::theme::*;
 
 use crate::model::AppModel;
-use crate::model::assistant::{AiWork, AssistantPlan, Entry, Tone};
+use crate::model::assistant::{AiGating, AiWork, AssistantPlan, Entry, Tone};
 
 fn step(
     number: &'static str,
@@ -178,14 +178,24 @@ fn empty_state(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                         .child("Or look the device up by manufacturer and model…"),
                 ),
         )
-        .children(plan.offer(model.ai_gating()).map(|offer| offer_card(plan, offer, cx)))
+        .children(
+            plan.offer(model.ai_gating())
+                .map(|offer| offer_card(plan, model.ai_gating(), offer, cx)),
+        )
         .into_any_element()
 }
 
 /// The one-line explanation of what AI adds, and what unlocks it.
-fn offer_card(plan: AssistantPlan, offer: String, cx: &mut Context<AppModel>) -> AnyElement {
+fn offer_card(
+    plan: AssistantPlan,
+    gating: AiGating,
+    offer: String,
+    cx: &mut Context<AppModel>,
+) -> AnyElement {
     let theme = theme(cx).clone();
+    let ai_plus = plan == AssistantPlan::Upsell && gating == AiGating::AiPlus;
     let button = match plan {
+        AssistantPlan::Upsell if ai_plus => Some("Get AI Plus…"),
         AssistantPlan::Upsell => Some("See Voltrus Tools Pro"),
         AssistantPlan::SignIn => Some("Sign in"),
         AssistantPlan::Renew => Some("Renew"),
@@ -211,8 +221,12 @@ fn offer_card(plan: AssistantPlan, offer: String, cx: &mut Context<AppModel>) ->
         .children(button.map(|label| {
             Button::new("assistant-offer", label)
                 .compact()
-                .on_click(cx.listener(|model, _, _, cx| {
-                    model.open_licence_sheet(crate::model::licence::Sheet::Unlock, cx);
+                .on_click(cx.listener(move |model, _, _, cx| {
+                    if ai_plus {
+                        model.see_ai_plus(cx);
+                    } else {
+                        model.open_licence_sheet(crate::model::licence::Sheet::Unlock, cx);
+                    }
                 }))
                 .into_any_element()
         }))
@@ -696,6 +710,9 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
     let theme = theme(cx).clone();
     let plan_pill = match model.assistant_plan() {
         AssistantPlan::Ready => None,
+        AssistantPlan::Upsell if model.ai_gating() == AiGating::AiPlus => {
+            Some(("AI Plus", theme.warning))
+        }
         AssistantPlan::Upsell => Some(("Pro", theme.warning)),
         AssistantPlan::SignIn => Some(("Sign in", theme.warning)),
         AssistantPlan::Renew => Some(("Renew", theme.warning)),

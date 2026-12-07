@@ -4,6 +4,7 @@
 //! As in muxy, views are plain functions over `&AppModel`; this file holds
 //! every state transition.
 
+pub mod ai_plus;
 pub mod assistant;
 pub mod bacnet;
 pub mod ble;
