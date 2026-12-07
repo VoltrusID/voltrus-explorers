@@ -1,0 +1,12 @@
+[package]
+name = "mt-iec104"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "IEC 60870-5-104 (and the 101 application layer): APCI, ASDU codec, session engine, controlling and controlled station"
+
+[dependencies]
+tokio = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+tracing = "0.1"

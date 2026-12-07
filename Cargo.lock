@@ -3728,6 +3728,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "iec104_explorer"
+version = "2.0.0"
+dependencies = [
+ "mt-iec104",
+ "mt-store",
+ "mt-update",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-fs",
+ "tokio",
+]
+
+[[package]]
 name = "iecst"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4823,6 +4839,16 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "mt-iec104"
+version = "2.0.0"
+dependencies = [
+ "serde",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
