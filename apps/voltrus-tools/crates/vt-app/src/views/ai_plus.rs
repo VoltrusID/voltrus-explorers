@@ -108,6 +108,7 @@ pub fn body(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
             .to_owned(),
     };
     div()
+        .debug_selector(|| "ai-plus-body".to_owned())
         .id("ai-plus-body")
         .flex()
         .flex_col()
@@ -294,6 +295,7 @@ pub fn settings_row(model: &AppModel, cx: &mut Context<AppModel>) -> Option<AnyE
     };
     Some(
         div()
+            .debug_selector(|| "settings-ai-plus".to_owned())
             .id("settings-ai-plus")
             .flex()
             .flex_col()
