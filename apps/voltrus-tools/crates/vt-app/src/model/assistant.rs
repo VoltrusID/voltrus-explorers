@@ -32,7 +32,7 @@ use vt_protocol::{
 };
 use vt_ui::text_input::TextInput;
 
-use super::AppModel;
+use super::{AppModel, ToastAction};
 
 /// The largest file the assistant reads (register lists and device files
 /// are far smaller).
@@ -680,13 +680,18 @@ impl AppModel {
         self.assistant.review = None;
         self.save(cx);
         window.focus(&self.focus);
-        let message = match names.as_slice() {
-            [one] => {
-                format!("Added “{one}” with {points} points. Press Connect when you're ready.")
-            }
-            many => format!("Added {} connections with {points} points.", many.len()),
+        // One connection: the toast's button connects it.
+        let (message, action) = match (names.as_slice(), first) {
+            ([one], Some(id)) => (
+                format!("Added “{one}” with {points} points."),
+                Some(ToastAction::Connect(id)),
+            ),
+            (many, _) => (
+                format!("Added {} connections with {points} points.", many.len()),
+                None,
+            ),
         };
-        self.show_toast(message, false, cx);
+        self.show_toast_with(message, false, action, cx);
         cx.notify();
     }
 }

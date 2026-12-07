@@ -171,6 +171,10 @@ pub enum Scenario {
     /// A PDF manual's rows from the assistant service in review: page
     /// citations, an unreadable type, a scanned row, the 0 / 1 choice.
     AssistantPdfReview,
+    /// The smallest window (960 × 600) with the toast for a connection whose
+    /// name is too long for it: the name shortened in the middle, the text
+    /// wrapped inside the toast, and its Connect button.
+    ToastLong,
 }
 
 impl Scenario {
@@ -277,12 +281,13 @@ impl Scenario {
         "assistant-chat",
         "assistant-pdf-consent",
         "assistant-pdf-review",
+        "toast-long",
     ];
 
     /// The window size the scenario is captured at, when not the usual
     /// 1440 × 900.
     pub fn window_size(self) -> Option<(f32, f32)> {
-        (self == Self::NewSimulatorSmall).then_some((960.0, 600.0))
+        matches!(self, Self::NewSimulatorSmall | Self::ToastLong).then_some((960.0, 600.0))
     }
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -389,6 +394,7 @@ impl Scenario {
             "assistant-chat" => Self::AssistantChat,
             "assistant-pdf-consent" => Self::AssistantPdfConsent,
             "assistant-pdf-review" => Self::AssistantPdfReview,
+            "toast-long" => Self::ToastLong,
             _ => return None,
         })
     }
@@ -621,6 +627,7 @@ pub fn apply(
             model.open_assistant(window, cx);
             model.show_pdf_consent("PM-300_user_manual.pdf", b"%PDF-1.7\n", cx);
         }
+        Scenario::ToastLong => toast_long(model, cx),
         Scenario::AssistantPdfReview => {
             model.open_assistant(window, cx);
             let answer = include_str!("../../vt-assist/tests/golden/assist-extract-sample.json");
@@ -2078,3 +2085,32 @@ fn assistant_chat(model: &mut AppModel, window: &mut Window, cx: &mut Context<Ap
     }
     model.submit_chat(window, cx);
 }
+
+/// The demo plant, and a second client of its simulator with a long name,
+/// added but not connected: its toast stays up for the screenshot.
+fn toast_long(model: &mut AppModel, cx: &mut Context<AppModel>) {
+    model.workspace.ui.inspector_open = false;
+    let Some((client, _)) = model.start_demo_plant(cx) else {
+        return;
+    };
+    let Some(spec) = model
+        .workspace
+        .connection(client)
+        .map(|saved| saved.spec.clone())
+    else {
+        return;
+    };
+    let id = model.workspace.add_connection(TOAST_LONG_NAME, spec);
+    model.open_connection(id, cx);
+    model.show_toast_for(
+        format!("Added “{TOAST_LONG_NAME}” with 14 points."),
+        false,
+        Some(crate::model::ToastAction::Connect(id)),
+        Duration::from_secs(3600),
+        cx,
+    );
+}
+
+/// A connection name longer than any toast is wide.
+pub const TOAST_LONG_NAME: &str =
+    "eastron-sdm630-three-phase-energy-meter-holding-registers (line 4, panel MCC-2)";

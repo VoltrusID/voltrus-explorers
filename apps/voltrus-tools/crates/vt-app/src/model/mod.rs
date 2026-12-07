@@ -127,8 +127,33 @@ pub enum Drag {
 pub struct Toast {
     pub message: SharedString,
     pub error: bool,
+    /// What the toast's button does, when the message leads to one step
+    /// ("Connect"): the button does it instead of the text asking for it.
+    pub action: Option<ToastAction>,
     id: u64,
 }
+
+/// The one step a toast offers as its button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToastAction {
+    /// Open the connection and start its session.
+    Connect(ConnectionId),
+    /// Open the connection's editor.
+    Edit(ConnectionId),
+}
+
+impl ToastAction {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Connect(_) => "Connect",
+            Self::Edit(_) => "Edit",
+        }
+    }
+}
+
+/// How long a toast stays up: longer when it offers a step to take.
+const TOAST_SECONDS: u64 = 6;
+const TOAST_ACTION_SECONDS: u64 = 10;
 
 pub type SplitBounds = Rc<RefCell<HashMap<(TabId, Vec<Branch>), Bounds<Pixels>>>>;
 /// Each pane's width at the last layout, so its contents can fit the space.
@@ -468,9 +493,10 @@ impl AppModel {
         // Synced from another computer: its password, token or key stays
         // there and is asked for once here.
         if needs_secret {
-            self.show_toast(
-                format!("“{name}” needs its password on this computer: edit it to enter it."),
+            self.show_toast_with(
+                format!("“{name}” needs its password on this computer."),
                 true,
+                Some(ToastAction::Edit(connection)),
                 cx,
             );
             return;
@@ -1755,16 +1781,44 @@ impl AppModel {
         error: bool,
         cx: &mut Context<Self>,
     ) {
+        self.show_toast_with(message, error, None, cx);
+    }
+
+    /// A toast with a button for the step it leads to.
+    pub fn show_toast_with(
+        &mut self,
+        message: impl Into<SharedString>,
+        error: bool,
+        action: Option<ToastAction>,
+        cx: &mut Context<Self>,
+    ) {
+        let seconds = if action.is_some() {
+            TOAST_ACTION_SECONDS
+        } else {
+            TOAST_SECONDS
+        };
+        self.show_toast_for(message, error, action, Duration::from_secs(seconds), cx);
+    }
+
+    pub(crate) fn show_toast_for(
+        &mut self,
+        message: impl Into<SharedString>,
+        error: bool,
+        action: Option<ToastAction>,
+        shown: Duration,
+        cx: &mut Context<Self>,
+    ) {
         self.toast_seq += 1;
         let id = self.toast_seq;
         self.toast = Some(Toast {
             message: message.into(),
             error,
+            action,
             id,
         });
         cx.notify();
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(6)).await;
+            cx.background_executor().timer(shown).await;
             let _ = this.update(cx, |model, cx| {
                 if model.toast.as_ref().is_some_and(|toast| toast.id == id) {
                     model.toast = None;
@@ -1773,5 +1827,25 @@ impl AppModel {
             });
         })
         .detach();
+    }
+
+    /// The toast's button: does its step and closes the toast.
+    pub fn run_toast_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(action) = self.toast.take().and_then(|toast| toast.action) else {
+            return;
+        };
+        match action {
+            ToastAction::Connect(connection) => {
+                if self.workspace.connection(connection).is_some() {
+                    self.launch(connection, cx);
+                }
+            }
+            ToastAction::Edit(connection) => {
+                if self.workspace.connection(connection).is_some() {
+                    self.open_editor(EditorKind::Master, Some(connection), window, cx);
+                }
+            }
+        }
+        cx.notify();
     }
 }
