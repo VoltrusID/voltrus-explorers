@@ -40,19 +40,46 @@ pub struct TransportSegment {
 pub const MAX_SEGMENT_PAYLOAD: usize = 249;
 
 /// Split an ASDU into transport segments of at most [`MAX_SEGMENT_PAYLOAD`]
-/// bytes, assigning FIR/FIN/sequence per DNP3 transport rules.
+/// bytes, assigning FIR/FIN/sequence per DNP3 transport rules, with the
+/// sequence starting at 0. A sender of several ASDUs on one link should use
+/// [`TransportSender`], which continues the sequence from one ASDU to the next.
 pub fn segment_asdu(asdu: &[u8]) -> Vec<TransportSegment> {
-    let total = asdu.len().div_ceil(MAX_SEGMENT_PAYLOAD);
-    let mut out = Vec::with_capacity(total);
-    for (i, chunk) in asdu.chunks(MAX_SEGMENT_PAYLOAD).enumerate() {
-        out.push(TransportSegment {
-            fir: i == 0,
-            fin: i + 1 == total,
-            sequence: (i as u8) & 0x3F,
-            data: chunk.to_vec(),
-        });
+    TransportSender::new().segment(asdu)
+}
+
+/// The sending side of one link's transport layer. The sequence number
+/// (0-63) continues across ASDUs, as the transport function requires: each
+/// segment, first ones included, takes the next number.
+#[derive(Debug, Clone, Default)]
+pub struct TransportSender {
+    next: u8,
+}
+
+impl TransportSender {
+    pub fn new() -> Self {
+        Self { next: 0 }
     }
-    out
+
+    /// Split `asdu` into segments numbered from the current sequence on.
+    pub fn segment(&mut self, asdu: &[u8]) -> Vec<TransportSegment> {
+        let total = asdu.len().div_ceil(MAX_SEGMENT_PAYLOAD).max(1);
+        let mut out = Vec::with_capacity(total);
+        let chunks: Vec<&[u8]> = if asdu.is_empty() {
+            vec![&[]]
+        } else {
+            asdu.chunks(MAX_SEGMENT_PAYLOAD).collect()
+        };
+        for (i, chunk) in chunks.into_iter().enumerate() {
+            out.push(TransportSegment {
+                fir: i == 0,
+                fin: i + 1 == total,
+                sequence: self.next,
+                data: chunk.to_vec(),
+            });
+            self.next = (self.next + 1) & 0x3F;
+        }
+        out
+    }
 }
 
 /// Reassembles multi-segment ASDUs from transport segments.
@@ -112,6 +139,23 @@ impl TransportReassembler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sequence_continues_from_one_asdu_to_the_next() {
+        let mut sender = TransportSender::new();
+        let first = sender.segment(&[0u8; 300]);
+        assert_eq!(first.iter().map(|s| s.sequence).collect::<Vec<_>>(), [0, 1]);
+        let second = sender.segment(&[1u8; 10]);
+        assert_eq!(second[0].sequence, 2);
+        assert!(second[0].fir && second[0].fin);
+        // Wraps at 64, and a receiver accepts any sequence on a FIR segment.
+        let mut sender = TransportSender { next: 63 };
+        let wrapped = sender.segment(&[0u8; 300]);
+        assert_eq!(wrapped.iter().map(|s| s.sequence).collect::<Vec<_>>(), [63, 0]);
+        let mut reassembler = TransportReassembler::new();
+        assert!(reassembler.process(wrapped[0].clone()).is_none());
+        assert_eq!(reassembler.process(wrapped[1].clone()).unwrap().len(), 300);
+    }
 
     #[test]
     fn test_single_segment() {

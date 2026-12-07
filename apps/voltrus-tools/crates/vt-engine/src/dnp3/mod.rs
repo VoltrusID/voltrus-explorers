@@ -225,6 +225,9 @@ fn control_text(objects: &[u8]) -> Option<(String, String)> {
             text
         }
         ControlObject::AnalogOutput(value) => format!("AO {index} = {value}"),
+        ControlObject::AnalogOutputInt32(value) => format!("AO {index} = {value}"),
+        ControlObject::AnalogOutputInt16(value) => format!("AO {index} = {value}"),
+        ControlObject::AnalogOutputDouble(value) => format!("AO {index} = {value}"),
     };
     Some((text, echo.status.to_string()))
 }

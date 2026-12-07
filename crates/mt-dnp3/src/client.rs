@@ -12,11 +12,12 @@ use crate::application::{
     build_read_request, build_time_sync_request, build_warm_restart_request,
 };
 use crate::control::{
-    ControlObject, ControlRequest, ControlStatus, Crob, build_control_request, parse_control_objects,
+    ControlObject, ControlRequest, ControlStatus, Crob, build_control_request_multi,
+    parse_all_control_objects,
 };
 use crate::datalink::{ControlByte, Dnp3Frame};
 use crate::objects::{Dnp3PointValue, parse_points};
-use crate::transport::{TransportHeader, TransportReassembler, TransportSegment, segment_asdu};
+use crate::transport::{TransportHeader, TransportReassembler, TransportSegment, TransportSender};
 use crate::types::{Dnp3Config, Dnp3Point, Dnp3Value};
 
 /// Tracks application layer sequence numbers (0-15, wraps).
@@ -91,6 +92,7 @@ struct Dnp3Inner {
     seq: SequenceTracker,
     response_timeout: Duration,
     reassembler: TransportReassembler,
+    transport: TransportSender,
     tap: Option<TrafficTap>,
     /// Size on the wire of the frame `receive_frame` read last.
     last_frame_octets: usize,
@@ -230,6 +232,36 @@ impl Response {
     }
 }
 
+/// Open a TCP connection to `host` (an IP address or a host name) and `port`. A bracketed or
+/// bare IPv6 literal works as well. Host names are resolved, and each address is tried in turn.
+async fn connect_host(host: &str, port: u16) -> Result<TcpStream, ProtocolError> {
+    let host = host.trim();
+    if host.is_empty() {
+        return Err(ProtocolError::InvalidConfig("DNP3 host is empty".into()));
+    }
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
+        return TcpStream::connect(SocketAddr::new(ip, port))
+            .await
+            .map_err(|e| ProtocolError::ConnectionFailed(format!("DNP3 connection failed: {e}")));
+    }
+    let addrs: Vec<SocketAddr> = tokio::net::lookup_host((bare, port))
+        .await
+        .map_err(|e| ProtocolError::InvalidConfig(format!("Cannot resolve host '{host}': {e}")))?
+        .collect();
+    let mut last = None;
+    for addr in addrs {
+        match TcpStream::connect(addr).await {
+            Ok(stream) => return Ok(stream),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(ProtocolError::ConnectionFailed(match last {
+        Some(e) => format!("DNP3 connection failed: {e}"),
+        None => format!("Host '{host}' has no address"),
+    }))
+}
+
 impl Dnp3Client {
     /// Connect like [`ProtocolClient::connect`], reporting every frame sent and received on
     /// `tap` from the link reset on.
@@ -237,12 +269,10 @@ impl Dnp3Client {
         config: Dnp3Config,
         tap: Option<TrafficTap>,
     ) -> Result<Self, ProtocolError> {
-        let addr = format!("{}:{}", config.host, config.port);
-        let socket_addr: SocketAddr = addr
-            .parse()
-            .map_err(|e| ProtocolError::InvalidConfig(format!("Invalid address '{addr}': {e}")))?;
-
-        let stream = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(socket_addr))
+        let stream = tokio::time::timeout(
+            Duration::from_secs(5),
+            connect_host(&config.host, config.port),
+        )
             .await
             .map_err(|_| ProtocolError::Timeout("DNP3 connection timeout (5s)".into()))?
             .map_err(|e| ProtocolError::ConnectionFailed(format!("DNP3 connection failed: {e}")))?;
@@ -254,6 +284,7 @@ impl Dnp3Client {
             seq: SequenceTracker::new(),
             response_timeout: DEFAULT_RESPONSE_TIMEOUT,
             reassembler: TransportReassembler::new(),
+            transport: TransportSender::new(),
             tap,
             last_frame_octets: 0,
             rx_octets: 0,
@@ -427,9 +458,42 @@ impl Dnp3Client {
         inner.control_exchange(FunctionCode::Operate, request).await
     }
 
+    /// DIRECT OPERATE (0x05) of several controls in one request. Returns each object's status;
+    /// `Err` only when the request failed as a whole (no answer, no or wrong echo).
+    pub async fn direct_operate_multi(
+        &self,
+        requests: &[ControlRequest],
+    ) -> Result<Vec<ControlStatus>, ProtocolError> {
+        let mut inner = self.inner.lock().await;
+        inner.control_exchange_multi(FunctionCode::DirectOperate, requests).await
+    }
+
+    /// SELECT then OPERATE of several controls in one request each. The OPERATE is sent only when
+    /// the outstation accepted every selected object; otherwise the SELECT's statuses are
+    /// returned and nothing is operated.
+    pub async fn select_before_operate_multi(
+        &self,
+        requests: &[ControlRequest],
+    ) -> Result<Vec<ControlStatus>, ProtocolError> {
+        let mut inner = self.inner.lock().await;
+        let selected = inner.control_exchange_multi(FunctionCode::Select, requests).await?;
+        if selected.iter().any(|s| *s != ControlStatus::Success) {
+            return Ok(selected);
+        }
+        inner.control_exchange_multi(FunctionCode::Operate, requests).await
+    }
+
     /// How long to wait for the outstation's answer to a request (default 5 s).
     pub async fn set_response_timeout(&self, timeout: Duration) {
         self.inner.lock().await.response_timeout = timeout;
+    }
+}
+
+fn control_name(function: FunctionCode) -> &'static str {
+    match function {
+        FunctionCode::Select => "select",
+        FunctionCode::Operate => "operate",
+        _ => "direct operate",
     }
 }
 
@@ -442,13 +506,28 @@ impl Dnp3Inner {
         function: FunctionCode,
         request: &ControlRequest,
     ) -> Result<(), ProtocolError> {
-        let name = match function {
-            FunctionCode::Select => "select",
-            FunctionCode::Operate => "operate",
-            _ => "direct operate",
-        };
+        let statuses = self.control_exchange_multi(function, std::slice::from_ref(request)).await?;
+        match statuses.first() {
+            Some(ControlStatus::Success) => Ok(()),
+            Some(status) => Err(ProtocolError::WriteFailed(format!(
+                "DNP3 {} rejected by the outstation: {status}",
+                control_name(function)
+            ))),
+            None => unreachable!("one status per request"),
+        }
+    }
+
+    /// Send a control request with several objects and return the status the outstation echoed
+    /// for each, in request order. A missing echo or an echo that does not repeat the request's
+    /// objects is an error; refusals of single objects are returned as their statuses.
+    async fn control_exchange_multi(
+        &mut self,
+        function: FunctionCode,
+        requests: &[ControlRequest],
+    ) -> Result<Vec<ControlStatus>, ProtocolError> {
+        let name = control_name(function);
         let seq = self.seq.next();
-        let asdu = build_control_request(function, seq, request)
+        let asdu = build_control_request_multi(function, seq, requests)
             .map_err(|e| ProtocolError::InvalidConfig(e.to_string()))?;
         let response = match self.exchange(asdu, seq, name).await {
             Err(e @ ProtocolError::Timeout(_)) => return Err(e),
@@ -456,28 +535,24 @@ impl Dnp3Inner {
             Ok(response) => response,
         };
 
-        let echo = parse_control_objects(response.objects())
+        let echoes = parse_all_control_objects(response.objects())
             .map_err(|e| ProtocolError::WriteFailed(format!("DNP3 {name} response: {e}")))?;
-        let Some(echo) = echo else {
+        if echoes.is_empty() {
             // No echo: the outstation refused in the IIN, or did not act on it at all.
             response.check_iin(true, name, ProtocolError::WriteFailed)?;
             return Err(ProtocolError::WriteFailed(format!(
                 "DNP3 {name} not confirmed: the outstation did not echo the control object"
             )));
-        };
-        if echo.request != *request {
+        }
+        if echoes.len() != requests.len()
+            || echoes.iter().zip(requests).any(|(echo, request)| echo.request != *request)
+        {
             return Err(ProtocolError::WriteFailed(format!(
                 "DNP3 {name} response does not match the request (point {})",
-                request.index
+                requests[0].index
             )));
         }
-        if echo.status != ControlStatus::Success {
-            return Err(ProtocolError::WriteFailed(format!(
-                "DNP3 {name} rejected by the outstation: {}",
-                echo.status
-            )));
-        }
-        Ok(())
+        Ok(echoes.into_iter().map(|e| e.status).collect())
     }
 
     /// Send `asdu` and collect the outstation's response to it: every fragment up to FIN,
@@ -582,7 +657,7 @@ impl Dnp3Inner {
 
     async fn send_asdu(&mut self, asdu: &[u8]) -> Result<(), ProtocolError> {
         let mut octets = 0;
-        for seg in segment_asdu(asdu) {
+        for seg in self.transport.segment(asdu) {
             let th = TransportHeader {
                 fir: seg.fir,
                 fin: seg.fin,
@@ -728,7 +803,8 @@ pub async fn event_scan(
 mod tests {
     use super::*;
     use crate::application::{AppControl, build_response, build_response_fragment};
-    use crate::control::{build_control_response, crob_code};
+    use crate::transport::segment_asdu;
+    use crate::control::{build_control_response, crob_code, parse_control_objects};
     use parking_lot::Mutex;
     use std::sync::Arc;
     use tokio::net::TcpListener;
@@ -1312,10 +1388,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn indices_above_255_and_bad_crob_are_rejected_before_sending() {
+    async fn indices_above_255_go_out_with_two_byte_indexes_and_bad_crob_is_rejected() {
         let (client, log) = scripted(true, |asdu| echo(asdu, ControlStatus::Success)).await;
-        let err = client.select_before_operate(&latch_on(300)).await.unwrap_err();
-        assert!(matches!(err, ProtocolError::InvalidConfig(_)), "{err:?}");
+        client.select_before_operate(&latch_on(300)).await.unwrap();
+        {
+            let sent = &log.lock().asdus;
+            assert_eq!(sent.len(), 2, "select and operate");
+            assert_eq!(sent[0][2..9], [12, 1, 0x28, 1, 0, 0x2C, 0x01]);
+        }
+        log.lock().asdus.clear();
         let mut bad = latch_on(0);
         bad.object = ControlObject::Crob(Crob { code: 0x09, count: 1, on_time_ms: 0, off_time_ms: 0 });
         let err = client.select_before_operate(&bad).await.unwrap_err();

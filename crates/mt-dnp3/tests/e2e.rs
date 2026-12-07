@@ -267,3 +267,57 @@ async fn poll_after_select_before_operate_sees_new_value() {
     assert!(state.lock().unwrap().binary_values[0]);
     client.disconnect().await.unwrap();
 }
+
+#[tokio::test]
+async fn host_names_connect_and_confirmed_events_leave_the_buffer() {
+    let state = setup(20024).await;
+    let mut cfg = config(20024);
+    cfg.host = "localhost".into();
+    let client = Dnp3Client::connect(cfg).await.unwrap();
+    {
+        let mut st = state.lock().unwrap();
+        st.analog_values[1] = 5.0;
+        st.detect_events();
+        assert_eq!(st.events.len(), 1);
+    }
+    let response = client.poll_classes(true, false, false).await.unwrap();
+    assert!(response.points.iter().any(|p| p.event && p.index == 1));
+    // The master confirms the response; give the outstation a moment to see the CONFIRM.
+    for _ in 0..50 {
+        if state.lock().unwrap().events.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(state.lock().unwrap().events.is_empty(), "confirmed events are released");
+    client.disconnect().await.unwrap();
+}
+
+#[tokio::test]
+async fn several_controls_and_high_indexes_in_one_request() {
+    let state = setup(20025).await;
+    state.lock().unwrap().configure_outputs(300, 2);
+    let client = Dnp3Client::connect(config(20025)).await.unwrap();
+    let close = |index| ControlRequest {
+        index,
+        object: ControlObject::Crob(Crob { code: crob_code::LATCH_ON, count: 1, on_time_ms: 0, off_time_ms: 0 }),
+    };
+    let statuses = client
+        .select_before_operate_multi(&[
+            close(3),
+            close(299),
+            ControlRequest { index: 1, object: ControlObject::AnalogOutputInt16(-7) },
+        ])
+        .await
+        .unwrap();
+    assert!(statuses.iter().all(|s| *s == mt_dnp3::ControlStatus::Success), "{statuses:?}");
+    let st = state.lock().unwrap();
+    assert!(st.binary_outputs[3] && st.binary_outputs[299]);
+    assert_eq!(st.analog_outputs[1], -7.0);
+    drop(st);
+    // An index past the outstation's outputs refuses the select; nothing is operated.
+    let statuses = client.select_before_operate_multi(&[close(4), close(300)]).await.unwrap();
+    assert_eq!(statuses[1], mt_dnp3::ControlStatus::NotSupported);
+    assert!(!state.lock().unwrap().binary_outputs[4]);
+    client.disconnect().await.unwrap();
+}
