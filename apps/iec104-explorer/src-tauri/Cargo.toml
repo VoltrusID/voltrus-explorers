@@ -1,0 +1,33 @@
+[package]
+name = "iec104_explorer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "iec104_explorer_lib"
+
+[features]
+# App Store build: Pro sold as an in-app purchase (see crates/mt-store).
+store = ["mt-store/store"]
+# Direct-download DMG (Developer ID, sold by licence key from the console): Pro unlocks with a licence key (see
+# crates/mt-store). Exclusive with `store`. Needs a `license` section in store.json, which waits for the app's
+# download worker and console product (not set up yet).
+license = ["mt-store/license"]
+# In-app updates of the direct-download DMG (see crates/mt-update). Needs tauri.updater.conf.json with the app's
+# update feed, not set up yet. Never with `store`.
+updater = ["mt-update/updater"]
+
+[build-dependencies]
+tauri-build = { workspace = true }
+
+[dependencies]
+mt-iec104 = { path = "../../../crates/mt-iec104" }
+mt-store = { path = "../../../crates/mt-store" }
+mt-update = { path = "../../../crates/mt-update" }
+tauri = { workspace = true }
+tauri-plugin-dialog = { workspace = true }
+tauri-plugin-fs = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }

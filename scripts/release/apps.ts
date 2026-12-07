@@ -26,6 +26,8 @@ export const APPS: Record<string, App> = {
   "can-explorer": { dir: "can-explorer", product: "CAN Explorer", consoleSlug: "can-explorer", dl: dl("can-explorer"), source: "dl" },
   "cnc-explorer": { dir: "cnc-explorer", product: "CNC Explorer", consoleSlug: "cnc-explorer", dl: dl("cnc-explorer"), source: "dl" },
   "dnp3-explorer": { dir: "dnp3-explorer", product: "DNP3 Explorer", consoleSlug: "dnp3-explorer", dl: dl("dnp3-explorer"), source: "appstore" },
+  // New in 2027: download worker and console product not set up yet; the owner decides App Store vs direct.
+  "iec104-explorer": { dir: "iec104-explorer", product: "IEC 104 Explorer", consoleSlug: "iec104-explorer", dl: dl("iec104-explorer"), source: "dl" },
   "enip-explorer": { dir: "enip-explorer", product: "EtherNet/IP Explorer", consoleSlug: "enip-explorer", dl: dl("enip-explorer"), source: "appstore" },
   "ethercat-explorer": { dir: "ethercat-explorer", product: "EtherCAT Explorer", consoleSlug: "ethercat-explorer", dl: dl("ethercat-explorer"), source: "dl" },
   "logic-analyzer": { dir: "logic-analyzer", product: "Voltrus Logic Analyzer", consoleSlug: "logic-analyzer", dl: dl("logic-analyzer"), source: "dl" },

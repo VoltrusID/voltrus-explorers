@@ -7,6 +7,7 @@ Open-source industrial protocol tools for macOS, built with Tauri v2 (Rust + Rea
 | **BACnet Explorer** | Discover BACnet/IP devices, browse objects, read/write properties, COV, trend logs, schedules, device simulator | [Mac App Store](https://apps.apple.com/app/id6789600440) |
 | **Modbus Poll** | Modbus TCP/RTU master and slave simulator, register templates, trends, CSV logs (macOS, iOS and Windows) | [App Store](https://apps.apple.com/app/id6767509445) · Windows: [GitHub Releases](https://github.com/VoltrusID/voltrus-explorers/releases) ([voltrus.id](https://voltrus.id/modbus-poll/windows/)) |
 | **DNP3 Explorer** | DNP3 master (connect to outstations, poll and read points, class scans, device controls) and outstation simulator with device templates | [Mac App Store](https://apps.apple.com/us/app/id6800181619?mt=12) |
+| **IEC 104 Explorer** | IEC 60870-5-104 master (interrogation, read, commands with select and execute, every frame decoded, k/w windows and t1-t3 timers shown) and controlled station simulator with templates and fault injection | Not released yet: build from source |
 | **S7 Explorer** | Connect to S7-compatible PLCs (S7-300/400/1200/1500) over Ethernet: read and write tags, diagnostics, block manager, trends, S7 simulator | Free download ([DMG](https://dl-s7-explorer.voltrus.id/latest) · [voltrus.id](https://voltrus.id/s7-explorer/)); Pro by licence key, USD 29.99 ([buy in the console](https://console.voltrus.id/checkout/p/2d0fb063-5268-4a94-a22c-d0e0e5e5f193)) |
 | **BLE Inspector** | Scan Bluetooth Low Energy devices, connect, browse GATT services and characteristics, read and write values, notifications. Pro adds notify plots, value decoding, RSSI chart, write presets and macros, several notifications and devices at once, and log export | Free download ([DMG](https://dl-ble-inspector.voltrus.id/latest) · [voltrus.id](https://voltrus.id/ble-inspector/)); Pro by licence key ([buy in the console](https://console.voltrus.id/checkout?product=ble-inspector)) |
 | **EtherNet/IP Explorer** | Discover EtherNet/IP devices, browse CIP tags and objects, read tags and attributes, EDS import, implicit I/O, packet log, PLC simulator | [Mac App Store](https://apps.apple.com/us/app/id6800181315?mt=12) |
@@ -92,6 +93,11 @@ takes effect when `free_since` is set in their `store.json`).
 | --- | --- |
 | Free | Connect to one outstation (by IP or host name), integrity poll of an editable point list (up to 10 points), read analog, binary and counter values with their flags and last event time, internal indications, decoded frame log with hex, sequence-of-events list, 1 saved connection profile, communication log with CSV export |
 | Pro | Unlimited points in the poll list, point list CSV import and export, controls (CROB and analog output, as direct operate or select before operate), class 1, 2 and 3 event scans, device controls (time sync, cold and warm restart, freeze counters), outstation simulator with an event buffer that holds events until confirmed and reports overflow, counter freeze, point flags (COMM_LOST), device templates with live simulated values, live trends, unlimited saved profiles |
+
+| IEC 104 Explorer (not released yet) | |
+| --- | --- |
+| Free | Connect to one station, STARTDT/STOPDT/TESTFR, general and group interrogation, read, 10 points live with quality and time tags, last 100 time-tagged events, every frame decoded, paste-hex decoder, session panel (sequence numbers, k and w windows, t1-t3) |
+| Pro | All points live, full event history, commands (single, double, step, set points, bitstring; select and execute as two steps or one), counter interrogation and freeze, clock sync, test command, controlled station simulator with templates, drifting values, interlocks and fault injection, tag list CSV import and export |
 
 ### S7 Explorer
 

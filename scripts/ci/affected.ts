@@ -18,6 +18,7 @@ export const BUNDLE_APPS = [
   "bacnet-explorer",
   "modbus-poll",
   "dnp3-explorer",
+  "iec104-explorer",
   "s7-explorer",
   "ble-inspector",
   "enip-explorer",
@@ -35,7 +36,7 @@ export const BUNDLE_APPS = [
 
 /** Crates whose tests run on Linux, and on macOS (the second list skips crates that need Linux-only hardware stacks). */
 export const LINUX_TESTS = [
-  "mt-protocol", "mt-modbus", "mt-bacnet", "mt-dnp3", "mt-s7", "mt-ble", "mt-enip", "mt-serial", "mt-nats",
+  "mt-protocol", "mt-modbus", "mt-bacnet", "mt-dnp3", "mt-iec104", "mt-s7", "mt-ble", "mt-enip", "mt-serial", "mt-nats",
   "mt-mqtt", "mt-opcua", "mt-mtconnect", "focas-proto", "mt-secsgem", "mt-can", "mt-logic", "mt-melsec", "mt-fins",
   "mt-ethercat", "mt-store", "mt-update", "mt-connect-core", "mt-connect", "oee-edge", "mt-historian",
 ];

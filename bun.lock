@@ -168,6 +168,28 @@
         "vitest": "5.1.2",
       },
     },
+    "apps/iec104-explorer": {
+      "name": "iec104-explorer",
+      "version": "0.1.0",
+      "dependencies": {
+        "@mactools/ui": "workspace:*",
+        "@tauri-apps/api": "^2",
+        "lucide-react": "1.21.0",
+        "react": "19.2.6",
+        "react-dom": "19.2.6",
+      },
+      "devDependencies": {
+        "@tailwindcss/vite": "4.3.5",
+        "@tauri-apps/cli": "^2",
+        "@types/react": "^19",
+        "@types/react-dom": "^19",
+        "@vitejs/plugin-react": "^6.3.1",
+        "tailwindcss": "4.3.5",
+        "typescript": "5.9.3",
+        "vite": "8.4.1",
+        "vitest": "5.1.2",
+      },
+    },
     "apps/logic-analyzer": {
       "name": "logic-analyzer",
       "version": "1.0.0",
@@ -1168,6 +1190,8 @@
     "html-encoding-sniffer": ["html-encoding-sniffer@6.0.0", "", { "dependencies": { "@exodus/bytes": "^1.6.0" } }, "sha512-CV9TW3Y3f8/wT0BRFc1/KAVQ3TUHiXmaAb6VW9vtiMFf7SLoMd1PdAc4W3KFOFETBJUb90KatHqlsZMWV+R9Gg=="],
 
     "humanize-ms": ["humanize-ms@1.2.1", "", { "dependencies": { "ms": "^2.0.0" } }, "sha512-Fl70vYtsAFb/C06PTS9dZBo7ihau+Tu/DNCk/OyHhea07S+aeMWpFFkUaXRa8fI+ScZbEI8dfSxwY7gxZ9SAVQ=="],
+
+    "iec104-explorer": ["iec104-explorer@workspace:apps/iec104-explorer"],
 
     "indent-string": ["indent-string@4.0.0", "", {}, "sha512-EdDDZu4A2OyIK7Lr/2zG+w5jmbuk1DVBnEwREQvBzspBJkCEbRa8GxU1lghYcaGJCnRWibjDXlq779X1/y5xwg=="],
 
