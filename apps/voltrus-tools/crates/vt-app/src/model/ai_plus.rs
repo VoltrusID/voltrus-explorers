@@ -11,7 +11,7 @@
 //!   "Check again".
 
 use gpui::Context;
-use vt_store::{AI_PLUS_MONTHLY, AI_PLUS_YEARLY};
+use vt_store::AI_PLUS_MONTHLY;
 
 use super::AppModel;
 use super::licence::{Busy, Sheet, off_thread};
@@ -190,6 +190,8 @@ impl AppModel {
 
 #[cfg(test)]
 mod tests {
+    use vt_store::AI_PLUS_YEARLY;
+
     use super::*;
 
     #[test]

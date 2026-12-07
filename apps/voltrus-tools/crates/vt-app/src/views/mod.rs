@@ -5,7 +5,7 @@
 //! redraws itself and this thin shell, not the whole window.
 
 mod ai_plus;
-#[cfg(test)]
+#[cfg(all(test, not(any(feature = "store", feature = "license"))))]
 pub(crate) use ai_plus::prices as ai_plus_prices;
 mod assistant;
 mod ble;
