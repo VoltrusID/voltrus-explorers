@@ -49,6 +49,8 @@ actions!(
         SendMacro9,
         ShowDevice,
         RefreshDevice,
+        ToggleAssistant,
+        ImportDocument,
     ]
 );
 
@@ -99,7 +101,9 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("down", PaletteDown, Some(PALETTE)),
         KeyBinding::new("enter", PaletteConfirm, Some(PALETTE)),
         KeyBinding::new("escape", Dismiss, Some(PALETTE)),
-        KeyBinding::new(&key("l"), FocusSend, Some(PANE_KEYS)),
+        // ⌘L is the assistant everywhere; the serial send bar moved to ⇧⌘L.
+        KeyBinding::new(&key("l"), ToggleAssistant, None),
+        KeyBinding::new(&key("shift-l"), FocusSend, Some(PANE_KEYS)),
         KeyBinding::new("up", SendHistoryPrevious, Some(SERIAL_SEND)),
         KeyBinding::new("down", SendHistoryNext, Some(SERIAL_SEND)),
         KeyBinding::new("ctrl-1", SendMacro1, Some(SERIAL_SEND)),
@@ -150,6 +154,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("New Tab", NewTab),
                 MenuItem::action("New Connection…", NewConnection),
                 MenuItem::action("New Simulator…", NewSimulator),
+                MenuItem::action("Import a Device File…", ImportDocument),
                 MenuItem::separator(),
                 MenuItem::action("Close Pane", ClosePane),
             ],
@@ -181,6 +186,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Toggle Sidebar", ToggleSidebar),
                 MenuItem::action("Toggle Inspector", ToggleInspector),
+                MenuItem::action("Assistant", ToggleAssistant),
             ],
         },
         Menu {
@@ -294,6 +300,8 @@ mod tests {
         assert_eq!(shortcut_of(&NewSimulator).as_deref(), Some("⇧⌘N"));
         assert_eq!(shortcut_of(&ToggleCommandPalette).as_deref(), Some("⌘K"));
         assert_eq!(shortcut_of(&ShowSettings).as_deref(), Some("⌘,"));
+        assert_eq!(shortcut_of(&ToggleAssistant).as_deref(), Some("⌘L"));
+        assert_eq!(shortcut_of(&FocusSend).as_deref(), Some("⇧⌘L"));
         assert_eq!(shortcut_of(&Quit).as_deref(), Some("⌘Q"));
         assert_eq!(
             shortcut_of(&Minimize).as_deref(),

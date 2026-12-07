@@ -1,0 +1,542 @@
+//! The assistant panel, docked at the window's right edge (⌘L): what to
+//! drop and what happens, the transcript with its cards (documents read,
+//! writes waiting for you), and the message field.
+
+use gpui::prelude::*;
+use gpui::{AnyElement, Context, ElementId, FontWeight, Hsla, SharedString, div, px};
+use vt_assist::chat::ChatStatus;
+use vt_ui::Icon;
+use vt_ui::components::{Button, pill};
+use vt_ui::theme::*;
+
+use crate::model::AppModel;
+use crate::model::assistant::{AssistantPlan, Entry, Tone};
+
+fn step(
+    number: &'static str,
+    title: &'static str,
+    body: &'static str,
+    theme: &Theme,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .items_start()
+        .gap(SPACE_5)
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(20.0))
+                .rounded_full()
+                .bg(theme.accent_soft)
+                .text_color(theme.accent)
+                .text_size(FONT_CAPTION)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(number),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(1.0))
+                .min_w_0()
+                .child(div().font_weight(FontWeight::MEDIUM).child(title))
+                .child(
+                    div()
+                        .text_size(FONT_SMALL)
+                        .text_color(theme.fg_muted)
+                        .child(body),
+                ),
+        )
+}
+
+/// What the panel shows before anything happened: the three steps, the drop
+/// zone, the sample, and the lookup by model.
+fn empty_state(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
+    let theme = theme(cx).clone();
+    let plan = model.assistant_plan();
+    div()
+        .flex()
+        .flex_col()
+        .gap(SPACE_7)
+        .p(SPACE_7)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(SPACE_3)
+                .child(
+                    div()
+                        .text_size(FONT_TITLE)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Map a device from its manual"),
+                )
+                .child(
+                    div()
+                        .text_size(FONT_SMALL)
+                        .text_color(theme.fg_muted)
+                        .child("Its connection and points, ready to check, without typing a register."),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(SPACE_6)
+                .child(step(
+                    "1",
+                    "Drop the register list or manual",
+                    "Here or anywhere in the window: a CSV or Excel register list, a PDF manual, or a DBC, EDS, NodeSet, EDE or GSDML file.",
+                    &theme,
+                ))
+                .child(step(
+                    "2",
+                    "Review the mapped points",
+                    "Each shows where in the file it came from and how sure Tools is. Untick what you don't want.",
+                    &theme,
+                ))
+                .child(step(
+                    "3",
+                    "Apply",
+                    "The connection opens in a tab, ready to connect. Nothing connects or writes on its own.",
+                    &theme,
+                )),
+        )
+        .child(
+            div()
+                .id("assistant-drop")
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(SPACE_5)
+                .p(SPACE_8)
+                .rounded(RADIUS_LG)
+                .border_1()
+                .border_dashed()
+                .border_color(theme.border_strong)
+                .bg(theme.surface)
+                .child(vt_ui::icon(Icon::Upload, px(22.0), theme.accent))
+                .child(
+                    div()
+                        .text_size(FONT_SMALL)
+                        .text_color(theme.fg_muted)
+                        .child("Drop a file here"),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(SPACE_4)
+                        .child(
+                            Button::new("assistant-choose", "Choose file…")
+                                .icon(Icon::Folder)
+                                .on_click(cx.listener(|model, _, window, cx| {
+                                    model.choose_document(window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("assistant-sample", "Try with a sample")
+                                .icon(Icon::Sparkles)
+                                .primary()
+                                .on_click(cx.listener(|model, _, window, cx| {
+                                    model.try_sample(window, cx);
+                                })),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(SPACE_3)
+                .text_size(FONT_SMALL)
+                .text_color(theme.fg_muted)
+                .child(
+                    "CSV, Excel and device files are read on this computer: free in every plan, \
+                     and offline.",
+                )
+                .child(
+                    "PDF manuals and photos are read by the assistant service, which is coming \
+                     soon. Until then, drop the register table as CSV or Excel.",
+                )
+                .child(
+                    div()
+                        .id("assistant-lookup")
+                        .flex()
+                        .items_center()
+                        .gap(SPACE_3)
+                        .text_color(theme.accent)
+                        .cursor_pointer()
+                        .hover(|style| style.underline())
+                        .on_click(cx.listener(|model, _, window, cx| {
+                            model.find_register_map_here(window, cx);
+                        }))
+                        .child("Or look the device up by manufacturer and model…"),
+                ),
+        )
+        .children(plan.offer().map(|offer| offer_card(plan, offer, cx)))
+        .into_any_element()
+}
+
+/// The one-line explanation of what AI adds, and what unlocks it.
+fn offer_card(plan: AssistantPlan, offer: String, cx: &mut Context<AppModel>) -> AnyElement {
+    let theme = theme(cx).clone();
+    let button = match plan {
+        AssistantPlan::Upsell => Some("See Voltrus Tools Pro"),
+        AssistantPlan::SignIn => Some("Sign in"),
+        AssistantPlan::Renew => Some("Renew"),
+        AssistantPlan::Ready | AssistantPlan::Unavailable => None,
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(SPACE_4)
+        .p(SPACE_6)
+        .rounded(RADIUS_LG)
+        .bg(theme.warning.alpha(0.08))
+        .border_1()
+        .border_color(theme.warning.alpha(0.3))
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap(SPACE_4)
+                .child(vt_ui::icon(Icon::Sparkles, ICON_MD, theme.warning))
+                .child(div().text_size(FONT_SMALL).child(offer)),
+        )
+        .children(button.map(|label| {
+            Button::new("assistant-offer", label)
+                .compact()
+                .on_click(cx.listener(|model, _, _, cx| {
+                    model.open_licence_sheet(crate::model::licence::Sheet::Unlock, cx);
+                }))
+                .into_any_element()
+        }))
+        .into_any_element()
+}
+
+fn card(id: ElementId, accent: Hsla, theme: &Theme) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .gap(SPACE_4)
+        .p(SPACE_6)
+        .rounded(RADIUS_LG)
+        .bg(theme.surface)
+        .border_1()
+        .border_color(accent.alpha(0.35))
+}
+
+fn entry(model: &AppModel, index: usize, entry: &Entry, cx: &mut Context<AppModel>) -> AnyElement {
+    let theme = theme(cx).clone();
+    match entry {
+        Entry::User(text) => div()
+            .flex()
+            .justify_end()
+            .child(
+                div()
+                    .max_w(px(280.0))
+                    .px(SPACE_6)
+                    .py(SPACE_4)
+                    .rounded(RADIUS_LG)
+                    .bg(theme.accent_soft)
+                    .text_size(FONT_SMALL)
+                    .child(text.clone()),
+            )
+            .into_any_element(),
+        Entry::Notice { text, tone } => {
+            let (icon, color) = match tone {
+                Tone::Info => (Icon::Info, theme.info),
+                Tone::Warn => (Icon::CircleAlert, theme.warning),
+                Tone::Upsell => (Icon::Sparkles, theme.warning),
+            };
+            div()
+                .flex()
+                .items_start()
+                .gap(SPACE_4)
+                .text_size(FONT_SMALL)
+                .text_color(theme.fg_muted)
+                .child(div().pt(px(1.0)).child(vt_ui::icon(icon, ICON_SM, color)))
+                .child(div().flex_1().min_w_0().child(text.clone()))
+                .into_any_element()
+        }
+        Entry::Proposal { id, file, done } => {
+            let id = *id;
+            let proposal = model.assistant.proposal(id);
+            let tally = proposal.map(vt_assist::Proposal::tally);
+            let kind = proposal
+                .and_then(|proposal| proposal.sources.first())
+                .map(|source| source.kind.name())
+                .unwrap_or_default();
+            card(
+                ElementId::NamedInteger("assistant-card".into(), index as u64),
+                theme.accent,
+                &theme,
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(SPACE_4)
+                    .child(vt_ui::icon(Icon::File, ICON_MD, theme.accent))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_weight(FontWeight::MEDIUM)
+                            .whitespace_nowrap()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(file.clone()),
+                    )
+                    .child(pill(kind, theme.fg_muted)),
+            )
+            .children(tally.map(|tally| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(SPACE_5)
+                    .text_size(FONT_SMALL)
+                    .text_color(theme.fg_muted)
+                    .child(format!("{} items selected", tally.selected))
+                    .child(dots_count(vt_assist::Confidence::High, tally.high, &theme))
+                    .child(dots_count(
+                        vt_assist::Confidence::Medium,
+                        tally.medium,
+                        &theme,
+                    ))
+                    .child(dots_count(vt_assist::Confidence::Low, tally.low, &theme))
+            }))
+            .map(|this| match done {
+                Some(done) => this.child(
+                    div()
+                        .text_size(FONT_SMALL)
+                        .text_color(theme.success)
+                        .child(done.clone()),
+                ),
+                None => this.child(
+                    div()
+                        .flex()
+                        .gap(SPACE_4)
+                        .child(
+                            Button::new(
+                                ElementId::NamedInteger("assistant-review".into(), index as u64),
+                                "Review",
+                            )
+                            .primary()
+                            .compact()
+                            .on_click(cx.listener(
+                                move |model, _, window, cx| {
+                                    model.open_review(id, window, cx);
+                                },
+                            )),
+                        )
+                        .child(
+                            Button::new(
+                                ElementId::NamedInteger("assistant-discard".into(), index as u64),
+                                "Discard",
+                            )
+                            .ghost()
+                            .compact()
+                            .on_click(cx.listener(
+                                move |model, _, window, cx| {
+                                    model.dismiss_proposal(id, window, cx);
+                                },
+                            )),
+                        ),
+                ),
+            })
+            .into_any_element()
+        }
+        Entry::Pending { id, summary, done } => {
+            let id = *id;
+            card(
+                ElementId::NamedInteger("assistant-card".into(), index as u64),
+                theme.warning,
+                &theme,
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(SPACE_4)
+                    .child(vt_ui::icon(Icon::CircleAlert, ICON_MD, theme.warning))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child("Write requested: waiting for you"),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(FONT_SMALL)
+                    .font_family(MONO)
+                    .child(summary.clone()),
+            )
+            .map(|this| match done {
+                Some(done) => this.child(
+                    div()
+                        .text_size(FONT_SMALL)
+                        .text_color(theme.fg_muted)
+                        .child(done.clone()),
+                ),
+                None => this.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(SPACE_4)
+                        .child(
+                            Button::new(
+                                ElementId::NamedInteger("assistant-pending".into(), index as u64),
+                                "Review…",
+                            )
+                            .compact()
+                            .on_click(cx.listener(
+                                move |model, _, _, cx| {
+                                    model.open_confirm(id, cx);
+                                },
+                            )),
+                        )
+                        .child(
+                            div()
+                                .text_size(FONT_CAPTION)
+                                .text_color(theme.fg_dim)
+                                .child("Nothing is sent until you confirm"),
+                        ),
+                ),
+            })
+            .into_any_element()
+        }
+    }
+}
+
+fn dots_count(confidence: vt_assist::Confidence, count: usize, theme: &Theme) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(SPACE_2)
+        .child(super::review::confidence_dots(confidence, theme))
+        .child(count.to_string())
+}
+
+fn status_line(model: &AppModel) -> SharedString {
+    match (model.assistant_plan(), model.assistant.chat.status()) {
+        (AssistantPlan::Ready, ChatStatus::ComingSoon) => vt_assist::chat::COMING_SOON.into(),
+        (AssistantPlan::Ready, ChatStatus::Offline) => "Offline: device files still import.".into(),
+        (AssistantPlan::Ready, ChatStatus::Ready { imports_left, .. }) => match imports_left {
+            Some(left) => format!("{left} AI imports left this month").into(),
+            None => "Ask anything about your connections.".into(),
+        },
+        (plan, _) => plan.offer().unwrap_or_default().into(),
+    }
+}
+
+pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
+    let theme = theme(cx).clone();
+    let plan_pill = match model.assistant_plan() {
+        AssistantPlan::Ready => None,
+        AssistantPlan::Upsell => Some(("Pro", theme.warning)),
+        AssistantPlan::SignIn => Some(("Sign in", theme.warning)),
+        AssistantPlan::Renew => Some(("Renew", theme.warning)),
+        AssistantPlan::Unavailable => Some(("Off", theme.fg_muted)),
+    };
+    let entries: Vec<AnyElement> = model
+        .assistant
+        .transcript
+        .iter()
+        .enumerate()
+        .map(|(index, item)| entry(model, index, item, cx))
+        .collect();
+    let empty = entries.is_empty();
+    div()
+        .id("assistant-panel")
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w(px(model.workspace.ui.assistant_width))
+        .h_full()
+        .bg(theme.chrome)
+        .border_l_1()
+        .border_color(theme.border)
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(SPACE_4)
+                .h(TITLE_BAR_HEIGHT)
+                .px(SPACE_6)
+                .border_b_1()
+                .border_color(theme.border)
+                .child(vt_ui::icon(Icon::Sparkles, ICON_MD, theme.accent))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child("Assistant"))
+                .children(plan_pill.map(|(text, color)| pill(text, color)))
+                .child(div().flex_1())
+                .when(!empty, |this| {
+                    this.child(
+                        Button::new("assistant-import", "")
+                            .icon(Icon::Upload)
+                            .ghost()
+                            .compact()
+                            .tooltip("Import a file…")
+                            .on_click(cx.listener(|model, _, window, cx| {
+                                model.choose_document(window, cx);
+                            })),
+                    )
+                })
+                .child(
+                    Button::new("assistant-close", "")
+                        .icon(Icon::PanelRight)
+                        .ghost()
+                        .compact()
+                        .tooltip(crate::actions::tip(
+                            "Hide the assistant",
+                            &crate::actions::ToggleAssistant,
+                        ))
+                        .on_click(cx.listener(|model, _, window, cx| {
+                            model.toggle_assistant(window, cx);
+                        })),
+                ),
+        )
+        .child(
+            div()
+                .id("assistant-transcript")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .map(|this| {
+                    if empty {
+                        this.child(empty_state(model, cx))
+                    } else {
+                        this.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(SPACE_6)
+                                .p(SPACE_6)
+                                .children(entries),
+                        )
+                    }
+                }),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap(SPACE_3)
+                .p(SPACE_6)
+                .border_t_1()
+                .border_color(theme.border)
+                .children(model.assistant.input.clone())
+                .child(
+                    div()
+                        .text_size(FONT_CAPTION)
+                        .text_color(theme.fg_dim)
+                        .child(status_line(model)),
+                ),
+        )
+        .into_any_element()
+}

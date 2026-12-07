@@ -154,11 +154,18 @@ fn point_row(
     )))
     .child(
         column(120.0)
+            .flex()
+            .flex_col()
             .font_family(MONO)
             .text_size(FONT_SMALL)
             .whitespace_nowrap()
-            .text_ellipsis()
-            .child(point.address()),
+            .child(point.address())
+            .children(printed_address(point).map(|printed| {
+                div()
+                    .text_size(FONT_CAPTION)
+                    .text_color(theme.fg_dim)
+                    .child(format!("printed {printed}"))
+            })),
     )
     .child(
         div()
@@ -189,6 +196,86 @@ fn point_row(
             .child(confidence_dots(item.confidence, &theme)),
     )
     .into_any_element()
+}
+
+/// The address as the document prints it, when it differs from the Modbus
+/// address Tools will read.
+fn printed_address(point: &PointDraft) -> Option<String> {
+    match point {
+        PointDraft::Modbus {
+            block,
+            documented_address: Some(printed),
+            ..
+        } if printed.trim() != block.start.to_string() => Some(printed.trim().to_owned()),
+        _ => None,
+    }
+}
+
+/// "Addresses in this document start at 0 | 1", when the document leaves it
+/// open, and how much of its table was read.
+fn numbering_bar(proposal: &Proposal, cx: &mut Context<AppModel>) -> Option<AnyElement> {
+    let theme = theme(cx).clone();
+    let coverage = proposal.coverage.as_ref();
+    if proposal.address_base.is_none() && coverage.is_none() {
+        return None;
+    }
+    let base = proposal.address_base;
+    let choice = |value: u16, cx: &mut Context<AppModel>| {
+        let button = Button::new(
+            ElementId::NamedInteger("review-base".into(), u64::from(value)),
+            if value == 0 {
+                "0 (as printed)"
+            } else {
+                "1 (subtract 1)"
+            },
+        )
+        .compact()
+        .on_click(cx.listener(move |model, _, _, cx| model.set_review_base(value, cx)));
+        if base == Some(value) {
+            button.primary()
+        } else {
+            button.ghost()
+        }
+    };
+    Some(
+        div()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap(SPACE_5)
+            .px(SPACE_7)
+            .py(SPACE_4)
+            .border_b_1()
+            .border_color(theme.border)
+            .text_size(FONT_SMALL)
+            .when(base.is_some(), |this| {
+                this.child(
+                    div()
+                        .text_color(theme.fg_muted)
+                        .child("Addresses in this document start at"),
+                )
+                .child(choice(0, cx))
+                .child(choice(1, cx))
+            })
+            .child(div().flex_1())
+            .children(coverage.map(|coverage| {
+                let text = if coverage.unread.is_empty() {
+                    format!("{} of {} rows read", coverage.read, coverage.rows)
+                } else {
+                    let rows: Vec<String> =
+                        coverage.unread.iter().take(8).map(u32::to_string).collect();
+                    format!(
+                        "{} of {} rows read · not read: row {}{}",
+                        coverage.read,
+                        coverage.rows,
+                        rows.join(", "),
+                        if coverage.unread.len() > 8 { "…" } else { "" }
+                    )
+                };
+                div().text_color(theme.fg_muted).child(text)
+            }))
+            .into_any_element(),
+    )
 }
 
 fn connection_row(
@@ -537,6 +624,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                             })),
                     )
                 })
+                .children(numbering_bar(proposal, cx))
                 .when(!read_only, |this| {
                     this.child(
                         div()

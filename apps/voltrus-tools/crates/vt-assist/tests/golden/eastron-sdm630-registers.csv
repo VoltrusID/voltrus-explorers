@@ -1,0 +1,15 @@
+Register,Address (hex),Function,Parameter,Units,Data type
+30001,0x0000,04,Phase 1 line to neutral voltage,V,float32
+30003,0x0002,04,Phase 2 line to neutral voltage,V,float32
+30005,0x0004,04,Phase 3 line to neutral voltage,V,float32
+30007,0x0006,04,Phase 1 current,A,float32
+30009,0x0008,04,Phase 2 current,A,float32
+30011,0x000A,04,Phase 3 current,A,float32
+30053,0x0034,04,Total system power,W,float32
+30063,0x003E,04,Total system power factor,,float32
+30071,0x0046,04,Frequency of supply voltages,Hz,float32
+30073,0x0048,04,Import active energy,kWh,float32
+30075,0x004A,04,Export active energy,kWh,float32
+30201,0x00C8,04,Line 1 to Line 2 voltage,V,float32
+30203,0x00CA,04,Line 2 to Line 3 voltage,V,float32
+30205,0x00CC,04,Line 3 to Line 1 voltage,V,float32

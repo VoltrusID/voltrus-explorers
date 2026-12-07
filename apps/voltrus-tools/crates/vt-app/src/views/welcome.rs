@@ -92,6 +92,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                 ),
                         ),
                 )
+                .child(map_card(cx))
                 .child(
                     div()
                         .flex()
@@ -298,4 +299,50 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                 ),
         )
         .into_any_element()
+}
+
+/// "Map a device from its manual": the assistant's drop flow, on the first
+/// screen.
+fn map_card(cx: &mut Context<AppModel>) -> impl IntoElement {
+    let theme = theme(cx).clone();
+    div()
+        .id("welcome-map")
+        .flex()
+        .items_center()
+        .gap(SPACE_6)
+        .p(SPACE_7)
+        .rounded(RADIUS_LG)
+        .bg(theme.accent_soft)
+        .border_1()
+        .border_color(theme.accent.alpha(0.35))
+        .cursor_pointer()
+        .on_click(cx.listener(|model, _, window, cx| model.open_assistant(window, cx)))
+        .child(vt_ui::icon(Icon::Sparkles, px(22.0), theme.accent))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(SPACE_2)
+                .child(
+                    div()
+                        .text_size(FONT_EMPHASIS)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Map a device from its manual"),
+                )
+                .child(
+                    div()
+                        .text_size(FONT_SMALL)
+                        .text_color(theme.fg_muted)
+                        .child(
+                            "Drop a register list (CSV or Excel), a PDF manual or a device file \
+                             anywhere in this window: review the points Tools found, then add them.",
+                        ),
+                ),
+        )
+        .child(
+            Button::new("welcome-map-sample", "Try with a sample")
+                .on_click(cx.listener(|model, _, window, cx| model.try_sample(window, cx))),
+        )
 }
