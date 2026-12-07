@@ -589,7 +589,12 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                         .text_color(theme.fg_muted)
                                         .child(protocol_name(proposal))
                                         .child("·")
-                                        .child("Read on this computer, no AI")
+                                        .child(match proposal.origin {
+                                            vt_assist::ProposalOrigin::Parser => {
+                                                "Read on this computer, no AI"
+                                            }
+                                            _ => "Read with AI, checked against the pages here",
+                                        })
                                         .child("·")
                                         .child(tally_text),
                                 ),
