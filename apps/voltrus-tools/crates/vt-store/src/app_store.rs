@@ -12,7 +12,7 @@ pub fn snapshot() -> Result<Snapshot, StoreError> {
     Snapshot::from_bridge(&bridge::snapshot(&products_json()))
 }
 
-/// Buy `product` (one of [`PRODUCTS`]). A Pro subscription passes the Voltrus
+/// Buy `product` (one of [`PRODUCTS`]). A Pro or AI Plus subscription passes the Voltrus
 /// account's `app_account_token`, which StoreKit records as the
 /// transaction's `appAccountToken` so the console links it to that account.
 pub fn purchase(product: &str, account_token: Option<&str>) -> Result<Outcome, StoreError> {
@@ -147,7 +147,7 @@ mod tests {
     fn product_ids_go_to_the_bridge_as_json() {
         assert_eq!(
             products_json(),
-            r#"["com.joyodigitama.voltrustools.trial14","com.joyodigitama.voltrustools.unlock","com.joyodigitama.voltrustools.connect.monthly","com.joyodigitama.voltrustools.connect.yearly"]"#
+            r#"["com.joyodigitama.voltrustools.trial14","com.joyodigitama.voltrustools.unlock","com.joyodigitama.voltrustools.connect.monthly","com.joyodigitama.voltrustools.connect.yearly","com.joyodigitama.voltrustools.aiplus.monthly","com.joyodigitama.voltrustools.aiplus.yearly"]"#
         );
     }
 

@@ -1492,3 +1492,99 @@ fn unknown_columns_use_a_remembered_mapping_or_say_what_to_do(cx: &mut TestAppCo
         assert!(model.column_review(id).is_none());
     });
 }
+
+/// A signed-in account whose free AI imports are used, in a copy that buys
+/// through the App Store (a preview, so nothing is bought), with StoreKit's
+/// AI Plus prices.
+fn ai_plus_buyer(model: &Entity<AppModel>, ai_plus: bool, cx: &mut VisualTestContext) {
+    model.update(cx, |model, cx| {
+        let user = vt_store::account::AccountState {
+            email: "you@example.com".to_owned(),
+            ..Default::default()
+        };
+        model.licensing.preview_cloud(user, true);
+        model.licensing.prices.ai_plus_monthly = Some("$9.99".to_owned());
+        model.licensing.prices.ai_plus_yearly = Some("$99.99".to_owned());
+        model.assistant.status = Some(vt_store::ai::AiStatus {
+            enabled: true,
+            plan_mode: Some("addon".to_owned()),
+            ai_plus,
+            free_left: Some(0),
+            free_limit: Some(3),
+            capacity: true,
+            ..Default::default()
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+/// The assistant offers AI Plus where it can't run: its button opens the AI
+/// Plus sheet with the App Store's plans, Restore and the renewal terms;
+/// buying in a preview buys nothing; with AI Plus on, the sheet says so and
+/// only closes.
+#[gpui::test]
+fn the_assistant_offers_ai_plus_with_app_store_plans(cx: &mut TestAppContext) {
+    use crate::model::assistant::AssistantPlan;
+
+    let (model, cx) = open(cx);
+    ai_plus_buyer(&model, false, cx);
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| model.open_assistant(window, cx));
+    });
+    cx.run_until_parked();
+    model.read_with(cx, |model, _| {
+        assert_eq!(model.assistant_plan(), AssistantPlan::Upsell);
+        let offer = model
+            .assistant_plan()
+            .offer(model.ai_gating())
+            .expect("an offer");
+        assert!(offer.contains("AI Plus"), "{offer}");
+        assert!(!offer.contains("coming soon"), "{offer}");
+    });
+    click(cx, "assistant-offer".into());
+    assert_eq!(sheet(&model, cx), Some(Sheet::AiPlus));
+    bounds(cx, "ai-plus-body".into());
+    bounds(cx, "ai-plus-monthly".into());
+    bounds(cx, "ai-plus-restore".into());
+    model.read_with(cx, |model, _| {
+        assert_eq!(
+            crate::views::ai_plus_prices(model),
+            (
+                Some("$9.99/month".to_owned()),
+                Some("$99.99/year".to_owned())
+            )
+        );
+    });
+
+    click(cx, "ai-plus-yearly".into());
+    model.read_with(cx, |model, _| {
+        let (notice, failed) = model.licensing.notice.clone().expect("a notice");
+        assert!(notice.contains("preview"), "{notice}");
+        assert!(!failed);
+    });
+
+    ai_plus_buyer(&model, true, cx);
+    cx.update(|window, _| window.refresh());
+    model.read_with(cx, |model, _| {
+        assert!(model.ai_plus_active());
+        assert_eq!(
+            crate::views::ai_plus_text(model).0.as_ref(),
+            "AI Plus is active"
+        );
+    });
+    click(cx, "ai-plus-done".into());
+    assert_eq!(sheet(&model, cx), None);
+}
+
+/// Settings has an AI Plus row that opens the AI Plus sheet.
+#[gpui::test]
+fn settings_open_ai_plus(cx: &mut TestAppContext) {
+    let (model, cx) = open(cx);
+    ai_plus_buyer(&model, false, cx);
+    model.update(cx, |model, cx| {
+        model.open_licence_sheet(Sheet::Settings, cx)
+    });
+    click(cx, "settings-ai-plus-open".into());
+    assert_eq!(sheet(&model, cx), Some(Sheet::AiPlus));
+}

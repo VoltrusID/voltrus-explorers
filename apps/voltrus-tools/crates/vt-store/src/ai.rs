@@ -492,7 +492,7 @@ impl AiError {
             Self::Unreachable(_) => {
                 "Voltrus could not be reached. Check the connection and try again.".into()
             }
-            Self::AiPlusRequired => "Reading manuals with AI needs AI Plus, which is coming soon. \
+            Self::AiPlusRequired => "Reading manuals with AI needs AI Plus (Settings › AI Plus). \
                  Your 3 free AI imports are used."
                 .into(),
         }

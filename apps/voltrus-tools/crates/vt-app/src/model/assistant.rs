@@ -199,8 +199,8 @@ impl AssistantPlan {
                 Some(format!("{what}: included in Voltrus Tools Pro."))
             }
             (Self::Upsell, AiGating::AiPlus) => Some(format!(
-                "{what}: with AI Plus, coming soon. Everyone gets {FREE_AI_IMPORTS} free AI \
-                 imports; yours are used."
+                "{what}: with AI Plus. Everyone gets {FREE_AI_IMPORTS} free AI imports; yours \
+                 are used."
             )),
             (Self::SignIn, _) => Some(format!(
                 "{what}: sign in with your Voltrus account to use it with your Pro subscription."
@@ -1719,8 +1719,8 @@ fn turn_error(error: vt_store::ai::AiError) -> String {
 }
 
 /// Why chat can't run for an account without AI Plus.
-pub const CHAT_NEEDS_AI_PLUS: &str = "Chat that works in the app needs AI Plus, which is coming \
-     soon. Dropping manuals and device files works now.";
+pub const CHAT_NEEDS_AI_PLUS: &str = "Chat that works in the app needs AI Plus (Settings › AI \
+     Plus). Dropping manuals and device files works now.";
 
 impl AppModel {
     /// The chat's turn service: a test's, or the signed-in account's.

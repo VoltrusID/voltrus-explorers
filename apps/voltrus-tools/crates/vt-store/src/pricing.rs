@@ -144,6 +144,7 @@ impl Plans {
             monthly: self.monthly.as_ref().and_then(|plan| plan.display("month")),
             yearly: self.yearly.as_ref().and_then(|plan| plan.display("year")),
             team: self.team.as_ref().and_then(PlanPrice::display_team),
+            ..Prices::default()
         }
     }
 
