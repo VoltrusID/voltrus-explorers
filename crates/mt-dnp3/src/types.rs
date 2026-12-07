@@ -215,9 +215,80 @@ impl Default for Backoff {
     }
 }
 
+/// What a poll says about one configured point: its value, how the outstation flagged it and,
+/// when the poll carried events for it, the time stamp of the latest one.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Dnp3PointReading {
+    pub point: Dnp3Point,
+    /// Raw value (not scaled); NaN when the poll did not report the point.
+    pub value: f64,
+    /// The variation the outstation answered with.
+    pub variation: Option<u8>,
+    /// The flags octet, when the variation carries one.
+    pub flags: Option<u8>,
+    /// Names of the flags worth showing (see [`crate::objects::flag_names`]).
+    pub flag_names: Vec<String>,
+    /// Time stamp of the latest event for the point in this poll (ms since the Unix epoch).
+    pub event_time: Option<u64>,
+}
+
+/// Match the points of a poll to the configured points by static group and index. The static
+/// value wins over events of the same poll (it is the current state); without one, the last event
+/// is the value. Flags come from the same object as the value.
+pub fn point_readings(
+    tags: &[Dnp3Point],
+    polled: &[crate::objects::Dnp3PointValue],
+) -> Vec<Dnp3PointReading> {
+    tags.iter()
+        .map(|tag| {
+            let same = |p: &&crate::objects::Dnp3PointValue| p.group == tag.group && p.index == tag.index;
+            let source = polled
+                .iter()
+                .filter(same)
+                .filter(|p| !p.event)
+                .next_back()
+                .or_else(|| polled.iter().filter(same).next_back());
+            let event_time = polled.iter().filter(same).filter(|p| p.event).filter_map(|p| p.time).max();
+            let flags = source.and_then(|p| p.flags);
+            Dnp3PointReading {
+                point: tag.clone(),
+                value: source.map_or(f64::NAN, |p| p.value),
+                variation: source.map(|p| p.variation),
+                flags,
+                flag_names: flags
+                    .map(|f| crate::objects::flag_names(tag.group, f).into_iter().map(String::from).collect())
+                    .unwrap_or_default(),
+                event_time,
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readings_prefer_static_values_and_keep_the_latest_event_time() {
+        use crate::objects::{Dnp3PointValue, flag};
+        let tag = |name: &str, group, index| Dnp3Point { name: name.into(), group, variation: 0, index, scale: 1.0 };
+        let pv = |group, index, value, event, flags, time| Dnp3PointValue {
+            group, variation: if event { 7 } else { 5 }, index, value, event, flags: Some(flags), time,
+        };
+        let polled = [
+            pv(30, 1, 10.0, true, flag::ONLINE, Some(1_000)),
+            pv(30, 1, 11.0, true, flag::ONLINE, Some(2_000)),
+            pv(30, 1, 11.5, false, flag::ONLINE | flag::BIT5, None),
+            pv(30, 2, 3.0, true, flag::COMM_LOST, Some(5_000)),
+        ];
+        let readings = point_readings(&[tag("a", 30, 1), tag("b", 30, 2), tag("c", 30, 3)], &polled);
+        assert_eq!((readings[0].value, readings[0].variation, readings[0].event_time), (11.5, Some(5), Some(2_000)));
+        assert_eq!(readings[0].flag_names, ["OVER_RANGE"]);
+        assert_eq!((readings[1].value, readings[1].event_time), (3.0, Some(5_000)));
+        assert_eq!(readings[1].flag_names, ["OFFLINE", "COMM_LOST"]);
+        assert!(readings[2].value.is_nan() && readings[2].flags.is_none());
+    }
 
     #[test]
     fn test_backoff_sequence() {

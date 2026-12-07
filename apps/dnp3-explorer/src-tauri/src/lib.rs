@@ -3,10 +3,10 @@ use std::sync::atomic::AtomicBool;
 use tokio::sync::Mutex;
 
 use mt_dnp3::{
-    Dnp3Client, Dnp3Config, Dnp3Point, Dnp3Value, ControlObject, ControlRequest, Crob,
-    OutstationConfig, OutstationEvent, OutstationLogEntry, OutstationState,
-    Dnp3Simulation,
-    start_outstation_server, start_simulation, stop_simulation,
+    Dnp3Client, Dnp3Config, Dnp3Point, Dnp3PointReading, Dnp3Value, ControlObject, ControlRequest, Crob,
+    OutstationConfig, OutstationEvent, OutstationLogEntry, OutstationState, PollResponse, TrafficRecord,
+    Dnp3Simulation, describe_asdu, flag_names, point_readings,
+    start_outstation_server_with_tap, start_simulation, stop_simulation,
 };
 use mt_dnp3::types::SimDnp3Profile;
 use mt_protocol::ProtocolClient;
@@ -29,37 +29,156 @@ struct AppState {
     outstation: Arc<Mutex<OutstationServerState>>,
 }
 
+// ── Frames, polls and events seen by the UI ──
+
+/// One application fragment or link frame, as the frame log shows it.
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FrameEvent {
+    /// "master" or "outstation": which side of the app saw it.
+    side: &'static str,
+    at_ms: u64,
+    /// Sent by this side.
+    sent: bool,
+    /// Octets on the wire, link headers and CRCs included.
+    octets: usize,
+    /// The application fragment in hex; empty for link-layer service frames.
+    hex: String,
+    summary: String,
+}
+
+fn frame_event(side: &'static str, record: &TrafficRecord) -> FrameEvent {
+    let summary = if record.asdu.is_empty() {
+        format!("link function {:#04x}", record.link.function)
+    } else {
+        describe_asdu(&record.asdu)
+    };
+    FrameEvent {
+        side,
+        at_ms: now_ms(),
+        sent: record.sent,
+        octets: record.octets,
+        hex: record.asdu.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "),
+        summary,
+    }
+}
+
+/// A tap whose frames are emitted to the UI as `dnp3-frame` events.
+fn frame_tap(app: &tauri::AppHandle, side: &'static str) -> mt_dnp3::TrafficTap {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<TrafficRecord>();
+    let app = app.clone();
+    tokio::spawn(async move {
+        while let Some(record) = rx.recv().await {
+            app.emit("dnp3-frame", frame_event(side, &record)).ok();
+        }
+    });
+    tx
+}
+
+/// What one poll reported beyond the values: the outstation's internal indications, the events
+/// it carried (for the sequence-of-events list) and any part it could not decode.
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PollEvent {
+    iin: Vec<&'static str>,
+    events: Vec<SoeEntry>,
+    issues: Vec<String>,
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SoeEntry {
+    group: u8,
+    variation: u8,
+    index: u16,
+    value: f64,
+    flags: Vec<&'static str>,
+    /// Time stamp the outstation gave the event (ms since the Unix epoch), if any.
+    time: Option<u64>,
+    /// When this master received it.
+    received_ms: u64,
+}
+
+fn poll_event(response: &PollResponse) -> PollEvent {
+    let received_ms = now_ms();
+    PollEvent {
+        iin: response.iin.names(),
+        events: response
+            .points
+            .iter()
+            .filter(|p| p.event)
+            .map(|p| SoeEntry {
+                group: p.group,
+                variation: p.variation,
+                index: p.index,
+                value: p.value,
+                flags: p.flags.map(|f| flag_names(p.group, f)).unwrap_or_default(),
+                time: p.time,
+                received_ms,
+            })
+            .collect(),
+        issues: response.issues.clone(),
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 // ── Master commands ──
 
 #[tauri::command]
-async fn connect(state: tauri::State<'_, AppState>, config: Dnp3Config) -> Result<(), String> {
-    let client = Dnp3Client::connect(config).await.map_err(|e| e.to_string())?;
+async fn connect(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    config: Dnp3Config,
+) -> Result<(), String> {
+    let client = Dnp3Client::connect_with_tap(config, Some(frame_tap(&app, "master")))
+        .await
+        .map_err(|e| e.to_string())?;
     *state.master.client.lock().await = Some(client);
     Ok(())
 }
 
+/// Integrity poll mapped onto the point list: value, variation, flags and the time of the latest
+/// event per point. The IIN and the events go to the UI as a `dnp3-poll` event.
 #[tauri::command]
 async fn read_tags(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     tags: Vec<Dnp3Point>,
-) -> Result<Vec<Dnp3Value>, String> {
+) -> Result<Vec<Dnp3PointReading>, String> {
     let guard = state.master.client.lock().await;
     let client = guard.as_ref().ok_or("Not connected")?;
-    client.read(&tags).await.map_err(|e| e.to_string())
+    let response = client.integrity_poll().await.map_err(|e| e.to_string())?;
+    app.emit("dnp3-poll", poll_event(&response)).ok();
+    Ok(point_readings(&tags, &response.points))
 }
 
+/// Event poll of one class. Returns the configured points it reported; the events and the IIN go
+/// to the UI as a `dnp3-poll` event.
 #[tauri::command]
 async fn event_scan(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     class: u8,
     tags: Vec<Dnp3Point>,
 ) -> Result<Vec<Dnp3Value>, String> {
     let guard = state.master.client.lock().await;
     let client = guard.as_ref().ok_or("Not connected")?;
-    client
-        .scan_events(class, &tags)
+    let response = client
+        .poll_classes(class == 1, class == 2, class == 3)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    app.emit("dnp3-poll", poll_event(&response)).ok();
+    Ok(point_readings(&tags, &response.points)
+        .into_iter()
+        .filter(|r| !r.value.is_nan())
+        .map(|r| Dnp3Value { point: r.point, value: r.value })
+        .collect())
 }
 
 #[tauri::command]
@@ -167,9 +286,10 @@ async fn outstation_start(
     state: tauri::State<'_, AppState>,
     config: OutstationConfig,
 ) -> Result<(), String> {
-    let (outstation_state, log_rx, shutdown_tx) = start_outstation_server(config)
-        .await
-        .map_err(|e| e.to_string())?;
+    let (outstation_state, log_rx, shutdown_tx) =
+        start_outstation_server_with_tap(config, Some(frame_tap(&app, "outstation")))
+            .await
+            .map_err(|e| e.to_string())?;
 
     {
         let mut os = state.outstation.lock().await;
@@ -265,6 +385,74 @@ async fn outstation_write_binary(
     } else {
         Err(format!("Index {} out of range", index))
     }
+}
+
+/// Event buffer and freeze state of the simulated outstation.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OutstationStatus {
+    buffered_events: usize,
+    event_capacity: usize,
+    overflow: bool,
+    frozen_at: Option<u64>,
+    /// Points whose flags are not plainly ONLINE: (static group, index, flag names).
+    flagged: Vec<(u8, u16, Vec<&'static str>)>,
+}
+
+#[tauri::command]
+async fn outstation_status(state: tauri::State<'_, AppState>) -> Result<OutstationStatus, String> {
+    let os = state.outstation.lock().await;
+    let data = os.state.as_ref().ok_or("Outstation not running")?;
+    let data = data.lock().unwrap();
+    let mut flagged = Vec::new();
+    for (group, len) in [(1u8, data.binary_values.len()), (20, data.counter_values.len()), (30, data.analog_values.len())] {
+        for index in 0..len.min(u16::MAX as usize) as u16 {
+            let flags = data.flags(group, index);
+            if flags != mt_dnp3::objects::flag::ONLINE {
+                flagged.push((group, index, flag_names(group, flags)));
+            }
+        }
+    }
+    Ok(OutstationStatus {
+        buffered_events: data.events.len(),
+        event_capacity: data.event_capacity,
+        overflow: data.event_overflow,
+        frozen_at: data.frozen_at,
+        flagged,
+    })
+}
+
+/// Set a simulated point's flags octet (for example COMM_LOST, or ONLINE to clear), as a field
+/// outstation reports a point going offline or being forced. The change is an event.
+#[tauri::command]
+async fn outstation_set_flags(
+    state: tauri::State<'_, AppState>,
+    group: u8,
+    index: u16,
+    flags: u8,
+) -> Result<(), String> {
+    let os = state.outstation.lock().await;
+    let data = os.state.as_ref().ok_or("Outstation not running")?;
+    if data.lock().unwrap().set_flags(group, index, flags) {
+        Ok(())
+    } else {
+        Err(format!("No point g{group} index {index}"))
+    }
+}
+
+/// How many events the simulated outstation buffers before it reports an overflow (IIN2.3).
+#[tauri::command]
+async fn outstation_set_event_capacity(
+    state: tauri::State<'_, AppState>,
+    capacity: usize,
+) -> Result<(), String> {
+    if capacity == 0 {
+        return Err("The event buffer needs room for at least one event".into());
+    }
+    let os = state.outstation.lock().await;
+    let data = os.state.as_ref().ok_or("Outstation not running")?;
+    data.lock().unwrap().event_capacity = capacity;
+    Ok(())
 }
 
 // ── Simulation commands ──
@@ -373,6 +561,7 @@ pub fn run() {
             freeze_counters, write_tag, control_crob, control_analog, disconnect,
             outstation_start, outstation_stop, outstation_read_points, outstation_read_events,
             outstation_write_analog, outstation_write_binary,
+            outstation_status, outstation_set_flags, outstation_set_event_capacity,
             sim_start, sim_stop, sim_load_profile, sim_read_values,
             open_url,
             mt_store::request_review, mt_store::store_status, mt_store::store_purchase, mt_store::store_restore,

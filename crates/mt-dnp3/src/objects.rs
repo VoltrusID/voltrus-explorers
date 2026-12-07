@@ -42,6 +42,43 @@ pub mod flag {
     pub const STATE: u8 = 0x80;
 }
 
+/// Names of the flags set in a point's flags octet that are worth showing: every flag except a
+/// plain ONLINE, plus OFFLINE when ONLINE is clear. `group` is the point's static group (1, 3, 10,
+/// 20, 21, 30, 40), which decides what bits 5 and 6 mean. The binary state bit is not a flag.
+pub fn flag_names(group: u8, flags: u8) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if flags & flag::ONLINE == 0 {
+        out.push("OFFLINE");
+    }
+    for (bit, name) in [
+        (flag::RESTART, "RESTART"),
+        (flag::COMM_LOST, "COMM_LOST"),
+        (flag::REMOTE_FORCED, "REMOTE_FORCED"),
+        (flag::LOCAL_FORCED, "LOCAL_FORCED"),
+    ] {
+        if flags & bit != 0 {
+            out.push(name);
+        }
+    }
+    let (bit5, bit6) = match group {
+        1 | 3 => (Some("CHATTER_FILTER"), None),
+        20 | 21 => (Some("ROLLOVER"), Some("DISCONTINUITY")),
+        30 | 40 => (Some("OVER_RANGE"), Some("REFERENCE_ERR")),
+        _ => (None, None),
+    };
+    if flags & flag::BIT5 != 0
+        && let Some(name) = bit5
+    {
+        out.push(name);
+    }
+    if flags & flag::BIT6 != 0
+        && let Some(name) = bit6
+    {
+        out.push(name);
+    }
+    out
+}
+
 /// Human-readable name for a group/variation pair.
 pub fn group_variation_name(group: u8, variation: u8) -> &'static str {
     match (group, variation) {
@@ -719,6 +756,19 @@ mod tests {
         assert_eq!(issue, None);
         assert_eq!(points.len(), 1);
         assert_eq!((points[0].group, points[0].index, points[0].value), (30, 5, 42.0));
+    }
+
+    #[test]
+    fn flag_names_depend_on_the_group() {
+        assert!(flag_names(30, flag::ONLINE).is_empty());
+        assert_eq!(flag_names(30, 0), ["OFFLINE"]);
+        assert_eq!(flag_names(30, flag::ONLINE | flag::BIT5), ["OVER_RANGE"]);
+        assert_eq!(flag_names(20, flag::ONLINE | flag::BIT5), ["ROLLOVER"]);
+        assert_eq!(flag_names(1, flag::ONLINE | flag::BIT5 | flag::STATE), ["CHATTER_FILTER"]);
+        assert_eq!(
+            flag_names(1, flag::COMM_LOST | flag::LOCAL_FORCED),
+            ["OFFLINE", "COMM_LOST", "LOCAL_FORCED"]
+        );
     }
 
     #[test]

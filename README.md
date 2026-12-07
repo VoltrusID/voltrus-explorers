@@ -90,8 +90,8 @@ takes effect when `free_since` is set in their `store.json`).
 
 | DNP3 Explorer | |
 | --- | --- |
-| Free | Connect to one outstation, integrity poll of an editable point list (up to 10 points), read analog, binary and counter values, 1 saved connection profile, communication log with CSV export |
-| Pro | Unlimited points in the poll list, point list CSV import and export, controls (CROB and analog output, as direct operate or select before operate), class 1, 2 and 3 event scans, device controls (time sync, cold and warm restart, freeze counters), outstation simulator with an event buffer, device templates with live simulated values, live trends, unlimited saved profiles |
+| Free | Connect to one outstation (by IP or host name), integrity poll of an editable point list (up to 10 points), read analog, binary and counter values with their flags and last event time, internal indications, decoded frame log with hex, sequence-of-events list, 1 saved connection profile, communication log with CSV export |
+| Pro | Unlimited points in the poll list, point list CSV import and export, controls (CROB and analog output, as direct operate or select before operate), class 1, 2 and 3 event scans, device controls (time sync, cold and warm restart, freeze counters), outstation simulator with an event buffer that holds events until confirmed and reports overflow, counter freeze, point flags (COMM_LOST), device templates with live simulated values, live trends, unlimited saved profiles |
 
 ### S7 Explorer
 
