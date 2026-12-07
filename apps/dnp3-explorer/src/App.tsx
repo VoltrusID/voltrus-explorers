@@ -52,6 +52,8 @@ import { ControlDialog } from "./ControlDialog";
 import { POINT_TYPES, migrateLegacyPoint, parsePointsCsv, pointsToCsv, type Dnp3Point } from "./points";
 import TrendPanel from "./TrendPanel";
 import { useTrend } from "./useTrend";
+import { FramesPanel, SoePanel } from "./WirePanels";
+import { FLAG, appendCapped, flagsText, clockTime, type FrameEvent, type PointReading, type PollEvent, type SoeEntry } from "./wire";
 
 interface Dnp3Config {
   id: string;
@@ -74,6 +76,15 @@ interface OutstationEvent {
   value: number;
   timestamp: number;
   sequence: number;
+}
+
+interface OutstationStatus {
+  bufferedEvents: number;
+  eventCapacity: number;
+  overflow: boolean;
+  frozenAt: number | null;
+  /** Points whose flags are not plainly ONLINE: [static group, index, flag names]. */
+  flagged: [number, number, string[]][];
 }
 
 // ── Connection profiles ──
@@ -162,7 +173,11 @@ function App() {
   const [editingPoint, setEditingPoint] = useState<string | null>(null);
   const [editingValue, setEditingValue] = useState<string>("");
   const [showInfo, setShowInfo] = useState(false);
-  const [bottomTab, setBottomTab] = useState<"log" | "trend">("log");
+  const [bottomTab, setBottomTab] = useState<"log" | "frames" | "events" | "trend">("log");
+  // What the backend saw on the wire and what polls reported beyond values.
+  const [frames, setFrames] = useState<FrameEvent[]>([]);
+  const [soe, setSoe] = useState<SoeEntry[]>([]);
+  const [iin, setIin] = useState<string[]>([]);
 
   // Mode state
   const [mode, setMode] = useState<"master" | "outstation">("master");
@@ -201,6 +216,8 @@ function App() {
   const [osCounterValues, setOsCounterValues] = useState<number[]>([]);
   const [osEvents, setOsEvents] = useState<OutstationEvent[]>([]);
   const [osPollMs, setOsPollMs] = useState(500);
+  const [osStatus, setOsStatus] = useState<OutstationStatus | null>(null);
+  const [osCapacity, setOsCapacity] = useState(1024);
   const unlistenRef = useRef<UnlistenFn | null>(null);
 
   // Simulation state
@@ -254,6 +271,27 @@ function App() {
     if (protocol.error) addLog("error", protocol.error);
   }, [protocol.error, addLog]);
 
+  // Frames from both sides and what each poll reported: IIN, events, decoding problems.
+  useEffect(() => {
+    const pending: FrameEvent[] = [];
+    let timer: number | null = null;
+    const flush = () => { timer = null; const batch = pending.splice(0); setFrames((prev) => appendCapped(prev, batch)); };
+    const offFrame = listen<FrameEvent>("dnp3-frame", (event) => {
+      pending.push(event.payload);
+      if (timer == null) timer = window.setTimeout(flush, 100);
+    });
+    const offPoll = listen<PollEvent>("dnp3-poll", (event) => {
+      setIin(event.payload.iin);
+      setSoe((prev) => appendCapped(prev, event.payload.events));
+      event.payload.issues.forEach((issue) => addLog("error", `Response not fully decoded: ${issue}`));
+    });
+    return () => {
+      if (timer != null) window.clearTimeout(timer);
+      offFrame.then((off) => off());
+      offPoll.then((off) => off());
+    };
+  }, [addLog]);
+
   // Outstation log listener + point refresh
   const prevAnalogRef = useRef<number[]>([]);
   useEffect(() => {
@@ -272,6 +310,7 @@ function App() {
         setOsCounterValues(counters);
         const events = await invoke<OutstationEvent[]>("outstation_read_events");
         setOsEvents(events);
+        setOsStatus(await invoke<OutstationStatus>("outstation_status"));
       } catch { /* server may have stopped */ }
     }, osPollMs);
 
@@ -545,6 +584,8 @@ function App() {
     { key: "variation", label: "Var", width: "60px", align: "right" as const },
     { key: "index", label: "Index", width: "60px", align: "right" as const },
     { key: "value", label: "Value", align: "right" as const },
+    { key: "flags", label: "Flags", width: "140px" },
+    { key: "eventTime", label: "Last event", width: "110px" },
     { key: "trend", label: "Trend", width: "56px", align: "center" as const },
   ];
 
@@ -560,12 +601,17 @@ function App() {
             : (simValues[activeTemplate.points.indexOf(p)] ?? p.base).toFixed(p.decimals ?? 2) + (p.unit ? ` ${p.unit}` : ""),
         }))
       : protocol.values.length > 0
-        ? protocol.values.map((v: any, i: number) => ({
+        ? (protocol.values as PointReading[]).map((v, i) => ({
             name: v?.point?.name ?? points[i]?.name ?? "",
             group: v?.point?.group ?? points[i]?.group ?? 0,
-            variation: v?.point?.variation ?? points[i]?.variation ?? 0,
+            // The variation the outstation answered with, when it differs from the configured one.
+            variation: v?.variation != null && v.variation !== (v?.point?.variation ?? points[i]?.variation)
+              ? `${v.point?.variation ?? points[i]?.variation} → ${v.variation}`
+              : v?.point?.variation ?? points[i]?.variation ?? 0,
             index: v?.point?.index ?? points[i]?.index ?? 0,
-            value: v?.value != null ? Number(v.value).toFixed(2) : "-",
+            value: v?.value != null && Number.isFinite(Number(v.value)) ? Number(v.value).toFixed(2) : "-",
+            flags: flagsText(v),
+            eventTime: v?.eventTime != null ? clockTime(v.eventTime) : "",
           }))
         : points.map((p) => ({ name: p.name, group: p.group, variation: p.variation, index: p.index, value: "\u2014" }));
 
@@ -573,13 +619,25 @@ function App() {
     { key: "index", label: "Index", width: "60px", align: "right" as const },
     { key: "type", label: "Type", width: "80px" },
     { key: "value", label: "Value", align: "right" as const },
+    { key: "flags", label: "Flags", width: "160px" },
+    { key: "offline", label: "Offline", width: "70px", align: "center" as const },
   ];
+  const osFlags = (group: number, index: number) =>
+    osStatus?.flagged.find(([g, i]) => g === group && i === index)?.[2] ?? [];
+  const toggleOffline = async (group: number, index: number, offline: boolean) => {
+    try {
+      await invoke("outstation_set_flags", { group, index, flags: offline ? FLAG.ONLINE : FLAG.COMM_LOST });
+      addLog("info", `g${group} ${index} ${offline ? "back online" : "set COMM_LOST"}`);
+    } catch (e) {
+      addLog("error", `Set flags failed: ${String(e)}`);
+    }
+  };
 
   const { trendSeries, setTrendSeries, trendWindow, setTrendWindow, toggleTrend } = useTrend(masterTableData);
   const osTableData = [
-    ...osAnalogValues.map((v, i) => ({ index: i, type: "Analog", value: v.toFixed(3) })),
-    ...osBinaryValues.map((v, i) => ({ index: i, type: "Binary", value: v ? "Online" : "Offline" })),
-    ...osCounterValues.map((v, i) => ({ index: i, type: "Counter", value: v.toFixed(0) })),
+    ...osAnalogValues.map((v, i) => ({ index: i, type: "Analog", group: 30, value: v.toFixed(3), flags: osFlags(30, i).join(" ") })),
+    ...osBinaryValues.map((v, i) => ({ index: i, type: "Binary", group: 1, value: v ? "ON" : "OFF", flags: osFlags(1, i).join(" ") })),
+    ...osCounterValues.map((v, i) => ({ index: i, type: "Counter", group: 20, value: v.toFixed(0), flags: osFlags(20, i).join(" ") })),
   ];
 
   // ── Sidebar content ──
@@ -758,6 +816,24 @@ function App() {
               </p>
             )}
           </Section>
+          {osRunning && osStatus && (
+            <Section title="Event buffer state" meta={osStatus.overflow ? "IIN2.3 overflow" : undefined}>
+              <p style={{ margin: 0, fontSize: "var(--fs-xs)", color: osStatus.overflow ? "var(--danger-text, var(--text))" : "var(--text-muted)", lineHeight: 1.5 }}>
+                {osStatus.bufferedEvents} of {osStatus.eventCapacity} events buffered until a master confirms them
+                {osStatus.overflow ? ". Events were lost: the outstation reports IIN2.3 until the master confirms events." : "."}
+                {osStatus.frozenAt != null ? ` Counters last frozen at ${clockTime(osStatus.frozenAt)}.` : ""}
+              </p>
+              <div className="vt-field-row">
+                <Field label="Buffer size">
+                  <input className="vt-input vt-input--mono" type="number" min={1} value={osCapacity} onChange={(e) => setOsCapacity(Number(e.target.value))} aria-label="Event buffer size" />
+                </Field>
+                <Button size="sm" onClick={async () => {
+                  try { await invoke("outstation_set_event_capacity", { capacity: osCapacity }); addLog("info", `Event buffer size set to ${osCapacity}`); }
+                  catch (e) { addLog("error", `Buffer size: ${String(e)}`); }
+                }}>Apply</Button>
+              </div>
+            </Section>
+          )}
           {osRunning && (
             <Section title="Event buffer" meta="SOE">
               {osEvents.length === 0 ? (
@@ -879,7 +955,20 @@ function App() {
       columns={osColumns}
       data={osTableData}
       emptyMessage="Waiting for data points"
-      renderCell={(key, row) => (key === "value" || key === "index" ? monoCell(row[key]) : String(row[key] ?? ""))}
+      renderCell={(key, row) => {
+        if (key === "offline") {
+          const offline = String(row.flags ?? "").includes("COMM_LOST");
+          return (
+            <input
+              type="checkbox"
+              aria-label={`${row.type} ${row.index} offline (COMM_LOST)`}
+              checked={offline}
+              onChange={() => requirePro("Point flags in the simulator") && toggleOffline(Number(row.group), Number(row.index), offline)}
+            />
+          );
+        }
+        return key === "value" || key === "index" ? monoCell(row[key]) : String(row[key] ?? "");
+      }}
     />
   ) : (
     <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center" }}>
@@ -990,11 +1079,17 @@ function App() {
               onChange={setBottomTab}
               items={[
                 { value: "log", label: "Comm log" },
+                { value: "frames", label: "Frames", count: frames.length > 0 ? frames.length : undefined },
+                { value: "events", label: "Events", count: soe.length > 0 ? soe.length : undefined },
                 { value: "trend", label: "Trend", count: trendSeries.size > 0 ? trendSeries.size : undefined },
               ]}
             />
             {bottomTab === "log" ? (
               <LogPanel entries={log} onExport={(f) => addLog("info", `Log exported to ${f}`)} onClear={() => setLog([])} />
+            ) : bottomTab === "frames" ? (
+              <FramesPanel frames={frames} onClear={() => setFrames([])} />
+            ) : bottomTab === "events" ? (
+              <SoePanel entries={soe} points={points} onClear={() => setSoe([])} />
             ) : (
               <TrendPanel series={Array.from(trendSeries.values())} onRemove={(name) => setTrendSeries((prev) => { const next = new Map(prev); next.delete(name); return next; })} windowSec={trendWindow} onWindowChange={setTrendWindow} theme="dark" />
             )}
@@ -1004,6 +1099,11 @@ function App() {
 
       {!isMobile && (
         <StatusBar connected={mode === "master" ? protocol.connected : osRunning} latency={protocol.latency} pollCount={protocol.pollCount} error={protocol.error}>
+          {mode === "master" && protocol.connected && iin.length > 0 && (
+            <span className="vt-statusbar__item mono" style={{ fontSize: "var(--fs-xs)" }} title="Internal indications of the last response">
+              IIN {iin.join(" ")}
+            </span>
+          )}
           <ToolsButton app="dnp3-explorer" handoff={toolsHandoff} />
         </StatusBar>
       )}

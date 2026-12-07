@@ -13,12 +13,12 @@ use crate::application::{
     split_request,
 };
 use crate::control::{
-    ControlObject, ControlRequest, ControlStatus, build_control_response, parse_control_objects,
+    ControlObject, ControlRequest, ControlStatus, build_control_response_multi, parse_all_control_objects,
 };
 use crate::client::{TrafficRecord, TrafficTap};
 use crate::datalink::{ControlByte, Dnp3Frame};
 use crate::objects::{flag, parse_object_blocks};
-use crate::transport::{TransportHeader, TransportReassembler, TransportSegment, segment_asdu};
+use crate::transport::{TransportHeader, TransportReassembler, TransportSegment, TransportSender};
 use crate::types::{OutstationConfig, OutstationEvent, OutstationLogEntry};
 
 /// How long the simulated outstation keeps a SELECT valid before the OPERATE.
@@ -30,6 +30,9 @@ const MAX_FRAGMENT_SIZE: usize = 2048;
 
 /// How long the outstation waits for the master's CONFIRM of a non-final fragment.
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Events the outstation buffers by default before it reports an overflow (IIN2.3).
+pub const DEFAULT_EVENT_CAPACITY: usize = 1024;
 
 /// Shared state backing the outstation server.
 pub struct OutstationState {
@@ -64,6 +67,15 @@ pub struct OutstationState {
     /// Flags octet of points that are not plainly ONLINE, by (static group, index). The state
     /// bit of binary points is never stored here.
     point_flags: HashMap<(u8, u16), u8>,
+    /// Most events buffered at once. Past it the oldest event is dropped and IIN2.3 (event
+    /// buffer overflow) is reported until the master has read and confirmed events again.
+    pub event_capacity: usize,
+    /// IIN2.3: events were lost because the buffer was full.
+    pub event_overflow: bool,
+    /// Frozen counters (Group 21), one per counter, as of the last freeze.
+    pub frozen_counters: Vec<f64>,
+    /// When the counters were last frozen (ms since the Unix epoch); `None` before any freeze.
+    pub frozen_at: Option<u64>,
 }
 
 impl OutstationState {
@@ -112,10 +124,38 @@ impl OutstationState {
             sequence: self.event_seq,
             flags,
         });
-        // Bound the buffer so it can't grow unbounded.
-        while self.events.len() > 1024 {
+        // Bound the buffer: drop the oldest and report the loss in IIN2.3.
+        while self.events.len() > self.event_capacity.max(1) {
             self.events.pop_front();
+            self.event_overflow = true;
         }
+    }
+
+    /// Freeze counters into the frozen counters (Group 21), all of them or the indexes in
+    /// `range` (start, count), and buffer a frozen counter event (class 2) for each frozen value
+    /// that changed. With `clear`, the counters restart from zero after the freeze
+    /// (FREEZE_AND_CLEAR). Returns how many counters were frozen.
+    pub fn freeze_counters(&mut self, range: Option<(usize, usize)>, clear: bool) -> usize {
+        let now = now_ms();
+        let len = self.counter_values.len();
+        self.frozen_counters.resize(len, 0.0);
+        let (start, count) = range.unwrap_or((0, len));
+        let end = start.saturating_add(count).min(len);
+        for i in start..end {
+            let value = self.counter_values[i];
+            if (self.frozen_counters[i] - value).abs() > 1e-9 || self.frozen_at.is_none() {
+                self.push_event(2, 21, i as u16, value, now);
+            }
+            self.frozen_counters[i] = value;
+            if clear {
+                self.counter_values[i] = 0.0;
+                if let Some(prev) = self.prev_counter.get_mut(i) {
+                    *prev = 0.0;
+                }
+            }
+        }
+        self.frozen_at = Some(now);
+        end.saturating_sub(start)
     }
 
     /// Serve `binary` binary output status points (Group 10) and `analog` analog output status
@@ -192,7 +232,26 @@ impl OutstationState {
         true
     }
 
-    /// Take the buffered events for a given class (1/2/3), clearing them.
+    /// The buffered events of a class (1/2/3), oldest first, left in the buffer until the master
+    /// confirms the response that carried them (see [`Self::release_events`]).
+    pub fn events_of_class(&self, class: u8) -> Vec<OutstationEvent> {
+        self.events.iter().filter(|e| e.class == class).cloned().collect()
+    }
+
+    /// Remove the events the master confirmed, by sequence number. Clears the overflow
+    /// indication once the buffer has room again.
+    pub fn release_events(&mut self, sequences: &[u32]) {
+        if sequences.is_empty() {
+            return;
+        }
+        self.events.retain(|e| !sequences.contains(&e.sequence));
+        if self.events.len() < self.event_capacity {
+            self.event_overflow = false;
+        }
+    }
+
+    /// Take the buffered events for a given class (1/2/3), clearing them. The outstation itself
+    /// no longer uses this: events stay buffered until confirmed.
     pub fn drain_events(&mut self, class: u8) -> Vec<OutstationEvent> {
         let mut out = Vec::new();
         let mut remaining = VecDeque::new();
@@ -255,6 +314,10 @@ pub async fn start_outstation_server_with_tap(
         binary_outputs: Vec::new(),
         analog_outputs: Vec::new(),
         point_flags: HashMap::new(),
+        event_capacity: DEFAULT_EVENT_CAPACITY,
+        event_overflow: false,
+        frozen_counters: vec![0.0; config.counter_count as usize],
+        frozen_at: None,
     }));
 
     let (log_tx, log_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -335,6 +398,7 @@ fn frame_octets(user: usize) -> usize {
 struct Session {
     stream: TcpStream,
     reassembler: TransportReassembler,
+    transport: TransportSender,
     outstation_addr: u16,
     /// Link address of the master: where every reply is sent. Updated from each frame received.
     peer_addr: u16,
@@ -377,7 +441,7 @@ impl Session {
 
     async fn send_asdu(&mut self, asdu: &[u8]) -> std::io::Result<()> {
         let mut octets = 0;
-        for seg in segment_asdu(asdu) {
+        for seg in self.transport.segment(asdu) {
             let th = TransportHeader { fir: seg.fir, fin: seg.fin, sequence: seg.sequence };
             let mut data = vec![th.to_byte()];
             data.extend_from_slice(&seg.data);
@@ -456,31 +520,50 @@ impl Session {
     }
 
     /// Send the fragments of one response. A non-final fragment is followed by a wait for the
-    /// master's CONFIRM. If the master sends anything else instead, or nothing, the rest of the
-    /// response is dropped; a new request that interrupted it is returned to be handled.
-    async fn send_fragments(&mut self, fragments: Vec<Vec<u8>>) -> anyhow::Result<Option<Vec<u8>>> {
+    /// master's CONFIRM, which releases the events it carried. If the master sends anything else
+    /// instead, or nothing, the rest of the response is dropped and its events stay buffered; a
+    /// new request that interrupted it is returned to be handled. The events of a final fragment
+    /// that asked for a CONFIRM are returned with its sequence number, to be released when the
+    /// CONFIRM arrives.
+    async fn send_fragments(
+        &mut self,
+        fragments: Vec<Vec<u8>>,
+        mut events: Vec<Vec<u32>>,
+        state: &std::sync::Mutex<OutstationState>,
+    ) -> anyhow::Result<(Option<Vec<u8>>, Option<(u8, Vec<u32>)>)> {
         let last = fragments.len().saturating_sub(1);
+        events.resize(fragments.len(), Vec::new());
         for (i, fragment) in fragments.iter().enumerate() {
             self.send_asdu(fragment).await?;
+            let control = AppControl::from_byte(fragment[0]);
             if i == last {
-                break;
+                let sent = std::mem::take(&mut events[i]);
+                let awaiting = (control.con && !sent.is_empty()).then_some((control.seq, sent));
+                return Ok((None, awaiting));
             }
-            let seq = AppControl::from_byte(fragment[0]).seq;
+            let seq = control.seq;
             let waited = tokio::time::timeout(CONFIRM_TIMEOUT, self.next_asdu()).await;
             match waited {
                 Ok(Ok(asdu)) => match split_request(&asdu) {
-                    Some((c, f, _)) if f == FunctionCode::Confirm as u8 && c.seq == seq => {}
-                    _ => return Ok(Some(asdu)),
+                    Some((c, f, _)) if f == FunctionCode::Confirm as u8 && c.seq == seq => {
+                        let confirmed = std::mem::take(&mut events[i]);
+                        lock(state).release_events(&confirmed);
+                    }
+                    _ => return Ok((Some(asdu), None)),
                 },
                 Ok(Err(e)) => return Err(e),
                 Err(_) => {
                     self.log(0, "Master did not confirm a response fragment; response dropped");
-                    return Ok(None);
+                    return Ok((None, None));
                 }
             }
         }
-        Ok(None)
+        Ok((None, None))
     }
+}
+
+fn lock(state: &std::sync::Mutex<OutstationState>) -> std::sync::MutexGuard<'_, OutstationState> {
+    state.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 async fn handle_master_connection(
@@ -494,6 +577,7 @@ async fn handle_master_connection(
     let mut session = Session {
         stream,
         reassembler: TransportReassembler::new(),
+        transport: TransportSender::new(),
         outstation_addr,
         peer_addr: master_addr,
         log_tx,
@@ -502,6 +586,8 @@ async fn handle_master_connection(
     };
     let mut pending_select: Option<PendingSelect> = None;
     let mut interrupted: Option<Vec<u8>> = None;
+    // Events of the last response, released when the master confirms it.
+    let mut awaiting: Option<(u8, Vec<u32>)> = None;
 
     loop {
         let asdu = match interrupted.take() {
@@ -512,15 +598,31 @@ async fn handle_master_connection(
             },
         };
 
+        if let Some((seq, events)) = awaiting.take() {
+            match split_request(&asdu) {
+                Some((c, f, _)) if f == FunctionCode::Confirm as u8 && c.seq == seq => {
+                    lock(&state).release_events(&events);
+                    session.log(0, format!("Master confirmed {} events", events.len()));
+                }
+                _ => session.log(
+                    0,
+                    format!("Master did not confirm {} events; they stay buffered", events.len()),
+                ),
+            }
+        }
+
         let outcome = {
-            let mut st = state.lock().unwrap();
+            let mut st = lock(&state);
             process_request(&mut st, &mut pending_select, &asdu, Instant::now())
         };
         for (function, message) in outcome.log {
             session.log(function, message);
         }
-        match session.send_fragments(outcome.fragments).await {
-            Ok(next) => interrupted = next,
+        match session.send_fragments(outcome.fragments, outcome.events, &state).await {
+            Ok((next, waiting)) => {
+                interrupted = next;
+                awaiting = waiting;
+            }
             Err(e) => {
                 tracing::debug!("Failed to send response: {e}");
                 break;
@@ -553,15 +655,17 @@ async fn read_frame(stream: &mut TcpStream) -> anyhow::Result<Dnp3Frame> {
 }
 
 /// What the outstation does with one request: the response fragments to send (none for a
-/// request that gets no response) and log lines as (function code, message).
+/// request that gets no response), the sequence numbers of the events each fragment carries, and
+/// log lines as (function code, message).
 struct Outcome {
     fragments: Vec<Vec<u8>>,
+    events: Vec<Vec<u32>>,
     log: Vec<(u8, String)>,
 }
 
 impl Outcome {
     fn none() -> Self {
-        Self { fragments: Vec::new(), log: Vec::new() }
+        Self { fragments: Vec::new(), events: Vec::new(), log: Vec::new() }
     }
 }
 
@@ -573,6 +677,7 @@ fn current_iin(st: &OutstationState) -> Iin {
         class_1_events: st.has_events(1),
         class_2_events: st.has_events(2),
         class_3_events: st.has_events(3),
+        event_buffer_overflow: st.event_overflow,
         ..Iin::default()
     }
 }
@@ -597,13 +702,18 @@ fn process_request(
     };
     let seq = control.seq;
     let mut log = vec![(func, format!("Received function 0x{func:02X} (seq {seq})"))];
+    let mut events = Vec::new();
 
     let fragments = match func {
         0x00 => {
             // CONFIRM of a response fragment: nothing to send back.
-            return Outcome { fragments: Vec::new(), log: Vec::new() };
+            return Outcome::none();
         }
-        0x01 => handle_read(st, seq, objects, &mut log),
+        0x01 => {
+            let (fragments, carried) = handle_read(st, seq, objects, &mut log);
+            events = carried;
+            fragments
+        }
         0x02 => handle_write(st, seq, objects, &mut log),
         0x03..=0x05 => {
             let function = FunctionCode::from_u8(func).unwrap_or(FunctionCode::DirectOperate);
@@ -611,10 +721,16 @@ fn process_request(
                 st.detect_events();
             }
             let reply = handle_control(st, pending, function, objects, seq, now);
-            if let Ok(Some(echo)) = parse_control_objects(&reply[4..]) {
-                log.push((func, format!("Control 0x{func:02X} -> {}", echo.status)));
-            } else {
-                log.push((func, format!("Control 0x{func:02X} -> no usable object")));
+            match parse_all_control_objects(&reply[4..]) {
+                Ok(echoes) if !echoes.is_empty() => {
+                    for echo in echoes {
+                        log.push((
+                            func,
+                            format!("Control 0x{func:02X} index {} -> {}", echo.request.index, echo.status),
+                        ));
+                    }
+                }
+                _ => log.push((func, format!("Control 0x{func:02X} -> no usable object"))),
             }
             vec![reply]
         }
@@ -624,18 +740,27 @@ fn process_request(
             let _ = handle_control(st, pending, FunctionCode::DirectOperate, objects, seq, now);
             Vec::new()
         }
-        0x07 | 0x09 => {
-            log.push((func, "Counter freeze received".into()));
-            null_response(st, seq, |_| {})
-        }
-        0x08 | 0x0A => {
-            log.push((func, "Counter freeze received".into()));
-            Vec::new()
+        0x07..=0x0A => {
+            let clear = matches!(func, 0x09 | 0x0A);
+            let (frozen, bad) = handle_freeze(st, objects, clear);
+            log.push((
+                func,
+                format!(
+                    "Counter {} -> {frozen} counters",
+                    if clear { "freeze and clear" } else { "freeze" }
+                ),
+            ));
+            if matches!(func, 0x08 | 0x0A) {
+                Vec::new() // no acknowledgement
+            } else {
+                null_response(st, seq, |iin| iin.object_unknown = bad)
+            }
         }
         0x0D | 0x0E => {
             let cold = func == 0x0D;
             st.device_restart = true;
             st.events.clear();
+            st.event_overflow = false;
             st.event_seq = 0;
             if cold {
                 st.time_synced = false;
@@ -649,23 +774,43 @@ fn process_request(
             null_response(st, seq, |iin| iin.no_func_code_support = true)
         }
     };
-    Outcome { fragments, log }
+    Outcome { fragments, events, log }
+}
+
+/// IMMEDIATE FREEZE and FREEZE AND CLEAR (with or without acknowledgement) of the counters a
+/// request names: g20 with qualifier 0x06 (all) or a start-stop range. Returns how many counters
+/// were frozen and whether the request named an object other than counters.
+fn handle_freeze(st: &mut OutstationState, objects: &[u8], clear: bool) -> (usize, bool) {
+    let parsed = parse_object_blocks(objects, false);
+    let (mut frozen, mut unknown) = (0, parsed.issue.is_some());
+    for block in &parsed.blocks {
+        match (block.group, block.qualifier) {
+            (20, 0x06) => frozen += st.freeze_counters(None, clear),
+            (20, 0x00..=0x02) => {
+                frozen += st.freeze_counters(Some((block.start as usize, block.count as usize)), clear);
+            }
+            _ => unknown = true,
+        }
+    }
+    (frozen, unknown)
 }
 
 /// A SELECT the outstation accepted and is waiting to see operated.
 struct PendingSelect {
     sequence: u8,
-    request: ControlRequest,
+    requests: Vec<ControlRequest>,
     at: Instant,
 }
 
-/// Handle SELECT (0x03), OPERATE (0x04) and DIRECT OPERATE (0x05) for one control object, given
-/// the object bytes of the request. Returns the complete response.
+/// Handle SELECT (0x03), OPERATE (0x04) and DIRECT OPERATE (0x05) for the control objects of a
+/// request (one or several), given the object bytes of the request. Returns the complete
+/// response.
 ///
-/// The response echoes the request object with a control status. An OPERATE succeeds only when it
-/// repeats the pending SELECT exactly, carries the next application sequence number and arrives
-/// within `state.select_timeout`; otherwise the status is NO_SELECT or TIMEOUT. Every OPERATE
-/// consumes the pending select.
+/// The response echoes every request object with its control status. An OPERATE succeeds only
+/// when it repeats the pending SELECT exactly (all its objects), carries the next application
+/// sequence number and arrives within `state.select_timeout`; otherwise the status is NO_SELECT or
+/// TIMEOUT. Every OPERATE consumes the pending select. A SELECT is accepted only when every object
+/// is; otherwise nothing is selected.
 fn handle_control(
     st: &mut OutstationState,
     pending: &mut Option<PendingSelect>,
@@ -674,8 +819,8 @@ fn handle_control(
     request_seq: u8,
     now: Instant,
 ) -> Vec<u8> {
-    let request = match parse_control_objects(objects) {
-        Ok(Some(echo)) => echo.request,
+    let requests: Vec<ControlRequest> = match parse_all_control_objects(objects) {
+        Ok(echoes) if !echoes.is_empty() => echoes.into_iter().map(|e| e.request).collect(),
         // Nothing usable to echo: refuse in the IIN, which a master does not take as confirmation.
         _ => {
             let mut iin = current_iin(st);
@@ -690,48 +835,59 @@ fn handle_control(
     } else {
         (st.binary_outputs.len(), st.analog_outputs.len())
     };
-    let in_range = match request.object {
-        ControlObject::Crob(c) => {
-            (request.index as usize) < binary_targets && matches!(c.code & 0x0F, 1..=4)
-        }
-        ControlObject::AnalogOutput(_) => (request.index as usize) < analog_targets,
+    let in_range = |request: &ControlRequest| match request.object {
+        ControlObject::Crob(c) => (request.index as usize) < binary_targets && matches!(c.code & 0x0F, 1..=4),
+        _ => (request.index as usize) < analog_targets,
     };
+    let each = |status: ControlStatus| requests.iter().map(|r| (*r, status)).collect::<Vec<_>>();
 
-    let status = match function {
+    let echoes = match function {
         FunctionCode::Select => {
             *pending = None;
-            if in_range {
-                *pending = Some(PendingSelect { sequence: request_seq, request, at: now });
-                ControlStatus::Success
-            } else {
-                ControlStatus::NotSupported
+            let statuses: Vec<_> = requests
+                .iter()
+                .map(|r| (*r, if in_range(r) { ControlStatus::Success } else { ControlStatus::NotSupported }))
+                .collect();
+            if statuses.iter().all(|(_, s)| *s == ControlStatus::Success) {
+                *pending = Some(PendingSelect { sequence: request_seq, requests: requests.clone(), at: now });
             }
+            statuses
         }
         FunctionCode::Operate => match pending.take() {
-            None => ControlStatus::NoSelect,
+            None => each(ControlStatus::NoSelect),
             Some(sel) => {
-                if sel.request != request || (sel.sequence + 1) & 0x0F != request_seq {
-                    ControlStatus::NoSelect
+                if sel.requests != requests || (sel.sequence + 1) & 0x0F != request_seq {
+                    each(ControlStatus::NoSelect)
                 } else if now.duration_since(sel.at) > st.select_timeout {
-                    ControlStatus::Timeout
-                } else if !in_range {
-                    ControlStatus::NotSupported
+                    each(ControlStatus::Timeout)
                 } else {
-                    apply_control(st, &request);
-                    ControlStatus::Success
+                    requests
+                        .iter()
+                        .map(|r| {
+                            if in_range(r) {
+                                apply_control(st, r);
+                                (*r, ControlStatus::Success)
+                            } else {
+                                (*r, ControlStatus::NotSupported)
+                            }
+                        })
+                        .collect()
                 }
             }
         },
-        _ => {
-            if in_range {
-                apply_control(st, &request);
-                ControlStatus::Success
-            } else {
-                ControlStatus::NotSupported
-            }
-        }
+        _ => requests
+            .iter()
+            .map(|r| {
+                if in_range(r) {
+                    apply_control(st, r);
+                    (*r, ControlStatus::Success)
+                } else {
+                    (*r, ControlStatus::NotSupported)
+                }
+            })
+            .collect(),
     };
-    build_control_response(request_seq, &current_iin(st), &request, status)
+    build_control_response_multi(request_seq, &current_iin(st), &echoes)
 }
 
 /// Apply a validated control object to the simulated point and buffer the resulting event:
@@ -740,22 +896,22 @@ fn apply_control(st: &mut OutstationState, request: &ControlRequest) {
     let index = request.index as usize;
     let now = now_ms();
     let outputs = !(st.binary_outputs.is_empty() && st.analog_outputs.is_empty());
-    match request.object {
-        ControlObject::Crob(c) if outputs => {
+    match (request.object, request.object.analog_value()) {
+        (ControlObject::Crob(c), _) if outputs => {
             st.set_binary_output(index, c.drives_on());
         }
-        ControlObject::AnalogOutput(v) if outputs => {
-            st.set_analog_output(index, f64::from(v));
+        (_, Some(v)) if outputs => {
+            st.set_analog_output(index, v);
         }
-        ControlObject::Crob(c) => {
+        (ControlObject::Crob(c), _) => {
             let new_val = c.drives_on();
             if st.binary_values[index] != new_val {
                 st.binary_values[index] = new_val;
                 st.push_event(3, 1, request.index, if new_val { 1.0 } else { 0.0 }, now);
             }
         }
-        ControlObject::AnalogOutput(v) => {
-            let value = v as f64;
+        (_, value) => {
+            let value = value.unwrap_or_default();
             st.analog_values[index] = value;
             st.push_event(1, 30, request.index, value, now);
         }
@@ -799,35 +955,38 @@ fn handle_write(
     })
 }
 
-/// One object block queued for a response, and whether it carries events.
+/// One object block queued for a response, and the sequence numbers of the events it carries.
 struct Block {
     bytes: Vec<u8>,
-    events: bool,
+    events: Vec<u32>,
 }
 
-/// READ: class 0 (g60v1) serves every static point, classes 1-3 (g60v2-4) drain that class's
-/// events, and g1, g10, g20, g30 and g40 serve their static points. Any other object is IIN2.1.
+/// READ: class 0 (g60v1) serves every static point, classes 1-3 (g60v2-4) that class's buffered
+/// events, and g1, g10, g20, g21, g30 and g40 serve their static points. Any other object is
+/// IIN2.1. Returns the fragments and the sequence numbers of the events each carries: they stay
+/// buffered until the master confirms the fragment.
 fn handle_read(
     st: &mut OutstationState,
     seq: u8,
     objects: &[u8],
     log: &mut Vec<(u8, String)>,
-) -> Vec<Vec<u8>> {
+) -> (Vec<Vec<u8>>, Vec<Vec<u32>>) {
     let parsed = parse_object_blocks(objects, false);
     let (mut binary, mut counter, mut analog) = (false, false, false);
-    let (mut binary_out, mut analog_out) = (false, false);
+    let (mut binary_out, mut analog_out, mut frozen) = (false, false, false);
     let mut classes = [false; 3];
     let mut unknown = false;
     for block in &parsed.blocks {
         match (block.group, block.variation) {
             (60, 1) => {
                 (binary, counter, analog) = (true, true, true);
-                (binary_out, analog_out) = (true, true);
+                (binary_out, analog_out, frozen) = (true, true, true);
             }
             (60, v @ 2..=4) => classes[v as usize - 2] = true,
             (1, _) => binary = true,
             (10, _) => binary_out = true,
             (20, _) => counter = true,
+            (21, _) => frozen = true,
             (30, _) => analog = true,
             (40, _) => analog_out = true,
             _ => unknown = true,
@@ -838,7 +997,7 @@ fn handle_read(
     let mut blocks = Vec::new();
     for (i, wanted) in classes.iter().enumerate() {
         if *wanted {
-            let events = st.drain_events(i as u8 + 1);
+            let events = st.events_of_class(i as u8 + 1);
             log.push((0x01, format!("Class {} event scan -> {} events", i + 1, events.len())));
             blocks.extend(event_blocks(&events));
         }
@@ -858,6 +1017,9 @@ fn handle_read(
     if counter {
         blocks.extend(static_counter_blocks(&st.counter_values, |i| st.flags(20, i)));
     }
+    if frozen && st.frozen_at.is_some() {
+        blocks.extend(frozen_counter_blocks(&st.frozen_counters, st.frozen_at.unwrap_or(0), |i| st.flags(20, i)));
+    }
 
     let mut iin = current_iin(st);
     iin.object_unknown = unknown;
@@ -869,33 +1031,33 @@ fn handle_read(
 /// fragment but the last asks for a CONFIRM, and so does one that carries events, which the
 /// master must acknowledge before the outstation may discard them. Sequence numbers count up
 /// from the request's.
-fn pack_fragments(seq: u8, iin: &Iin, blocks: Vec<Block>) -> Vec<Vec<u8>> {
-    let mut groups: Vec<(Vec<u8>, bool)> = vec![(Vec::new(), false)];
+fn pack_fragments(seq: u8, iin: &Iin, blocks: Vec<Block>) -> (Vec<Vec<u8>>, Vec<Vec<u32>>) {
+    let mut groups: Vec<(Vec<u8>, Vec<u32>)> = vec![(Vec::new(), Vec::new())];
     for block in blocks {
         let current = groups.last_mut().expect("at least one group");
         if !current.0.is_empty() && 4 + current.0.len() + block.bytes.len() > MAX_FRAGMENT_SIZE {
-            groups.push((Vec::new(), false));
+            groups.push((Vec::new(), Vec::new()));
         }
         let current = groups.last_mut().expect("at least one group");
         current.0.extend_from_slice(&block.bytes);
-        current.1 |= block.events;
+        current.1.extend_from_slice(&block.events);
     }
     let total = groups.len();
     groups
         .into_iter()
         .enumerate()
-        .map(|(i, (objects, has_events))| {
+        .map(|(i, (objects, events))| {
             let fin = i + 1 == total;
             let control = AppControl {
                 fir: i == 0,
                 fin,
-                con: !fin || has_events,
+                con: !fin || !events.is_empty(),
                 uns: false,
                 seq: (seq + i as u8) & 0x0F,
             };
-            build_response_fragment(control, iin, &objects)
+            (build_response_fragment(control, iin, &objects), events)
         })
-        .collect()
+        .unzip()
 }
 
 /// Static binary inputs (g1v2) or binary output status (g10v2): the point's flags with bit 7
@@ -942,10 +1104,26 @@ fn static_counter_blocks(values: &[f64], flags: impl Fn(u16) -> u8) -> Vec<Block
     })
 }
 
+/// Frozen counters as g21v5 (flags + uint32 + time of the freeze), qualifier 0x01, up to 60
+/// points per block.
+fn frozen_counter_blocks(values: &[f64], at: u64, flags: impl Fn(u16) -> u8) -> Vec<Block> {
+    ranged_blocks(values.len(), 60, |start, stop| {
+        let mut b = vec![21, 5, 0x01];
+        b.extend_from_slice(&(start as u16).to_le_bytes());
+        b.extend_from_slice(&(stop as u16).to_le_bytes());
+        for (i, &v) in values[start..=stop].iter().enumerate() {
+            b.push(flags((start + i) as u16));
+            b.extend_from_slice(&(v as u32).to_le_bytes());
+            b.extend_from_slice(&dnp3_time_bytes(at));
+        }
+        b
+    })
+}
+
 fn ranged_blocks(len: usize, chunk: usize, mut encode: impl FnMut(usize, usize) -> Vec<u8>) -> Vec<Block> {
     (0..len)
         .step_by(chunk)
-        .map(|start| Block { bytes: encode(start, (start + chunk).min(len) - 1), events: false })
+        .map(|start| Block { bytes: encode(start, (start + chunk).min(len) - 1), events: Vec::new() })
         .collect()
 }
 
@@ -962,6 +1140,7 @@ fn event_blocks(events: &[OutstationEvent]) -> Vec<Block> {
         (30, 32, 7, 13, 60),
         (40, 42, 7, 13, 60),
         (20, 22, 5, 13, 60),
+        (21, 23, 5, 13, 60),
     ] {
         let of_group: Vec<&OutstationEvent> = events.iter().filter(|e| e.group == group).collect();
         for part in of_group.chunks(chunk) {
@@ -984,7 +1163,7 @@ fn event_blocks(events: &[OutstationEvent]) -> Vec<Block> {
                 }
                 b.extend_from_slice(&dnp3_time_bytes(ev.timestamp));
             }
-            out.push(Block { bytes: b, events: true });
+            out.push(Block { bytes: b, events: part.iter().map(|e| e.sequence).collect() });
         }
     }
     out
@@ -1011,7 +1190,7 @@ fn now_ms() -> u64 {
 mod tests {
     use super::*;
     use crate::application::{AsduHeader, build_request, build_time_sync_request_at, build_integrity_poll_request, build_event_scan_request};
-    use crate::control::{Crob, build_control_request, crob_code};
+    use crate::control::{Crob, build_control_request, crob_code, parse_control_objects};
     use crate::objects::parse_points;
 
     fn state_with(analog: usize, binary: usize, counter: usize) -> OutstationState {
@@ -1030,6 +1209,10 @@ mod tests {
             binary_outputs: Vec::new(),
             analog_outputs: Vec::new(),
             point_flags: HashMap::new(),
+            event_capacity: DEFAULT_EVENT_CAPACITY,
+            event_overflow: false,
+            frozen_counters: vec![0.0; counter],
+            frozen_at: None,
         }
     }
 
@@ -1055,6 +1238,98 @@ mod tests {
         // Static output status is served in class 0 as g10v2 and g40v3.
         assert!(points.iter().any(|p| !p.event && p.group == 10 && p.variation == 2 && p.index == 1 && p.value == 1.0));
         assert!(points.iter().any(|p| !p.event && p.group == 40 && p.variation == 3 && p.value == 61.5));
+    }
+
+    #[test]
+    fn unconfirmed_events_are_sent_again_and_confirmed_ones_are_gone() {
+        let mut st = state();
+        st.push_event(1, 30, 0, 1.0, 1_700_000_000_000);
+        let first = process(&mut st, &build_event_scan_request(2, 1));
+        let (points, _) = parse_points(decode(&first.fragments[0]).1);
+        assert_eq!(points.len(), 1);
+        // The master never confirmed: the next scan reports the same event.
+        let again = process(&mut st, &build_event_scan_request(3, 1));
+        let (points, _) = parse_points(decode(&again.fragments[0]).1);
+        assert_eq!(points.len(), 1);
+        assert_eq!(again.events, first.events);
+        st.release_events(&again.events[0]);
+        let after = process(&mut st, &build_event_scan_request(4, 1));
+        assert!(parse_points(decode(&after.fragments[0]).1).0.is_empty());
+        assert!(!decode(&after.fragments[0]).0.control.con, "nothing left to confirm");
+    }
+
+    #[test]
+    fn a_full_event_buffer_reports_overflow_until_events_are_confirmed() {
+        let mut st = state();
+        st.event_capacity = 3;
+        for i in 0..5 {
+            st.push_event(1, 30, i, f64::from(i), 1_700_000_000_000 + u64::from(i));
+        }
+        assert_eq!(st.events.len(), 3, "the two oldest were dropped");
+        let out = process(&mut st, &build_event_scan_request(1, 1));
+        let (header, objects) = decode(&out.fragments[0]);
+        assert!(header.iin.event_buffer_overflow, "IIN2.3");
+        let indexes: Vec<u16> = parse_points(objects).0.iter().map(|p| p.index).collect();
+        assert_eq!(indexes, [2, 3, 4]);
+        st.release_events(&out.events[0]);
+        let out = process(&mut st, &build_event_scan_request(2, 1));
+        assert!(!decode(&out.fragments[0]).0.iin.event_buffer_overflow);
+    }
+
+    #[test]
+    fn freeze_copies_counters_into_frozen_counters_and_freeze_and_clear_resets_them() {
+        let mut st = state();
+        st.counter_values = vec![100.0, 200.0];
+        // IMMEDIATE FREEZE of all counters (g20v0, qualifier 0x06).
+        let freeze = build_request(FunctionCode::Freeze, 1, &[20, 0, 0x06]);
+        let out = process(&mut st, &freeze);
+        assert_eq!(out.fragments.len(), 1, "a null response");
+        assert_eq!(st.frozen_counters, [100.0, 200.0]);
+        assert_eq!(st.counter_values, [100.0, 200.0]);
+        let frozen_at = st.frozen_at.expect("freeze time");
+        // Class 0 now serves g21v5 with the freeze time, and class 2 holds frozen counter events.
+        let out = process(&mut st, &build_integrity_poll_request(2));
+        let (points, issue) = parse_points(decode(&out.fragments[0]).1);
+        assert_eq!(issue, None);
+        let frozen = points.iter().find(|p| !p.event && p.group == 21 && p.index == 1).unwrap();
+        assert_eq!((frozen.value, frozen.time), (200.0, Some(frozen_at)));
+        assert!(points.iter().any(|p| p.event && p.group == 21 && p.index == 0 && p.value == 100.0));
+        // FREEZE AND CLEAR, no ack, of counter 1 only (start-stop 1..1).
+        st.counter_values = vec![150.0, 260.0];
+        let clear = build_request(FunctionCode::FreezeClearNoAck, 3, &[20, 0, 0x00, 1, 1]);
+        assert!(process(&mut st, &clear).fragments.is_empty(), "no acknowledgement");
+        assert_eq!(st.frozen_counters, [100.0, 260.0]);
+        assert_eq!(st.counter_values, [150.0, 0.0]);
+        // Freezing something that is not a counter is IIN2.1.
+        let bad = build_request(FunctionCode::Freeze, 4, &[30, 0, 0x06]);
+        let (header, _) = decode(&process(&mut st, &bad).fragments[0]);
+        assert!(header.iin.object_unknown);
+    }
+
+    #[test]
+    fn several_controls_in_one_request_are_executed_and_echoed_together() {
+        use crate::control::{build_control_request_multi, parse_all_control_objects};
+        let (mut st, mut pending, t0) = (state(), None, Instant::now());
+        let requests = [latch(0, true), latch(2, true), latch(9, true)];
+        let select = build_control_request_multi(FunctionCode::Select, 1, &requests).unwrap();
+        let out = process_request(&mut st, &mut pending, &select, t0);
+        let echoes = parse_all_control_objects(decode(&out.fragments[0]).1).unwrap();
+        let statuses: Vec<_> = echoes.iter().map(|e| e.status).collect();
+        assert_eq!(statuses, [ControlStatus::Success, ControlStatus::Success, ControlStatus::NotSupported]);
+        assert!(pending.is_none(), "a select with a refused object selects nothing");
+        let good = [latch(0, true), latch(2, true)];
+        let select = build_control_request_multi(FunctionCode::Select, 2, &good).unwrap();
+        process_request(&mut st, &mut pending, &select, t0);
+        let operate = build_control_request_multi(FunctionCode::Operate, 3, &good).unwrap();
+        let out = process_request(&mut st, &mut pending, &operate, t0);
+        let echoes = parse_all_control_objects(decode(&out.fragments[0]).1).unwrap();
+        assert!(echoes.iter().all(|e| e.status == ControlStatus::Success));
+        assert!(st.binary_values[0] && st.binary_values[2]);
+        // An OPERATE naming only some of the selected objects is NO_SELECT.
+        process_request(&mut st, &mut pending, &build_control_request_multi(FunctionCode::Select, 4, &good).unwrap(), t0);
+        let partial = build_control_request_multi(FunctionCode::Operate, 5, &good[..1]).unwrap();
+        let out = process_request(&mut st, &mut pending, &partial, t0);
+        assert_eq!(parse_all_control_objects(decode(&out.fragments[0]).1).unwrap()[0].status, ControlStatus::NoSelect);
     }
 
     #[test]
@@ -1231,14 +1506,17 @@ mod tests {
     }
 
     #[test]
-    fn class_scan_drains_only_that_class_and_marks_confirm() {
+    fn class_scan_reports_only_that_class_and_keeps_it_until_confirmed() {
         let mut st = state();
         st.push_event(1, 30, 1, 5.5, 1_700_000_000_000);
         st.push_event(3, 1, 2, 1.0, 1_700_000_000_500);
         let out = process(&mut st, &build_event_scan_request(2, 1));
         let (header, objects) = decode(&out.fragments[0]);
         assert!(header.control.con, "a fragment carrying events asks for a CONFIRM");
-        assert!(header.iin.class_3_events && !header.iin.class_1_events);
+        // Not confirmed yet: the class 1 event is still buffered and still indicated.
+        assert!(header.iin.class_3_events && header.iin.class_1_events);
+        assert_eq!(out.events, vec![vec![1]], "the fragment carries event 1");
+        st.release_events(&out.events[0]);
         let (points, _) = parse_points(objects);
         assert_eq!(points.len(), 1);
         assert!(points[0].event && points[0].group == 30 && points[0].index == 1 && points[0].value == 5.5);

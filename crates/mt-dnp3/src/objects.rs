@@ -42,6 +42,43 @@ pub mod flag {
     pub const STATE: u8 = 0x80;
 }
 
+/// Names of the flags set in a point's flags octet that are worth showing: every flag except a
+/// plain ONLINE, plus OFFLINE when ONLINE is clear. `group` is the point's static group (1, 3, 10,
+/// 20, 21, 30, 40), which decides what bits 5 and 6 mean. The binary state bit is not a flag.
+pub fn flag_names(group: u8, flags: u8) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if flags & flag::ONLINE == 0 {
+        out.push("OFFLINE");
+    }
+    for (bit, name) in [
+        (flag::RESTART, "RESTART"),
+        (flag::COMM_LOST, "COMM_LOST"),
+        (flag::REMOTE_FORCED, "REMOTE_FORCED"),
+        (flag::LOCAL_FORCED, "LOCAL_FORCED"),
+    ] {
+        if flags & bit != 0 {
+            out.push(name);
+        }
+    }
+    let (bit5, bit6) = match group {
+        1 | 3 => (Some("CHATTER_FILTER"), None),
+        20 | 21 => (Some("ROLLOVER"), Some("DISCONTINUITY")),
+        30 | 40 => (Some("OVER_RANGE"), Some("REFERENCE_ERR")),
+        _ => (None, None),
+    };
+    if flags & flag::BIT5 != 0
+        && let Some(name) = bit5
+    {
+        out.push(name);
+    }
+    if flags & flag::BIT6 != 0
+        && let Some(name) = bit6
+    {
+        out.push(name);
+    }
+    out
+}
+
 /// Human-readable name for a group/variation pair.
 pub fn group_variation_name(group: u8, variation: u8) -> &'static str {
     match (group, variation) {
@@ -276,8 +313,28 @@ fn layout(group: u8, variation: u8) -> Option<Layout> {
         // Events with relative time: flags + 16-bit time.
         (2 | 11 | 4, 3) => Layout::Bytes(3),
         (12, 1) => Layout::Bytes(11),
+        // Binary output command events: status octet, without or with 48-bit time.
+        (13, 1) => Layout::Bytes(1),
+        (13, 2) => Layout::Bytes(7),
+        // Analog input deadbands: uint16, uint32, float32.
+        (34, 1) => Layout::Bytes(2),
+        (34, 2) | (34, 3) => Layout::Bytes(4),
+        // Analog output command events: status octet + value (int32, int16, int32+time,
+        // int16+time, float32, float64, float32+time, float64+time).
+        (43, 1) | (43, 5) => Layout::Bytes(5),
+        (43, 2) => Layout::Bytes(3),
+        (43, 3) | (43, 7) => Layout::Bytes(11),
+        (43, 4) => Layout::Bytes(9),
+        (43, 6) => Layout::Bytes(9),
+        (43, 8) => Layout::Bytes(15),
         (50, 1) | (50, 3) | (51, 1) | (51, 2) => Layout::Bytes(6),
+        // Time and date with interval: time, 32-bit interval count, units octet.
+        (50, 4) => Layout::Bytes(11),
         (52, 1) | (52, 2) => Layout::Bytes(2),
+        // Unsigned 8-bit integer.
+        (102, 1) => Layout::Bytes(1),
+        // Octet strings and their events: the variation is the length.
+        (110 | 111, v) if v > 0 => Layout::Bytes(usize::from(v)),
         _ => return None,
     })
 }
@@ -538,9 +595,33 @@ impl ObjectBlock<'_> {
 
 /// Parse every data point in the object bytes of one response fragment. Parsing stops at the
 /// first object it cannot size, and that condition is returned next to the points found so far.
+///
+/// Events with a relative time (g2v3, g4v3, g11v3 is not defined) are given the absolute time of
+/// the common time of occurrence (g51) that precedes them in the fragment plus their 16-bit
+/// offset in milliseconds; without a preceding g51 their time stays unknown.
 pub fn parse_points(objects: &[u8]) -> (Vec<Dnp3PointValue>, Option<ParseIssue>) {
     let parsed = parse_object_blocks(objects, true);
-    let points = parsed.blocks.iter().flat_map(ObjectBlock::points).collect();
+    let mut points = Vec::new();
+    let mut cto: Option<u64> = None;
+    for block in &parsed.blocks {
+        if block.group == 51 && block.count >= 1 && block.prefix == 0 {
+            cto = time48(block.body);
+            continue;
+        }
+        let mut block_points = block.points();
+        if matches!((block.group, block.variation), (2 | 4, 3))
+            && let Some(base) = cto
+            && block_points.len() == block.count as usize
+        {
+            let stride = block.prefix + 3;
+            for (i, point) in block_points.iter_mut().enumerate() {
+                let object = &block.body[i * stride + block.prefix..(i + 1) * stride];
+                let offset = u64::from(u16::from_le_bytes([object[1], object[2]]));
+                point.time = Some(base + offset);
+            }
+        }
+        points.append(&mut block_points);
+    }
     (points, parsed.issue)
 }
 
@@ -638,6 +719,56 @@ mod tests {
         let (points, issue) = parse_points(&data);
         assert_eq!(points.len(), 1);
         assert!(issue.unwrap().to_string().contains("g99v9"));
+    }
+
+    #[test]
+    fn relative_time_events_take_the_preceding_common_time_of_occurrence() {
+        let base: u64 = 1_700_000_000_000;
+        let mut data = vec![51, 1, 0x07, 1];
+        data.extend_from_slice(&base.to_le_bytes()[..6]);
+        // g2v3, two events with 1-byte index prefix: index 4 at +5 ms (on), index 9 at +300 ms.
+        data.extend_from_slice(&[2, 3, 0x17, 2, 4, 0x81]);
+        data.extend_from_slice(&5u16.to_le_bytes());
+        data.extend_from_slice(&[9, 0x01]);
+        data.extend_from_slice(&300u16.to_le_bytes());
+        let (points, issue) = parse_points(&data);
+        assert_eq!(issue, None);
+        assert_eq!(points.len(), 2);
+        assert_eq!((points[0].index, points[0].value, points[0].time), (4, 1.0, Some(base + 5)));
+        assert_eq!((points[1].index, points[1].value, points[1].time), (9, 0.0, Some(base + 300)));
+        // Without a g51 before them the time is unknown.
+        let (points, _) = parse_points(&data[10..]);
+        assert_eq!(points[0].time, None);
+    }
+
+    #[test]
+    fn objects_that_carry_no_points_are_sized_so_parsing_goes_on() {
+        let mut data = Vec::new();
+        // g34v1 deadband for index 0 (uint16), g43v1 analog output command event, g102v1, g110v3.
+        data.extend_from_slice(&[34, 1, 0x00, 0, 0, 10, 0]);
+        data.extend_from_slice(&[43, 1, 0x17, 1, 2, 0, 1, 0, 0, 0]);
+        data.extend_from_slice(&[102, 1, 0x00, 0, 0, 7]);
+        data.extend_from_slice(&[110, 3, 0x00, 0, 0, b'a', b'b', b'c']);
+        data.extend_from_slice(&[13, 2, 0x17, 1, 1, 0x81, 0, 0, 0, 0, 0, 0]);
+        // ... and the analog input after them is still read.
+        data.extend_from_slice(&[30, 2, 0x00, 5, 5, 0x01, 42, 0]);
+        let (points, issue) = parse_points(&data);
+        assert_eq!(issue, None);
+        assert_eq!(points.len(), 1);
+        assert_eq!((points[0].group, points[0].index, points[0].value), (30, 5, 42.0));
+    }
+
+    #[test]
+    fn flag_names_depend_on_the_group() {
+        assert!(flag_names(30, flag::ONLINE).is_empty());
+        assert_eq!(flag_names(30, 0), ["OFFLINE"]);
+        assert_eq!(flag_names(30, flag::ONLINE | flag::BIT5), ["OVER_RANGE"]);
+        assert_eq!(flag_names(20, flag::ONLINE | flag::BIT5), ["ROLLOVER"]);
+        assert_eq!(flag_names(1, flag::ONLINE | flag::BIT5 | flag::STATE), ["CHATTER_FILTER"]);
+        assert_eq!(
+            flag_names(1, flag::COMM_LOST | flag::LOCAL_FORCED),
+            ["OFFLINE", "COMM_LOST", "LOCAL_FORCED"]
+        );
     }
 
     #[test]

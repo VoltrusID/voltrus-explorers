@@ -193,6 +193,134 @@ impl Iin {
     }
 }
 
+impl Iin {
+    /// Names of the indications that are set, IIN1 then IIN2 (for example `NEED_TIME`,
+    /// `EVENT_BUFFER_OVERFLOW`).
+    pub fn names(&self) -> Vec<&'static str> {
+        [
+            (self.all_stations, "ALL_STATIONS"),
+            (self.class_1_events, "CLASS_1_EVENTS"),
+            (self.class_2_events, "CLASS_2_EVENTS"),
+            (self.class_3_events, "CLASS_3_EVENTS"),
+            (self.need_time, "NEED_TIME"),
+            (self.local_control, "LOCAL_CONTROL"),
+            (self.device_trouble, "DEVICE_TROUBLE"),
+            (self.device_restart, "DEVICE_RESTART"),
+            (self.no_func_code_support, "NO_FUNC_CODE_SUPPORT"),
+            (self.object_unknown, "OBJECT_UNKNOWN"),
+            (self.parameter_error, "PARAMETER_ERROR"),
+            (self.event_buffer_overflow, "EVENT_BUFFER_OVERFLOW"),
+            (self.already_executing, "ALREADY_EXECUTING"),
+            (self.config_corrupt, "CONFIG_CORRUPT"),
+        ]
+        .into_iter()
+        .filter_map(|(set, name)| set.then_some(name))
+        .collect()
+    }
+}
+
+/// Name of an application function code, as engineers write it.
+pub fn function_name(code: u8) -> &'static str {
+    match code {
+        0x00 => "CONFIRM",
+        0x01 => "READ",
+        0x02 => "WRITE",
+        0x03 => "SELECT",
+        0x04 => "OPERATE",
+        0x05 => "DIRECT_OPERATE",
+        0x06 => "DIRECT_OPERATE_NR",
+        0x07 => "IMMED_FREEZE",
+        0x08 => "IMMED_FREEZE_NR",
+        0x09 => "FREEZE_CLEAR",
+        0x0A => "FREEZE_CLEAR_NR",
+        0x0B => "FREEZE_AT_TIME",
+        0x0C => "FREEZE_AT_TIME_NR",
+        0x0D => "COLD_RESTART",
+        0x0E => "WARM_RESTART",
+        0x0F => "INITIALIZE_DATA",
+        0x10 => "INITIALIZE_APPL",
+        0x11 => "START_APPL",
+        0x12 => "STOP_APPL",
+        0x13 => "SAVE_CONFIG",
+        0x14 => "ENABLE_UNSOLICITED",
+        0x15 => "DISABLE_UNSOLICITED",
+        0x16 => "ASSIGN_CLASS",
+        0x17 => "DELAY_MEASURE",
+        0x18 => "RECORD_CURRENT_TIME",
+        0x19 => "OPEN_FILE",
+        0x1A => "CLOSE_FILE",
+        0x1B => "DELETE_FILE",
+        0x1C => "GET_FILE_INFO",
+        0x1D => "AUTHENTICATE_FILE",
+        0x1E => "ABORT_FILE",
+        0x1F => "ACTIVATE_CONFIG",
+        0x20 => "AUTHENTICATE_REQ",
+        0x21 => "AUTH_REQ_NO_ACK",
+        0x81 => "RESPONSE",
+        0x82 => "UNSOLICITED_RESPONSE",
+        0x83 => "AUTHENTICATE_RESP",
+        _ => "UNKNOWN",
+    }
+}
+
+/// One line describing an application fragment: function, sequence, the FIR/FIN/CON/UNS bits,
+/// the IIN of a response, and each object header with its qualifier and object count, for example
+/// `RESPONSE seq 3 FIR FIN CON | IIN CLASS_1_EVENTS | g32v7 q0x28 x2, g30v5 q0x01 x4`.
+pub fn describe_asdu(asdu: &[u8]) -> String {
+    if asdu.len() < 2 {
+        return format!("fragment of {} octets (too short)", asdu.len());
+    }
+    let control = AppControl::from_byte(asdu[0]);
+    let func = asdu[1];
+    let mut out = format!("{} seq {}", function_name(func), control.seq);
+    for (set, name) in [(control.fir, "FIR"), (control.fin, "FIN"), (control.con, "CON"), (control.uns, "UNS")] {
+        if set {
+            out.push(' ');
+            out.push_str(name);
+        }
+    }
+    let response = func >= 0x81;
+    let objects = if response {
+        if asdu.len() < 4 {
+            return out;
+        }
+        let names = Iin::from_bytes(asdu[2], asdu[3]).names();
+        if !names.is_empty() {
+            out.push_str(" | IIN ");
+            out.push_str(&names.join(" "));
+        }
+        &asdu[4..]
+    } else {
+        &asdu[2..]
+    };
+    if objects.is_empty() {
+        return out;
+    }
+    // Requests other than WRITE and controls carry headers only.
+    let has_data = response || matches!(func, 0x02..=0x06);
+    let parsed = crate::objects::parse_object_blocks(objects, has_data);
+    let headers: Vec<String> = parsed
+        .blocks
+        .iter()
+        .map(|b| {
+            if b.qualifier == 0x06 {
+                format!("g{}v{} all", b.group, b.variation)
+            } else {
+                format!("g{}v{} q{:#04x} x{}", b.group, b.variation, b.qualifier, b.count)
+            }
+        })
+        .collect();
+    out.push_str(" | ");
+    out.push_str(&headers.join(", "));
+    if let Some(issue) = parsed.issue {
+        if !headers.is_empty() {
+            out.push_str(", ");
+        }
+        out.push_str(&format!("({issue})"));
+    }
+    out
+}
+
 /// Parsed application header of a request or a response.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AsduHeader {
@@ -341,6 +469,26 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn describe_asdu_names_function_bits_iin_and_objects() {
+        let read = build_integrity_poll_request(3);
+        let text = describe_asdu(&read);
+        assert!(text.starts_with("READ seq 3 FIR FIN"), "{text}");
+        assert!(text.contains("g60v2 all") && text.contains("g60v1 all"), "{text}");
+        let iin = Iin { class_1_events: true, event_buffer_overflow: true, ..Iin::default() };
+        let control = AppControl { fir: true, fin: true, con: true, uns: false, seq: 3 };
+        let mut objects = vec![32, 7, 0x28, 1, 0, 4, 0, 0x01];
+        objects.extend_from_slice(&[0; 4]);
+        objects.extend_from_slice(&[0; 6]);
+        let response = build_response_fragment(control, &iin, &objects);
+        assert_eq!(
+            describe_asdu(&response),
+            "RESPONSE seq 3 FIR FIN CON | IIN CLASS_1_EVENTS EVENT_BUFFER_OVERFLOW | g32v7 q0x28 x1"
+        );
+        assert_eq!(describe_asdu(&[0xC0, 0x00]), "CONFIRM seq 0 FIR FIN");
+        assert!(describe_asdu(&[0xC0]).contains("too short"));
+    }
 
     #[test]
     fn app_control_bits() {
