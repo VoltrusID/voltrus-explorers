@@ -445,3 +445,30 @@ async fn an_event_burst_reaches_the_master_whole() {
     }
     assert_eq!(spontaneous, 300, "through the k window, nothing lost");
 }
+
+#[tokio::test]
+async fn a_guarded_command_stops_before_the_execute_when_the_guard_says_no() {
+    let (_station, master, _events) = start(station_config(), SessionConfig::default()).await;
+    let cmd = CommandRequest {
+        ca: 1,
+        ioa: 2001,
+        command: CommandKind::Double { on: true },
+        mode: CommandMode::SelectExecute,
+        time_tag: false,
+        qu: 0,
+        actcon_timeout_ms: 2_000,
+        actterm_timeout_ms: 2_000,
+    };
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    // Allowed for the select, refused for the execute (as a node demoted in between).
+    let outcome = master
+        .command_guarded(&cmd, &|| {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 1
+        })
+        .await;
+    assert!(!outcome.ok);
+    assert_eq!(outcome.steps.len(), 1, "select only");
+    assert!(outcome.error.unwrap().contains("execute not sent"));
+    let outcome = master.command_guarded(&cmd, &|| false).await;
+    assert!(outcome.steps.is_empty());
+}

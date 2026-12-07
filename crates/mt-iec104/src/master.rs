@@ -569,12 +569,27 @@ impl Master {
     /// termination. "ok" means the station confirmed and terminated it; whether the equipment
     /// moved shows in the monitored point, which the caller watches.
     pub async fn command(&self, req: &CommandRequest) -> CommandOutcome {
+        self.command_guarded(req, &|| true).await
+    }
+
+    /// [`Self::command`], asking `may_send` before the select and again before the execute: a
+    /// caller that may lose the right to command (the passive node of a redundant pair) stops
+    /// there, and the station's selection times out by itself.
+    pub async fn command_guarded(
+        &self,
+        req: &CommandRequest,
+        may_send: &(dyn Fn() -> bool + Sync),
+    ) -> CommandOutcome {
+        const REFUSED: &str = "not allowed to send commands now";
         let mut steps = Vec::new();
         let fail = |steps: Vec<CommandStep>, error: String| CommandOutcome {
             steps,
             ok: false,
             error: Some(error),
         };
+        if !may_send() {
+            return fail(steps, REFUSED.into());
+        }
         if req.mode == CommandMode::SelectExecute {
             match self.command_phase(req, CommandPhase::Select).await {
                 Err(e) => return fail(steps, e.to_string()),
@@ -588,6 +603,9 @@ impl Master {
                 }
                 Ok(step) => steps.push(step),
             }
+        }
+        if !may_send() {
+            return fail(steps, format!("selected, but {REFUSED}: execute not sent"));
         }
         // Register for the termination before the execute goes out.
         let term = if req.actterm_timeout_ms > 0 {
