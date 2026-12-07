@@ -723,6 +723,113 @@ fn the_new_simulator_menu_fits_the_smallest_window(cx: &mut TestAppContext) {
     assert!(menu.top() >= gpui::px(0.0));
 }
 
+/// A toast for a long connection name in the smallest window: inside the
+/// window and above the status bar, at most 420 wide, its text wrapped
+/// inside it (two or three lines) and the name shortened in the middle.
+/// A message too long for three lines is cut, not drawn past the border.
+#[gpui::test]
+fn a_long_toast_fits_the_smallest_window(cx: &mut TestAppContext) {
+    let (model, cx) = open(cx);
+    let (width, height) = (gpui::px(960.0), gpui::px(600.0));
+    cx.simulate_resize(gpui::size(width, height));
+    demo(&model, "toast-long", cx);
+    let check = |cx: &mut VisualTestContext, lines: f32| {
+        let toast = bounds(cx, "toast".into());
+        let text = bounds(cx, "toast-message".into());
+        let status_top = height - vt_ui::theme::STATUS_BAR_HEIGHT;
+        assert!(
+            toast.left() >= gpui::px(0.0),
+            "toast starts at {:?}",
+            toast.left()
+        );
+        assert!(toast.right() <= width, "toast ends at {:?}", toast.right());
+        assert!(toast.top() >= gpui::px(0.0));
+        assert!(
+            toast.bottom() <= status_top,
+            "toast covers the status bar: {toast:?}"
+        );
+        assert!(
+            toast.size.width <= gpui::px(420.0),
+            "toast is {:?} wide",
+            toast.size.width
+        );
+        assert!(
+            text.left() >= toast.left() && text.right() <= toast.right(),
+            "{text:?} in {toast:?}"
+        );
+        assert!(
+            text.top() >= toast.top() && text.bottom() <= toast.bottom(),
+            "{text:?} in {toast:?}"
+        );
+        // Wrapped, not on one clipped line; never more than three lines.
+        assert!(
+            text.size.height <= gpui::px(18.0 * 3.0 + 0.5),
+            "text is {:?} high",
+            text.size.height
+        );
+        assert!(
+            text.size.height >= gpui::px(18.0 * lines - 0.5),
+            "text is {:?} high",
+            text.size.height
+        );
+        toast
+    };
+    let toast = check(cx, 1.0);
+    let action = bounds(cx, "toast-action".into());
+    assert!(
+        toast.contains(&action.center()),
+        "the Connect button is in the toast"
+    );
+    let shown = model.read_with(cx, |model, _| {
+        model.toast.as_ref().map(|toast| toast.message.to_string())
+    });
+    let shown = shown.expect("a toast");
+    assert!(
+        !shown.contains("Press"),
+        "the button replaces the wording: {shown}"
+    );
+
+    let long = format!(
+        "The licence server no longer accepts the licence key on “{}”, so it was removed. \
+         Activate it again, or write to support@voltrus.id. {}",
+        crate::demo::TOAST_LONG_NAME,
+        "This sentence only makes the message longer than three lines of the toast. ".repeat(4)
+    );
+    model.update(cx, |model, cx| model.show_toast(long, true, cx));
+    check(cx, 3.0);
+}
+
+/// A toast's button does what it says: Connect starts the added connection
+/// and closes the toast.
+#[gpui::test]
+fn the_toast_button_connects(cx: &mut TestAppContext) {
+    let (model, cx) = open(cx);
+    demo(&model, "toast-long", cx);
+    let added = model.read_with(cx, |model, _| {
+        model
+            .workspace
+            .connections
+            .iter()
+            .find(|saved| saved.name == crate::demo::TOAST_LONG_NAME)
+            .map(|saved| saved.id)
+            .expect("the long-named connection")
+    });
+    assert!(!model.read_with(cx, |model, _| model.is_running(added)));
+    click(cx, "toast-action".into());
+    assert!(
+        model.read_with(cx, |model, _| model.toast.is_none()),
+        "the toast closes"
+    );
+    wait(cx, "the added connection connects", |cx| {
+        model.read_with(cx, |model, _| {
+            model
+                .live
+                .get(&added)
+                .is_some_and(|live| live.state == SessionState::Connected)
+        })
+    });
+}
+
 fn demo(model: &Entity<AppModel>, scenario: &str, cx: &mut VisualTestContext) {
     let scenario = crate::demo::Scenario::parse(scenario).expect("a scenario");
     cx.update(|window, cx| {

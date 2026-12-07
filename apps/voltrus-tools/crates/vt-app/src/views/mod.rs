@@ -40,6 +40,7 @@ mod splits;
 pub mod status_bar;
 pub mod tabs;
 mod terminal;
+mod toast;
 mod traffic;
 mod trend;
 mod welcome;
@@ -277,40 +278,7 @@ impl Render for AppModel {
             .child(confirm::render(self, cx))
             // Above every overlay: a refused command can come from any of them.
             .child(licence::render(self, cx))
-            .when_some(self.toast.as_ref(), |this, toast| {
-                let color = if toast.error {
-                    theme.danger
-                } else {
-                    theme.success
-                };
-                this.child(
-                    div()
-                        .absolute()
-                        .bottom(px(40.0))
-                        .right(SPACE_7)
-                        .max_w(px(420.0))
-                        .flex()
-                        .items_start()
-                        .gap(SPACE_4)
-                        .px(SPACE_6)
-                        .py(SPACE_5)
-                        .rounded(RADIUS_LG)
-                        .bg(theme.elevated)
-                        .border_1()
-                        .border_color(color.alpha(0.4))
-                        .shadow(theme.shadow(Elevation::Popover))
-                        .child(vt_ui::icon(
-                            if toast.error {
-                                Icon::CircleAlert
-                            } else {
-                                Icon::CircleCheck
-                            },
-                            ICON_LG,
-                            color,
-                        ))
-                        .child(div().text_size(FONT_BODY).child(toast.message.clone())),
-                )
-            })
+            .child(toast::render(self, window, cx))
     }
 }
 

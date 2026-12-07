@@ -21,7 +21,7 @@ use vt_app_core::links::{self, Route};
 
 use super::AppModel;
 use super::editor::{Editor, EditorKind};
-use super::{Overlay, licence};
+use super::{Overlay, ToastAction, licence};
 
 type Queue = (
     async_channel::Sender<String>,
@@ -203,22 +203,25 @@ impl AppModel {
             .iter()
             .find(|connection| connection.spec == spec)
             .map(|connection| (connection.id, connection.name.clone()));
-        let message = match existing {
+        let (message, id) = match existing {
             Some((id, saved)) => {
                 self.open_connection(id, cx);
-                format!("“{saved}” was already saved; it is open.")
+                (format!("“{saved}” was already saved; it is open."), id)
             }
             None => {
                 let id = self.workspace.add_connection(name, spec);
                 self.open_connection(id, cx);
-                // The name is in the sidebar and the tab: the toast stays short.
-                match from {
-                    Some(from) => format!("Added from {from}. Press Connect when ready."),
-                    None => "Added. Press Connect when ready.".to_owned(),
-                }
+                // The name is in the sidebar and the tab: the toast stays
+                // short, and its button connects.
+                let message = match from {
+                    Some(from) => format!("Added from {from}."),
+                    None => "Added.".to_owned(),
+                };
+                (message, id)
             }
         };
-        self.show_toast(message, false, cx);
+        let action = (!self.is_running(id)).then_some(ToastAction::Connect(id));
+        self.show_toast_with(message, false, action, cx);
     }
 }
 
