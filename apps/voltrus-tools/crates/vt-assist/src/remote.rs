@@ -305,7 +305,12 @@ pub fn proposal_from_extract(
     });
     if dropped > 0 {
         proposal.notes.push(format!(
-            "{dropped} rows were left out because their quoted text wasn't on the page they named"
+            "{} left out because the quoted text wasn't on the page named",
+            if dropped == 1 {
+                "1 row was".to_owned()
+            } else {
+                format!("{dropped} rows were")
+            }
         ));
     }
     if !extract.unreadable_pages.is_empty() {
