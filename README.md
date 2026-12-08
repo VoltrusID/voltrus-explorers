@@ -1,26 +1,33 @@
 # Voltrus Explorers
 
-Open-source industrial protocol tools for macOS, built with Tauri v2 (Rust + React).
+Voltrus Explorers are open-source macOS apps by [Voltrus](https://voltrus.id/explorers/) for industrial protocols:
+Modbus, BACnet, DNP3, EtherNet/IP, S7, OPC UA, MQTT, CAN, EtherCAT, SECS/GEM and more. Each Mac app covers one
+protocol and is built with Tauri v2 (Rust + React). [Voltrus Tools](https://voltrus.id/voltrus-tools/)
+([`apps/voltrus-tools`](apps/voltrus-tools)) is the native macOS app that puts the main protocols in one window.
+
+Product pages: [voltrus.id/explorers](https://voltrus.id/explorers/) (the single-protocol apps) and
+[voltrus.id/voltrus-tools](https://voltrus.id/voltrus-tools/) (the main protocols in one app).
 
 | App | What it does | Get it |
 | --- | --- | --- |
-| **BACnet Explorer** | Discover BACnet/IP devices, browse objects, read/write properties, COV, trend logs, schedules, device simulator | [Mac App Store](https://apps.apple.com/app/id6789600440) |
-| **Modbus Poll** | Modbus TCP/RTU master and slave simulator, register templates, trends, CSV logs (macOS, iOS and Windows) | [App Store](https://apps.apple.com/app/id6767509445) · Windows: [GitHub Releases](https://github.com/VoltrusID/voltrus-explorers/releases) ([voltrus.id](https://voltrus.id/modbus-poll/windows/)) |
-| **DNP3 Explorer** | DNP3 master (connect to outstations, poll and read points, class scans, device controls) and outstation simulator with device templates | [Mac App Store](https://apps.apple.com/us/app/id6800181619?mt=12) |
-| **IEC 104 Explorer** | IEC 60870-5-104 master (interrogation, read, commands with select and execute, every frame decoded, k/w windows and t1-t3 timers shown) and controlled station simulator with templates and fault injection | Not released yet: build from source |
-| **S7 Explorer** | Connect to S7-compatible PLCs (S7-300/400/1200/1500) over Ethernet: read and write tags, diagnostics, block manager, trends, S7 simulator | Free download ([DMG](https://dl-s7-explorer.voltrus.id/latest) · [voltrus.id](https://voltrus.id/s7-explorer/)); Pro by licence key, USD 29.99 ([buy in the console](https://console.voltrus.id/checkout/p/2d0fb063-5268-4a94-a22c-d0e0e5e5f193)) |
-| **BLE Inspector** | Scan Bluetooth Low Energy devices, connect, browse GATT services and characteristics, read and write values, notifications. Pro adds notify plots, value decoding, RSSI chart, write presets and macros, several notifications and devices at once, and log export | Free download ([DMG](https://dl-ble-inspector.voltrus.id/latest) · [voltrus.id](https://voltrus.id/ble-inspector/)); Pro by licence key ([buy in the console](https://console.voltrus.id/checkout?product=ble-inspector)) |
-| **EtherNet/IP Explorer** | Discover EtherNet/IP devices, browse CIP tags and objects, read tags and attributes, EDS import, implicit I/O, packet log, PLC simulator | [Mac App Store](https://apps.apple.com/us/app/id6800181315?mt=12) |
-| **Serial Monitor** | RS232/RS485 serial terminal: open a port, send and receive in HEX or ASCII, line view with live traffic table, frame simulation. Pro adds log export, send macros, repeat-send and saved profiles | Free download ([DMG](https://dl-serial-monitor.voltrus.id/latest) · [voltrus.id](https://voltrus.id/serial-terminal/)); Pro by licence key ([buy in the console](https://console.voltrus.id/checkout?product=serial-terminal)) |
-| **NATS Explorer** | NATS client (subscribe, publish, request/reply) with an embedded server, JetStream, KV and object stores, protobuf decoding | Free download ([DMG](https://dl-nats-explorer.voltrus.id/latest) · [voltrus.id](https://voltrus.id/nats-explorer/)); Pro by licence key, USD 29.99 ([buy in the console](https://console.voltrus.id/checkout/p/b5bea778-4f94-40cf-8bde-e3d6e5618d0c)) |
-| **MQTT Explorer** | MQTT client with topic table, tree and history, plus an embedded test broker | Free download ([DMG](https://dl-mqtt-explorer.voltrus.id/latest) · [voltrus.id](https://voltrus.id/mqtt-explorer/)); Pro by licence key, USD 29.99 ([buy in the console](https://console.voltrus.id/checkout/p/ce586f76-0ca2-4714-b35f-b46407bc71a4)) |
-| **OPC UA Explorer** | Run a local OPC UA server with device templates, or connect to any OPC UA server to browse the address space, read values, subscribe, trend and write | Free download ([DMG](https://dl-opcua-explorer.voltrus.id/latest) · [voltrus.id](https://voltrus.id/opcua-explorer/)); Pro by licence key, USD 29.99 ([buy in the console](https://console.voltrus.id/checkout/p/857662be-6d8b-401b-90f6-7e14aaa19b4c)) |
-| **CNC Explorer** | Monitor CNC machines: MTConnect agents (device tree, live data, conditions, trends, assets) and FANUC controllers over FOCAS/Ethernet (status, axes, program, alarms, macro variables; Beta), with built-in MTConnect agent and CNC simulators | Free download ([DMG](https://dl-cnc-explorer.voltrus.id/latest) · [voltrus.id](https://voltrus.id/cnc-explorer/)); Pro by licence key, USD 39.99 one-time, one Mac ([buy in the console](https://console.voltrus.id/checkout/p/6f42df6e-6dd2-46f1-af23-72d2e074534c)) |
-| **SECS/GEM Explorer** | GEM host for semiconductor and electronics equipment over HSMS (establish communications, status variables, equipment constants, reports and events, alarms, remote commands, process programs, terminal, SML message log; Beta), with a built-in equipment simulator | Free download ([DMG](https://dl-secsgem-explorer.voltrus.id/latest)); Pro by licence key, USD 39.99 one-time, one Mac ([buy in the console](https://console.voltrus.id/checkout/p/a7bfae63-8d11-4e19-bae7-f7b1b41cade4)) |
-| **CAN Explorer** | CAN and CAN FD bus monitor through USB SLCAN adapters (CANable, CANUSB, USBtin) or Linux SocketCAN: per-ID monitor with rates and changing bytes, trace, DBC decoding, J1939, CANopen and OBD-II labels, send frames; built-in genset simulator on a virtual bus | Free download ([DMG](https://dl-can-explorer.voltrus.id/latest)); Pro by licence key, USD 39.99 one-time, one Mac ([buy in the console](https://console.voltrus.id/checkout/p/5c939561-9bf7-49f2-80f7-b99a82e212ca)) |
-| **Voltrus Logic Analyzer** | Logic analyzer for Cypress FX2 USB boards (the 24 MHz 8-channel Saleae-compatible boards): Modbus RTU on RS-485 with request/response pairing and timing, bit-level CAN (with DBC names, candump export and log comparison shared with CAN Explorer), SPI with MCP2515 decoding, I2C and UART, edge and pattern triggers, cursors, sigrok `.sr` import, with a built-in simulator. The FX2 hardware path is untested on real boards yet; see [its README](apps/logic-analyzer/README.md) | Free download ([DMG](https://dl-logic-analyzer.voltrus.id/latest)); Pro by licence key, USD 39.99 one-time, one Mac ([buy in the console](https://console.voltrus.id/checkout/p/3233bac5-95dd-4f7d-9186-06d45c6bfa2a)) |
-| **MC & FINS Explorer** | Mitsubishi MELSEC over MC protocol / SLMP (3E and 4E frames, binary or ASCII, TCP or UDP) and Omron over FINS/UDP and FINS/TCP: tag table of devices and memory areas (D, W, R, ZR, M, X, Y, B, SM, SD, timers and counters; DM, CIO, W, H, A, EM, T, C) with Bool, Int16/32, UInt16/32, Float32, BCD and hex, device monitor, CPU model and status, every frame in the comm log with its end code explained, remote RUN/STOP, built-in MC and FINS PLC simulator | Free download ([DMG](https://dl-mc-fins-explorer.voltrus.id/latest) · [voltrus.id](https://voltrus.id/mc-fins-explorer/)); Pro by licence key, USD 29.99 one-time, one Mac ([buy in the console](https://console.voltrus.id/checkout/p/14f440e3-f56c-4a6e-bccf-bb8567b92ab3)) |
-| **EtherCAT Explorer** | EtherCAT network explorer for commissioning and troubleshooting, from a Mac's wired Ethernet port: every device with identity, ESC, ports, DC, AL state and AL status code, SII EEPROM, ESC registers and error counters, the CoE object dictionary with names (SDO Information), PDO mapping and live process data; built-in simulated machine (EK1100 with EL1008/EL2008/EL3102/EL4102 terminals and two CiA 402 servo drives). Not on the App Store: the App Sandbox does not allow raw Ethernet | Free download ([DMG](https://dl-ethercat-explorer.voltrus.id/latest)); Pro by licence key, USD 39.99 one-time, one Mac ([buy in the console](https://console.voltrus.id/checkout/p/0e3a1912-178a-42ac-9d1c-23af2b1f0c22)) |
+| **Voltrus Tools** | Modbus, MQTT, OPC UA, BACnet, S7, EtherNet/IP, DNP3, CAN and more in one native window (Rust and GPUI), with simulators, live traffic and trends; see [its README](apps/voltrus-tools/README.md) | [Mac App Store](https://apps.apple.com/app/id6827042077) · [voltrus.id](https://voltrus.id/voltrus-tools/) |
+| **Voltrus BACnet IP Explorer** | Discover BACnet/IP devices, browse objects, read/write properties, COV, trend logs, schedules, device simulator | [Mac App Store](https://apps.apple.com/app/id6789600440) |
+| **Voltrus Modbus Poll** (App Store name: Voltrus Modbus Simulator) | Modbus TCP/RTU master and slave simulator, register templates, trends, CSV logs (macOS, iOS and Windows) | [App Store](https://apps.apple.com/app/id6767509445) · Windows: [GitHub Releases](https://github.com/VoltrusID/voltrus-explorers/releases) ([voltrus.id](https://voltrus.id/modbus-poll/windows/)) |
+| **Voltrus DNP3 Explorer** | DNP3 master (connect to outstations, poll and read points, class scans, device controls) and outstation simulator with device templates | [Mac App Store](https://apps.apple.com/us/app/id6800181619?mt=12) |
+| **Voltrus IEC 104 Explorer** | IEC 60870-5-104 master (interrogation, read, commands with select and execute, every frame decoded, k/w windows and t1-t3 timers shown) and controlled station simulator with templates and fault injection | Not released yet: build from source |
+| **Voltrus S7 Explorer** | Connect to S7-compatible PLCs (S7-300/400/1200/1500) over Ethernet: read and write tags, diagnostics, block manager, trends, S7 simulator | Free download ([DMG](https://dl-s7-explorer.voltrus.id/latest) · [voltrus.id](https://voltrus.id/s7-explorer/)); Pro by licence key ([buy in the console](https://console.voltrus.id/checkout/p/2d0fb063-5268-4a94-a22c-d0e0e5e5f193)) |
+| **Voltrus BLE Inspector** | Scan Bluetooth Low Energy devices, connect, browse GATT services and characteristics, read and write values, notifications. Pro adds notify plots, value decoding, RSSI chart, write presets and macros, several notifications and devices at once, and log export | Free download ([DMG](https://dl-ble-inspector.voltrus.id/latest) · [voltrus.id](https://voltrus.id/ble-inspector/)); Pro by licence key ([buy in the console](https://console.voltrus.id/checkout?product=ble-inspector)) |
+| **Voltrus EtherNet/IP Explorer** | Discover EtherNet/IP devices, browse CIP tags and objects, read tags and attributes, EDS import, implicit I/O, packet log, PLC simulator | [Mac App Store](https://apps.apple.com/us/app/id6800181315?mt=12) |
+| **Voltrus Serial Monitor** | RS232/RS485 serial terminal: open a port, send and receive in HEX or ASCII, line view with live traffic table, frame simulation. Pro adds log export, send macros, repeat-send and saved profiles | Free download ([DMG](https://dl-serial-monitor.voltrus.id/latest) · [voltrus.id](https://voltrus.id/serial-terminal/)); Pro by licence key ([buy in the console](https://console.voltrus.id/checkout?product=serial-terminal)) |
+| **Voltrus NATS Explorer** | NATS client (subscribe, publish, request/reply) with an embedded server, JetStream, KV and object stores, protobuf decoding | Free download ([DMG](https://dl-nats-explorer.voltrus.id/latest) · [voltrus.id](https://voltrus.id/nats-explorer/)); Pro by licence key ([buy in the console](https://console.voltrus.id/checkout/p/b5bea778-4f94-40cf-8bde-e3d6e5618d0c)) |
+| **Voltrus MQTT Explorer** | MQTT client with topic table, tree and history, plus an embedded test broker | Free download ([DMG](https://dl-mqtt-explorer.voltrus.id/latest) · [voltrus.id](https://voltrus.id/mqtt-explorer/)); Pro by licence key ([buy in the console](https://console.voltrus.id/checkout/p/ce586f76-0ca2-4714-b35f-b46407bc71a4)) |
+| **Voltrus OPC UA Explorer** | Run a local OPC UA server with device templates, or connect to any OPC UA server to browse the address space, read values, subscribe, trend and write | Free download ([DMG](https://dl-opcua-explorer.voltrus.id/latest) · [voltrus.id](https://voltrus.id/opcua-explorer/)); Pro by licence key ([buy in the console](https://console.voltrus.id/checkout/p/857662be-6d8b-401b-90f6-7e14aaa19b4c)) |
+| **Voltrus CNC Explorer** | Monitor CNC machines: MTConnect agents (device tree, live data, conditions, trends, assets) and FANUC controllers over FOCAS/Ethernet (status, axes, program, alarms, macro variables; Beta), with built-in MTConnect agent and CNC simulators | Free download ([DMG](https://dl-cnc-explorer.voltrus.id/latest) · [voltrus.id](https://voltrus.id/cnc-explorer/)); Pro by licence key, one-time, one Mac ([buy in the console](https://console.voltrus.id/checkout/p/6f42df6e-6dd2-46f1-af23-72d2e074534c)) |
+| **Voltrus SECS/GEM Explorer** | GEM host for semiconductor and electronics equipment over HSMS (establish communications, status variables, equipment constants, reports and events, alarms, remote commands, process programs, terminal, SML message log; Beta), with a built-in equipment simulator | Free download ([DMG](https://dl-secsgem-explorer.voltrus.id/latest)); Pro by licence key, one-time, one Mac ([buy in the console](https://console.voltrus.id/checkout/p/a7bfae63-8d11-4e19-bae7-f7b1b41cade4)) |
+| **Voltrus CAN Explorer** | CAN and CAN FD bus monitor through USB SLCAN adapters (CANable, CANUSB, USBtin) or Linux SocketCAN: per-ID monitor with rates and changing bytes, trace, DBC decoding, J1939, CANopen and OBD-II labels, send frames; built-in genset simulator on a virtual bus | Free download ([DMG](https://dl-can-explorer.voltrus.id/latest)); Pro by licence key, one-time, one Mac ([buy in the console](https://console.voltrus.id/checkout/p/5c939561-9bf7-49f2-80f7-b99a82e212ca)) |
+| **Voltrus Logic Analyzer** | Logic analyzer for Cypress FX2 USB boards (the 24 MHz 8-channel Saleae-compatible boards): Modbus RTU on RS-485 with request/response pairing and timing, bit-level CAN (with DBC names, candump export and log comparison shared with CAN Explorer), SPI with MCP2515 decoding, I2C and UART, edge and pattern triggers, cursors, sigrok `.sr` import, with a built-in simulator. The FX2 hardware path is untested on real boards yet; see [its README](apps/logic-analyzer/README.md) | Free download ([DMG](https://dl-logic-analyzer.voltrus.id/latest)); Pro by licence key, one-time, one Mac ([buy in the console](https://console.voltrus.id/checkout/p/3233bac5-95dd-4f7d-9186-06d45c6bfa2a)) |
+| **Voltrus MC & FINS Explorer** | Mitsubishi MELSEC over MC protocol / SLMP (3E and 4E frames, binary or ASCII, TCP or UDP) and Omron over FINS/UDP and FINS/TCP: tag table of devices and memory areas (D, W, R, ZR, M, X, Y, B, SM, SD, timers and counters; DM, CIO, W, H, A, EM, T, C) with Bool, Int16/32, UInt16/32, Float32, BCD and hex, device monitor, CPU model and status, every frame in the comm log with its end code explained, remote RUN/STOP, built-in MC and FINS PLC simulator | Free download ([DMG](https://dl-mc-fins-explorer.voltrus.id/latest) · [voltrus.id](https://voltrus.id/mc-fins-explorer/)); Pro by licence key, one-time, one Mac ([buy in the console](https://console.voltrus.id/checkout/p/14f440e3-f56c-4a6e-bccf-bb8567b92ab3)) |
+| **Voltrus EtherCAT Explorer** | EtherCAT network explorer for commissioning and troubleshooting, from a Mac's wired Ethernet port: every device with identity, ESC, ports, DC, AL state and AL status code, SII EEPROM, ESC registers and error counters, the CoE object dictionary with names (SDO Information), PDO mapping and live process data; built-in simulated machine (EK1100 with EL1008/EL2008/EL3102/EL4102 terminals and two CiA 402 servo drives). Not on the App Store: the App Sandbox does not allow raw Ethernet | Free download ([DMG](https://dl-ethercat-explorer.voltrus.id/latest)); Pro by licence key, one-time, one Mac ([buy in the console](https://console.voltrus.id/checkout/p/0e3a1912-178a-42ac-9d1c-23af2b1f0c22)) |
 
 ## Voltrus PLC
 
@@ -43,8 +50,8 @@ before its type check or tests.
 
 | | | |
 | --- | --- | --- |
-| **Modbus Poll** | **BACnet Explorer** | **DNP3 Explorer** |
-| ![Modbus Poll polling float32 holding registers of a power meter over Modbus TCP](docs/screenshots/modbus-poll.webp) | ![BACnet Explorer browsing an analog input's properties with a live trend of three points](docs/screenshots/bacnet-explorer.webp) | ![DNP3 Explorer polling voltage, current and energy points from an outstation](docs/screenshots/dnp3-explorer.webp) |
+| **Voltrus Modbus Poll** | **Voltrus BACnet IP Explorer** | **Voltrus DNP3 Explorer** |
+| ![Voltrus Modbus Poll polling float32 holding registers of a power meter over Modbus TCP](docs/screenshots/modbus-poll.webp) | ![BACnet Explorer browsing an analog input's properties with a live trend of three points](docs/screenshots/bacnet-explorer.webp) | ![DNP3 Explorer polling voltage, current and energy points from an outstation](docs/screenshots/dnp3-explorer.webp) |
 | **S7 Explorer** | **EtherNet/IP Explorer** | **MC & FINS Explorer** |
 | ![S7 Explorer reading live DB tags from an S7 PLC](docs/screenshots/s7-explorer.webp) | ![EtherNet/IP Explorer showing the tag list of a PLC with live values](docs/screenshots/enip-explorer.webp) | ![MC & FINS Explorer reading Mitsubishi D and M device tags from the built-in MC simulator](docs/screenshots/mc-fins-explorer.webp) |
 | **OPC UA Explorer** | **MQTT Explorer** | **NATS Explorer** |
@@ -57,9 +64,9 @@ before its type check or tests.
 The App Store versions are the same code, signed and kept up to date automatically; Pro features there are a
 one-time in-app purchase, which is the no-hassle way to get them and supports development. Builds from source
 (GPL-3.0) have every feature unlocked. Prebuilt Mac apps come from the Mac App Store or from
-[voltrus.id](https://voltrus.id), not from GitHub Releases: the only GitHub Releases are Modbus Poll for Windows.
+[voltrus.id](https://voltrus.id), not from GitHub Releases: the only GitHub Releases are Voltrus Modbus Poll for Windows.
 
-**Modbus Poll for Windows** (10 and 11, x64 and ARM64) is a direct download, not a Microsoft Store app: an installer
+**Voltrus Modbus Poll for Windows** (10 and 11, x64 and ARM64) is a direct download, not a Microsoft Store app: an installer
 and a portable zip on the `modbus-poll-windows-v<version>` GitHub Release, with `SHA256SUMS.txt`. The files are not
 code-signed, so Windows SmartScreen asks you to confirm the first run. It has the same free tier as the Mac app, and
 Pro unlocks with a licence key (Info, then Enter key) bought at [voltrus.id](https://voltrus.id/modbus-poll/windows/);
@@ -73,11 +80,9 @@ Pro is a licence key bought there, see [Serial Monitor](#serial-monitor), [BLE I
 
 ## Free and Pro (App Store and licence-key builds)
 
-The App Store builds of DNP3 Explorer and OPC UA Explorer are free to download; Pro is a one-time in-app purchase.
-People who bought DNP3 Explorer while it was paid (before 1.3.0) keep every feature. Builds from source have everything.
-
-Modbus Poll and BACnet Explorer are still paid on the App Store. Once they go free, the split below applies (it only
-takes effect when `free_since` is set in their `store.json`).
+The tables below list what the free tier and Pro include in each app. On the App Store, Pro is a one-time in-app
+purchase; the direct downloads take a licence key. The App Store listing and voltrus.id show each app's current
+price. Builds from source have everything.
 
 | Modbus Poll | |
 | --- | --- |
@@ -115,13 +120,11 @@ Siemens AG; it is not affiliated with or endorsed by Siemens.
 | Free | Discover devices and read their identity, connect, browse the full tag list, live polling of 10 tags (any other tag can be read once on demand), hex view, CIP object tree and browser (Get Attribute Single and All, list instances), EDS import, packet log viewer, communication log with CSV export, 1 saved tag watch list with CSV import |
 | Pro | Unlimited live tags, more than one saved tag watch list, tag watch list CSV export, write tags, trends for tag values, Set Attribute and any other CIP service, implicit I/O (ForwardOpen, cyclic data), custom response decoders, packet log CSV export, adapter mode (built-in EtherNet/IP server and PLC simulator with templates) |
 
-EtherNet/IP Explorer buyers from before 1.5.0 keep Pro without purchasing anything.
-
 ### CNC Explorer
 
 Free to download as a notarized DMG from [voltrus.id/cnc-explorer](https://voltrus.id/cnc-explorer/) or the
 [Voltrus Console](https://console.voltrus.id), no sign-in needed (direct link: `https://dl-cnc-explorer.voltrus.id/latest`).
-Pro is a one-time licence key (USD 39.99, no subscription, one Mac) bought through Polar in the console: open Info (or any Pro
+Pro is a one-time licence key (no subscription, one Mac) bought through Polar in the console: open Info (or any Pro
 prompt) in the app, choose Buy Pro, then paste the key and press Activate. The key is kept in the macOS Keychain and
 checked against the licence server at launch; without a connection Pro stays on, and it only locks when the server
 says the key is no longer valid. Remove key (Info) forgets it on this device. Builds from source have everything.
@@ -155,7 +158,7 @@ either.
 ### EtherCAT Explorer
 
 Free to download as a notarized DMG (direct link: `https://dl-ethercat-explorer.voltrus.id/latest`), no sign-in needed. Pro is a
-licence key, USD 39.99 one-time for one Mac, bought in the [Voltrus Console](https://console.voltrus.id/checkout/p/0e3a1912-178a-42ac-9d1c-23af2b1f0c22).
+licence key, one-time for one Mac, bought in the [Voltrus Console](https://console.voltrus.id/checkout/p/0e3a1912-178a-42ac-9d1c-23af2b1f0c22).
 It is a direct download only: EtherCAT frames are raw Ethernet (EtherType 0x88A4), which macOS
 gives through `/dev/bpf*`, and a sandboxed App Store app cannot open those. On a Mac, BPF is for administrators until
 access is granted; the app grants it once with an administrator password (until restart), or Wireshark's ChmodBPF
@@ -178,7 +181,7 @@ endorsed by Beckhoff or the EtherCAT Technology Group.
 ### CAN Explorer
 
 Free to download as a notarized DMG (direct link: `https://dl-can-explorer.voltrus.id/latest`), no sign-in needed. Pro is a
-one-time licence key (USD 39.99, one Mac) bought through Polar in the console, activated in Info like the other direct apps.
+one-time licence key (one Mac) bought through Polar in the console, activated in Info like the other direct apps.
 Builds from source have everything.
 
 | CAN Explorer | |
@@ -193,7 +196,7 @@ CANopen is a registered trademark of CAN in Automation e.V.; CAN Explorer is not
 ### MC & FINS Explorer
 
 Free to download as a notarized DMG (direct link: `https://dl-mc-fins-explorer.voltrus.id/latest`), no sign-in needed. Pro is a
-one-time licence key (USD 29.99, one Mac) bought through Polar in the console, activated in Info like the other direct apps.
+one-time licence key (one Mac) bought through Polar in the console, activated in Info like the other direct apps.
 Builds from source have everything.
 
 | MC & FINS Explorer | |
@@ -212,7 +215,7 @@ Corporation; OMRON, SYSMAC and FINS of OMRON Corporation. MC & FINS Explorer is 
 ### SECS/GEM Explorer
 
 Free to download as a notarized DMG (direct link: `https://dl-secsgem-explorer.voltrus.id/latest`), no sign-in needed.
-Pro is a one-time licence key (USD 39.99, no subscription, one Mac) bought through Polar in the console: open Info (or any Pro
+Pro is a one-time licence key (no subscription, one Mac) bought through Polar in the console: open Info (or any Pro
 prompt) in the app, choose Buy Pro, then paste the key and press Activate. The key is kept in the macOS Keychain and
 checked against the licence server at launch; without a connection Pro stays on, and it only locks when the server
 says the key is no longer valid. Remove key (Info) forgets it on this device. Builds from source have everything.
@@ -233,7 +236,7 @@ or certified by SEMI.
 
 Free to download as a notarized DMG from [voltrus.id/serial-terminal](https://voltrus.id/serial-terminal/) or the
 [Voltrus Console](https://console.voltrus.id), no sign-in needed (direct link: `https://dl-serial-monitor.voltrus.id/latest`).
-Pro is a one-time licence key (USD 4.99, no subscription) bought through Polar in the console: open Info (or any Pro
+Pro is a one-time licence key (no subscription) bought through Polar in the console: open Info (or any Pro
 prompt) in the app, choose Buy Pro, then paste the key and press Activate. The key is kept in the macOS Keychain and
 checked against the licence server at launch; without a connection Pro stays on, and it only locks when the server
 says the key is no longer valid. Remove key (Info) forgets it on this device. Builds from source have everything.
@@ -247,8 +250,8 @@ The virtual serial port (PTY, a Pro feature) is available in source builds and t
 
 ### NATS Explorer
 
-Free to download on the App Store; Pro is a one-time in-app purchase. People who bought the app while it was paid
-(before 1.2.0) keep every feature. NATS Explorer was never released as paid, so this applies to nobody yet.
+Free to download as a notarized DMG from [voltrus.id/nats-explorer](https://voltrus.id/nats-explorer/); Pro is a
+licence key bought in the [Voltrus Console](https://console.voltrus.id).
 
 | | |
 | --- | --- |
@@ -259,7 +262,7 @@ Free to download on the App Store; Pro is a one-time in-app purchase. People who
 
 Free to download as a notarized DMG from [voltrus.id/ble-inspector](https://voltrus.id/ble-inspector/) or the
 [Voltrus Console](https://console.voltrus.id), no sign-in needed (direct link: `https://dl-ble-inspector.voltrus.id/latest`).
-Pro is a one-time licence key (USD 4.99, no subscription) bought through Polar in the console: open Info (or any Pro
+Pro is a one-time licence key (no subscription) bought through Polar in the console: open Info (or any Pro
 prompt) in the app, choose Buy Pro, then paste the key and press Activate. The key is kept in the macOS Keychain and
 checked against the licence server at launch; without a connection Pro stays on, and it only locks when the server
 says the key is no longer valid. Remove key (Info) forgets it on this device. Builds from source have everything.
