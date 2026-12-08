@@ -1695,3 +1695,148 @@ fn settings_open_ai_plus(cx: &mut TestAppContext) {
     click(cx, "settings-ai-plus-open".into());
     assert_eq!(sheet(&model, cx), Some(Sheet::AiPlus));
 }
+
+/// The active tab is a folder tab: it stands on the strip's bottom edge, over
+/// the strip's line, so it joins the page below. The others stand on the same
+/// edge, and the line runs along the whole strip under them.
+#[gpui::test]
+fn the_active_tab_joins_the_page(cx: &mut TestAppContext) {
+    use vt_app_core::Axis;
+    use vt_protocol::{ModbusMasterSpec, SessionSpec};
+
+    let (model, cx) = open(cx);
+    let (first, second) = model.update(cx, |model, cx| {
+        let mut open = |name: &str| {
+            let connection = model
+                .workspace
+                .add_connection(name, SessionSpec::ModbusMaster(ModbusMasterSpec::default()));
+            model.open_connection(connection, cx);
+            model.workspace.active_tab.expect("a tab")
+        };
+        let first = open("Line 1 PLC");
+        let second = open("Boiler meter");
+        // Split panes share their tab's strip.
+        let third = model.workspace.add_connection(
+            "Line 2 PLC",
+            SessionSpec::ModbusMaster(ModbusMasterSpec::default()),
+        );
+        model
+            .workspace
+            .split(third, Axis::Horizontal, PaneView::Points);
+        model.select_tab(first, cx);
+        (first, second)
+    });
+
+    let strip = bounds(cx, "tab-strip-line".into());
+    let active = bounds(cx, format!("tab-{}", first.0));
+    let other = bounds(cx, format!("tab-{}", second.0));
+    assert_eq!(
+        active.bottom(),
+        strip.bottom(),
+        "the active tab reaches the strip's bottom edge"
+    );
+    assert!(
+        active.top() < strip.top(),
+        "and covers the line under it: {active:?} over {strip:?}"
+    );
+    assert_eq!(
+        other.bottom(),
+        strip.bottom(),
+        "the tabs share one baseline"
+    );
+    assert!(
+        strip.left() <= active.left() && strip.right() >= other.right(),
+        "the line runs along the whole strip"
+    );
+
+    // Selecting the other tab moves the roof.
+    click(cx, format!("tab-{}", second.0));
+    assert_eq!(
+        model.read_with(cx, |model, _| model.workspace.active_tab),
+        Some(second)
+    );
+}
+
+/// In a split tab, the panes without focus are dimmed and the focused one is
+/// not; no pane draws a focus line above its header. A click on a dimmed pane
+/// goes through the dimming and focuses it. A lone pane is never dimmed.
+#[gpui::test]
+fn the_unfocused_pane_of_a_split_is_dimmed(cx: &mut TestAppContext) {
+    use vt_app_core::Axis;
+    use vt_protocol::{ModbusMasterSpec, SessionSpec};
+
+    let dim = |pane: PaneId| format!("pane-dim-{}", pane.0);
+    let dimmed = |cx: &mut VisualTestContext, pane: PaneId| {
+        cx.run_until_parked();
+        let selector: &'static str = Box::leak(dim(pane).into_boxed_str());
+        cx.debug_bounds(selector).is_some()
+    };
+    let focused = |model: &Entity<AppModel>, cx: &VisualTestContext| {
+        model.read_with(cx, |model, _| {
+            model.workspace.active_tab().map(|tab| tab.focused)
+        })
+    };
+
+    let (model, cx) = open(cx);
+    let (lone, left) = model.update(cx, |model, cx| {
+        let mut open = |name: &str| {
+            let connection = model
+                .workspace
+                .add_connection(name, SessionSpec::ModbusMaster(ModbusMasterSpec::default()));
+            model.open_connection(connection, cx);
+            model.workspace.active_tab().expect("a tab").focused
+        };
+        (open("Boiler meter"), open("Line 1 PLC"))
+    });
+
+    // One pane: nothing dims it.
+    bounds(cx, format!("pane-{}", left.0));
+    assert!(!dimmed(cx, left), "a lone pane is not dimmed");
+
+    let right = model.update(cx, |model, cx| {
+        let connection = model.workspace.add_connection(
+            "Line 2 PLC",
+            SessionSpec::ModbusMaster(ModbusMasterSpec::default()),
+        );
+        let pane = model
+            .workspace
+            .split(connection, Axis::Horizontal, PaneView::Points)
+            .expect("the split");
+        cx.notify();
+        pane
+    });
+    assert_eq!(focused(&model, cx), Some(right), "the new pane has focus");
+    assert!(!dimmed(cx, right), "the focused pane is not dimmed");
+    assert!(dimmed(cx, left), "the other pane is");
+    let cover = bounds(cx, dim(left));
+    assert_eq!(
+        cover,
+        bounds(cx, format!("pane-{}", left.0)),
+        "over all of it"
+    );
+    assert!(!dimmed(cx, lone), "the other tab's pane is not touched");
+    for pane in [left, right] {
+        assert_eq!(
+            bounds(cx, format!("pane-header-{}", pane.0)).top(),
+            bounds(cx, format!("pane-{}", pane.0)).top(),
+            "no focus line above the header"
+        );
+    }
+
+    // A click near the dimmed pane's bottom corner, clear of its controls.
+    let corner = point(cover.left() + gpui::px(6.0), cover.bottom() - gpui::px(6.0));
+    cx.simulate_click(corner, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        focused(&model, cx),
+        Some(left),
+        "the click focuses the pane"
+    );
+    // gpui keeps a selector's last bounds after it goes, so the left pane's
+    // cover is checked on the model; the right one's is new on screen.
+    assert!(
+        !model.read_with(cx, |model, _| crate::views::pane::dimmed(model, left)),
+        "which is no longer dimmed"
+    );
+    assert!(dimmed(cx, right), "and the other one is");
+}

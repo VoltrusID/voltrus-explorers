@@ -77,13 +77,17 @@ fn session_action(running: bool, simulator: bool) -> (&'static str, Icon) {
     }
 }
 
-pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> AnyElement {
-    let theme = theme(cx).clone();
-    // The focused pane of a split tab carries an accent edge.
-    let highlight = model
+/// In a split tab, the panes without focus are dimmed. A lone pane never is.
+pub(crate) fn dimmed(model: &AppModel, pane_id: PaneId) -> bool {
+    model
         .workspace
         .tab_of(pane_id)
-        .is_some_and(|tab| tab.focused == pane_id && !matches!(tab.layout, Layout::Leaf(_)));
+        .is_some_and(|tab| tab.focused != pane_id && !matches!(tab.layout, Layout::Leaf(_)))
+}
+
+pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> AnyElement {
+    let theme = theme(cx).clone();
+    let dimmed = dimmed(model, pane_id);
     let scroll = model.pane_scroll(pane_id);
     let width = model
         .pane_widths
@@ -244,6 +248,7 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
         .px(SPACE_7)
         .border_b_1()
         .border_color(theme.border)
+        .debug_selector(move || format!("pane-header-{}", pane_id.0))
         .child(protocol_badge(
             super::protocol_icon(connection.spec.protocol()),
             theme.series(usize::try_from(connection_id.0).unwrap_or(0)),
@@ -455,9 +460,7 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
         .flex_col()
         .size_full()
         .bg(theme.bg)
-        .when(highlight, |this| {
-            this.border_t_2().border_color(theme.accent)
-        })
+        .debug_selector(move || format!("pane-{}", pane_id.0))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |model, _, _, cx| {
@@ -500,6 +503,17 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
             )
         })
         .child(div().flex_1().min_h_0().child(body))
+        // Last, so it covers the pane. It takes no mouse events: a click
+        // reaches the pane under it, which takes focus.
+        .when(dimmed, |this| {
+            this.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(theme.pane_dim)
+                    .debug_selector(move || format!("pane-dim-{}", pane_id.0)),
+            )
+        })
         .into_any_element()
 }
 

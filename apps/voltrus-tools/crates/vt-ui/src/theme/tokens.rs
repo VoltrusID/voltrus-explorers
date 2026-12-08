@@ -12,6 +12,13 @@ pub struct Theme {
     pub bg: Hsla,
     /// Sidebar and inspector: a step away from the content area.
     pub chrome: Hsla,
+    /// Behind the tab strip: a shade darker than `bg`, so the active tab,
+    /// drawn in `bg`, reads as the top of the page below it.
+    pub tab_strip: Hsla,
+    /// Laid over the panes of a split tab that do not have focus: the
+    /// strip's shade, translucent, so they recede and their values stay
+    /// readable.
+    pub pane_dim: Hsla,
     /// Cards, inputs and table headers.
     pub surface: Hsla,
     /// Menus, popovers and dialogs.
@@ -34,6 +41,9 @@ pub struct Theme {
     pub series: [Hsla; 6],
 }
 
+/// How strongly `pane_dim` covers an unfocused pane.
+pub const PANE_DIM: f32 = 0.3;
+
 const FALLBACK_BACKGROUND: u32 = 0x11_11_13;
 const FALLBACK_FOREGROUND: u32 = 0xe4_e4_e7;
 const FALLBACK_ACCENT: u32 = 0x22_c5_5e;
@@ -48,11 +58,17 @@ impl Theme {
         let on_bg = |alpha: f32| -> Hsla { blend(with_alpha(fg, alpha), bg) };
 
         let chrome = if dark { on_bg(0.03) } else { on_bg(0.025) };
+        let tab_strip = darker(bg.into(), if dark { 0.035 } else { 0.04 });
         Self {
             name: name.into(),
             dark,
             bg: bg.into(),
             chrome,
+            tab_strip,
+            pane_dim: Hsla {
+                a: PANE_DIM,
+                ..tab_strip
+            },
             surface: on_bg(if dark { 0.05 } else { 0.035 }),
             elevated: if dark {
                 on_bg(0.07)
@@ -120,6 +136,14 @@ fn with_alpha(color: Rgba, alpha: f32) -> Rgba {
     Rgba { a: alpha, ..color }
 }
 
+/// `color` with its lightness lowered by `amount` (0–1), hue kept.
+fn darker(color: Hsla, amount: f32) -> Hsla {
+    Hsla {
+        l: (color.l - amount).max(0.0),
+        ..color
+    }
+}
+
 /// Composite a translucent colour over an opaque one.
 fn blend(top: Rgba, bottom: Rgba) -> Hsla {
     let mix = |top_channel: f32, bottom_channel: f32| {
@@ -132,4 +156,73 @@ fn blend(top: Rgba, bottom: Rgba) -> Hsla {
         a: 1.0,
     }
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Hsla, Rgba};
+
+    use super::blend;
+    use crate::theme::{DEFAULT_DARK, DEFAULT_LIGHT, ThemeCatalog};
+
+    /// WCAG contrast ratio between two opaque colours.
+    fn contrast(a: Hsla, b: Hsla) -> f32 {
+        let relative = |color: Hsla| {
+            let color = Rgba::from(color);
+            let linear = |channel: f32| {
+                if channel <= 0.039_28 {
+                    channel / 12.92
+                } else {
+                    ((channel + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+        };
+        let (light, dark) = {
+            let (a, b) = (relative(a), relative(b));
+            if a > b { (a, b) } else { (b, a) }
+        };
+        (light + 0.05) / (dark + 0.05)
+    }
+
+    /// An unfocused pane is dimmed with `pane_dim`: it must recede, yet its
+    /// values (drawn in `fg`) must keep WCAG AA contrast for body text (4.5:1).
+    /// At 0.3 the house themes keep 7.6:1 (dark) and 6.3:1 (light).
+    #[test]
+    fn a_dimmed_pane_stays_readable() {
+        let catalog = ThemeCatalog::bundled();
+        for name in [DEFAULT_DARK, DEFAULT_LIGHT] {
+            let theme = catalog.get(name).expect("a house theme");
+            assert_eq!(theme.pane_dim.h, theme.tab_strip.h, "{name}");
+            assert!((0.2..=0.5).contains(&theme.pane_dim.a), "{name}");
+            let dim = Rgba::from(theme.pane_dim);
+            let page = blend(dim, theme.bg.into());
+            let value = blend(dim, theme.fg.into());
+            let dimmed = contrast(value, page);
+            let plain = contrast(theme.fg, theme.bg);
+            assert!(dimmed < plain, "{name}: dimming lowers the contrast");
+            assert!(
+                dimmed >= 4.5,
+                "{name}: dimmed values keep a 4.5:1 contrast, got {dimmed:.1}"
+            );
+        }
+    }
+
+    /// The active tab is drawn in `bg` on the strip: the strip must be a
+    /// shade darker in both house themes, with the same hue.
+    #[test]
+    fn the_tab_strip_is_a_shade_darker_than_the_page() {
+        let catalog = ThemeCatalog::bundled();
+        for name in [DEFAULT_DARK, DEFAULT_LIGHT] {
+            let theme = catalog.get(name).expect("a house theme");
+            let step = theme.bg.l - theme.tab_strip.l;
+            assert!(
+                (0.02..0.06).contains(&step),
+                "{name}: strip {:?} vs page {:?}",
+                theme.tab_strip,
+                theme.bg
+            );
+            assert_eq!(theme.tab_strip.h, theme.bg.h, "{name}");
+        }
+    }
 }
