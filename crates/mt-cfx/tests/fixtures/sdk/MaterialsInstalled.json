@@ -1,0 +1,44 @@
+{
+  "MessageName": "CFX.Production.Assembly.MaterialsInstalled",
+  "Version": "2.1",
+  "TimeStamp": "2026-12-08T11:25:18.4+07:00",
+  "UniqueID": "9a1d2c3b-4e5f-4a6b-8c7d-0e1f2a3b4c5d",
+  "Source": "SDK.LINE.PLACER",
+  "Target": null,
+  "RequestID": null,
+  "MessageBody": {
+    "$type": "CFX.Production.Assembly.MaterialsInstalled, CFX",
+    "TransactionId": "2e5c6b1a-7d0f-4c3e-8a9b-1c2d3e4f5a6b",
+    "InstalledMaterials": [
+      {
+        "UnitIdentifier": "PCB-00042-1",
+        "UnitPositionNumber": 1,
+        "QuantityInstalled": 24.0,
+        "QuantityNonInstalled": 1.0,
+        "Material": {
+          "UniqueIdentifier": "REEL-CAP-0402-100N-003",
+          "InternalPartNumber": "CAP-0402-100N",
+          "InternalPackageName": null,
+          "Quantity": 4976.0,
+          "LeadingMaterialPackage": null,
+          "BatchId": "LOT-2611",
+          "BatchMaterialPackage": null,
+          "GreyZone": 0.0
+        },
+        "CarrierLocation": null,
+        "InstalledComponents": [
+          {
+            "ReferenceDesignator": "C101",
+            "InstalledUnitIdentifier": "PCB-00042-1",
+            "InstallationTime": "2026-12-08T11:25:18.4+07:00",
+            "Stage": null,
+            "ElectricalTest": null,
+            "Tests": null
+          }
+        ],
+        "NonInstalledComponents": [],
+        "ReferencePartNumber": null
+      }
+    ]
+  }
+}

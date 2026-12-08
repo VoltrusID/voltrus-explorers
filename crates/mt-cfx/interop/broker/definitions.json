@@ -1,0 +1,24 @@
+{
+  "users": [
+    { "name": "cfx", "password": "cfx-interop", "tags": [] }
+  ],
+  "vhosts": [{ "name": "/" }],
+  "permissions": [
+    { "user": "cfx", "vhost": "/", "configure": ".*", "write": ".*", "read": ".*" }
+  ],
+  "exchanges": [
+    { "name": "cfx", "vhost": "/", "type": "topic", "durable": true, "auto_delete": false, "internal": false, "arguments": {} }
+  ],
+  "queues": [
+    { "name": "cfx.voltrus", "vhost": "/", "durable": true, "auto_delete": false, "arguments": { "x-queue-type": "classic" } },
+    { "name": "cfx.tls", "vhost": "/", "durable": true, "auto_delete": false, "arguments": { "x-queue-type": "classic" } },
+    { "name": "cfx.sdk", "vhost": "/", "durable": true, "auto_delete": false, "arguments": { "x-queue-type": "classic" } },
+    { "name": "cfx.performance", "vhost": "/", "durable": true, "auto_delete": false, "arguments": { "x-queue-type": "classic" } }
+  ],
+  "bindings": [
+    { "source": "cfx", "vhost": "/", "destination": "cfx.voltrus", "destination_type": "queue", "routing_key": "#", "arguments": {} },
+    { "source": "cfx", "vhost": "/", "destination": "cfx.tls", "destination_type": "queue", "routing_key": "#", "arguments": {} },
+    { "source": "cfx", "vhost": "/", "destination": "cfx.sdk", "destination_type": "queue", "routing_key": "#", "arguments": {} },
+    { "source": "cfx", "vhost": "/", "destination": "cfx.performance", "destination_type": "queue", "routing_key": "#.CFX.ResourcePerformance.#", "arguments": {} }
+  ]
+}

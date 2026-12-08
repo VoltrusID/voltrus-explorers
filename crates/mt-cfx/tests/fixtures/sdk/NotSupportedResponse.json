@@ -1,0 +1,17 @@
+{
+  "MessageName": "CFX.NotSupportedResponse",
+  "Version": "2.1",
+  "TimeStamp": "2026-12-08T11:25:18.4+07:00",
+  "UniqueID": "9a1d2c3b-4e5f-4a6b-8c7d-0e1f2a3b4c5d",
+  "Source": "SDK.LINE.PLACER",
+  "Target": "VOLTRUS.TOOLS",
+  "RequestID": "REQUEST-1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9",
+  "MessageBody": {
+    "$type": "CFX.NotSupportedResponse, CFX",
+    "RequestResult": {
+      "Result": "Failed",
+      "ResultCode": -1,
+      "Message": "Not supported"
+    }
+  }
+}

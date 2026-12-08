@@ -1,0 +1,82 @@
+{
+  "MessageName": "CFX.GetEndpointInformationResponse",
+  "Version": "2.1",
+  "TimeStamp": "2026-12-08T11:25:18.4+07:00",
+  "UniqueID": "9a1d2c3b-4e5f-4a6b-8c7d-0e1f2a3b4c5d",
+  "Source": "SDK.LINE.PLACER",
+  "Target": "VOLTRUS.TOOLS",
+  "RequestID": "REQUEST-1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9",
+  "MessageBody": {
+    "$type": "CFX.GetEndpointInformationResponse, CFX",
+    "Result": {
+      "Result": "Success",
+      "ResultCode": 0,
+      "Message": null
+    },
+    "EndpointInformation": {
+      "CFXHandle": "SDK.LINE.PLACER",
+      "CFXVersion": "2.1",
+      "RequestNetworkUri": "amqp://127.0.0.1:5673",
+      "RequestTargetAddress": "SDK.LINE.PLACER",
+      "UniqueIdentifier": "SDK-0001",
+      "FriendlyName": "SDK interop endpoint",
+      "Vendor": "IPC CFX SDK",
+      "ModelNumber": "INTEROP-1",
+      "SerialNumber": "SN-0001",
+      "SoftwareVersion": "2.1.1",
+      "FirmwareVersion": "1.0",
+      "OperatingSystem": 15,
+      "OperatingSystemPlatform": 2,
+      "OperatingSystemVersion": "22.04",
+      "Stages": [
+        {
+          "Stage": {
+            "StageSequence": 1,
+            "StageName": "Head 1",
+            "StageType": "Work"
+          }
+        }
+      ],
+      "NumberOfLanes": 2,
+      "HermesInformation": {
+        "Enabled": true,
+        "Version": "1.6"
+      },
+      "OperatingRequirements": {
+        "MinimumHumidity": 30.0,
+        "MaximumHumidity": 70.0,
+        "MinimumTemperature": 18.0,
+        "MaximumTemperature": 28.0
+      },
+      "SupportedTopics": [
+        {
+          "TopicName": "CFX.ResourcePerformance",
+          "TopicSupportType": "Publisher",
+          "SupportedMessages": [
+            "StationStateChanged",
+            "FaultOccurred"
+          ]
+        }
+      ],
+      "SupportedPCBDimensions": {
+        "MinimumLength": 50.0,
+        "MaximumLength": 510.0,
+        "MinimumWidth": 50.0,
+        "MaximumWidth": 460.0,
+        "MinimumHeight": 0.0,
+        "MaximumHeight": 0.0,
+        "MinimumWeight": 0.0,
+        "MaximumWeight": 0.0,
+        "MinimumThickness": 0.0,
+        "MaximumThickness": 4.0
+      },
+      "SleepStates": [
+        {
+          "SleepName": "Idle",
+          "PowerSaving": 0.35,
+          "WakeupTime": "00:00:15"
+        }
+      ]
+    }
+  }
+}
