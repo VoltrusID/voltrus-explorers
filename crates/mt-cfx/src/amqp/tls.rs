@@ -20,6 +20,9 @@ pub struct TlsOptions {
     pub server_name: Option<String>,
 }
 
+// ring, as the repository's other rustls users (mt-nats, mt-historian); newer rustls deprecates its default
+// provider only for lacking post-quantum key exchange.
+#[allow(deprecated)]
 fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }

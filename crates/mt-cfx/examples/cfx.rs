@@ -102,7 +102,7 @@ async fn serve(bind: &str, seconds: u64, credentials: Option<(&String, &String)>
             _ = tokio::time::sleep_until(deadline) => break,
             _ = tick.tick() => {
                 for envelope in line.tick(now_ms()) {
-                    endpoint.publish(envelope);
+                    endpoint.publish(&envelope);
                 }
             }
             Some(event) = events.recv() => match event {
@@ -126,7 +126,7 @@ async fn serve(bind: &str, seconds: u64, credentials: Option<(&String, &String)>
         }
     }
     for envelope in line.shutdown(now_ms()) {
-        endpoint.publish(envelope);
+        endpoint.publish(&envelope);
     }
     tokio::time::sleep(Duration::from_millis(300)).await;
     0

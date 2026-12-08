@@ -406,7 +406,7 @@ impl Line {
 
     fn emit(&mut self, index: usize, at_ms: i64, body: impl Into<Body>) -> Envelope {
         let mut envelope = Envelope::new(self.stations[index].handle.clone(), body)
-            .at(Timestamp::from_millis(at_ms));
+            .at(Timestamp::local_from_millis(at_ms));
         envelope.unique_id = self.rng.uuid();
         envelope
     }
@@ -660,7 +660,7 @@ impl Line {
                                     installed_components: Some(vec![InstalledComponent {
                                         reference_designator: Some((*designator).to_owned()),
                                         installed_unit_identifier: Some(format!("{}-1", job.board.serial)),
-                                        installation_time: Some(Timestamp::from_millis(at)),
+                                        installation_time: Some(Timestamp::local_from_millis(at)),
                                         stage: None,
                                         electrical_test: serde_json::Value::Null,
                                         tests: serde_json::Value::Null,
@@ -785,7 +785,7 @@ impl Line {
             access_type: AccessType::Local,
             description: Some(description.into()),
             description_translations: None,
-            occurred_at: Timestamp::from_millis(at),
+            occurred_at: Timestamp::local_from_millis(at),
             due_date_time: None,
         };
         out.push(self.emit(
@@ -899,7 +899,7 @@ impl Line {
             .into(),
         };
         let mut response =
-            Envelope::response(request, handle, body).at(Timestamp::from_millis(now_ms));
+            Envelope::response(request, handle, body).at(Timestamp::local_from_millis(now_ms));
         response.unique_id = self.rng.uuid();
         response
     }
@@ -976,6 +976,78 @@ impl Line {
                 wakeup_time: TimeSpan::from_millis(15_000),
             }]),
         }
+    }
+}
+
+/// A broken message, for showing what validation reports: the `n`-th of a few kinds, from `handle`, stamped
+/// `at_ms`. Returns its text, its MessageName and what is wrong with it.
+pub fn broken_message(n: u64, handle: &str, at_ms: i64) -> (String, &'static str, &'static str) {
+    let time = Timestamp::local_from_millis(at_ms).to_iso();
+    let id = uuid::Uuid::new_v4();
+    match n % 3 {
+        0 => (
+            serde_json::json!({
+                "MessageName": "CFX.ResourcePerformance.StationStateChanged",
+                "Version": "2.1",
+                "TimeStamp": time,
+                "UniqueID": id.to_string(),
+                "Source": handle,
+                "Target": null,
+                "RequestID": null,
+                "MessageBody": {
+                    "$type": "CFX.ResourcePerformance.StationStateChanged, CFX",
+                    "OldState": "1100",
+                    "OldStateDuration": "4.5 seconds",
+                    "NewState": "9999",
+                    "RelatedFault": null
+                }
+            })
+            .to_string(),
+            "CFX.ResourcePerformance.StationStateChanged",
+            "an undefined state code and a duration that is not hh:mm:ss",
+        ),
+        1 => (
+            serde_json::json!({
+                "MessageName": "CFX.ResourcePerformance.FaultOccurred",
+                "Version": "2.1",
+                "TimeStamp": time,
+                "UniqueID": id.to_string(),
+                "Source": handle,
+                "MessageBody": {
+                    "$type": "CFX.ResourcePerformance.FaultOccurred, CFX",
+                    "Fault": {
+                        "Cause": "MechanicalFailure",
+                        "Severity": "Critical",
+                        "FaultCode": "RF-HEAT-03",
+                        "FaultOccurrenceId": null,
+                        "Lane": "one",
+                        "OccurredAt": time
+                    }
+                }
+            })
+            .to_string(),
+            "CFX.ResourcePerformance.FaultOccurred",
+            "a severity CFX does not define, a null occurrence id and text in the lane",
+        ),
+        _ => (
+            serde_json::json!({
+                "MessageName": "CFX.Production.WorkCompleted",
+                "Version": "2.1",
+                "TimeStamp": Timestamp::local_from_millis(at_ms).0.naive_local().format("%Y-%m-%dT%H:%M:%S%.3f").to_string(),
+                "UniqueID": id.to_string(),
+                "Source": handle,
+                "MessageBody": {
+                    "$type": "CFX.Production.WorkStarted, CFX",
+                    "TransactionID": "not-a-guid",
+                    "Result": "Completed",
+                    "UnitCount": 3,
+                    "Units": []
+                }
+            })
+            .to_string(),
+            "CFX.Production.WorkCompleted",
+            "a $type that disagrees with the name, a bad transaction id, a wrong unit count and a time without its offset",
+        ),
     }
 }
 
@@ -1110,6 +1182,17 @@ mod tests {
             line.state(Machine::Reflow),
             ResourceState::UNSCHEDULED_REPAIR
         );
+    }
+
+    #[test]
+    fn broken_messages_are_errors_every_time() {
+        for n in 0..3 {
+            let (json, name, _) = broken_message(n, "LINE1.SMT.REFLOW01", 1_765_000_000_000);
+            let decoded = crate::decode(&json).remove(0);
+            assert!(!decoded.is_valid(), "{n}");
+            assert!(decoded.errors().count() >= 2, "{n}: {:?}", decoded.issues);
+            assert_eq!(decoded.message_name.as_deref(), Some(name));
+        }
     }
 
     #[test]

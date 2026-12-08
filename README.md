@@ -349,6 +349,7 @@ crates/focas-proto     FANUC FOCAS/Ethernet client, CNC simulator, probe and fra
 crates/mt-secsgem      SECS/GEM host and equipment simulator: HSMS, SECS-II, GEM (pure Rust, Beta)
 crates/mt-melsec       Mitsubishi MC protocol (SLMP) 3E/4E client and simulator, binary and ASCII, TCP and UDP
 crates/mt-fins         Omron FINS/UDP and FINS/TCP client and simulator
+crates/mt-cfx          IPC-CFX (IPC-2591): message types and field-level validation as the official SDK reads them, station state and OEE, SMT line simulator, AMQP 1.0 client and endpoint (plain/TLS); SDK interop in crates/mt-cfx/interop
 crates/mt-can          CAN / CAN FD: SLCAN adapters, Linux SocketCAN, virtual bus, DBC, candump logs, J1939/CANopen/OBD-II labels, simulator
 crates/mt-s7           S7 (ISO-on-TCP) client and simulator server
 crates/mt-mqtt         MQTT client (rumqttc), embedded broker (rumqttd), Sparkplug B and protobuf payload decoding

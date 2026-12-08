@@ -87,7 +87,7 @@ type Replies = Arc<Mutex<HashMap<String, mpsc::UnboundedSender<Message<Data>>>>>
 struct Shared {
     handles: Arc<Vec<String>>,
     replies: Replies,
-    published: broadcast::Sender<Arc<Envelope>>,
+    published: broadcast::Sender<Arc<Message<Data>>>,
     events: mpsc::UnboundedSender<PeerEvent>,
     tasks: Arc<Mutex<Vec<AbortHandle>>>,
 }
@@ -233,8 +233,24 @@ impl Endpoint {
     }
 
     /// Send an envelope to every subscriber attached now.
-    pub fn publish(&self, envelope: Envelope) {
-        let _ = self.shared.published.send(Arc::new(envelope));
+    pub fn publish(&self, envelope: &Envelope) {
+        let _ = self
+            .shared
+            .published
+            .send(Arc::new(to_amqp(envelope, Codec::Raw, None, None)));
+    }
+
+    /// Send any text as a CFX message, valid or not (the simulator's broken messages), with the subject and
+    /// application properties a sender would give it.
+    pub fn publish_text(&self, json: &str, source: &str, message_name: &str) {
+        let _ = self
+            .shared
+            .published
+            .send(Arc::new(super::message::text_message(
+                json,
+                source,
+                message_name,
+            )));
     }
 
     /// How many subscriber links are attached.
@@ -293,9 +309,8 @@ async fn serve_session(mut session: ListenerSessionHandle, peer: SocketAddr, sha
                     let task = tokio::spawn(async move {
                         loop {
                             match published.recv().await {
-                                Ok(envelope) => {
-                                    let message = to_amqp(&envelope, Codec::Raw, None, None);
-                                    if sender.send(message).await.is_err() {
+                                Ok(message) => {
+                                    if sender.send(Message::clone(&message)).await.is_err() {
                                         break;
                                     }
                                 }

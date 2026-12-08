@@ -53,20 +53,19 @@ else
 fi
 
 # sdk <command> <args…>: run the harness; paths under $work are passed as /interop/… inside the container.
-containers=()
 sdk() {
   if [[ $local_dotnet == 1 ]]; then
     dotnet "$work/bin/CfxInterop.dll" "${@//\/interop/$work}"
   else
     local name="voltrus-cfx-sdk-$$-$RANDOM"
-    containers+=("$name")
     docker run --rm --name "$name" --network host -e TZ -v "$work:/interop" "$DOTNET_IMAGE" \
       dotnet /interop/bin/CfxInterop.dll "$@"
   fi
 }
 
 cleanup() {
-  for name in "${containers[@]}"; do docker rm -f "$name" >/dev/null 2>&1 || true; done
+  # Background harness runs start in subshells, so find this run's containers by name.
+  docker ps -aq --filter "name=voltrus-cfx-sdk-$$-" | xargs -r docker rm -f >/dev/null 2>&1 || true
   "$here/broker/broker.sh" down || true
   jobs -p | xargs -r kill 2>/dev/null || true
 }

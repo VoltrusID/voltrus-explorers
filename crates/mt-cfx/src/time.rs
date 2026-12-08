@@ -23,6 +23,12 @@ impl Timestamp {
         Self(utc.fixed_offset())
     }
 
+    /// `ms` since the epoch in this computer's offset, as an endpoint stamps its messages.
+    pub fn local_from_millis(ms: i64) -> Self {
+        let local = Local.timestamp_millis_opt(ms).single().unwrap_or_default();
+        Self(local.fixed_offset())
+    }
+
     pub fn millis(&self) -> i64 {
         self.0.timestamp_millis()
     }

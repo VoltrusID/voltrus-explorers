@@ -145,6 +145,37 @@ pub(crate) fn decode_message(
     }
 }
 
+/// Text sent as a CFX message would be, without checking it: one Data section, the subject and `cfx-*`
+/// properties from `source` and `message_name`.
+pub fn text_message(json: &str, source: &str, message_name: &str) -> Message<Data> {
+    let topic = message_name
+        .rsplit_once('.')
+        .map_or(message_name, |(topic, _)| topic);
+    Message::builder()
+        .header(Header {
+            durable: true,
+            ..Header::default()
+        })
+        .properties(
+            Properties::builder()
+                .message_id(uuid::Uuid::new_v4().to_string())
+                .subject(format!("{source}.{message_name}"))
+                .reply_to(source.to_owned())
+                .content_type("application/json; charset=\"utf-8\"")
+                .build(),
+        )
+        .application_properties(
+            ApplicationProperties::builder()
+                .insert("cfx-topic", topic.to_owned())
+                .insert("cfx-message", message_name.to_owned())
+                .insert("cfx-handle", source.to_owned())
+                .insert("cfx-target", SimpleValue::Null)
+                .build(),
+        )
+        .data(Binary::from(json.as_bytes().to_vec()))
+        .build()
+}
+
 /// An envelope as the SDK sends it: one Data section, its properties and the `cfx-*` application properties.
 /// `subject` overrides the default `<source>.<MessageName>`; `reply_to` overrides the source (point-to-point
 /// requests reply to a private address).

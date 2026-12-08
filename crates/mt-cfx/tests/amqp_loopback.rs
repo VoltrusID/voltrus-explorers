@@ -71,7 +71,7 @@ async fn a_subscriber_gets_what_the_endpoint_publishes_and_requests_are_answered
     let mut sent = line.start(start);
     sent.extend(line.tick(start + 20_000));
     for envelope in &sent {
-        endpoint.publish(envelope.clone());
+        endpoint.publish(envelope);
     }
     let mut received = Vec::new();
     while received.len() < sent.len() {
