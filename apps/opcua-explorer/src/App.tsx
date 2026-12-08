@@ -40,7 +40,7 @@ import { ChartLine, Download, FileDown, Layers, ListTree, Play, Plug, Plus, Radi
 import appIcon from "../src-tauri/icons/128x128.png";
 import { DiscoveryPanel } from "./DiscoveryPanel";
 import { BrowserPanel } from "./BrowserPanel";
-import { SubscriptionPanel } from "./SubscriptionPanel";
+import { SubscriptionPanel, splitNote } from "./SubscriptionPanel";
 import { CertManager } from "./CertManager";
 import { NamespacePanel } from "./NamespacePanel";
 import TrendPanel, { type TrendSeries } from "./TrendPanel";
@@ -469,9 +469,17 @@ function App() {
               deadband_value: 0,
             }));
             const created = await invoke<number>("create_monitored_items", { session: id, subscriptionId: subId, items });
-            addLog("info", `Live subscription ${subId} created for ${created} nodes`);
+            addLog("info", `Live subscription ${subId} created for ${created} nodes${await splitNote(id, subId)}`);
+            if (created < items.length) {
+              addLog("error", `The server refused ${items.length - created} of the nodes; use Read values to refresh them`);
+            }
           } catch (e) {
-            addLog("error", `Live subscription failed, falling back to polling: ${e}`);
+            // Nothing is monitored (the subscription monitored nothing and is gone): read instead.
+            if (runtime.subId != null) {
+              await invoke("delete_subscription", { session: id, subscriptionId: runtime.subId }).catch(() => {});
+              runtime.subId = null;
+            }
+            addLog("error", `Live subscription failed, reading the values every second instead: ${e}`);
             startClientPoll(session, liveNodes);
           }
         }

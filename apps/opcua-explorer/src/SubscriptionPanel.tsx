@@ -6,6 +6,13 @@ import { Badge, Button, DataTable, Dialog, Field, IconButton, ListGroup, Section
 import { fmtValue, quality } from "./phone/format";
 import { Sparkline } from "./Sparkline";
 
+/** How a subscription was split over server subscriptions, for the log ("" when it is one). */
+export async function splitNote(session: string, subscriptionId: number): Promise<string> {
+  const parts = await invoke<[number, number][]>("subscription_parts", { session, subscriptionId }).catch(() => []);
+  if (parts.length < 2) return "";
+  return `, in ${parts.length} server subscriptions (${parts.map(([, items]) => items).join(" + ")} items: the server's limit per subscription)`;
+}
+
 interface NotificationValue {
   node_id: string;
   value: any;
@@ -127,8 +134,15 @@ export function SubscriptionPanel({
       }));
       const created = await invoke<number>("create_monitored_items", { session, subscriptionId: id, items });
       setRunning(true);
-      onLog?.("tx", `Subscription ${id} created, ${created} monitored items`);
-    } catch (e) { setErr(String(e)); onLog?.("error", String(e)); }
+      onLog?.("tx", `Subscription ${id} created, ${created} monitored items${await splitNote(session, id)}`);
+      if (created < items.length) onLog?.("error", `The server refused ${items.length - created} of the nodes`);
+    } catch (e) {
+      // A subscription that monitors nothing is already gone on the server; never leave one behind.
+      const id = subIdRef.current;
+      if (id !== null) invoke("delete_subscription", { session, subscriptionId: id }).catch(() => {});
+      subIdRef.current = null;
+      setErr(String(e)); onLog?.("error", String(e));
+    }
     setBusy(false);
   };
 

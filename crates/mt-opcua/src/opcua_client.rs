@@ -299,7 +299,9 @@ pub struct OpcUaProtocolClient {
     _event_loop: Option<tokio::task::JoinHandle<StatusCode>>,
     config: Option<OpcUaConfig>,
     notification_sink: Option<Arc<dyn NotificationSink>>,
-    subscription_id: Option<u32>,
+    /// Open subscriptions, each as many server subscriptions as the server's
+    /// monitored-items-per-subscription limit needs; known by their first one's id.
+    subscriptions: Vec<crate::ingest::Subscriptions>,
     /// Node id of each monitored item this client created, by client handle - 1 (handles are
     /// unique across the client's subscriptions, so one table serves them all).
     item_nodes: Arc<std::sync::RwLock<Vec<Arc<str>>>>,
@@ -322,7 +324,7 @@ impl OpcUaProtocolClient {
             _event_loop: None,
             config: None,
             notification_sink: None,
-            subscription_id: None,
+            subscriptions: Vec::new(),
             item_nodes: Arc::default(),
         }
     }
@@ -974,9 +976,10 @@ impl OpcUaProtocolClient {
         // Each publish response is filed whole into a feed (at most one pending change per item);
         // a task hands what is pending to the sink in one batch.
         let feed = Arc::new(crate::ingest::Feed::default());
-        let callback = crate::ingest::FeedNotifier::new(feed.clone());
         let nodes = self.item_nodes.clone();
+        let reader = feed.clone();
         tokio::spawn(async move {
+            let feed = reader;
             let mut batch = Vec::new();
             loop {
                 feed.changed().await;
@@ -1003,34 +1006,40 @@ impl OpcUaProtocolClient {
             }
         });
 
-        let sub_id = session
-            .create_subscription(
-                std::time::Duration::from_millis(cfg.publishing_interval_ms as u64),
-                cfg.lifetime_count,
-                cfg.max_keep_alive_count,
-                // 0 (no limit) would let a large subscription send responses longer than the
-                // client decodes.
-                match cfg.max_notifications_per_publish {
-                    0 => crate::ingest::MAX_NOTIFICATIONS_PER_PUBLISH,
-                    n => n.min(crate::ingest::MAX_NOTIFICATIONS_PER_PUBLISH),
-                },
-                cfg.priority,
-                cfg.publishing_enabled,
-                callback,
-            )
+        let settings = crate::ingest::SubscriptionSettings {
+            publishing_interval: std::time::Duration::from_millis(cfg.publishing_interval_ms as u64),
+            lifetime_count: cfg.lifetime_count,
+            max_keep_alive_count: cfg.max_keep_alive_count,
+            max_notifications_per_publish: cfg.max_notifications_per_publish,
+            priority: cfg.priority,
+            publishing_enabled: cfg.publishing_enabled,
+        };
+        let group = crate::ingest::Subscriptions::create(&session, settings, feed)
             .await
             .map_err(|e| format!("create_subscription failed: {e}"))?;
-
-        self.subscription_id = Some(sub_id);
+        let sub_id = group.id();
+        self.subscriptions.push(group);
         Ok(sub_id)
     }
 
+    /// Monitor `items` in the subscription `subscription_id` (as [`create_subscription`] returned
+    /// it), which opens more server subscriptions when the server's per-subscription limit needs
+    /// them. Returns how many the server took. When it took none and the subscription monitors
+    /// nothing else, the subscription is deleted, so a caller that falls back to reading leaves
+    /// nothing running on the server.
+    ///
+    /// [`create_subscription`]: Self::create_subscription
     pub async fn create_monitored_items(
-        &self,
+        &mut self,
         subscription_id: u32,
         items: Vec<MonitoredItemDef>,
     ) -> Result<usize, String> {
-        let session = self.session()?;
+        let session = self.session()?.clone();
+        let index = self
+            .subscriptions
+            .iter()
+            .position(|group| group.id() == subscription_id)
+            .ok_or_else(|| format!("Subscription {subscription_id} is not open"))?;
 
         // Our own client handles (index in `item_nodes` + 1), taken under the lock (nothing
         // awaits while it is held): the feed files each change by its handle.
@@ -1079,43 +1088,53 @@ impl OpcUaProtocolClient {
         if reqs.is_empty() {
             return Err("No valid monitored items".to_string());
         }
-        self.create_items_chunked(session, subscription_id, reqs).await
-    }
-
-    /// Create `reqs` in calls of at most the server's MaxMonitoredItemsPerCall. Returns how many
-    /// the server took.
-    async fn create_items_chunked(
-        &self,
-        session: &Session,
-        subscription_id: u32,
-        reqs: Vec<MonitoredItemCreateRequest>,
-    ) -> Result<usize, String> {
-        let per_call = crate::ingest::items_per_call(session).await;
-        let mut created = 0;
-        for chunk in reqs.chunks(per_call) {
-            let results = session
-                .create_monitored_items(subscription_id, TimestampsToReturn::Both, chunk.to_vec())
-                .await
-                .map_err(|e| format!("create_monitored_items failed: {e}"))?;
-            created += results.iter().filter(|r| r.result.status_code.is_good()).count();
+        let group = &mut self.subscriptions[index];
+        let results = group.monitor(&session, reqs).await;
+        let created = results.iter().filter(|r| r.status_code.is_good()).count();
+        if created == 0 {
+            let status = results.first().map_or(StatusCode::BadUnexpectedError, |r| r.status_code);
+            if group.items() == 0 {
+                let _ = group.delete(&session).await;
+                self.subscriptions.remove(index);
+            }
+            return Err(format!("create_monitored_items failed: {status}"));
         }
         Ok(created)
     }
 
-    pub async fn delete_subscription(&mut self, subscription_id: u32) -> Result<(), String> {
-        let session = self.session()?;
-        session
-            .delete_subscriptions(&[subscription_id])
-            .await
-            .map_err(|e| format!("delete_subscription failed: {e}"))?;
-        if self.subscription_id == Some(subscription_id) {
-            self.subscription_id = None;
-        }
-        Ok(())
+    /// The server subscriptions of the subscription `subscription_id` and the items each holds.
+    pub fn subscription_parts(&self, subscription_id: u32) -> Option<Vec<(u32, usize)>> {
+        let group = self.subscriptions.iter().find(|group| group.id() == subscription_id)?;
+        Some(group.subscription_ids().into_iter().zip(group.items_per_subscription()).collect())
     }
 
+    /// The subscription `subscription_id` as [`create_subscription`](Self::create_subscription)
+    /// or [`subscribe_feed`](Self::subscribe_feed) made it.
+    pub fn subscriptions(&self, subscription_id: u32) -> Option<&crate::ingest::Subscriptions> {
+        self.subscriptions.iter().find(|group| group.id() == subscription_id)
+    }
+
+    /// Delete the subscription `subscription_id`: every server subscription it is made of.
+    pub async fn delete_subscription(&mut self, subscription_id: u32) -> Result<(), String> {
+        let session = self.session()?.clone();
+        let Some(index) = self.subscriptions.iter().position(|group| group.id() == subscription_id)
+        else {
+            return session
+                .delete_subscriptions(&[subscription_id])
+                .await
+                .map(drop)
+                .map_err(|e| format!("delete_subscription failed: {e}"));
+        };
+        let mut group = self.subscriptions.remove(index);
+        group
+            .delete(&session)
+            .await
+            .map_err(|e| format!("delete_subscription failed: {e}"))
+    }
+
+    /// The first open subscription's id.
     pub fn subscription_id(&self) -> Option<u32> {
-        self.subscription_id
+        self.subscriptions.first().map(crate::ingest::Subscriptions::id)
     }
 
     pub fn disconnect(&mut self) -> Result<(), String> {
@@ -1124,7 +1143,7 @@ impl OpcUaProtocolClient {
         if let Some(handle) = self._event_loop.take() {
             handle.abort();
         }
-        self.subscription_id = None;
+        self.subscriptions.clear();
         Ok(())
     }
 

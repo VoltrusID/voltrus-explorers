@@ -406,7 +406,7 @@ impl OpcUaProtocolClient {
         if let Some(handle) = self._event_loop.take() {
             handle.abort();
         }
-        self.subscription_id = None;
+        self.subscriptions.clear();
     }
 
     pub(super) async fn browse_all(&self, descriptions: Vec<BrowseDescription>) -> Result<Vec<BrowseResult>, String> {
@@ -618,40 +618,41 @@ impl OpcUaProtocolClient {
 
     /// Create a subscription whose data changes are filed into the returned feed, by client
     /// handle (see [`monitor`](Self::monitor)): each publish response whole, at most one pending
-    /// change per item. Replaces nothing: call once.
+    /// change per item. It opens more server subscriptions as the server's per-subscription limit
+    /// needs them, all filing into the feed.
     pub async fn subscribe_feed(
         &mut self,
         publishing_interval_ms: u32,
     ) -> Result<(u32, Arc<crate::ingest::Feed>), String> {
         let session = self.session()?.clone();
         let feed = Arc::new(crate::ingest::Feed::default());
-        let id = session
-            .create_subscription(
-                Duration::from_millis(u64::from(publishing_interval_ms.max(10))),
-                // Lifetime and keep-alive counts the spec recommends (lifetime ≥ 3 × keep-alive).
-                60,
-                10,
-                crate::ingest::MAX_NOTIFICATIONS_PER_PUBLISH,
-                0,
-                true,
-                crate::ingest::FeedNotifier::new(feed.clone()),
-            )
+        let settings = crate::ingest::SubscriptionSettings::publishing_every(Duration::from_millis(
+            u64::from(publishing_interval_ms.max(10)),
+        ));
+        let group = crate::ingest::Subscriptions::create(&session, settings, feed.clone())
             .await
             .map_err(|e| format!("CreateSubscription failed: {e}"))?;
-        self.subscription_id = Some(id);
+        let id = group.id();
+        self.subscriptions.push(group);
         Ok((id, feed))
     }
 
-    /// Monitor `items` (node id, sampling interval in ms, client handle ≥ 1) in `subscription_id`;
-    /// a sampling interval of 0 samples as fast as the server can, negative uses the publishing
-    /// interval. The items go in calls of at most the server's MaxMonitoredItemsPerCall. One result
-    /// per item: the revised sampling interval, or why the server refused the item.
+    /// Monitor `items` (node id, sampling interval in ms, client handle ≥ 1) in the subscription
+    /// `subscription_id`; a sampling interval of 0 samples as fast as the server can, negative
+    /// uses the publishing interval. The items fill the subscription's server subscriptions up to
+    /// the server's limit and go in calls of at most its MaxMonitoredItemsPerCall. One result per
+    /// item: the revised sampling interval, or why the server refused the item.
     pub async fn monitor(
-        &self,
+        &mut self,
         subscription_id: u32,
         items: &[(String, f64, u32)],
     ) -> Result<Vec<Result<f64, String>>, String> {
-        let session = self.session()?;
+        let session = self.session()?.clone();
+        let group = self
+            .subscriptions
+            .iter_mut()
+            .find(|group| group.id() == subscription_id)
+            .ok_or_else(|| format!("Subscription {subscription_id} is not open"))?;
         let parsed: Vec<Result<NodeId, String>> = items.iter().map(|(id, _, _)| node(id)).collect();
         let requests: Vec<MonitoredItemCreateRequest> = parsed
             .iter()
@@ -670,28 +671,17 @@ impl OpcUaProtocolClient {
                 ))
             })
             .collect();
-        let mut created = Vec::with_capacity(requests.len());
-        if !requests.is_empty() {
-            let per_call = crate::ingest::items_per_call(session).await;
-            for chunk in requests.chunks(per_call) {
-                created.extend(
-                    session
-                        .create_monitored_items(subscription_id, TimestampsToReturn::Both, chunk.to_vec())
-                        .await
-                        .map_err(|e| format!("CreateMonitoredItems failed: {e}"))?,
-                );
-            }
-        }
+        let created = if requests.is_empty() { Vec::new() } else { group.monitor(&session, requests).await };
         let mut created = created.into_iter();
         Ok(parsed
             .into_iter()
             .map(|id| {
                 id?;
                 let item = created.next().ok_or("The server sent no result for the item")?;
-                if item.result.status_code.is_bad() {
-                    Err(status_text(item.result.status_code))
+                if item.status_code.is_bad() {
+                    Err(status_text(item.status_code))
                 } else {
-                    Ok(item.result.revised_sampling_interval)
+                    Ok(item.revised_sampling_interval)
                 }
             })
             .collect())

@@ -146,6 +146,8 @@ pub struct OpcUaServer {
     node_manager: Option<Arc<SimpleNodeManager>>,
     address_space: Option<Arc<RwLock<AddressSpace>>>,
     ns_index: u16,
+    items_per_subscription: usize,
+    announce_limits: bool,
 }
 
 impl OpcUaServer {
@@ -155,7 +157,18 @@ impl OpcUaServer {
             node_manager: None,
             address_space: None,
             ns_index: 2,
+            items_per_subscription: opcua::server::constants::DEFAULT_MAX_MONITORED_ITEMS_PER_SUB,
+            announce_limits: true,
         }
+    }
+
+    /// Allow at most `items` monitored items per subscription (async-opcua's default is 1,000),
+    /// and whether to announce it in ServerCapabilities (MaxMonitoredItemsPerSubscription). A
+    /// server that keeps it to itself is what clients meet in the field more often than not.
+    pub fn with_item_limit(mut self, items: usize, announced: bool) -> Self {
+        self.items_per_subscription = items;
+        self.announce_limits = announced;
+        self
     }
 
     pub fn is_running(&self) -> bool {
@@ -205,7 +218,9 @@ impl OpcUaServer {
         let pki_dir = crate::pki::server_dir(port);
         let user_token_ids = vec![opcua::server::ANONYMOUS_USER_TOKEN_ID];
 
-        let server_builder = ServerBuilder::new()
+        let mut server_builder = ServerBuilder::new();
+        server_builder.limits_mut().subscriptions.max_monitored_items_per_sub = self.items_per_subscription;
+        let server_builder = server_builder
             .application_name("OPC UA Explorer")
             .application_uri("urn:opcua-explorer")
             .create_sample_keypair(true)
@@ -265,6 +280,9 @@ impl OpcUaServer {
         self.ns_index = ns_index;
 
         populate_nodes(&address_space, ns_index, &handle, &nodes);
+        if self.announce_limits {
+            announce_item_limit(&handle, self.items_per_subscription);
+        }
 
         self.address_space = Some(address_space);
         self.node_manager = Some(node_manager);
@@ -395,6 +413,17 @@ fn json_to_variant(value: serde_json::Value, data_type: &str) -> Result<Variant>
         ),
     };
     Ok(variant)
+}
+
+/// Set ServerCapabilities' MaxMonitoredItemsPerSubscription, which async-opcua leaves empty.
+fn announce_item_limit(handle: &ServerHandle, items: usize) {
+    use opcua::server::node_manager::memory::CoreNodeManager;
+    let Some(core) = handle.node_managers().get_of_type::<CoreNodeManager>() else { return };
+    let node: NodeId = opcua::types::VariableId::Server_ServerCapabilities_MaxMonitoredItemsPerSubscription.into();
+    let mut space = core.address_space().write();
+    if let Some(NodeType::Variable(variable)) = space.find_mut(&node) {
+        let _ = variable.set_value(&NumericRange::None, Variant::UInt32(u32::try_from(items).unwrap_or(u32::MAX)));
+    }
 }
 
 fn populate_nodes(

@@ -1,5 +1,6 @@
 //! Reads an OPC UA server: signs in on the endpoint matching the spec's security policy and mode
-//! (anonymous, user name or user certificate), monitors the spec's variables in one subscription,
+//! (anonymous, user name or user certificate), monitors the spec's variables in one subscription
+//! (split over as many server subscriptions as the server's per-subscription limit needs),
 //! and on the app's request browses the address space, reads a node's attributes, monitors more
 //! variables, writes typed values and calls methods.
 
@@ -681,10 +682,28 @@ async fn add(
         }
     }
     let refused = results.iter().filter(|(_, result)| result.is_err()).count();
+    // The server's limit of items per subscription splits them over more subscriptions.
+    let parts = link
+        .client
+        .subscription_parts(link.subscription)
+        .unwrap_or_default();
+    let split = if parts.len() > 1 {
+        format!(
+            " · {} subscriptions ({} items)",
+            parts.len(),
+            parts
+                .iter()
+                .map(|(_, items)| items.to_string())
+                .collect::<Vec<_>>()
+                .join(" + ")
+        )
+    } else {
+        String::new()
+    };
     out.traffic(vec![traffic(
         Direction::Rx,
         "CreateMonitoredItemsResponse",
-        format!("{} monitored · {refused} refused", added.len()),
+        format!("{} monitored · {refused} refused{split}", added.len()),
     )]);
     report_refusals(&results, out);
     (added, results)
