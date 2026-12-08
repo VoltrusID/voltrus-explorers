@@ -218,9 +218,10 @@ impl OpcUaServer {
         let pki_dir = crate::pki::server_dir(port);
         let user_token_ids = vec![opcua::server::ANONYMOUS_USER_TOKEN_ID];
 
-        let mut server_builder = ServerBuilder::new();
-        server_builder.limits_mut().subscriptions.max_monitored_items_per_sub = self.items_per_subscription;
-        let server_builder = server_builder
+        let mut limits = opcua::server::Limits::default();
+        limits.subscriptions.max_monitored_items_per_sub = self.items_per_subscription;
+        let server_builder = ServerBuilder::new()
+            .limits(limits)
             .application_name("OPC UA Explorer")
             .application_uri("urn:opcua-explorer")
             .create_sample_keypair(true)
