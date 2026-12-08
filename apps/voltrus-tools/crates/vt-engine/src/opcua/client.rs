@@ -194,9 +194,11 @@ pub(crate) async fn run(
                 continue 'session;
             }
         };
-        let Ok((points, results)) =
-            tokio::time::timeout(add_wait(wanted.len()), add(&mut link, &wanted, spec.sampling_ms, out))
-                .await
+        let Ok((points, results)) = tokio::time::timeout(
+            add_wait(wanted.len()),
+            add(&mut link, &wanted, spec.sampling_ms, out),
+        )
+        .await
         else {
             let error = format!(
                 "{} did not describe the variables within {} s",
@@ -332,10 +334,13 @@ pub(crate) async fn run(
                         {
                             for (index, value) in read.into_iter().enumerate() {
                                 let fresh = PointState::from_read(value);
-                                if let Some(state) = states.get_mut(index).map(|state| {
-                                    state.format();
-                                    state
-                                }) && (state.number != fresh.number || state.text != fresh.text || state.quality != fresh.quality)
+                                let Some(state) = states.get_mut(index) else {
+                                    continue;
+                                };
+                                state.format();
+                                if state.number != fresh.number
+                                    || state.text != fresh.text
+                                    || state.quality != fresh.quality
                                 {
                                     *state = fresh;
                                     dirty[index] = true;
@@ -481,11 +486,7 @@ fn latency(started: Instant) -> u32 {
 }
 
 /// Sign in and create the subscription the points are monitored in.
-async fn connect(
-    spec: &OpcuaClientSpec,
-    out: &Emitter,
-    stats: &mut Stats,
-) -> Result<Link, String> {
+async fn connect(spec: &OpcuaClientSpec, out: &Emitter, stats: &mut Stats) -> Result<Link, String> {
     let identity = match &spec.auth {
         OpcuaAuth::Anonymous => UserIdentity::Anonymous,
         OpcuaAuth::UserName { username, password } => UserIdentity::UserName {
@@ -644,7 +645,8 @@ async fn add(
     };
     let mut added = Vec::new();
     for ((node, info), outcome) in fresh.into_iter().zip(monitored) {
-        link.by_handle.push(outcome.is_ok().then_some(link.points.len()));
+        link.by_handle
+            .push(outcome.is_ok().then_some(link.points.len()));
         match outcome {
             Ok(_revised_sampling) => {
                 let id = link.points.len();
