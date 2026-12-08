@@ -637,3 +637,112 @@ fn a_taken_port_is_a_clear_error() {
     ));
     assert!(engine.send(Command::Shutdown));
 }
+
+/// 2,500 tags on a server that takes at most 1,000 monitored items per subscription (async-opcua's
+/// default), once announcing that limit and once keeping it to itself: every tag is monitored in
+/// three subscriptions, without an error, a refusal or a direct read of the values.
+#[test]
+fn more_tags_than_one_subscription_takes_are_split_over_subscriptions() {
+    const TAGS: usize = 2500;
+    pki_root();
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime for the servers");
+    let tag = |n: usize| format!("ns=2;s=Tag{n:04}");
+    let defs: Vec<mt_opcua::ServerNodeDef> = (0..TAGS)
+        .map(|n| mt_opcua::ServerNodeDef {
+            node_id: tag(n),
+            browse_name: format!("Tag{n:04}"),
+            data_type: "Double".into(),
+        })
+        .collect();
+    let mut servers = Vec::new();
+    for announced in [true, false] {
+        let mut server = mt_opcua::OpcUaServer::new().with_item_limit(1000, announced);
+        let url = runtime
+            .block_on(server.start(free_port(), defs.clone()))
+            .expect("the test server");
+        let port: u16 = url
+            .rsplit(':')
+            .next()
+            .and_then(|p| p.parse().ok())
+            .expect("a port");
+        servers.push((server, port));
+    }
+
+    let (engine, receiver) = vt_engine::start().expect("the engine");
+    let mut events = Events::new(receiver);
+    let nodes: Vec<OpcuaNode> = (0..TAGS)
+        .map(|n| OpcuaNode {
+            node_id: tag(n),
+            name: String::new(),
+        })
+        .collect();
+    for (index, (_, port)) in servers.iter().enumerate() {
+        let session = SessionId(10 + index as u64);
+        assert!(engine.send(Command::Open {
+            session,
+            // The test server listens on [::], which on Windows takes no IPv4: connect by name.
+            spec: SessionSpec::OpcuaClient(OpcuaClientSpec {
+                endpoint: format!("opc.tcp://localhost:{port}"),
+                ..client(*port, nodes.clone())
+            }),
+        }));
+    }
+    for (index, (server, _)) in servers.iter().enumerate() {
+        let session = SessionId(10 + index as u64);
+        let response = events.wait(session, |kind| match kind {
+            EventKind::Traffic(frames) => frames
+                .iter()
+                .find(|frame| frame.summary == "CreateMonitoredItemsResponse")
+                .map(|frame| frame.detail.clone()),
+            _ => None,
+        });
+        assert_eq!(
+            response, "2500 monitored · 0 refused · 3 subscriptions (1000 + 1000 + 500 items)",
+            "session {index}"
+        );
+        assert_eq!(points(&mut events, session).len(), TAGS);
+        assert_eq!(state(&mut events, session), SessionState::Connected);
+
+        // Every tag's change arrives through the subscriptions.
+        let write = server.node_writer().expect("running");
+        for n in 0..TAGS {
+            write(&tag(n), serde_json::json!(5.0 + index as f64));
+        }
+        let want = 5.0 + index as f64;
+        events.wait(session, |kind| match kind {
+            EventKind::Values(frame) => (frame.readings.len() == TAGS
+                && frame.readings.iter().all(|reading| reading.value == want))
+            .then_some(()),
+            _ => None,
+        });
+    }
+    // Nothing went wrong and nothing fell back to reading the values directly.
+    while let Ok(event) = events.receiver.try_recv() {
+        events.kept.push(event);
+    }
+    for event in &events.kept {
+        match &event.kind {
+            EventKind::Log(entry) => assert!(
+                !matches!(
+                    entry.level,
+                    vt_protocol::LogLevel::Error | vt_protocol::LogLevel::Warn
+                ) && !entry.message.contains("read the values directly"),
+                "{} {:?}",
+                event.session,
+                entry
+            ),
+            EventKind::Stats(stats) => assert_eq!(stats.errors, 0, "{}", event.session),
+            EventKind::Opcua(OpcuaEvent::Monitored(results)) => {
+                panic!(
+                    "refused: {:?}",
+                    results.iter().find(|result| result.1.is_err())
+                )
+            }
+            _ => {}
+        }
+    }
+    assert!(engine.send(Command::Shutdown));
+    for (mut server, _) in servers {
+        let _ = server.stop();
+    }
+}

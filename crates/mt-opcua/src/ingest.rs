@@ -7,23 +7,29 @@
 //!   out of the decoded response). A newer change of the same item replaces the older one before
 //!   the reader took it, so a slow reader costs memory bounded by the item count, never a queue.
 //! * The reader takes everything pending at once ([`Feed::take`]) after [`Feed::changed`].
+//! * Monitored items go in as many server subscriptions as the server needs ([`Subscriptions`]):
+//!   at most its MaxMonitoredItemsPerSubscription each when it announces one, otherwise as many as
+//!   it takes before it answers BadTooManyMonitoredItems. All of them file into the one feed.
 //! * Monitored items are created in calls of at most the server's MaxMonitoredItemsPerCall
-//!   ([`items_per_call`], capped at [`ITEMS_PER_CALL`]); reads and browses go in calls of at most
+//!   ([`item_limits`], capped at [`ITEMS_PER_CALL`]); reads and browses go in calls of at most
 //!   [`NODES_PER_CALL`] nodes.
 //! * A publish response carries at most [`MAX_NOTIFICATIONS_PER_PUBLISH`] values and the client
 //!   decodes arrays that long ([`MAX_ARRAY_LENGTH`]): async-opcua's default limit, 1,000, drops
 //!   the session on the first larger response.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 /// A data change as the server sent it.
 pub use opcua::types::DataValue;
 
 use opcua::client::{MonitoredItemMap, OnSubscriptionNotificationCore, Session};
 use opcua::types::{
-    AttributeId, DataChangeNotification, NotificationMessage, NumericRange, ReadValueId,
-    TimestampsToReturn, VariableId, Variant,
+    AttributeId, DataChangeNotification, MonitoredItemCreateRequest, MonitoredItemCreateResult,
+    NotificationMessage, NumericRange, ReadValueId, StatusCode, TimestampsToReturn, VariableId,
+    Variant,
 };
 
 /// Monitored items per CreateMonitoredItems call, unless the server allows fewer: a common server
@@ -45,26 +51,52 @@ pub const MAX_NOTIFICATIONS_PER_PUBLISH: u32 = 5000;
 /// nodes with room to spare.
 pub const MAX_ARRAY_LENGTH: usize = MAX_NOTIFICATIONS_PER_PUBLISH as usize;
 
-/// How many monitored items to create per call: the server's MaxMonitoredItemsPerCall when it
-/// announces one, at most [`ITEMS_PER_CALL`].
-pub async fn items_per_call(session: &Session) -> usize {
-    let limit = ReadValueId {
-        node_id: VariableId::Server_ServerCapabilities_OperationLimits_MaxMonitoredItemsPerCall
-            .into(),
+/// What the server allows for monitored items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ItemLimits {
+    /// Most monitored items in one subscription (`None`: not announced, so not known yet).
+    pub per_subscription: Option<usize>,
+    /// Most monitored items in one CreateMonitoredItems call, at most [`ITEMS_PER_CALL`].
+    pub per_call: usize,
+}
+
+impl Default for ItemLimits {
+    fn default() -> Self {
+        Self {
+            per_subscription: None,
+            per_call: ITEMS_PER_CALL,
+        }
+    }
+}
+
+/// The server's monitored-item limits, in one Read: ServerCapabilities'
+/// MaxMonitoredItemsPerSubscription and OperationLimits' MaxMonitoredItemsPerCall. A value the
+/// server leaves empty or 0 means no limit announced.
+pub async fn item_limits(session: &Session) -> ItemLimits {
+    let read = |id: VariableId| ReadValueId {
+        node_id: id.into(),
         attribute_id: AttributeId::Value as u32,
         index_range: NumericRange::None,
         data_encoding: opcua::types::QualifiedName::null(),
     };
-    let announced = session
-        .read(&[limit], TimestampsToReturn::Neither, 0.0)
+    let reads = [
+        read(VariableId::Server_ServerCapabilities_MaxMonitoredItemsPerSubscription),
+        read(VariableId::Server_ServerCapabilities_OperationLimits_MaxMonitoredItemsPerCall),
+    ];
+    let values = session
+        .read(&reads, TimestampsToReturn::Neither, 0.0)
         .await
-        .ok()
-        .and_then(|values| values.into_iter().next())
-        .and_then(|value| match value.value {
-            Some(Variant::UInt32(n)) if n > 0 => Some(n as usize),
+        .unwrap_or_default();
+    let announced = |index: usize| {
+        values.get(index).and_then(|value| match value.value {
+            Some(Variant::UInt32(n)) if n > 0 => usize::try_from(n).ok(),
             _ => None,
-        });
-    announced.map_or(ITEMS_PER_CALL, |n| n.min(ITEMS_PER_CALL))
+        })
+    };
+    ItemLimits {
+        per_subscription: announced(0),
+        per_call: announced(1).map_or(ITEMS_PER_CALL, |n| n.min(ITEMS_PER_CALL)),
+    }
 }
 
 /// Read `reads` in calls of at most [`NODES_PER_CALL`]; one value per read, in order.
@@ -80,13 +112,16 @@ pub async fn read_chunked(
     Ok(out)
 }
 
-/// Data changes of one subscription between the callback that receives publish responses and the
-/// task that uses them: at most one pending change per client handle.
+/// Data changes of one or more subscriptions (see [`Subscriptions`]) between the callbacks that
+/// receive publish responses and the task that uses them: at most one pending change per client
+/// handle.
 pub struct Feed {
     pending: Mutex<Pending>,
     wake: tokio::sync::Notify,
-    /// The subscription is gone: a reader stops once it has taken the rest.
+    /// Every subscription that fed this is gone: a reader stops once it has taken the rest.
     closed: AtomicBool,
+    /// Callbacks ([`FeedNotifier`]) filing into this feed.
+    notifiers: AtomicUsize,
     received: AtomicU64,
     superseded: AtomicU64,
 }
@@ -132,6 +167,7 @@ impl Feed {
             }),
             wake: tokio::sync::Notify::new(),
             closed: AtomicBool::new(false),
+            notifiers: AtomicUsize::new(0),
             received: AtomicU64::new(0),
             superseded: AtomicU64::new(0),
         }
@@ -158,7 +194,7 @@ impl Feed {
         }
     }
 
-    /// Whether the subscription that fed this is gone.
+    /// Whether every subscription that fed this is gone.
     pub fn is_closed(&self) -> bool {
         self.closed.load(Ordering::Acquire)
     }
@@ -208,14 +244,15 @@ impl Feed {
     }
 }
 
-/// The subscription callback: hands each publish response whole to its [`Feed`]. Dropped (and
-/// the feed closed) with the subscription.
+/// The subscription callback: hands each publish response whole to its [`Feed`]. Dropped with
+/// the subscription; the feed closes when the last of its notifiers is dropped.
 pub struct FeedNotifier {
-    feed: std::sync::Arc<Feed>,
+    feed: Arc<Feed>,
 }
 
 impl FeedNotifier {
-    pub fn new(feed: std::sync::Arc<Feed>) -> Self {
+    pub fn new(feed: Arc<Feed>) -> Self {
+        feed.notifiers.fetch_add(1, Ordering::AcqRel);
         Self { feed }
     }
 }
@@ -232,7 +269,330 @@ impl OnSubscriptionNotificationCore for FeedNotifier {
 
 impl Drop for FeedNotifier {
     fn drop(&mut self) {
-        self.feed.close();
+        if self.feed.notifiers.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.feed.close();
+        }
+    }
+}
+
+/// How each server subscription of a [`Subscriptions`] group is made.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SubscriptionSettings {
+    pub publishing_interval: Duration,
+    pub lifetime_count: u32,
+    pub max_keep_alive_count: u32,
+    /// Values per publish response; 0 or more than [`MAX_NOTIFICATIONS_PER_PUBLISH`] asks for
+    /// that many (a larger response would be longer than the client decodes).
+    pub max_notifications_per_publish: u32,
+    pub priority: u8,
+    pub publishing_enabled: bool,
+}
+
+impl SubscriptionSettings {
+    /// Publishing every `interval`, with the lifetime and keep-alive counts the spec recommends
+    /// (lifetime ≥ 3 × keep-alive).
+    pub fn publishing_every(interval: Duration) -> Self {
+        Self {
+            publishing_interval: interval,
+            lifetime_count: 60,
+            max_keep_alive_count: 10,
+            max_notifications_per_publish: MAX_NOTIFICATIONS_PER_PUBLISH,
+            priority: 0,
+            publishing_enabled: true,
+        }
+    }
+
+    fn notifications_per_publish(&self) -> u32 {
+        match self.max_notifications_per_publish {
+            0 => MAX_NOTIFICATIONS_PER_PUBLISH,
+            n => n.min(MAX_NOTIFICATIONS_PER_PUBLISH),
+        }
+    }
+}
+
+/// The service calls a [`Subscriptions`] group makes, so tests can stand in for a server.
+pub(crate) trait Calls {
+    async fn create_subscription(
+        &self,
+        settings: &SubscriptionSettings,
+        callback: FeedNotifier,
+    ) -> Result<u32, StatusCode>;
+    async fn create_items(
+        &self,
+        subscription_id: u32,
+        items: Vec<MonitoredItemCreateRequest>,
+    ) -> Result<Vec<MonitoredItemCreateResult>, StatusCode>;
+    async fn delete_subscriptions(&self, ids: &[u32]) -> Result<(), StatusCode>;
+}
+
+impl Calls for Session {
+    async fn create_subscription(
+        &self,
+        settings: &SubscriptionSettings,
+        callback: FeedNotifier,
+    ) -> Result<u32, StatusCode> {
+        Session::create_subscription(
+            self,
+            settings.publishing_interval,
+            settings.lifetime_count,
+            settings.max_keep_alive_count,
+            settings.notifications_per_publish(),
+            settings.priority,
+            settings.publishing_enabled,
+            callback,
+        )
+        .await
+    }
+
+    async fn create_items(
+        &self,
+        subscription_id: u32,
+        items: Vec<MonitoredItemCreateRequest>,
+    ) -> Result<Vec<MonitoredItemCreateResult>, StatusCode> {
+        let created = self
+            .create_monitored_items(subscription_id, TimestampsToReturn::Both, items)
+            .await?;
+        Ok(created.into_iter().map(|item| item.result).collect())
+    }
+
+    async fn delete_subscriptions(&self, ids: &[u32]) -> Result<(), StatusCode> {
+        Session::delete_subscriptions(self, ids).await.map(drop)
+    }
+}
+
+/// One server subscription of a group and how many monitored items it holds.
+#[derive(Debug, Clone, Copy)]
+struct Part {
+    id: u32,
+    items: usize,
+}
+
+/// One logical subscription made of as many server subscriptions as the server's
+/// monitored-items-per-subscription limit needs, all filing into one [`Feed`] (client handles
+/// stay unique across them, so the reader cannot tell them apart).
+///
+/// The limit is the one the server announces ([`item_limits`]). When it announces none, or
+/// answers BadTooManyMonitoredItems anyway, the group learns it: a subscription that already
+/// holds items is full at what it holds, and an empty one that refuses a call takes half as many
+/// next. Refused items go into new subscriptions; an item is only given up when an empty
+/// subscription refuses it alone, or the server refuses another subscription.
+pub struct Subscriptions {
+    settings: SubscriptionSettings,
+    feed: Arc<Feed>,
+    limits: ItemLimits,
+    /// Oldest first; never empty.
+    parts: Vec<Part>,
+}
+
+fn refused(status: StatusCode) -> MonitoredItemCreateResult {
+    MonitoredItemCreateResult {
+        status_code: status,
+        ..Default::default()
+    }
+}
+
+impl Subscriptions {
+    /// Read the server's limits and create the first subscription, filing into `feed`.
+    pub async fn create(
+        session: &Session,
+        settings: SubscriptionSettings,
+        feed: Arc<Feed>,
+    ) -> Result<Self, StatusCode> {
+        let limits = item_limits(session).await;
+        Self::create_with(session, settings, feed, limits).await
+    }
+
+    pub(crate) async fn create_with<C: Calls>(
+        calls: &C,
+        settings: SubscriptionSettings,
+        feed: Arc<Feed>,
+        limits: ItemLimits,
+    ) -> Result<Self, StatusCode> {
+        let id = calls
+            .create_subscription(&settings, FeedNotifier::new(feed.clone()))
+            .await?;
+        Ok(Self {
+            settings,
+            feed,
+            limits,
+            parts: vec![Part { id, items: 0 }],
+        })
+    }
+
+    /// The group's id: its first server subscription's.
+    pub fn id(&self) -> u32 {
+        self.parts[0].id
+    }
+
+    /// The server subscriptions, oldest first.
+    pub fn subscription_ids(&self) -> Vec<u32> {
+        self.parts.iter().map(|part| part.id).collect()
+    }
+
+    /// Monitored items in each server subscription, oldest first.
+    pub fn items_per_subscription(&self) -> Vec<usize> {
+        self.parts.iter().map(|part| part.items).collect()
+    }
+
+    /// Monitored items the server took, in all the subscriptions.
+    pub fn items(&self) -> usize {
+        self.parts.iter().map(|part| part.items).sum()
+    }
+
+    /// The limits in use: the announced ones, lowered by what the server refused.
+    pub fn limits(&self) -> ItemLimits {
+        self.limits
+    }
+
+    pub fn feed(&self) -> &Arc<Feed> {
+        &self.feed
+    }
+
+    /// Create `requests` (client handles set by the caller), filling the newest subscription and
+    /// opening more as the limit needs. One result per request, in order: the server's, or the
+    /// status that kept the item out.
+    pub async fn monitor(
+        &mut self,
+        session: &Session,
+        requests: Vec<MonitoredItemCreateRequest>,
+    ) -> Vec<MonitoredItemCreateResult> {
+        self.monitor_with(session, requests).await
+    }
+
+    /// Delete every server subscription of the group.
+    pub async fn delete(&mut self, session: &Session) -> Result<(), StatusCode> {
+        self.delete_with(session).await
+    }
+
+    pub(crate) async fn delete_with<C: Calls>(&mut self, calls: &C) -> Result<(), StatusCode> {
+        let ids = self.subscription_ids();
+        calls.delete_subscriptions(&ids).await?;
+        for part in &mut self.parts {
+            part.items = 0;
+        }
+        Ok(())
+    }
+
+    fn lower_limit(&mut self, items: usize) {
+        let items = items.max(1);
+        self.limits.per_subscription = Some(
+            self.limits
+                .per_subscription
+                .map_or(items, |limit| limit.min(items)),
+        );
+    }
+
+    pub(crate) async fn monitor_with<C: Calls>(
+        &mut self,
+        calls: &C,
+        requests: Vec<MonitoredItemCreateRequest>,
+    ) -> Vec<MonitoredItemCreateResult> {
+        let mut results: Vec<Option<MonitoredItemCreateResult>> = vec![None; requests.len()];
+        let mut queue: VecDeque<usize> = (0..requests.len()).collect();
+        let give_up = |results: &mut Vec<Option<MonitoredItemCreateResult>>,
+                       indices: &mut dyn Iterator<Item = usize>,
+                       status: StatusCode| {
+            for index in indices {
+                results[index] = Some(refused(status));
+            }
+        };
+        while !queue.is_empty() {
+            let part = *self.parts.last().expect("a group has a subscription");
+            let room = self
+                .limits
+                .per_subscription
+                .map_or(usize::MAX, |limit| limit.saturating_sub(part.items));
+            if room == 0 {
+                match calls
+                    .create_subscription(&self.settings, FeedNotifier::new(self.feed.clone()))
+                    .await
+                {
+                    Ok(id) => self.parts.push(Part { id, items: 0 }),
+                    Err(status) => {
+                        give_up(&mut results, &mut queue.drain(..), status);
+                        break;
+                    }
+                }
+                continue;
+            }
+            let take = room.min(self.limits.per_call.max(1)).min(queue.len());
+            let chunk: Vec<usize> = queue.drain(..take).collect();
+            let sent = chunk.iter().map(|&index| requests[index].clone()).collect();
+            match calls.create_items(part.id, sent).await {
+                Ok(answers) => {
+                    let mut answers = answers.into_iter();
+                    let mut over = Vec::new();
+                    let mut took = 0;
+                    for &index in &chunk {
+                        let answer = answers
+                            .next()
+                            .unwrap_or_else(|| refused(StatusCode::BadUnexpectedError));
+                        if answer.status_code == StatusCode::BadTooManyMonitoredItems {
+                            over.push(index);
+                            continue;
+                        }
+                        took += usize::from(answer.status_code.is_good());
+                        results[index] = Some(answer);
+                    }
+                    let held = part.items + took;
+                    self.parts
+                        .last_mut()
+                        .expect("a group has a subscription")
+                        .items = held;
+                    if !over.is_empty() {
+                        if held == 0 {
+                            // An empty subscription refused them one by one: no subscription will
+                            // take them.
+                            give_up(
+                                &mut results,
+                                &mut over.into_iter().chain(queue.drain(..)),
+                                StatusCode::BadTooManyMonitoredItems,
+                            );
+                            break;
+                        }
+                        // Full at what it took; the rest go in the next subscription.
+                        self.lower_limit(held);
+                        for index in over.into_iter().rev() {
+                            queue.push_front(index);
+                        }
+                    }
+                }
+                Err(status)
+                    if status == StatusCode::BadTooManyMonitoredItems
+                        || status == StatusCode::BadTooManyOperations =>
+                {
+                    for &index in chunk.iter().rev() {
+                        queue.push_front(index);
+                    }
+                    if status == StatusCode::BadTooManyMonitoredItems && part.items > 0 {
+                        // Full at what it holds.
+                        self.lower_limit(part.items);
+                    } else if take > 1 {
+                        if status == StatusCode::BadTooManyOperations {
+                            self.limits.per_call = take / 2;
+                        } else {
+                            // An empty subscription took none of them: it holds fewer than that.
+                            self.lower_limit(take / 2);
+                        }
+                    } else {
+                        give_up(&mut results, &mut queue.drain(..), status);
+                        break;
+                    }
+                }
+                Err(status) => {
+                    give_up(
+                        &mut results,
+                        &mut chunk.into_iter().chain(queue.drain(..)),
+                        status,
+                    );
+                    break;
+                }
+            }
+        }
+        results
+            .into_iter()
+            .map(|result| result.unwrap_or_else(|| refused(StatusCode::BadUnexpectedError)))
+            .collect()
     }
 }
 
@@ -297,5 +657,286 @@ mod tests {
             .await
             .expect("woken");
         assert!(feed.is_closed());
+    }
+
+    /// A server for [`Subscriptions`]: at most `limit` items per subscription (refused with a
+    /// service fault, or item by item), at most `per_call` per call, at most `max_subscriptions`.
+    struct FakeServer {
+        limit: usize,
+        per_item: bool,
+        per_call: usize,
+        max_subscriptions: usize,
+        state: Mutex<FakeState>,
+    }
+
+    #[derive(Default)]
+    struct FakeState {
+        /// Id, items, the callback (dropped when deleted).
+        subscriptions: Vec<(u32, usize, Option<FeedNotifier>)>,
+        calls: Vec<usize>,
+        faults: usize,
+    }
+
+    impl FakeServer {
+        fn new(limit: usize) -> Self {
+            Self {
+                limit,
+                per_item: false,
+                per_call: usize::MAX,
+                max_subscriptions: usize::MAX,
+                state: Mutex::default(),
+            }
+        }
+
+        fn counts(&self) -> Vec<usize> {
+            let state = self.state.lock().unwrap();
+            state
+                .subscriptions
+                .iter()
+                .filter(|s| s.2.is_some())
+                .map(|s| s.1)
+                .collect()
+        }
+    }
+
+    impl Calls for FakeServer {
+        async fn create_subscription(
+            &self,
+            _settings: &SubscriptionSettings,
+            callback: FeedNotifier,
+        ) -> Result<u32, StatusCode> {
+            let mut state = self.state.lock().unwrap();
+            if state.subscriptions.len() >= self.max_subscriptions {
+                return Err(StatusCode::BadTooManySubscriptions);
+            }
+            let id = state.subscriptions.len() as u32 + 1;
+            state.subscriptions.push((id, 0, Some(callback)));
+            Ok(id)
+        }
+
+        async fn create_items(
+            &self,
+            subscription_id: u32,
+            items: Vec<MonitoredItemCreateRequest>,
+        ) -> Result<Vec<MonitoredItemCreateResult>, StatusCode> {
+            let mut state = self.state.lock().unwrap();
+            state.calls.push(items.len());
+            if items.len() > self.per_call {
+                state.faults += 1;
+                return Err(StatusCode::BadTooManyOperations);
+            }
+            let index = state
+                .subscriptions
+                .iter()
+                .position(|s| s.0 == subscription_id && s.2.is_some())
+                .ok_or(StatusCode::BadSubscriptionIdInvalid)?;
+            let held = state.subscriptions[index].1;
+            if !self.per_item && held + items.len() > self.limit {
+                state.faults += 1;
+                return Err(StatusCode::BadTooManyMonitoredItems);
+            }
+            let mut count = held;
+            let results = items
+                .iter()
+                .map(|item| {
+                    if item.item_to_monitor.node_id.namespace == 9 {
+                        refused(StatusCode::BadNodeIdUnknown)
+                    } else if count >= self.limit {
+                        refused(StatusCode::BadTooManyMonitoredItems)
+                    } else {
+                        count += 1;
+                        MonitoredItemCreateResult {
+                            status_code: StatusCode::Good,
+                            monitored_item_id: count as u32,
+                            ..Default::default()
+                        }
+                    }
+                })
+                .collect();
+            state.subscriptions[index].1 = count;
+            Ok(results)
+        }
+
+        async fn delete_subscriptions(&self, ids: &[u32]) -> Result<(), StatusCode> {
+            let mut state = self.state.lock().unwrap();
+            for subscription in &mut state.subscriptions {
+                if ids.contains(&subscription.0) {
+                    subscription.2 = None;
+                }
+            }
+            Ok(())
+        }
+    }
+
+    fn requests(count: usize) -> Vec<MonitoredItemCreateRequest> {
+        (0..count)
+            .map(|n| {
+                let namespace = if n % 1000 == 999 { 9 } else { 2 };
+                let params = opcua::types::MonitoringParameters {
+                    client_handle: n as u32 + 1,
+                    ..Default::default()
+                };
+                MonitoredItemCreateRequest::new(
+                    ReadValueId {
+                        node_id: opcua::types::NodeId::new(namespace, n as u32),
+                        attribute_id: AttributeId::Value as u32,
+                        ..Default::default()
+                    },
+                    opcua::types::MonitoringMode::Reporting,
+                    params,
+                )
+            })
+            .collect()
+    }
+
+    fn settings() -> SubscriptionSettings {
+        SubscriptionSettings::publishing_every(Duration::from_millis(1000))
+    }
+
+    /// Monitor `count` items (every thousandth an unknown node) on `server`; returns the group and
+    /// how many items it took.
+    async fn monitor(
+        server: &FakeServer,
+        limits: ItemLimits,
+        count: usize,
+    ) -> (Subscriptions, Arc<Feed>, usize) {
+        let feed = Arc::new(Feed::default());
+        let mut group = Subscriptions::create_with(server, settings(), feed.clone(), limits)
+            .await
+            .expect("subscription");
+        let results = group.monitor_with(server, requests(count)).await;
+        assert_eq!(results.len(), count);
+        for (n, result) in results.iter().enumerate() {
+            if n % 1000 == 999 {
+                assert_eq!(result.status_code, StatusCode::BadNodeIdUnknown, "item {n}");
+            } else {
+                assert!(
+                    result.status_code.is_good(),
+                    "item {n}: {}",
+                    result.status_code
+                );
+            }
+        }
+        let good = results.iter().filter(|r| r.status_code.is_good()).count();
+        assert_eq!(group.items(), good);
+        assert_eq!(group.items_per_subscription(), server.counts());
+        (group, feed, good)
+    }
+
+    const ANNOUNCED: ItemLimits = ItemLimits {
+        per_subscription: Some(1000),
+        per_call: 1000,
+    };
+
+    #[tokio::test]
+    async fn an_announced_limit_splits_the_items_without_a_refusal() {
+        let server = FakeServer::new(1000);
+        let (group, _, good) = monitor(&server, ANNOUNCED, 2500).await;
+        assert_eq!(good, 2498);
+        assert_eq!(server.counts(), vec![1000, 1000, 498]);
+        assert_eq!(group.subscription_ids(), vec![1, 2, 3]);
+        assert_eq!(server.state.lock().unwrap().faults, 0);
+    }
+
+    #[tokio::test]
+    async fn an_unannounced_limit_is_learned_from_the_first_refusal() {
+        let server = FakeServer::new(1000);
+        let (group, _, _) = monitor(&server, ItemLimits::default(), 2500).await;
+        // The first held 999 when it refused the next call; an unknown node takes no room.
+        assert_eq!(server.counts(), vec![999, 999, 500]);
+        assert_eq!(server.state.lock().unwrap().faults, 1);
+        assert_eq!(group.limits().per_subscription, Some(999));
+    }
+
+    #[tokio::test]
+    async fn a_limit_below_the_call_size_halves_the_calls() {
+        let server = FakeServer::new(700);
+        let _ = monitor(&server, ItemLimits::default(), 2500).await;
+        let counts = server.counts();
+        assert!(counts.iter().all(|&n| n <= 700), "{counts:?}");
+        assert_eq!(counts.iter().sum::<usize>(), 2498);
+        assert!(server.state.lock().unwrap().faults <= 2);
+    }
+
+    #[tokio::test]
+    async fn items_refused_one_by_one_go_in_the_next_subscription() {
+        let mut server = FakeServer::new(1000);
+        server.per_item = true;
+        let _ = monitor(&server, ItemLimits::default(), 2500).await;
+        assert_eq!(server.counts(), vec![1000, 1000, 498]);
+    }
+
+    #[tokio::test]
+    async fn a_call_limit_is_learned_from_too_many_operations() {
+        let mut server = FakeServer::new(usize::MAX);
+        server.per_call = 300;
+        let (group, _, _) = monitor(&server, ItemLimits::default(), 2500).await;
+        assert_eq!(server.counts(), vec![2498]);
+        assert_eq!(group.limits().per_call, 250);
+    }
+
+    #[tokio::test]
+    async fn a_server_out_of_subscriptions_refuses_only_the_rest() {
+        let mut server = FakeServer::new(1000);
+        server.max_subscriptions = 2;
+        let feed = Arc::new(Feed::default());
+        let mut group = Subscriptions::create_with(&server, settings(), feed, ANNOUNCED)
+            .await
+            .unwrap();
+        let results = group.monitor_with(&server, requests(2500)).await;
+        let refused: Vec<usize> = results
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.status_code == StatusCode::BadTooManySubscriptions)
+            .map(|(n, _)| n)
+            .collect();
+        assert_eq!(server.counts(), vec![1000, 1000]);
+        assert_eq!(refused.first(), Some(&2002));
+        assert_eq!(refused.len(), 498);
+    }
+
+    #[tokio::test]
+    async fn an_empty_subscription_that_refuses_one_item_gives_up() {
+        let server = FakeServer::new(0);
+        let feed = Arc::new(Feed::default());
+        let mut group =
+            Subscriptions::create_with(&server, settings(), feed, ItemLimits::default())
+                .await
+                .unwrap();
+        let results = group.monitor_with(&server, requests(5)).await;
+        assert!(
+            results
+                .iter()
+                .all(|r| r.status_code == StatusCode::BadTooManyMonitoredItems)
+        );
+        assert_eq!(group.items(), 0);
+        assert_eq!(
+            server.counts(),
+            vec![0],
+            "no subscription opened for nothing"
+        );
+    }
+
+    #[tokio::test]
+    async fn more_items_later_fill_the_newest_subscription_first() {
+        let server = FakeServer::new(1000);
+        let feed = Arc::new(Feed::default());
+        let mut group = Subscriptions::create_with(&server, settings(), feed, ANNOUNCED)
+            .await
+            .unwrap();
+        group.monitor_with(&server, requests(1500)).await;
+        group.monitor_with(&server, requests(600)).await;
+        assert_eq!(server.counts(), vec![1000, 1000, 99]);
+    }
+
+    #[tokio::test]
+    async fn the_feed_closes_when_every_subscription_is_deleted() {
+        let server = FakeServer::new(1000);
+        let (mut group, feed, _) = monitor(&server, ANNOUNCED, 2500).await;
+        server.delete_subscriptions(&[1]).await.unwrap();
+        assert!(!feed.is_closed(), "two subscriptions still feed it");
+        group.delete_with(&server).await.unwrap();
+        assert!(feed.is_closed());
+        assert_eq!(server.counts(), Vec::<usize>::new());
     }
 }

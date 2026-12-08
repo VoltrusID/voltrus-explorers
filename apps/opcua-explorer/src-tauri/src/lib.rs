@@ -202,8 +202,23 @@ async fn create_monitored_items(
 ) -> Result<usize, String> {
     let client = get_session(&state, &session)?;
     let inner = client.inner();
-    let g = inner.lock().await;
+    let mut g = inner.lock().await;
     g.create_monitored_items(subscription_id, items).await
+}
+
+/// The server subscriptions a subscription is split into (the server's limit of monitored items
+/// per subscription), with the items each holds.
+#[tauri::command]
+async fn subscription_parts(
+    state: tauri::State<'_, AppState>,
+    session: String,
+    subscription_id: u32,
+) -> Result<Vec<(u32, usize)>, String> {
+    let client = get_session(&state, &session)?;
+    let inner = client.inner();
+    let g = inner.lock().await;
+    g.subscription_parts(subscription_id)
+        .ok_or_else(|| format!("Subscription {subscription_id} is not open"))
 }
 
 #[tauri::command]
@@ -375,6 +390,7 @@ pub fn run() {
             find_servers,
             create_subscription,
             create_monitored_items,
+            subscription_parts,
             delete_subscription,
             server_start,
             server_stop,
