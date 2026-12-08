@@ -118,6 +118,64 @@ impl Events {
     }
 }
 
+/// Servers listening on every interface answer over IPv4 and IPv6 loopback alike: the plant server
+/// bound to `::` and to `0.0.0.0`, and OPC UA Explorer's built-in server. A bare `[::]` listener
+/// takes no IPv4 on Windows, where 127.0.0.1 was refused.
+#[test]
+fn servers_on_every_interface_answer_over_ipv4_and_ipv6() {
+    pki_root();
+    let (engine, receiver) = vt_engine::start().expect("the engine");
+    let mut events = Events::new(receiver);
+    let mut ports = Vec::new();
+    for (index, bind) in ["::", "0.0.0.0"].into_iter().enumerate() {
+        let port = free_port();
+        let session = SessionId(1 + index as u64);
+        assert!(engine.send(Command::Open {
+            session,
+            spec: SessionSpec::OpcuaServer(OpcuaServerSpec {
+                port,
+                bind: bind.into(),
+                ..OpcuaServerSpec::default()
+            }),
+        }));
+        let listening = state(&mut events, session);
+        assert!(
+            matches!(listening, SessionState::Listening { .. }),
+            "{bind}: {listening:?}"
+        );
+        ports.push((format!("plant server on {bind}"), port));
+    }
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime for the server");
+    let mut explorer = mt_opcua::OpcUaServer::new();
+    let port = free_port();
+    runtime
+        .block_on(explorer.start(port, Vec::new()))
+        .expect("OPC UA Explorer's server");
+    ports.push(("OPC UA Explorer's server".into(), port));
+
+    let mut request = 100;
+    for (server, port) in &ports {
+        for host in ["127.0.0.1", "[::1]"] {
+            request += 1;
+            let session = SessionId(request);
+            assert!(engine.send(Command::Opcua {
+                session,
+                request: OpcuaRequest::Endpoints {
+                    url: format!("opc.tcp://{host}:{port}"),
+                },
+            }));
+            match opcua(&mut events, session) {
+                OpcuaEvent::Endpoints(Ok(endpoints)) => {
+                    assert!(!endpoints.is_empty(), "{server} over {host}: no endpoints")
+                }
+                other => panic!("{server} over {host}: {other:?}"),
+            }
+        }
+    }
+    assert!(engine.send(Command::Shutdown));
+    let _ = explorer.stop();
+}
+
 #[track_caller]
 fn state(events: &mut Events, session: SessionId) -> SessionState {
     events.wait(session, |kind| match kind {
@@ -680,11 +738,8 @@ fn more_tags_than_one_subscription_takes_are_split_over_subscriptions() {
         let session = SessionId(10 + index as u64);
         assert!(engine.send(Command::Open {
             session,
-            // The test server listens on [::], which on Windows takes no IPv4: connect by name.
-            spec: SessionSpec::OpcuaClient(OpcuaClientSpec {
-                endpoint: format!("opc.tcp://localhost:{port}"),
-                ..client(*port, nodes.clone())
-            }),
+            // Over 127.0.0.1: the server listens on every interface, IPv4 included on Windows.
+            spec: SessionSpec::OpcuaClient(client(*port, nodes.clone())),
         }));
     }
     for (index, (server, _)) in servers.iter().enumerate() {

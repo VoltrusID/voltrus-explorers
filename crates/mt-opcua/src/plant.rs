@@ -281,25 +281,9 @@ fn in_use_or(error: std::io::Error, port: u16) -> anyhow::Error {
     }
 }
 
-/// Listen on `address`. An unspecified address binds every interface: IPv6 and IPv4 where the
-/// system has both (macOS resolves `localhost` to `::1` first), IPv4 alone otherwise.
+/// Listen on `address`: an unspecified address takes IPv4 and IPv6 clients (see [`crate::listen`]).
 fn bind(address: std::net::IpAddr, port: u16) -> Result<std::net::TcpListener> {
-    let listener = if address.is_unspecified() {
-        match std::net::TcpListener::bind(("::", port)) {
-            Ok(listener) => listener,
-            Err(v6) => std::net::TcpListener::bind(("0.0.0.0", port)).map_err(|v4| {
-                if v6.kind() == std::io::ErrorKind::AddrInUse {
-                    in_use_or(v6, port)
-                } else {
-                    in_use_or(v4, port)
-                }
-            })?,
-        }
-    } else {
-        std::net::TcpListener::bind((address, port)).map_err(|e| in_use_or(e, port))?
-    };
-    listener.set_nonblocking(true)?;
-    Ok(listener)
+    crate::listen::listen(address, port).map_err(|e| in_use_or(e, port))
 }
 
 /// The host clients reach a server listening on `address` by: `localhost` when it listens on
