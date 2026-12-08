@@ -66,12 +66,17 @@ interface OpcUaNode {
 }
 
 interface NotificationValue {
-  session: string;
   node_id: string;
   value: unknown;
   source_ts: number;
   server_ts: number;
   status: string;
+}
+
+/** The changes of one publish response of a session (`opcua://notifications`). */
+interface NotificationBatch {
+  session: string;
+  values: NotificationValue[];
 }
 
 /** One row of a session's value table. `read_tags` rows carry no data type. */
@@ -332,21 +337,32 @@ function App() {
   // notification burst after a subscription is created.
   useEffect(() => {
     let active = true;
-    listen<NotificationValue>("opcua://notification", (e) => {
+    // One event per publish response: every change of it applied in one state update.
+    listen<NotificationBatch>("opcua://notifications", (e) => {
       if (!active) return;
-      const n = e.payload;
-      const session = sessionsRef.current.find((s) => s.id === n.session);
-      if (!session) return; // notification for a session that is gone
-      const ts = n.server_ts || n.source_ts || 0;
-      const known = session.values.find((row) => row.node_id === n.node_id);
-      valueLog.record(session.id, session.label, n.node_id, known?.name ?? n.node_id, n.value, ts || Date.now());
-      updateSession(session.id, (s) => ({
-        ...s,
-        values: s.values.some((row) => row.node_id === n.node_id)
-          ? s.values.map((row) => row.node_id === n.node_id ? { ...row, value: n.value, timestamp: ts || row.timestamp, status: n.status } : row)
-          // Unknown node: add it so the row still appears.
-          : [...s.values, { node_id: n.node_id, name: n.node_id, data_type: "", value: n.value, timestamp: ts, status: n.status }],
-      }));
+      const { session: id, values: batch } = e.payload;
+      const session = sessionsRef.current.find((s) => s.id === id);
+      if (!session || batch.length === 0) return; // notifications for a session that is gone
+      const latest = new Map<string, NotificationValue>();
+      for (const n of batch) {
+        const ts = n.server_ts || n.source_ts || 0;
+        const known = session.values.find((row) => row.node_id === n.node_id);
+        valueLog.record(session.id, session.label, n.node_id, known?.name ?? n.node_id, n.value, ts || Date.now());
+        latest.set(n.node_id, n);
+      }
+      updateSession(session.id, (s) => {
+        const rows = s.values.map((row) => {
+          const n = latest.get(row.node_id);
+          if (!n) return row;
+          latest.delete(row.node_id);
+          return { ...row, value: n.value, timestamp: n.server_ts || n.source_ts || row.timestamp, status: n.status };
+        });
+        // Unknown nodes: add them so their rows still appear.
+        for (const n of latest.values()) {
+          rows.push({ node_id: n.node_id, name: n.node_id, data_type: "", value: n.value, timestamp: n.server_ts || n.source_ts || 0, status: n.status });
+        }
+        return { ...s, values: rows };
+      });
     }).then((fn) => { if (active) unlistenMainRef.current = fn; });
     return () => { active = false; unlistenMainRef.current?.(); unlistenMainRef.current = null; };
   }, [valueLog, updateSession]);

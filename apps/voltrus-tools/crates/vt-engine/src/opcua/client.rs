@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use mt_opcua::ingest::{DataValue, Feed};
 use mt_opcua::{OpcUaConfig, OpcUaProtocolClient, UaQuality, UaValue, UserIdentity};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, MissedTickBehavior};
@@ -48,6 +49,10 @@ struct Point {
 struct Link {
     client: OpcUaProtocolClient,
     subscription: u32,
+    /// The subscription's data changes, by client handle.
+    feed: Arc<Feed>,
+    /// The point of each client handle - 1 (`None`: the server refused the item).
+    by_handle: Vec<Option<usize>>,
     points: Vec<Point>,
     by_node: HashMap<String, usize>,
 }
@@ -60,9 +65,41 @@ struct PointState {
     quality: Option<UaQuality>,
     status: String,
     source_ms: u64,
+    /// A data change whose text is made only when the app is sent it (most changes of a fast
+    /// point are replaced before that).
+    raw: Option<DataValue>,
 }
 
 impl PointState {
+    /// The point's latest data change, as it came: number and quality now, text when sent.
+    fn set(&mut self, value: DataValue) {
+        let (number, quality) = mt_opcua::change_number(&value);
+        self.number = number;
+        self.quality = Some(quality);
+        self.raw = Some(value);
+    }
+
+    /// Make the text of a data change kept raw.
+    fn format(&mut self) {
+        if let Some(raw) = self.raw.take() {
+            let value = mt_opcua::ua_value(String::new(), &raw);
+            self.text = value.text;
+            self.status = value.status;
+            self.source_ms = value.source_ms;
+        }
+    }
+
+    fn from_read(value: UaValue) -> Self {
+        Self {
+            number: value.number,
+            text: value.text,
+            quality: Some(value.quality),
+            status: value.status,
+            source_ms: value.source_ms,
+            raw: None,
+        }
+    }
+
     fn reading(&self) -> Reading {
         match (self.quality, self.number) {
             (Some(UaQuality::Good | UaQuality::Uncertain), Some(value)) if value.is_finite() => {
@@ -132,9 +169,8 @@ pub(crate) async fn run(
 
     'session: loop {
         out.state(SessionState::Connecting);
-        let (value_tx, mut value_rx) = mpsc::unbounded_channel::<UaValue>();
         let connected = tokio::select! {
-            result = tokio::time::timeout(CONNECT_WAIT, connect(&spec, value_tx, out, &mut stats)) => {
+            result = tokio::time::timeout(CONNECT_WAIT, connect(&spec, out, &mut stats)) => {
                 result.unwrap_or_else(|_| Err(format!("{} did not answer within 15 s", spec.endpoint)))
             }
             () = until_closed(&mut control, out) => break 'session,
@@ -158,13 +194,16 @@ pub(crate) async fn run(
                 continue 'session;
             }
         };
-        let Ok((points, results)) =
-            tokio::time::timeout(REQUEST_WAIT, add(&mut link, &wanted, spec.sampling_ms, out))
-                .await
+        let Ok((points, results)) = tokio::time::timeout(
+            add_wait(wanted.len()),
+            add(&mut link, &wanted, spec.sampling_ms, out),
+        )
+        .await
         else {
             let error = format!(
-                "{} did not describe the variables within 10 s",
-                spec.endpoint
+                "{} did not describe the variables within {} s",
+                spec.endpoint,
+                add_wait(wanted.len()).as_secs()
             );
             stats.errors += 1;
             out.log(LogLevel::Error, error.clone());
@@ -194,22 +233,32 @@ pub(crate) async fn run(
         // When the subscription has been quiet, values are read directly now and then, so a
         // change the subscription did not deliver still shows.
         let mut last_heard = Instant::now();
+        let feed = link.feed.clone();
+        let mut batch: Vec<(u32, DataValue)> = Vec::new();
+        // Data changes received, including those a newer change of the same point replaced before
+        // this loop took them (the table shows only the newest).
+        let mut counted = feed.received();
         loop {
             tokio::select! {
-                Some(value) = value_rx.recv() => {
-                    tracing::trace!(node = %value.node_id, "data change");
-                    stats.frames += 1;
-                    last_heard = Instant::now();
-                    if let Some(&index) = link.by_node.get(&value.node_id) {
-                        states[index] = PointState {
-                            number: value.number,
-                            text: value.text,
-                            quality: Some(value.quality),
-                            status: value.status,
-                            source_ms: value.source_ms,
-                        };
-                        dirty[index] = true;
-                        changed = true;
+                () = feed.changed() => {
+                    // Every change of every publish response since the last wake-up, at most one
+                    // per point, filed by client handle.
+                    feed.take(&mut batch);
+                    tracing::trace!(changes = batch.len(), "data changes");
+                    let received = feed.received();
+                    stats.frames += received - counted;
+                    counted = received;
+                    if !batch.is_empty() {
+                        last_heard = Instant::now();
+                    }
+                    for (handle, value) in batch.drain(..) {
+                        if let Some(index) = link.by_handle.get(handle as usize).copied().flatten()
+                            && let Some(state) = states.get_mut(index)
+                        {
+                            state.set(value);
+                            dirty[index] = true;
+                            changed = true;
+                        }
                     }
                 }
                 _ = flush.tick(), if changed => {
@@ -222,6 +271,7 @@ pub(crate) async fn run(
                         .filter(|(_, dirty)| **dirty)
                         .map(|(index, dirty)| {
                             *dirty = false;
+                            states[index].format();
                             PointText {
                                 point: u32::try_from(index).unwrap_or(u32::MAX),
                                 text: states[index].payload(),
@@ -283,15 +333,14 @@ pub(crate) async fn run(
                         let before = changed;
                         {
                             for (index, value) in read.into_iter().enumerate() {
-                                let fresh = PointState {
-                                    number: value.number,
-                                    text: value.text,
-                                    quality: Some(value.quality),
-                                    status: value.status,
-                                    source_ms: value.source_ms,
+                                let fresh = PointState::from_read(value);
+                                let Some(state) = states.get_mut(index) else {
+                                    continue;
                                 };
-                                if let Some(state) = states.get_mut(index)
-                                    && (state.number != fresh.number || state.text != fresh.text || state.quality != fresh.quality)
+                                state.format();
+                                if state.number != fresh.number
+                                    || state.text != fresh.text
+                                    || state.quality != fresh.quality
                                 {
                                     *state = fresh;
                                     dirty[index] = true;
@@ -437,12 +486,7 @@ fn latency(started: Instant) -> u32 {
 }
 
 /// Sign in and create the subscription the points are monitored in.
-async fn connect(
-    spec: &OpcuaClientSpec,
-    values: mpsc::UnboundedSender<UaValue>,
-    out: &Emitter,
-    stats: &mut Stats,
-) -> Result<Link, String> {
+async fn connect(spec: &OpcuaClientSpec, out: &Emitter, stats: &mut Stats) -> Result<Link, String> {
     let identity = match &spec.auth {
         OpcuaAuth::Anonymous => UserIdentity::Anonymous,
         OpcuaAuth::UserName { username, password } => UserIdentity::UserName {
@@ -509,14 +553,7 @@ async fn connect(
         );
     }
     let publishing = spec.publishing_ms.max(MIN_PUBLISHING_MS);
-    let subscription = client
-        .subscribe_values(
-            publishing,
-            Arc::new(move |value: UaValue| {
-                let _ = values.send(value);
-            }),
-        )
-        .await?;
+    let (subscription, feed) = client.subscribe_feed(publishing).await?;
     out.traffic(vec![traffic(
         Direction::Tx,
         "CreateSubscription",
@@ -525,6 +562,8 @@ async fn connect(
     Ok(Link {
         client,
         subscription,
+        feed,
+        by_handle: Vec::new(),
         points: Vec::new(),
         by_node: HashMap::new(),
     })
@@ -532,6 +571,12 @@ async fn connect(
 
 /// Describe and monitor `nodes`; the ones the server takes become points after those the link
 /// has. Returns their points and each node's outcome.
+/// How long describing and monitoring `nodes` variables may take: the request wait, plus a second
+/// for every thousand (they go in calls of at most a thousand).
+fn add_wait(nodes: usize) -> Duration {
+    REQUEST_WAIT + Duration::from_secs(u64::try_from(nodes / 1000).unwrap_or(u64::MAX))
+}
+
 async fn add(
     link: &mut Link,
     nodes: &[OpcuaNode],
@@ -579,9 +624,15 @@ async fn add(
         report_refusals(&results, out);
         return (Vec::new(), results);
     }
-    let items: Vec<(String, f64)> = fresh
+    // A client handle of its own for every item; `by_handle` maps it to the item's point.
+    let first = link.by_handle.len();
+    let items: Vec<(String, f64, u32)> = fresh
         .iter()
-        .map(|(_, info)| (info.node_id.clone(), f64::from(sampling_ms)))
+        .enumerate()
+        .map(|(offset, (_, info))| {
+            let handle = u32::try_from(first + offset + 1).unwrap_or(u32::MAX);
+            (info.node_id.clone(), f64::from(sampling_ms), handle)
+        })
         .collect();
     out.traffic(vec![traffic(
         Direction::Tx,
@@ -594,6 +645,8 @@ async fn add(
     };
     let mut added = Vec::new();
     for ((node, info), outcome) in fresh.into_iter().zip(monitored) {
+        link.by_handle
+            .push(outcome.is_ok().then_some(link.points.len()));
         match outcome {
             Ok(_revised_sampling) => {
                 let id = link.points.len();
@@ -975,6 +1028,25 @@ mod tests {
     }
 
     #[test]
+    fn a_data_change_reads_at_once_and_gets_its_text_when_sent() {
+        let mut state = PointState::default();
+        state.set(DataValue::value_only(21.5f64));
+        assert_eq!(state.reading().value, 21.5);
+        assert_eq!(state.reading().quality, Quality::Good);
+        assert!(state.text.is_empty(), "no text before the flush");
+        state.format();
+        assert_eq!(state.payload(), "21.5\nGood");
+        let mut text = PointState::default();
+        text.set(DataValue::value_only("Pale ale"));
+        assert!(text.reading().value.is_nan());
+        text.format();
+        assert_eq!(text.payload(), "Pale ale\nGood");
+        let mut empty = PointState::default();
+        empty.set(DataValue::default());
+        assert_eq!(empty.reading().quality, Quality::Bad);
+    }
+
+    #[test]
     fn uncertain_values_count_and_text_rides_in_the_payload() {
         let uncertain = PointState {
             number: Some(4.5),
@@ -982,6 +1054,7 @@ mod tests {
             quality: Some(UaQuality::Uncertain),
             status: "UncertainLastUsableValue".into(),
             source_ms: 1_000,
+            raw: None,
         };
         assert_eq!(uncertain.reading().quality, Quality::Good);
         assert_eq!(uncertain.reading().value, 4.5);
@@ -995,6 +1068,7 @@ mod tests {
             quality: Some(UaQuality::Good),
             status: "Good".into(),
             source_ms: 0,
+            raw: None,
         };
         assert!(text.reading().value.is_nan());
         assert_eq!(text.reading().quality, Quality::Good);

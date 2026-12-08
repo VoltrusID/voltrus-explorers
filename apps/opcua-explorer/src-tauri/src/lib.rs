@@ -7,7 +7,7 @@ use tokio::sync::Mutex;
 use mt_opcua::{
     BrowseChild, EndpointInfo, MonitoredItemDef, NamespaceInfo, NotificationSink, NotificationValue,
     OpcUaClient, OpcUaConfig, OpcUaNode, OpcUaProtocolClient, OpcUaServer, OpcUaValue, OpcUaStore,
-    ReferenceInfo, ServerInfo, SessionNotification, ServerNodeDef, SimDeviceProfile, SubscriptionConfig, AttributeRead,
+    ReferenceInfo, ServerInfo, SessionNotification, SessionNotifications, ServerNodeDef, SimDeviceProfile, SubscriptionConfig, AttributeRead,
     CertInfo, start_simulation,
 };
 use mt_protocol::ProtocolClient;
@@ -73,6 +73,14 @@ impl NotificationSink for NotificationForwarder {
         let _ = self.app.emit(
             "opcua://notification",
             SessionNotification { session: self.session.clone(), value },
+        );
+    }
+
+    /// One webview event per publish response, not per value.
+    fn notify_batch(&self, values: Vec<NotificationValue>) {
+        let _ = self.app.emit(
+            "opcua://notifications",
+            SessionNotifications { session: self.session.clone(), values },
         );
     }
 }

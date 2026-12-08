@@ -9,7 +9,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use opcua::client::{DataChangeCallback, IdentityToken};
+use opcua::client::IdentityToken;
 use opcua::types::{
     Argument, AttributeId, BrowseDescription, BrowseDirection, BrowseResult, BrowseResultMask,
     CallMethodRequest, DataTypeId, DataValue, DateTime, EUInformation, LocalizedText,
@@ -243,8 +243,36 @@ fn quality(status: StatusCode) -> UaQuality {
     }
 }
 
+/// The number (if it is one) and quality of a data change, without formatting its text.
+pub fn change_number(value: &DataValue) -> (Option<f64>, UaQuality) {
+    let status = value.status.unwrap_or(StatusCode::Good);
+    let number = value.value.as_ref().and_then(variant_number);
+    let quality = if value.value.is_none() && status.is_good() { UaQuality::Bad } else { quality(status) };
+    (number, quality)
+}
+
+/// A value as a number, if it is one ([`variant_text`] without the text).
+fn variant_number(value: &Variant) -> Option<f64> {
+    match value {
+        Variant::Boolean(b) => Some(if *b { 1.0 } else { 0.0 }),
+        Variant::SByte(n) => Some(f64::from(*n)),
+        Variant::Byte(n) => Some(f64::from(*n)),
+        Variant::Int16(n) => Some(f64::from(*n)),
+        Variant::UInt16(n) => Some(f64::from(*n)),
+        Variant::Int32(n) => Some(f64::from(*n)),
+        Variant::UInt32(n) => Some(f64::from(*n)),
+        Variant::Int64(n) => Some(*n as f64),
+        Variant::UInt64(n) => Some(*n as f64),
+        Variant::Float(n) => Some(f64::from(*n)),
+        Variant::Double(n) => Some(*n),
+        Variant::Variant(inner) => variant_number(inner),
+        _ => None,
+    }
+}
+
 /// The value of a data change as the app shows it.
-fn ua_value(node_id: String, value: &DataValue) -> UaValue {
+pub fn ua_value(
+node_id: String, value: &DataValue) -> UaValue {
     let status = value.status.unwrap_or(StatusCode::Good);
     let (number, text) = value.value.as_ref().map(variant_text).unwrap_or((None, String::new()));
     let quality = if value.value.is_none() && status.is_good() { UaQuality::Bad } else { quality(status) };
@@ -381,12 +409,17 @@ impl OpcUaProtocolClient {
         self.subscription_id = None;
     }
 
-    async fn browse_all(&self, descriptions: Vec<BrowseDescription>) -> Result<Vec<BrowseResult>, String> {
+    pub(super) async fn browse_all(&self, descriptions: Vec<BrowseDescription>) -> Result<Vec<BrowseResult>, String> {
         let session = self.session()?;
-        let mut results = session
-            .browse(&descriptions, BROWSE_BATCH, None)
-            .await
-            .map_err(|e| format!("Browse failed: {e}"))?;
+        let mut results = Vec::with_capacity(descriptions.len());
+        for chunk in descriptions.chunks(crate::ingest::NODES_PER_CALL) {
+            results.extend(
+                session
+                    .browse(chunk, BROWSE_BATCH, None)
+                    .await
+                    .map_err(|e| format!("Browse failed: {e}"))?,
+            );
+        }
         for result in &mut results {
             let mut point = result.continuation_point.clone();
             while !point.is_null_or_empty() {
@@ -424,7 +457,7 @@ impl OpcUaProtocolClient {
         }
         let session = self.session()?;
 
-        // One read for every variable's data type.
+        // Every variable's data type, in reads of at most NODES_PER_CALL nodes.
         let variables: Vec<usize> =
             (0..refs.len()).filter(|&i| refs[i].node_class == NodeClass::Variable).collect();
         let mut types = vec![String::new(); refs.len()];
@@ -437,7 +470,9 @@ impl OpcUaProtocolClient {
                     ..Default::default()
                 })
                 .collect();
-            if let Ok(values) = session.read(&reads, TimestampsToReturn::Neither, 0.0).await {
+            if let Ok(values) =
+                crate::ingest::read_chunked(session, &reads, TimestampsToReturn::Neither).await
+            {
                 for (&i, value) in variables.iter().zip(&values) {
                     types[i] = type_of(value.value.as_ref());
                 }
@@ -505,8 +540,7 @@ impl OpcUaProtocolClient {
                     })
                 })
                 .collect();
-            values = session
-                .read(&reads, TimestampsToReturn::Neither, 0.0)
+            values = crate::ingest::read_chunked(session, &reads, TimestampsToReturn::Neither)
                 .await
                 .map_err(|e| format!("Read failed: {e}"))?;
             let properties = self.browse_all(valid.iter().cloned().map(property_browse).collect()).await;
@@ -523,7 +557,7 @@ impl OpcUaProtocolClient {
                     .collect();
                 if !reads.is_empty() {
                     let ids: Vec<ReadValueId> = reads.iter().map(|(_, read)| read.clone()).collect();
-                    if let Ok(found) = session.read(&ids, TimestampsToReturn::Neither, 0.0).await {
+                    if let Ok(found) = crate::ingest::read_chunked(session, &ids, TimestampsToReturn::Neither).await {
                         for ((i, _), value) in reads.iter().zip(&found) {
                             if let Some(Variant::ExtensionObject(ext)) = value.value.as_ref() {
                                 if let Some(info) = ext.inner_as::<EUInformation>() {
@@ -582,49 +616,50 @@ impl OpcUaProtocolClient {
         Ok(out)
     }
 
-    /// Create a subscription whose data changes go to `on_value`. Replaces nothing: call once.
-    pub async fn subscribe_values(
+    /// Create a subscription whose data changes are filed into the returned feed, by client
+    /// handle (see [`monitor`](Self::monitor)): each publish response whole, at most one pending
+    /// change per item. Replaces nothing: call once.
+    pub async fn subscribe_feed(
         &mut self,
         publishing_interval_ms: u32,
-        on_value: Arc<dyn Fn(UaValue) + Send + Sync>,
-    ) -> Result<u32, String> {
+    ) -> Result<(u32, Arc<crate::ingest::Feed>), String> {
         let session = self.session()?.clone();
-        let callback = DataChangeCallback::new(move |value: DataValue, item| {
-            on_value(ua_value(item.item_to_monitor().node_id.to_string(), &value));
-        });
+        let feed = Arc::new(crate::ingest::Feed::default());
         let id = session
             .create_subscription(
                 Duration::from_millis(u64::from(publishing_interval_ms.max(10))),
                 // Lifetime and keep-alive counts the spec recommends (lifetime ≥ 3 × keep-alive).
                 60,
                 10,
-                0,
+                crate::ingest::MAX_NOTIFICATIONS_PER_PUBLISH,
                 0,
                 true,
-                callback,
+                crate::ingest::FeedNotifier::new(feed.clone()),
             )
             .await
             .map_err(|e| format!("CreateSubscription failed: {e}"))?;
         self.subscription_id = Some(id);
-        Ok(id)
+        Ok((id, feed))
     }
 
-    /// Monitor `items` (node id, sampling interval in ms; 0 samples as fast as the server can,
-    /// negative uses the publishing interval) in `subscription_id`. One result per item: the revised
-    /// sampling interval, or why the server refused the item.
+    /// Monitor `items` (node id, sampling interval in ms, client handle ≥ 1) in `subscription_id`;
+    /// a sampling interval of 0 samples as fast as the server can, negative uses the publishing
+    /// interval. The items go in calls of at most the server's MaxMonitoredItemsPerCall. One result
+    /// per item: the revised sampling interval, or why the server refused the item.
     pub async fn monitor(
         &self,
         subscription_id: u32,
-        items: &[(String, f64)],
+        items: &[(String, f64, u32)],
     ) -> Result<Vec<Result<f64, String>>, String> {
         let session = self.session()?;
-        let parsed: Vec<Result<NodeId, String>> = items.iter().map(|(id, _)| node(id)).collect();
+        let parsed: Vec<Result<NodeId, String>> = items.iter().map(|(id, _, _)| node(id)).collect();
         let requests: Vec<MonitoredItemCreateRequest> = parsed
             .iter()
             .zip(items)
-            .filter_map(|(id, (_, sampling))| {
+            .filter_map(|(id, (_, sampling, handle))| {
                 let node_id = id.as_ref().ok()?.clone();
                 let mut params = MonitoringParameters::default();
+                params.client_handle = *handle;
                 params.sampling_interval = *sampling;
                 params.queue_size = 10;
                 params.discard_oldest = true;
@@ -635,14 +670,18 @@ impl OpcUaProtocolClient {
                 ))
             })
             .collect();
-        let created = if requests.is_empty() {
-            Vec::new()
-        } else {
-            session
-                .create_monitored_items(subscription_id, TimestampsToReturn::Both, requests)
-                .await
-                .map_err(|e| format!("CreateMonitoredItems failed: {e}"))?
-        };
+        let mut created = Vec::with_capacity(requests.len());
+        if !requests.is_empty() {
+            let per_call = crate::ingest::items_per_call(session).await;
+            for chunk in requests.chunks(per_call) {
+                created.extend(
+                    session
+                        .create_monitored_items(subscription_id, TimestampsToReturn::Both, chunk.to_vec())
+                        .await
+                        .map_err(|e| format!("CreateMonitoredItems failed: {e}"))?,
+                );
+            }
+        }
         let mut created = created.into_iter();
         Ok(parsed
             .into_iter()
@@ -669,8 +708,7 @@ impl OpcUaProtocolClient {
             .iter()
             .map(|id| ReadValueId { node_id: id.clone(), attribute_id: AttributeId::Value as u32, ..Default::default() })
             .collect();
-        let values = session
-            .read(&reads, TimestampsToReturn::Both, 0.0)
+        let values = crate::ingest::read_chunked(session, &reads, TimestampsToReturn::Both)
             .await
             .map_err(|e| format!("Read failed: {e}"))?;
         Ok(ids.iter().zip(&values).map(|(id, value)| ua_value(id.to_string(), value)).collect())

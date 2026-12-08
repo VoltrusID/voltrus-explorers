@@ -192,6 +192,14 @@ pub struct SessionNotification {
     pub value: NotificationValue,
 }
 
+/// The data changes of one publish response of a client session (at most one per monitored item):
+/// the payload of the `opcua://notifications` event.
+#[derive(Debug, Clone, Serialize)]
+pub struct SessionNotifications {
+    pub session: String,
+    pub values: Vec<NotificationValue>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
