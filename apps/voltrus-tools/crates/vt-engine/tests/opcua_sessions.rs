@@ -680,7 +680,11 @@ fn more_tags_than_one_subscription_takes_are_split_over_subscriptions() {
         let session = SessionId(10 + index as u64);
         assert!(engine.send(Command::Open {
             session,
-            spec: SessionSpec::OpcuaClient(client(*port, nodes.clone())),
+            // The test server listens on [::], which on Windows takes no IPv4: connect by name.
+            spec: SessionSpec::OpcuaClient(OpcuaClientSpec {
+                endpoint: format!("opc.tcp://localhost:{port}"),
+                ..client(*port, nodes.clone())
+            }),
         }));
     }
     for (index, (server, _)) in servers.iter().enumerate() {
