@@ -409,7 +409,7 @@ impl OpcUaProtocolClient {
         self.subscription_id = None;
     }
 
-    async fn browse_all(&self, descriptions: Vec<BrowseDescription>) -> Result<Vec<BrowseResult>, String> {
+    pub(super) async fn browse_all(&self, descriptions: Vec<BrowseDescription>) -> Result<Vec<BrowseResult>, String> {
         let session = self.session()?;
         let mut results = Vec::with_capacity(descriptions.len());
         for chunk in descriptions.chunks(crate::ingest::NODES_PER_CALL) {
@@ -457,7 +457,7 @@ impl OpcUaProtocolClient {
         }
         let session = self.session()?;
 
-        // One read for every variable's data type.
+        // Every variable's data type, in reads of at most NODES_PER_CALL nodes.
         let variables: Vec<usize> =
             (0..refs.len()).filter(|&i| refs[i].node_class == NodeClass::Variable).collect();
         let mut types = vec![String::new(); refs.len()];
@@ -470,7 +470,9 @@ impl OpcUaProtocolClient {
                     ..Default::default()
                 })
                 .collect();
-            if let Ok(values) = session.read(&reads, TimestampsToReturn::Neither, 0.0).await {
+            if let Ok(values) =
+                crate::ingest::read_chunked(session, &reads, TimestampsToReturn::Neither).await
+            {
                 for (&i, value) in variables.iter().zip(&values) {
                     types[i] = type_of(value.value.as_ref());
                 }

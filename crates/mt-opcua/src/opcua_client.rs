@@ -534,59 +534,45 @@ impl OpcUaProtocolClient {
             result_mask: BrowseResultMask::All as u32,
         };
 
-        let browse_results = session
-            .browse(&[desc], 1000, None)
+        // Every variable, also past a server's per-node reference limit (BrowseNext).
+        let browse_results = self.browse_all(vec![desc]).await?;
+        let found: Vec<(NodeId, String)> = browse_results
+            .iter()
+            .filter_map(|result| result.references.as_ref())
+            .flatten()
+            .filter(|r| !r.node_id.node_id.is_null())
+            .map(|r| (r.node_id.node_id.clone(), r.browse_name.name.as_ref().to_string()))
+            .collect();
+
+        // The data types in reads of at most NODES_PER_CALL nodes, not one read per node.
+        let reads: Vec<ReadValueId> = found
+            .iter()
+            .map(|(node_id, _)| ReadValueId {
+                node_id: node_id.clone(),
+                attribute_id: AttributeId::DataType as u32,
+                ..Default::default()
+            })
+            .collect();
+        let types = crate::ingest::read_chunked(session, &reads, TimestampsToReturn::Neither)
             .await
-            .map_err(|e| format!("Browse failed: {e}"))?;
+            .unwrap_or_default();
 
-        let mut nodes = Vec::new();
-
-        for result in &browse_results {
-            if let Some(refs) = &result.references {
-                for r in refs {
-                    let node_id = r.node_id.node_id.clone();
-                    if node_id.is_null() {
-                        continue;
-                    }
-
-                    let browse_name = r.browse_name.name.as_ref().to_string();
-
-                    let dt_node_id = match session
-                        .read(
-                            &[ReadValueId {
-                                node_id: node_id.clone(),
-                                attribute_id: AttributeId::DataType as u32,
-                                ..Default::default()
-                            }],
-                            TimestampsToReturn::Neither,
-                            0.0,
-                        )
-                        .await
-                    {
-                        Ok(results) => results
-                            .first()
-                            .and_then(|dv| dv.value.as_ref())
-                            .and_then(|v| match v {
-                                Variant::NodeId(id) => Some(data_type_from_node_id(id)),
-                                Variant::ExpandedNodeId(eid) => {
-                                    Some(data_type_from_node_id(&eid.node_id))
-                                }
-                                _ => None,
-                            })
-                            .unwrap_or("Unknown"),
-                        Err(_) => "Unknown",
-                    };
-
-                    nodes.push(OpcUaNode {
-                        node_id: node_id.to_string(),
-                        name: browse_name,
-                        data_type: dt_node_id.to_string(),
-                    });
-                }
-            }
-        }
-
-        Ok(nodes)
+        Ok(found
+            .into_iter()
+            .enumerate()
+            .map(|(i, (node_id, name))| {
+                let data_type = types
+                    .get(i)
+                    .and_then(|dv| dv.value.as_ref())
+                    .and_then(|v| match v {
+                        Variant::NodeId(id) => Some(data_type_from_node_id(id)),
+                        Variant::ExpandedNodeId(eid) => Some(data_type_from_node_id(&eid.node_id)),
+                        _ => None,
+                    })
+                    .unwrap_or("Unknown");
+                OpcUaNode { node_id: node_id.to_string(), name, data_type: data_type.to_string() }
+            })
+            .collect())
     }
 
     /// Single-level browse of all node classes under a node (recursive UI drives expansion).
@@ -894,10 +880,11 @@ impl OpcUaProtocolClient {
                 .collect());
         }
 
-        let results = session
-            .read(&nodes_to_read, TimestampsToReturn::Both, 0.0)
-            .await
-            .map_err(|e| format!("Read failed: {e}"))?;
+        // In calls of at most NODES_PER_CALL nodes: servers refuse longer requests.
+        let results =
+            crate::ingest::read_chunked(session, &nodes_to_read, TimestampsToReturn::Both)
+                .await
+                .map_err(|e| format!("Read failed: {e}"))?;
 
         let mut values = Vec::with_capacity(tags.len());
         let mut read_idx = 0;
