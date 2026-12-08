@@ -7,7 +7,6 @@ import { fmtValue, quality } from "./phone/format";
 import { Sparkline } from "./Sparkline";
 
 interface NotificationValue {
-  session: string;
   node_id: string;
   value: any;
   source_ts: number;
@@ -61,20 +60,29 @@ export function SubscriptionPanel({
   useEffect(() => {
     if (!running) return;
     let active = true;
-    listen<NotificationValue>("opcua://notification", (e) => {
+    // One event per publish response: every change of it applied in one state update each.
+    listen<{ session: string; values: NotificationValue[] }>("opcua://notifications", (e) => {
       if (!active) return;
-      const n = e.payload;
-      if (n.session !== session) return;
-      setLive((prev) => ({ ...prev, [n.node_id]: n }));
-      setCount((c) => c + 1);
-      const num = typeof n.value === "number" ? n.value : Number(n.value);
-      if (!Number.isNaN(num)) {
-        setHistory((prev) => {
-          const cur = prev[n.node_id] ?? [];
-          const next = [...cur, num];
-          return { ...prev, [n.node_id]: next.length > CAP ? next.slice(next.length - CAP) : next };
-        });
-      }
+      const { session: from, values: batch } = e.payload;
+      if (from !== session || batch.length === 0) return;
+      setLive((prev) => {
+        const next = { ...prev };
+        for (const n of batch) next[n.node_id] = n;
+        return next;
+      });
+      setCount((c) => c + batch.length);
+      setHistory((prev) => {
+        let next: Record<string, number[]> | null = null;
+        for (const n of batch) {
+          const num = typeof n.value === "number" ? n.value : Number(n.value);
+          if (Number.isNaN(num)) continue;
+          next ??= { ...prev };
+          const cur = next[n.node_id] ?? [];
+          const appended = [...cur, num];
+          next[n.node_id] = appended.length > CAP ? appended.slice(appended.length - CAP) : appended;
+        }
+        return next ?? prev;
+      });
     }).then((fn) => { if (active) unlistenRef.current = fn; });
     return () => { active = false; unlistenRef.current?.(); unlistenRef.current = null; };
   }, [running, session]);

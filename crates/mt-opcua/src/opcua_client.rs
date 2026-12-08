@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow};
-use opcua::client::{Client, ClientBuilder, DataChangeCallback, IdentityToken, Session};
+use opcua::client::{Client, ClientBuilder, IdentityToken, Session};
 use opcua::types::{
     ApplicationDescription, AttributeId, BrowseDescription, BrowseDirection, BrowseResultMask,
     DataValue, DateTime, EndpointDescription, ExtensionObject, MessageSecurityMode,
@@ -20,8 +20,8 @@ use crate::types::{
 mod explore;
 
 pub use explore::{
-    ArgumentInfo, BrowseNode, UaQuality, UaValue, UserIdentity, VariableInfo, canonical_node_id, json_variant,
-    type_name, variant_text,
+    ArgumentInfo, BrowseNode, UaQuality, UaValue, UserIdentity, VariableInfo, canonical_node_id, change_number,
+    json_variant, type_name, ua_value, variant_text,
 };
 
 /// The threads every client session's event loop runs on, made on first use.
@@ -44,6 +44,15 @@ fn event_loop_runtime() -> Option<&'static tokio::runtime::Runtime> {
 /// the crate stays free of any Tauri dependency.
 pub trait NotificationSink: Send + Sync {
     fn notify(&self, value: NotificationValue);
+
+    /// The changes of one publish response (at most one per monitored item). The default hands
+    /// them to [`notify`](Self::notify) one by one; a sink that crosses a costly boundary (a
+    /// webview event) overrides it to send them together.
+    fn notify_batch(&self, values: Vec<NotificationValue>) {
+        for value in values {
+            self.notify(value);
+        }
+    }
 }
 
 fn parse_node_id(s: &str) -> Result<NodeId> {
@@ -267,6 +276,20 @@ fn reference_type_name(node_id: &NodeId) -> String {
     fallback
 }
 
+/// A data change as the Explorer's webview takes it.
+fn notification_value(node_id: String, dv: &DataValue) -> NotificationValue {
+    NotificationValue {
+        node_id,
+        value: dv.value.as_ref().map(variant_to_json).unwrap_or_default(),
+        status: dv
+            .status
+            .map(|s| if s.is_bad() { format!("{s}") } else { "Good".to_string() })
+            .unwrap_or_else(|| "Good".to_string()),
+        source_ts: dv.source_timestamp.map(|dt| datetime_to_ms(&dt)).unwrap_or(0),
+        server_ts: dv.server_timestamp.map(|dt| datetime_to_ms(&dt)).unwrap_or(0),
+    }
+}
+
 fn datetime_to_ms(dt: &DateTime) -> u64 {
     crate::store::opc_ticks_to_unix_ms(dt.checked_ticks())
 }
@@ -277,6 +300,9 @@ pub struct OpcUaProtocolClient {
     config: Option<OpcUaConfig>,
     notification_sink: Option<Arc<dyn NotificationSink>>,
     subscription_id: Option<u32>,
+    /// Node id of each monitored item this client created, by client handle - 1 (handles are
+    /// unique across the client's subscriptions, so one table serves them all).
+    item_nodes: Arc<std::sync::RwLock<Vec<Arc<str>>>>,
 }
 
 /// A client dropped mid-connect or after a failed step stops its event loop, so the server's
@@ -297,6 +323,7 @@ impl OpcUaProtocolClient {
             config: None,
             notification_sink: None,
             subscription_id: None,
+            item_nodes: Arc::default(),
         }
     }
 
@@ -351,6 +378,8 @@ impl OpcUaProtocolClient {
             .create_sample_keypair(true)
             .trust_server_certs(true)
             .session_retry_limit(0)
+            // Publish responses carry up to MAX_NOTIFICATIONS_PER_PUBLISH values.
+            .max_array_length(crate::ingest::MAX_ARRAY_LENGTH)
             .client()
             .map_err(|e| {
                 eprintln!("[OPCUA-CLIENT] Failed to create client: {e:?}");
@@ -955,22 +984,36 @@ impl OpcUaProtocolClient {
             .clone()
             .ok_or_else(|| "No notification sink registered".to_string())?;
 
-        let callback = DataChangeCallback::new(move |dv, item| {
-            let node_id = item.item_to_monitor().node_id.to_string();
-            let value = dv.value.as_ref().map(variant_to_json).unwrap_or_default();
-            let status = dv
-                .status
-                .map(|s| if s.is_bad() { format!("{s}") } else { "Good".to_string() })
-                .unwrap_or_else(|| "Good".to_string());
-            let source_ts = dv.source_timestamp.map(|dt| datetime_to_ms(&dt)).unwrap_or(0);
-            let server_ts = dv.server_timestamp.map(|dt| datetime_to_ms(&dt)).unwrap_or(0);
-            sink.notify(NotificationValue {
-                node_id,
-                value,
-                source_ts,
-                server_ts,
-                status,
-            });
+        // Each publish response is filed whole into a feed (at most one pending change per item);
+        // a task hands what is pending to the sink in one batch.
+        let feed = Arc::new(crate::ingest::Feed::default());
+        let callback = crate::ingest::FeedNotifier::new(feed.clone());
+        let nodes = self.item_nodes.clone();
+        tokio::spawn(async move {
+            let mut batch = Vec::new();
+            loop {
+                feed.changed().await;
+                let closed = feed.is_closed();
+                feed.take(&mut batch);
+                if !batch.is_empty() {
+                    let values: Vec<NotificationValue> = {
+                        let nodes = nodes.read().unwrap_or_else(|e| e.into_inner());
+                        batch
+                            .drain(..)
+                            .filter_map(|(index, dv)| {
+                                let node_id = nodes.get(index as usize)?.to_string();
+                                Some(notification_value(node_id, &dv))
+                            })
+                            .collect()
+                    };
+                    if !values.is_empty() {
+                        sink.notify_batch(values);
+                    }
+                }
+                if closed {
+                    break;
+                }
+            }
         });
 
         let sub_id = session
@@ -978,7 +1021,12 @@ impl OpcUaProtocolClient {
                 std::time::Duration::from_millis(cfg.publishing_interval_ms as u64),
                 cfg.lifetime_count,
                 cfg.max_keep_alive_count,
-                cfg.max_notifications_per_publish,
+                // 0 (no limit) would let a large subscription send responses longer than the
+                // client decodes.
+                match cfg.max_notifications_per_publish {
+                    0 => crate::ingest::MAX_NOTIFICATIONS_PER_PUBLISH,
+                    n => n.min(crate::ingest::MAX_NOTIFICATIONS_PER_PUBLISH),
+                },
                 cfg.priority,
                 cfg.publishing_enabled,
                 callback,
@@ -997,54 +1045,74 @@ impl OpcUaProtocolClient {
     ) -> Result<usize, String> {
         let session = self.session()?;
 
-        let reqs: Vec<MonitoredItemCreateRequest> = items
-            .into_iter()
-            .filter_map(|m| {
-                let node_id = parse_node_id(&m.node_id).ok()?;
-                let mode = match m.monitoring_mode.trim().to_ascii_lowercase().as_str() {
-                    "sampling" => MonitoringMode::Sampling,
-                    "disabled" => MonitoringMode::Disabled,
-                    _ => MonitoringMode::Reporting,
-                };
-                let mut params = MonitoringParameters::default();
-                params.sampling_interval = m.sampling_interval_ms;
-                params.queue_size = m.queue_size;
-                params.discard_oldest = m.discard_oldest;
-                params.client_handle = 0; // session assigns
-                if m.trigger != "Status" || m.deadband_type != 0 {
-                    let trigger = match m.trigger.trim().to_ascii_lowercase().as_str() {
-                        "statusvalue" => DataChangeTrigger::StatusValue,
-                        "statusvaluetimestamp" => DataChangeTrigger::StatusValueTimestamp,
-                        _ => DataChangeTrigger::Status,
+        // Our own client handles (index in `item_nodes` + 1), taken under the lock (nothing
+        // awaits while it is held): the feed files each change by its handle.
+        let reqs: Vec<MonitoredItemCreateRequest> = {
+            let mut nodes = self.item_nodes.write().unwrap_or_else(|e| e.into_inner());
+            items
+                .into_iter()
+                .filter_map(|m| {
+                    let node_id = parse_node_id(&m.node_id).ok()?;
+                    let mode = match m.monitoring_mode.trim().to_ascii_lowercase().as_str() {
+                        "sampling" => MonitoringMode::Sampling,
+                        "disabled" => MonitoringMode::Disabled,
+                        _ => MonitoringMode::Reporting,
                     };
-                    params.filter = ExtensionObject::new(DataChangeFilter {
-                        trigger,
-                        deadband_type: m.deadband_type,
-                        deadband_value: m.deadband_value,
-                    });
-                }
-                Some(MonitoredItemCreateRequest::new(
-                    ReadValueId {
-                        node_id,
-                        attribute_id: m.attribute_id,
-                        ..Default::default()
-                    },
-                    mode,
-                    params,
-                ))
-            })
-            .collect();
+                    let mut params = MonitoringParameters::default();
+                    params.sampling_interval = m.sampling_interval_ms;
+                    params.queue_size = m.queue_size;
+                    params.discard_oldest = m.discard_oldest;
+                    nodes.push(Arc::from(node_id.to_string()));
+                    params.client_handle = nodes.len() as u32;
+                    if m.trigger != "Status" || m.deadband_type != 0 {
+                        let trigger = match m.trigger.trim().to_ascii_lowercase().as_str() {
+                            "statusvalue" => DataChangeTrigger::StatusValue,
+                            "statusvaluetimestamp" => DataChangeTrigger::StatusValueTimestamp,
+                            _ => DataChangeTrigger::Status,
+                        };
+                        params.filter = ExtensionObject::new(DataChangeFilter {
+                            trigger,
+                            deadband_type: m.deadband_type,
+                            deadband_value: m.deadband_value,
+                        });
+                    }
+                    Some(MonitoredItemCreateRequest::new(
+                        ReadValueId {
+                            node_id,
+                            attribute_id: m.attribute_id,
+                            ..Default::default()
+                        },
+                        mode,
+                        params,
+                    ))
+                })
+                .collect()
+        };
 
         if reqs.is_empty() {
             return Err("No valid monitored items".to_string());
         }
+        self.create_items_chunked(session, subscription_id, reqs).await
+    }
 
-        let created = session
-            .create_monitored_items(subscription_id, TimestampsToReturn::Both, reqs)
-            .await
-            .map_err(|e| format!("create_monitored_items failed: {e}"))?;
-
-        Ok(created.len())
+    /// Create `reqs` in calls of at most the server's MaxMonitoredItemsPerCall. Returns how many
+    /// the server took.
+    async fn create_items_chunked(
+        &self,
+        session: &Session,
+        subscription_id: u32,
+        reqs: Vec<MonitoredItemCreateRequest>,
+    ) -> Result<usize, String> {
+        let per_call = crate::ingest::items_per_call(session).await;
+        let mut created = 0;
+        for chunk in reqs.chunks(per_call) {
+            let results = session
+                .create_monitored_items(subscription_id, TimestampsToReturn::Both, chunk.to_vec())
+                .await
+                .map_err(|e| format!("create_monitored_items failed: {e}"))?;
+            created += results.iter().filter(|r| r.result.status_code.is_good()).count();
+        }
+        Ok(created)
     }
 
     pub async fn delete_subscription(&mut self, subscription_id: u32) -> Result<(), String> {
