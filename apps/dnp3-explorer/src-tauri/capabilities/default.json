@@ -1,6 +1,6 @@
 {
   "identifier": "default",
-  "description": "Default capabilities for DNP3 Explorer",
+  "description": "Default capabilities for Voltrus DNP3 Explorer",
   "windows": [
     "main"
   ],

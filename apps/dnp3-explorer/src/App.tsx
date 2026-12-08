@@ -1041,7 +1041,7 @@ function App() {
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100vh", background: "var(--bg)", color: "var(--text)" }}>
       <Toolbar
-        title="DNP3 Explorer"
+        title="Voltrus DNP3 Explorer"
         icon={appIcon}
         connected={mode === "master" ? protocol.connected : osRunning}
         onDisconnect={mode === "master" ? handleDisconnect : handleOsStop}
@@ -1147,7 +1147,7 @@ function App() {
       })()}
 
       <UpdateBanner />
-      <Dialog open={showInfo} onClose={() => setShowInfo(false)} title="About DNP3 Explorer" width={380} footer={(
+      <Dialog open={showInfo} onClose={() => setShowInfo(false)} title="About Voltrus DNP3 Explorer" width={380} footer={(
         <>
           {/* No outbound source link in App Store builds: review treats links to builds that unlock paid
               features elsewhere as steering away from in-app purchase. */}

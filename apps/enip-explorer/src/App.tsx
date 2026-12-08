@@ -945,7 +945,7 @@ function App() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100vh", background: "var(--bg)", color: "var(--text)" }}>
-      <Toolbar title="EtherNet/IP Explorer" icon={appIcon} connected={isConnected} onDisconnect={mode === "scanner" ? handleDisconnect : handleAdapterStop} onInfo={() => setShowInfo(true)} />
+      <Toolbar title="Voltrus EtherNet/IP Explorer" icon={appIcon} connected={isConnected} onDisconnect={mode === "scanner" ? handleDisconnect : handleAdapterStop} onInfo={() => setShowInfo(true)} />
 
       {isMobile ? (
         <div style={{ flex: 1, overflow: "hidden", display: "flex", flexDirection: "column" }}>
@@ -1082,7 +1082,7 @@ function App() {
         <Dialog
           open
           onClose={() => setShowInfo(false)}
-          title="EtherNet/IP Explorer"
+          title="Voltrus EtherNet/IP Explorer"
           width={360}
           footer={
             <>

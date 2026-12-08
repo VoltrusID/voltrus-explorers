@@ -18,8 +18,8 @@ const PRO_FEATURES = [
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <ProProvider appName="DNP3 Explorer" features={PRO_FEATURES}>
-      <UpdateProvider appName="DNP3 Explorer">
+    <ProProvider appName="Voltrus DNP3 Explorer" features={PRO_FEATURES}>
+      <UpdateProvider appName="Voltrus DNP3 Explorer">
         <App />
       </UpdateProvider>
     </ProProvider>
