@@ -14,7 +14,13 @@ use crate::model::live::Live;
 
 /// Whether connections of `spec` offer the Device view.
 pub fn available(spec: &SessionSpec) -> bool {
-    crate::model::s7::has_device_view(spec) || matches!(spec, SessionSpec::HistorianClient(_))
+    crate::model::s7::has_device_view(spec)
+        || matches!(
+            spec,
+            SessionSpec::HistorianClient(_)
+                | SessionSpec::CfxClient(_)
+                | SessionSpec::CfxSimulator(_)
+        )
 }
 
 /// The view's name in the pane's switcher.
@@ -22,6 +28,7 @@ pub fn label(spec: &SessionSpec) -> &'static str {
     match spec {
         SessionSpec::S7Client(_) => "PLC",
         SessionSpec::HistorianClient(_) => "Historian",
+        SessionSpec::CfxClient(_) | SessionSpec::CfxSimulator(_) => "Line",
         _ => "Device",
     }
 }
@@ -31,11 +38,15 @@ pub fn render(
     connection: ConnectionId,
     spec: &SessionSpec,
     live: &Live,
+    pane_width: f32,
     cx: &mut Context<AppModel>,
 ) -> AnyElement {
     match spec {
         SessionSpec::S7Client(_) => s7::plc(connection, live, cx),
         SessionSpec::HistorianClient(_) => super::historian::device(model, connection, cx),
+        SessionSpec::CfxClient(_) | SessionSpec::CfxSimulator(_) => {
+            super::cfx::line(model, connection, live, pane_width, cx)
+        }
         _ => empty_state(
             Icon::Cpu,
             "No device view",

@@ -599,6 +599,11 @@ fn point_detail(
             cx,
         ));
     }
+    if let Some(SessionSpec::CfxClient(_)) = spec {
+        content = content
+            .child(divider(cx))
+            .child(super::cfx::card(model, connection, live, true, cx));
+    }
     if spec.is_some_and(|spec| spec.protocol() == Protocol::Nats) {
         let client = matches!(spec, Some(SessionSpec::NatsClient(_)));
         content = content
@@ -832,6 +837,11 @@ fn session_summary(
                     })
             },
         )
+        // IPC-CFX: requests to endpoints (clients), the line's handles (simulators).
+        .when(saved.spec.protocol() == Protocol::Cfx, |this| {
+            let client = matches!(saved.spec, SessionSpec::CfxClient(_));
+            this.children(live.map(|live| super::cfx::card(model, connection, live, client, cx)))
+        })
         // NATS: the JetStream browser (clients), then publish and request.
         .when(saved.spec.protocol() == Protocol::Nats, |this| {
             let client = matches!(saved.spec, SessionSpec::NatsClient(_));

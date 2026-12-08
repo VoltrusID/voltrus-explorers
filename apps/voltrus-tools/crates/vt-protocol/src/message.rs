@@ -5,9 +5,9 @@ use serde::{Deserialize, Serialize};
 use crate::S7PlcReport;
 use crate::{
     BacnetDeviceInfo, BacnetDiscoverSpec, BleCharacteristicInfo, BleRequest, BleScan, BleScanSpec,
-    CanAdapters, CanEvent, CanRequest, CipRequest, CipResponse, Dnp3Action, Dnp3Iin,
-    EnipDeviceInfo, EnipDiscoverSpec, MqttQos, NatsEvent, NatsRequest, PointInfo, SerialChunk,
-    SerialPortInfo, SessionSpec, TrafficFrame, ValueFrame,
+    CanAdapters, CanEvent, CanRequest, CfxEvent, CfxRequest, CipRequest, CipResponse, Dnp3Action,
+    Dnp3Iin, EnipDeviceInfo, EnipDiscoverSpec, MqttQos, NatsEvent, NatsRequest, PointInfo,
+    SerialChunk, SerialPortInfo, SessionSpec, TrafficFrame, ValueFrame,
 };
 
 /// Identifies a running session. Chosen by the app, unique per engine.
@@ -138,6 +138,12 @@ pub enum Command {
         session: SessionId,
         request: CanRequest,
     },
+    /// IPC-CFX clients: a point-to-point request to an endpoint, or a publish; answered by
+    /// [`EventKind::Cfx`] or [`EventKind::Published`].
+    Cfx {
+        session: SessionId,
+        request: CfxRequest,
+    },
     /// List the serial ports, gs_usb adapters, SocketCAN interfaces and
     /// virtual buses a CAN client can open; the answer comes back as
     /// [`EventKind::CanAdapters`] under `session`, which names the request.
@@ -232,6 +238,8 @@ pub enum EventKind {
     Can(CanEvent),
     /// Answer to [`Command::ListCanAdapters`].
     CanAdapters(Result<CanAdapters, String>),
+    /// IPC-CFX sessions: messages, stations and request answers.
+    Cfx(CfxEvent),
 }
 
 /// The text behind one point's latest value.

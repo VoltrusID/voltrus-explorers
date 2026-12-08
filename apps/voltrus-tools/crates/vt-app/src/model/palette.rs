@@ -67,6 +67,9 @@ pub enum Command {
     NewCanClient,
     NewCanSimulator,
     CanDemo,
+    NewCfxClient,
+    NewCfxSimulator,
+    CfxDemo,
     NewNatsClient,
     NewNatsServer,
     NatsDemo,
@@ -138,6 +141,8 @@ impl Command {
             Self::NewSecsGemSimulator => Needs::Session(P::SecsGem, Simulator),
             Self::NewCanClient => Needs::Session(P::Can, Client),
             Self::NewCanSimulator => Needs::Session(P::Can, Simulator),
+            Self::NewCfxClient => Needs::Session(P::Cfx, Client),
+            Self::NewCfxSimulator => Needs::Session(P::Cfx, Simulator),
             Self::NewNatsClient => Needs::Session(P::Nats, Client),
             Self::NewNatsServer => Needs::Session(P::Nats, Simulator),
             Self::NewBleClient => Needs::Session(P::Ble, Client),
@@ -154,6 +159,7 @@ impl Command {
             | Self::FocasDemo
             | Self::SecsGemDemo
             | Self::CanDemo
+            | Self::CfxDemo
             | Self::NatsDemo
             | Self::BleDemo => Needs::Demo,
             _ => return None,
@@ -343,8 +349,9 @@ pub fn section(command: &Command) -> Section {
         | NewS7Client | NewS7Server | S7Demo | NewMtconnectClient | NewMtconnectAgent
         | MtconnectDemo | NewFocasClient | NewFocasSimulator | FocasDemo | NewSecsGemClient
         | NewSecsGemSimulator | SecsGemDemo | NewCanClient | NewCanSimulator | CanDemo
-        | NewNatsClient | NewNatsServer | NatsDemo | NewBleClient | BleDemo
-        | NewHistorianClient | HistorianDemo | FindRegisterMap | RegisterLibrary => Section::New,
+        | NewCfxClient | NewCfxSimulator | CfxDemo | NewNatsClient | NewNatsServer | NatsDemo
+        | NewBleClient | BleDemo | NewHistorianClient | HistorianDemo | FindRegisterMap
+        | RegisterLibrary => Section::New,
     }
 }
 
@@ -744,6 +751,7 @@ fn commands(model: &AppModel) -> Vec<Entry> {
     entries.extend(super::cnc::palette_entries());
     entries.extend(super::secsgem::palette_entries());
     entries.extend(super::can::palette_entries());
+    entries.extend(super::cfx::palette_entries(model));
     entries
 }
 

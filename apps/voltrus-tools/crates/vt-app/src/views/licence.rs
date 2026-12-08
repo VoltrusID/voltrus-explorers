@@ -30,7 +30,7 @@ use crate::model::licence::{
 };
 
 /// Everything Pro and the trial cover.
-const PROTOCOLS: [&str; 15] = [
+const PROTOCOLS: [&str; 16] = [
     "Modbus",
     "MQTT",
     "BACnet",
@@ -45,6 +45,7 @@ const PROTOCOLS: [&str; 15] = [
     "MTConnect",
     "FANUC CNC",
     "SECS/GEM",
+    "IPC-CFX",
     "Historian",
 ];
 
@@ -692,7 +693,7 @@ impl Part {
                         "Pro",
                         true,
                         [
-                            "Every simulator and all 14 protocols, the demo plants.",
+                            "Every simulator and all 15 protocols, the demo plants.",
                             "The full historian: 16 tags, any range, CSV, compare.",
                             "Cloud services as they arrive: sync, teams, AI mapping.",
                         ],
@@ -1469,7 +1470,7 @@ mod tests {
     #[test]
     fn the_unlock_sheet_lists_every_protocol() {
         assert_eq!(PROTOCOLS.len(), Protocol::ALL.len());
-        assert_eq!(Protocol::ALL.len(), 15);
+        assert_eq!(Protocol::ALL.len(), 16);
     }
 
     #[test]

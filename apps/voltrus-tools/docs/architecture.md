@@ -192,6 +192,24 @@ tool would. SECS/GEM is labelled Beta in the app (`vt-app/src/model/cnc.rs`) bec
 library, and the About sheet says it is an independent implementation of SEMI
 standards, not affiliated with or certified by SEMI.
 
+IPC-CFX sessions (`vt-engine/src/cfx`) run on `mt-cfx`, which owns everything CFX: the envelope and typed bodies
+written as the official SDK writes them, the field-level validator, the per-station state and OEE
+(`mt_cfx::station`), the line simulator (`mt_cfx::sim`) and the AMQP 1.0 transport on `fe2o3-amqp` (a client
+and an endpoint). The client is a stream like NATS: every message, decoded and checked, goes to the app in
+batches every 250 ms as `EventKind::Cfx(CfxEvent::Messages)` (the app keeps the newest 2000 per connection,
+`model/cfx.rs`) and as one `TrafficFrame` each; only valid messages feed the stations. A station's first message
+adds its seven points with `PointsAdded`, and a changed station sends `CfxEvent::Stations`. Requests are
+`Command::Cfx { request: CfxRequest::Request }`, answered by `CfxEvent::Reply`: each runs on its own task and
+connection to the endpoint, as the SDK's `ExecuteRequest` does (a receiver link from the target's handle to a
+private reply address, then a sender to the handle), so a slow endpoint never holds up the stream; a valid
+response feeds its station too (GetEndpointInformation fills its identity). `CfxRequest::Publish` checks an
+envelope and refuses it with its errors before it is sent. The **Line** view is the protocol's Device view
+(`views/cfx.rs`): the stations, the stream (newest first, all or problems only) and the picked message's
+envelope, problems and JSON. The simulator is `mt-cfx`'s line served on its endpoint (`vt-engine/src/cfx/
+simulator.rs`): any receiver that attaches to an address other than a handle gets every message, requests to a
+handle are answered by the line; it starts when the first client receives, since CFX keeps nothing for a client
+that attaches later. Its controls are writable points.
+
 The serial port picker works the same way: it sends `Command::ListSerialPorts`
 under a request id every two seconds while the editor is open (so a device
 plugged in shows up), and `EventKind::SerialPorts` comes back to the editor.

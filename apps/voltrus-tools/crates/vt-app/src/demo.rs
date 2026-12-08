@@ -87,6 +87,14 @@ pub enum Scenario {
     CanTraffic,
     CanInspector,
     CanEditor,
+    /// The IPC-CFX demo line: stations with state and OEE above the message stream.
+    CfxLine,
+    /// The CFX client alone with the inspector: GetEndpointInformation answered by the oven.
+    CfxRequest,
+    /// A broken message from the simulator, picked in the stream filtered to problems.
+    CfxInvalid,
+    CfxTrend,
+    CfxEditor,
     /// Synced connections: the sidebar's Team group and a connection's menu
     /// with "Share with team".
     SyncTeam,
@@ -252,6 +260,11 @@ impl Scenario {
         "can-traffic",
         "can-inspector",
         "can-editor",
+        "cfx-line",
+        "cfx-request",
+        "cfx-invalid",
+        "cfx-trend",
+        "cfx-editor",
         "sync-team",
         "remote-sites",
         "remote-lapsed",
@@ -367,6 +380,11 @@ impl Scenario {
             "can-traffic" => Self::CanTraffic,
             "can-inspector" => Self::CanInspector,
             "can-editor" => Self::CanEditor,
+            "cfx-line" => Self::CfxLine,
+            "cfx-request" => Self::CfxRequest,
+            "cfx-invalid" => Self::CfxInvalid,
+            "cfx-trend" => Self::CfxTrend,
+            "cfx-editor" => Self::CfxEditor,
             "sync-team" => Self::SyncTeam,
             "remote-sites" => Self::RemoteSites,
             "remote-lapsed" => Self::RemoteLapsed,
@@ -521,6 +539,11 @@ pub fn apply(
         | Scenario::CanTraffic
         | Scenario::CanInspector
         | Scenario::CanEditor => can(model, scenario, window, cx),
+        Scenario::CfxLine
+        | Scenario::CfxRequest
+        | Scenario::CfxInvalid
+        | Scenario::CfxTrend
+        | Scenario::CfxEditor => cfx(model, scenario, window, cx),
         Scenario::SyncTeam | Scenario::SyncLapsed => synced(model, scenario, cx),
         Scenario::RemoteSites | Scenario::RemoteLapsed => remote_sites(model, scenario, cx),
         Scenario::RegisterMap | Scenario::RegisterMapLapsed => {
@@ -1438,6 +1461,83 @@ fn can(model: &mut AppModel, scenario: Scenario, window: &mut Window, cx: &mut C
                 model.select_point(client, point, cx);
             }
             cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// How long the CFX demo line runs before a scenario acts: boards through every station.
+const CFX_SETTLE: Duration = Duration::from_millis(12_000);
+/// The simulator's "Send a broken message" control.
+const CFX_BROKEN: u32 = 7;
+
+/// The IPC-CFX demo: a simulated SMT line and a client on its line view.
+fn cfx(model: &mut AppModel, scenario: Scenario, window: &mut Window, cx: &mut Context<AppModel>) {
+    let Some((client, simulator)) = model.start_cfx_demo(cx) else {
+        return;
+    };
+    let alone = |model: &mut AppModel, cx: &mut Context<AppModel>| {
+        if let Some(pane) = pane_of(model, simulator) {
+            model.workspace.close_pane(pane);
+        }
+        if let Some(pane) = pane_of(model, client) {
+            model.focus_pane(pane, cx);
+        }
+    };
+    match scenario {
+        Scenario::CfxLine => model.workspace.ui.inspector_open = false,
+        Scenario::CfxRequest => {
+            alone(model, cx);
+            model.workspace.ui.inspector_open = true;
+        }
+        Scenario::CfxInvalid => {
+            alone(model, cx);
+            model.workspace.ui.inspector_open = false;
+        }
+        Scenario::CfxTrend => {
+            alone(model, cx);
+            model.workspace.ui.inspector_open = false;
+            model.set_view(PaneView::Trend, cx);
+        }
+        Scenario::CfxEditor => {
+            model.workspace.ui.inspector_open = false;
+            model.open_editor(EditorKind::CfxClient, Some(client), window, cx);
+        }
+        _ => {}
+    }
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(CFX_SETTLE).await;
+        let _ = this.update(cx, |model, cx| match scenario {
+            Scenario::CfxRequest => {
+                model
+                    .cfx
+                    .target
+                    .update(cx, |input, cx| input.set_text("LINE1.SMT.REFLOW01", cx));
+                model.cfx_request(
+                    client,
+                    vt_protocol::CfxRequestKind::GetEndpointInformation,
+                    cx,
+                );
+            }
+            Scenario::CfxInvalid => {
+                model.cfx_send_broken(simulator, CFX_BROKEN, cx);
+                model.cfx_filter(client, crate::model::cfx::Filter::Problems, cx);
+            }
+            Scenario::CfxTrend => {
+                if let Some(live) = model.live.get_mut(&client) {
+                    // Each station's OEE and cycle.
+                    live.trend = live
+                        .points
+                        .iter()
+                        .filter(|point| {
+                            point.name.ends_with("› OEE") || point.name.ends_with("› Cycle")
+                        })
+                        .map(|point| point.id)
+                        .collect();
+                }
+                cx.notify();
+            }
+            _ => {}
         });
     })
     .detach();

@@ -12,6 +12,7 @@ mod ble;
 pub mod cached;
 mod can;
 mod caption;
+mod cfx;
 mod cip;
 mod cnc;
 mod confirm;
@@ -397,6 +398,7 @@ pub(crate) fn protocol_icon(protocol: Protocol) -> Icon {
         Protocol::Focas => Icon::Cog,
         Protocol::SecsGem => Icon::Microchip,
         Protocol::Can => Icon::Car,
+        Protocol::Cfx => Icon::CircuitBoard,
         Protocol::Historian => Icon::Database,
     }
 }

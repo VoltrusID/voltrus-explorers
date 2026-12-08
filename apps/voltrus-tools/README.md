@@ -292,6 +292,41 @@ standalone Tauri apps in this repository.
   constants are set the way an operator sets them at the tool. It can keep
   processing wafers on its own, and sends the events and alarms a host has
   enabled.
+- **IPC-CFX client** (on `mt-cfx`): IPC-2591 Connected Factory Exchange, the
+  JSON messages electronics assembly equipment (placers, ovens, inspection,
+  test) publishes over AMQP 1.0. Connect to a broker (RabbitMQ, ActiveMQ
+  Artemis, Azure Service Bus…) or straight to an endpoint, `amqp://` or
+  `amqps://` (the built-in web roots, a CA certificate you add, or any
+  certificate for a lab broker), with a user name and password (SASL PLAIN) or
+  anonymously, and receive from any addresses (`/queues/cfx`, topics, an
+  endpoint's own source). The **Line** view (⌘5) lists every message newest
+  first with its envelope, its JSON and every problem with the JSON path it is
+  at, each an error (the official SDK could not read it, or it means nothing:
+  a null GUID, a state CFX does not define), a warning (read, but not as
+  meant: a time without an offset, a field name in another case, a unit count
+  that disagrees with the units) or a note; a filter keeps only the problems.
+  Above it, each station heard from has its SEMI E10 state, open faults, work
+  completed and failed, last cycle and a simple OEE (availability × performance
+  × quality, from the messages' own time stamps; performance against an ideal
+  cycle you set or the fastest seen), and each station is also seven points to
+  trend. The inspector sends GetEndpointInformation, AreYouThere and
+  IdentifyUnits point to point the way the SDK does, to where the endpoint said
+  it takes requests. Nineteen message types are checked field by field
+  (states, faults, work, units processed, materials installed, identifiers,
+  endpoint connected and shutting down, heartbeat, the requests and their
+  responses); any other CFX message is shown as is. Messages are read and
+  written exactly as the SDK (CFX 2.1) does, gzip included, checked both ways
+  against the SDK in CI (`crates/mt-cfx/interop`).
+- **IPC-CFX line simulator**: an SMT line (a placer, a reflow oven and an AOI
+  with a barcode reader) served as CFX endpoints on any port (default 5673),
+  anonymous or with a user and password. Boards flow through it at the takt
+  you set; the placer installs materials and runs low on a feeder now and
+  then, the oven jams its conveyor, the AOI reads each board's barcode and
+  fails a share of them. Its controls stop the line, raise a fault on any
+  station, set the AOI's fail rate and the placer's drift, and send one broken
+  message to see what validation reports. It answers GetEndpointInformation
+  (full endpoint information), AreYouThere and IdentifyUnits, and
+  NotSupportedResponse to anything else, as the SDK does.
 - **Live points**: every value with its Modicon address, name, unit, type, raw
   words and a sparkline of the last minute. Clients of a simulated template
   get its register names and units. Columns drop out as a pane narrows.
@@ -322,12 +357,13 @@ standalone Tauri apps in this repository.
 
 Every protocol in this repository is ported: Modbus, MQTT, BACnet, DNP3,
 EtherNet/IP, serial, CAN, S7, NATS, Bluetooth LE, OPC UA, MTConnect, FANUC
-CNCs and SECS/GEM equipment
-(fourteen), each plugged into the same engine and views
+CNCs, SECS/GEM equipment and IPC-CFX
+(fifteen), each plugged into the same engine and views
 ([how](docs/architecture.md#adding-a-protocol)). FANUC and FOCAS are trademarks
-of FANUC CORPORATION, MTConnect is a registered trademark of AMT, and SECS/GEM,
-SECS-II and HSMS are SEMI standards; Voltrus Tools is independent of all three
-and not certified by SEMI.
+of FANUC CORPORATION, MTConnect is a registered trademark of AMT, SECS/GEM,
+SECS-II and HSMS are SEMI standards, and IPC-CFX (IPC-2591) is an IPC
+standard; Voltrus Tools is independent of all four and not certified by SEMI
+or IPC.
 
 ## Try it
 
@@ -363,6 +399,8 @@ cargo run -p vt-app --release -- --demo points   # welcome, points, trend, traff
                                                  # ble-inspector, can-points,
                                                  # can-trend, can-traffic,
                                                  # can-inspector, can-editor,
+                                                 # cfx-line, cfx-request,
+                                                 # cfx-invalid, cfx-trend, cfx-editor,
                                                  # new-simulator-small (960 × 600),
                                                  # new-connection-ai, settings, about,
                                                  # ai-community, ai-pro, palette-ai

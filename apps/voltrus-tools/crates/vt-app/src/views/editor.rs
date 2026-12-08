@@ -18,6 +18,7 @@ use crate::model::{AppModel, Overlay};
 mod bacnet;
 mod ble;
 mod can;
+mod cfx;
 mod cnc;
 mod dnp3;
 mod enip;
@@ -104,6 +105,10 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         (EditorKind::CanClient, true) => "Edit CAN connection",
         (EditorKind::CanSimulator, false) => "New CAN bus simulator",
         (EditorKind::CanSimulator, true) => "Edit CAN bus simulator",
+        (EditorKind::CfxClient, false) => "New IPC-CFX connection",
+        (EditorKind::CfxClient, true) => "Edit IPC-CFX connection",
+        (EditorKind::CfxSimulator, false) => "New IPC-CFX line simulator",
+        (EditorKind::CfxSimulator, true) => "Edit IPC-CFX line simulator",
         (EditorKind::HistorianClient, false) => "New historian connection",
         (EditorKind::HistorianClient, true) => "Edit historian connection",
     };
@@ -185,6 +190,12 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         EditorKind::CanSimulator => {
             "Play a diesel genset's ECUs on a virtual CAN bus in this app, for its CAN clients."
         }
+        EditorKind::CfxClient => {
+            "Watch an electronics line's CFX messages on an AMQP 1.0 broker or endpoint: every message decoded and checked field by field, stations with state and OEE, and requests to endpoints."
+        }
+        EditorKind::CfxSimulator => {
+            "Play an SMT line (placer, reflow oven, AOI) as CFX endpoints on this computer, for any CFX client."
+        }
         EditorKind::HistorianClient => {
             "Read stored tag history from an Ignition SQL historian, or TimescaleDB / PostgreSQL tables you map. Nothing is ever written."
         }
@@ -237,6 +248,8 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
             EditorKind::SecsGemSimulator => secsgem::simulator(editor, cx),
             EditorKind::CanClient => can::client(editor, cx),
             EditorKind::CanSimulator => can::simulator(editor, cx),
+            EditorKind::CfxClient => cfx::client(editor, cx),
+            EditorKind::CfxSimulator => cfx::simulator(editor, cx),
             EditorKind::HistorianClient => historian::client(editor, cx),
         }
     };
@@ -270,6 +283,8 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         (EditorKind::SecsGemSimulator, false) => "Start simulator",
         (EditorKind::CanClient, false) => "Save and connect",
         (EditorKind::CanSimulator, false) => "Start simulator",
+        (EditorKind::CfxClient, false) => "Save and connect",
+        (EditorKind::CfxSimulator, false) => "Start simulator",
         (EditorKind::HistorianClient, false) => "Save and connect",
     };
     let confirm_delete = editor.confirm_delete;
