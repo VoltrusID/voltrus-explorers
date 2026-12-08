@@ -22,6 +22,57 @@ const DEFAULT_TIMEOUT_MS: u64 = 5000;
 /// Ports the demo simulator tries, from the simulator's default.
 const DEMO_PORTS: Range<u16> = 5673..5773;
 
+/// A certificate or key file the CFX editors read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CfxFile {
+    /// The client's certificate: PEM, or a PKCS#12 bundle with the key.
+    ClientCert,
+    ClientKey,
+    /// The simulator's own server certificate and key.
+    SimCert,
+    SimKey,
+    /// Another CA whose client certificates the simulator accepts.
+    SimClientCa,
+}
+
+impl CfxFile {
+    fn prompt(self) -> &'static str {
+        match self {
+            Self::ClientCert | Self::SimCert => "Use certificate",
+            Self::ClientKey | Self::SimKey => "Use private key",
+            Self::SimClientCa => "Use CA certificate",
+        }
+    }
+
+    fn field(self) -> vt_app_core::forms::Field {
+        match self {
+            Self::ClientKey | Self::SimKey => vt_app_core::forms::Field::PrivateKey,
+            _ => vt_app_core::forms::Field::Certificate,
+        }
+    }
+}
+
+/// The client that watches a simulator: with TLS it trusts the simulator's CA, and when the simulator requires
+/// client certificates it gets one from that CA (named after the client).
+pub fn cfx_client_of(simulator: &CfxSimulatorSpec, name: &str) -> vt_protocol::CfxClientSpec {
+    let mut client = simulator.client();
+    if simulator.tls && simulator.require_client_cert && !simulator.ca_key.is_empty() {
+        let common_name: String = format!("{name} client")
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '.' {
+                    c.to_ascii_lowercase()
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let common_name = common_name.trim_matches('-').to_owned();
+        let _ = vt_engine::cfx_tls::issue_client(simulator, &mut client, &common_name);
+    }
+    client
+}
+
 /// Which messages the stream lists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Filter {
@@ -273,6 +324,264 @@ impl AppModel {
         .detach();
     }
 
+    /// The editor's pickers for certificates and keys: read the chosen file into the form. A `.p12` / `.pfx`
+    /// bundle is kept whole (base64); PEM files are checked for what they should hold.
+    pub fn choose_cfx_file(&mut self, file: CfxFile, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(file.prompt().into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let read = std::fs::read(&path);
+            let _ = this.update(cx, |model, cx| {
+                let Some(editor) = model.editor_mut() else {
+                    return;
+                };
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let error = |message: String| vt_app_core::forms::FormError {
+                    field: file.field(),
+                    message,
+                };
+                let bytes = match read {
+                    Ok(bytes) => bytes,
+                    Err(err) => {
+                        editor.error =
+                            Some(error(format!("Cannot read {}: {err}", path.display())));
+                        cx.notify();
+                        return;
+                    }
+                };
+                let bundle = vt_protocol::is_pkcs12_name(&name);
+                let text = String::from_utf8_lossy(&bytes).into_owned();
+                let fields = &mut editor.cfx;
+                let problem = match file {
+                    CfxFile::ClientCert | CfxFile::SimCert if bundle => None,
+                    CfxFile::ClientCert | CfxFile::SimCert | CfxFile::SimClientCa
+                        if !text.contains("-----BEGIN CERTIFICATE-----") =>
+                    {
+                        Some(if text.contains("PRIVATE KEY-----") {
+                            format!("{name} holds a private key, not a certificate")
+                        } else {
+                            format!(
+                                "{name} holds no PEM certificate (or choose a .p12 / .pfx bundle)"
+                            )
+                        })
+                    }
+                    CfxFile::ClientKey | CfxFile::SimKey if !text.contains("PRIVATE KEY-----") => {
+                        Some(if text.contains("-----BEGIN CERTIFICATE-----") {
+                            format!("{name} holds a certificate, not a private key")
+                        } else {
+                            format!("{name} holds no PEM private key")
+                        })
+                    }
+                    _ => None,
+                };
+                if let Some(message) = problem {
+                    editor.error = Some(error(message));
+                    cx.notify();
+                    return;
+                }
+                match file {
+                    CfxFile::ClientCert => {
+                        fields.client_cert_file = name.clone();
+                        if bundle {
+                            fields.client_pkcs12 = vt_engine::cfx_tls::encode_bundle(&bytes);
+                            fields.client_cert_pem.clear();
+                            fields.client_key_file.clear();
+                            fields.client_key_pem.clear();
+                        } else {
+                            fields.client_cert_pem = text;
+                            fields.client_pkcs12.clear();
+                            // A PEM file may hold the key too.
+                            if fields.client_key_pem.is_empty()
+                                && fields.client_cert_pem.contains("PRIVATE KEY-----")
+                            {
+                                fields.client_key_file = name;
+                                fields.client_key_pem = fields.client_cert_pem.clone();
+                            }
+                        }
+                    }
+                    CfxFile::ClientKey => {
+                        fields.client_key_file = name;
+                        fields.client_key_pem = text;
+                    }
+                    CfxFile::SimCert => {
+                        fields.sim_cert_file = name.clone();
+                        if bundle {
+                            fields.sim_pkcs12 = vt_engine::cfx_tls::encode_bundle(&bytes);
+                            fields.sim_cert_pem.clear();
+                            fields.sim_key_file.clear();
+                            fields.sim_key_pem.clear();
+                        } else {
+                            fields.sim_cert_pem = text;
+                            fields.sim_pkcs12.clear();
+                            if fields.sim_key_pem.is_empty()
+                                && fields.sim_cert_pem.contains("PRIVATE KEY-----")
+                            {
+                                fields.sim_key_file = name;
+                                fields.sim_key_pem = fields.sim_cert_pem.clone();
+                            }
+                        }
+                    }
+                    CfxFile::SimKey => {
+                        fields.sim_key_file = name;
+                        fields.sim_key_pem = text;
+                    }
+                    CfxFile::SimClientCa => {
+                        fields.sim_client_ca_file = name;
+                        fields.sim_client_ca_pem = text;
+                    }
+                }
+                editor.error = None;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The simulator editor's TLS switch: a CA of its own is made the first time.
+    pub fn toggle_cfx_simulator_tls(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor_mut() else {
+            return;
+        };
+        editor.cfx.sim_tls = !editor.cfx.sim_tls;
+        if editor.cfx.sim_tls
+            && (editor.cfx.sim_ca_pem.is_empty() || editor.cfx.sim_ca_key.is_empty())
+        {
+            let name = editor.name.read(cx).value().to_owned();
+            match vt_engine::cfx_tls::new_ca(&name) {
+                Ok((pem, key)) => {
+                    editor.cfx.sim_ca_pem = pem;
+                    editor.cfx.sim_ca_key = key;
+                }
+                Err(message) => {
+                    editor.cfx.sim_tls = false;
+                    editor.error = Some(vt_app_core::forms::FormError {
+                        field: vt_app_core::forms::Field::Certificate,
+                        message,
+                    });
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// A new CA for the simulator: clients that trusted the old one must trust the new one.
+    pub fn regenerate_cfx_simulator_ca(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor_mut() else {
+            return;
+        };
+        let name = editor.name.read(cx).value().to_owned();
+        match vt_engine::cfx_tls::new_ca(&name) {
+            Ok((pem, key)) => {
+                editor.cfx.sim_ca_pem = pem;
+                editor.cfx.sim_ca_key = key;
+                editor.error = None;
+            }
+            Err(message) => {
+                editor.error = Some(vt_app_core::forms::FormError {
+                    field: vt_app_core::forms::Field::Certificate,
+                    message,
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    /// Simulators in this workspace that listen with TLS from their own CA: what a client can trust in one
+    /// click. Their name, id and CA fingerprint.
+    pub fn cfx_tls_simulators(&self) -> Vec<(String, ConnectionId, String)> {
+        self.workspace
+            .connections
+            .iter()
+            .filter_map(|saved| match &saved.spec {
+                SessionSpec::CfxSimulator(simulator)
+                    if simulator.tls && !simulator.ca_pem.is_empty() =>
+                {
+                    Some((
+                        saved.name.clone(),
+                        saved.id,
+                        vt_engine::cfx_tls::fingerprint(&simulator.ca_pem),
+                    ))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Trust a simulator of this workspace: its CA becomes the client's CA certificate, so its certificate is
+    /// checked properly rather than accepted blindly.
+    pub fn trust_cfx_simulator(&mut self, simulator: ConnectionId, cx: &mut Context<Self>) {
+        let Some((name, ca_pem)) = self
+            .workspace
+            .connections
+            .iter()
+            .find_map(|saved| match &saved.spec {
+                SessionSpec::CfxSimulator(spec) if saved.id == simulator => {
+                    Some((saved.name.clone(), spec.ca_pem.clone()))
+                }
+                _ => None,
+            })
+        else {
+            return;
+        };
+        let Some(editor) = self.editor_mut() else {
+            return;
+        };
+        editor.cfx.ca_pem = ca_pem;
+        editor.cfx.ca_file = format!("{name} (simulator's CA)");
+        editor.cfx.accept_invalid_certs = false;
+        editor.error = None;
+        cx.notify();
+    }
+
+    /// Save the simulator's CA certificate (from its editor) to a file, for another program to trust.
+    pub fn save_cfx_simulator_ca(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor_mut() else {
+            return;
+        };
+        let pem = editor.cfx.sim_ca_pem.clone();
+        if pem.is_empty() {
+            return;
+        }
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let directory = home
+            .as_ref()
+            .map(|home| home.join("Documents"))
+            .filter(|documents| documents.is_dir())
+            .or(home)
+            .unwrap_or_else(std::env::temp_dir);
+        let path = cx.prompt_for_new_path(&directory, Some("cfx-simulator-ca.pem"));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = path.await else {
+                return;
+            };
+            let written = std::fs::write(&path, pem);
+            let _ = this.update(cx, |model, cx| match written {
+                Ok(()) => model.show_toast(
+                    format!("Saved the simulator's CA certificate to {}", path.display()),
+                    false,
+                    cx,
+                ),
+                Err(err) => {
+                    model.show_toast(format!("Cannot write {}: {err}", path.display()), true, cx)
+                }
+            });
+        })
+        .detach();
+    }
+
     /// After a new CFX simulator is saved: a client watching it, side by side, on its line view.
     pub(super) fn add_cfx_client(
         &mut self,
@@ -282,16 +591,19 @@ impl AppModel {
     ) {
         let client = self.workspace.add_connection(
             format!("{name} client"),
-            SessionSpec::CfxClient(simulator.client()),
+            SessionSpec::CfxClient(Box::new(cfx_client_of(simulator, name))),
         );
         self.workspace
             .split(client, Axis::Horizontal, PaneView::Device);
         self.connect(client, cx);
     }
 
-    /// A simulated SMT line and a client watching it, side by side: the client on its line view.
+    /// A simulated SMT line and a client watching it, side by side: the client on its line view. `encrypted`:
+    /// the simulator listens with TLS from its own CA and requires client certificates, and the client trusts
+    /// that CA and signs in with a certificate from it.
     pub fn start_cfx_demo(
         &mut self,
+        encrypted: bool,
         cx: &mut Context<Self>,
     ) -> Option<(ConnectionId, ConnectionId)> {
         if !self.pro_allows(super::licence::Upsell::Demo, cx) {
@@ -308,17 +620,37 @@ impl AppModel {
             );
             return None;
         };
-        let spec = CfxSimulatorSpec {
+        let mut spec = CfxSimulatorSpec {
             port,
             ..CfxSimulatorSpec::default()
         };
+        if encrypted {
+            match vt_engine::cfx_tls::new_ca("SMT line simulator") {
+                Ok((ca_pem, ca_key)) => {
+                    spec.tls = true;
+                    spec.ca_pem = ca_pem;
+                    spec.ca_key = ca_key;
+                    spec.require_client_cert = true;
+                }
+                Err(message) => {
+                    self.show_toast(message, true, cx);
+                    return None;
+                }
+            }
+        }
+        let (simulator_name, client_name) = if encrypted {
+            ("SMT line simulator (CFX, TLS)", "SMT line 1 (CFX, TLS)")
+        } else {
+            ("SMT line simulator (CFX)", "SMT line 1 (CFX)")
+        };
         let simulator = self.workspace.add_connection(
-            "SMT line simulator (CFX)",
-            SessionSpec::CfxSimulator(spec.clone()),
+            simulator_name,
+            SessionSpec::CfxSimulator(Box::new(spec.clone())),
         );
-        let client = self
-            .workspace
-            .add_connection("SMT line 1 (CFX)", SessionSpec::CfxClient(spec.client()));
+        let client = self.workspace.add_connection(
+            client_name,
+            SessionSpec::CfxClient(Box::new(cfx_client_of(&spec, "SMT line 1"))),
+        );
         self.show_side_by_side(client, simulator, cx);
         if let Some(pane) = self
             .workspace

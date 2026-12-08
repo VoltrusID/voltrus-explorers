@@ -15,8 +15,10 @@ use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use super::certs::Identity;
 use super::message::{Codec, MessageInfo, decode_message, to_amqp};
-use super::tls::{client_config, explain, server_name};
+use super::sasl;
+use super::tls::{client_config, explain, explain_alert, server_name};
 use super::{AmqpUrl, ConnectOptions, Error, parse_url};
 use crate::envelope::{Decoded, Envelope};
 
@@ -58,13 +60,27 @@ impl std::fmt::Debug for Client {
     }
 }
 
-fn open_error(err: OpenError, url: &AmqpUrl) -> Error {
+/// `no_certificate`: TLS without a client certificate. Windows' TLS stack can drop the server's
+/// "certificate required" alert and report only the closed connection, so then a closed connection
+/// during sign-in also names the missing certificate.
+fn open_error(err: OpenError, url: &AmqpUrl, no_certificate: bool) -> Error {
     match err {
         OpenError::SaslError { code, .. } => Error::Auth(format!(
             "{} refused the user name and password ({code:?})",
             url.authority()
         )),
+        OpenError::Io(io) if explain_alert(&io.to_string()).is_some() => {
+            Error::Tls(explain_alert(&io.to_string()).unwrap_or_default())
+        }
         OpenError::Io(io) => match io.kind() {
+            std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::ConnectionReset
+                if no_certificate =>
+            {
+                Error::Tls(format!(
+                    "{} closed the connection while signing in: the server may require a client certificate (choose one under Sign-in), or the user name or password is wrong",
+                    url.authority()
+                ))
+            }
             std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::ConnectionReset => {
                 Error::Auth(format!(
                     "{} closed the connection while signing in (wrong user name or password, or the broker needs TLS)",
@@ -106,6 +122,21 @@ async fn open(options: &ConnectOptions) -> Result<(ConnectionHandle<()>, AmqpUrl
         })
         .or_else(|| url.password.clone())
         .unwrap_or_default();
+    if options.tls.client_certificate.is_some() && !url.tls {
+        return Err(Error::Address(format!(
+            "A client certificate needs TLS: use amqps://{}",
+            url.authority()
+        )));
+    }
+    // Load the certificate before connecting, so a bad file is reported as that.
+    let subject = options
+        .tls
+        .client_certificate
+        .as_ref()
+        .map(Identity::load)
+        .transpose()?
+        .map(|identity| identity.subject())
+        .unwrap_or_default();
     let timeout = options.timeout;
     let tcp = tokio::time::timeout(timeout, TcpStream::connect((url.host.as_str(), url.port)))
         .await
@@ -123,20 +154,22 @@ async fn open(options: &ConnectOptions) -> Result<(ConnectionHandle<()>, AmqpUrl
     } else {
         options.virtual_host.trim().to_owned()
     };
+    let external = options.tls.client_certificate.is_some() && username.is_none();
     let profile = match username {
-        Some(username) => SaslProfile::Plain { username, password },
-        None => SaslProfile::Anonymous,
+        Some(username) => Some(SaslProfile::Plain { username, password }),
+        // EXTERNAL is signed in here, before fe2o3 takes the stream (see `sasl`).
+        None if external => None,
+        None => Some(SaslProfile::Anonymous),
     };
     let builder = Connection::builder()
         .container_id(options.container_id.clone())
         .hostname(hostname.as_str())
-        .sasl_profile(profile)
         .idle_time_out(60_000u32);
     let opened = if url.tls {
         let config = client_config(&options.tls)?;
         let name = server_name(&options.tls, &url.host)?;
         let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
-        let stream = tokio::time::timeout(timeout, connector.connect(name, tcp))
+        let mut stream = tokio::time::timeout(timeout, connector.connect(name, tcp))
             .await
             .map_err(|_| {
                 Error::Tls(format!(
@@ -146,8 +179,35 @@ async fn open(options: &ConnectOptions) -> Result<(ConnectionHandle<()>, AmqpUrl
                 ))
             })?
             .map_err(|err| Error::Tls(explain(&err)))?;
-        tokio::time::timeout(timeout, builder.open_with_stream(stream)).await
+        if external {
+            tokio::time::timeout(
+                timeout,
+                sasl::external(&mut stream, &hostname, &url.authority(), &subject),
+            )
+            .await
+            .map_err(|_| {
+                Error::Auth(format!(
+                    "{}: the sign-in did not finish within {} s",
+                    url.authority(),
+                    timeout.as_secs()
+                ))
+            })??;
+        }
+        match profile {
+            Some(profile) => {
+                tokio::time::timeout(
+                    timeout,
+                    builder.sasl_profile(profile).open_with_stream(stream),
+                )
+                .await
+            }
+            None => tokio::time::timeout(timeout, builder.open_with_stream(stream)).await,
+        }
     } else {
+        let builder = match profile {
+            Some(profile) => builder.sasl_profile(profile),
+            None => builder,
+        };
         tokio::time::timeout(timeout, builder.open_with_stream(tcp)).await
     };
     let connection = opened
@@ -158,7 +218,13 @@ async fn open(options: &ConnectOptions) -> Result<(ConnectionHandle<()>, AmqpUrl
                 timeout.as_secs()
             ))
         })?
-        .map_err(|err| open_error(err, &url))?;
+        .map_err(|err| {
+            open_error(
+                err,
+                &url,
+                url.tls && options.tls.client_certificate.is_none(),
+            )
+        })?;
     Ok((connection, url))
 }
 

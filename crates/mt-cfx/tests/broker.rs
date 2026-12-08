@@ -262,3 +262,151 @@ async fn refused_addresses_say_what_the_broker_said() {
     assert!(err.to_string().contains("refused"), "{err}");
     client.close().await;
 }
+
+/// The mutual-TLS broker (`CFX_BROKER_MTLS_URL`) and the client certificates `broker.sh` made for it.
+struct MtlsBroker {
+    url: String,
+    ca: String,
+    dir: std::path::PathBuf,
+}
+
+fn mtls_broker() -> Option<MtlsBroker> {
+    let url = std::env::var("CFX_BROKER_MTLS_URL")
+        .ok()
+        .filter(|u| !u.is_empty());
+    let Some(url) = url else {
+        eprintln!("skipped: no CFX_BROKER_MTLS_URL (interop/broker/broker.sh up <dir> starts one)");
+        return None;
+    };
+    Some(MtlsBroker {
+        url,
+        ca: std::env::var("CFX_BROKER_CA").unwrap_or_default(),
+        dir: std::env::var("CFX_BROKER_CLIENT_DIR")
+            .unwrap_or_default()
+            .into(),
+    })
+}
+
+impl MtlsBroker {
+    fn read(&self, name: &str) -> String {
+        std::fs::read_to_string(self.dir.join(name)).unwrap_or_else(|err| panic!("{name}: {err}"))
+    }
+
+    fn options(&self, certificate: Option<mt_cfx::amqp::CertificateSource>) -> ConnectOptions {
+        let mut options = ConnectOptions::new(&self.url);
+        options.tls.ca_pem = std::fs::read_to_string(&self.ca).ok();
+        options.tls.client_certificate = certificate;
+        options.timeout = Duration::from_secs(5);
+        options
+    }
+
+    fn pem(&self, cert: &str, key: &str, password: &str) -> mt_cfx::amqp::CertificateSource {
+        mt_cfx::amqp::CertificateSource::Pem {
+            cert_pem: self.read(cert),
+            key_pem: self.read(key),
+            password: password.into(),
+        }
+    }
+}
+
+/// Publish a few line messages over `options` and receive them back from `queue` (one per test: tests run in
+/// parallel, and consumers of one queue share its messages).
+async fn round_trip(options: &ConnectOptions, queue: &str, prefix: &str) {
+    let mut client = Client::connect(options).await.expect("signed in");
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    client.subscribe(queue, tx).await.expect("subscribe");
+    let sent = line_messages(prefix);
+    for envelope in sent.iter().take(5) {
+        client
+            .publish("/exchanges/cfx", envelope, Codec::Raw)
+            .await
+            .expect("publish");
+    }
+    let got = receive(&mut rx, prefix, 5).await;
+    assert_eq!(got.len(), 5);
+    client.close().await;
+}
+
+#[tokio::test]
+async fn mutual_tls_with_sasl_external_signs_in_as_the_certificates_common_name() {
+    let Some(broker) = mtls_broker() else { return };
+    // PEM certificate and key.
+    round_trip(
+        &broker.options(Some(broker.pem("client.pem", "client.key", ""))),
+        "/queues/cfx.mtls",
+        "MTLS.PEM",
+    )
+    .await;
+    // The same key, encrypted (OpenSSL's PKCS#8 with AES-256-CBC).
+    round_trip(
+        &broker.options(Some(broker.pem(
+            "client.pem",
+            "client-encrypted.key",
+            "key-secret",
+        ))),
+        "/queues/cfx.mtls",
+        "MTLS.ENC",
+    )
+    .await;
+    // A PKCS#12 bundle as OpenSSL 3 writes it.
+    let p12 = std::fs::read(broker.dir.join("client.p12")).expect("client.p12");
+    round_trip(
+        &broker.options(Some(mt_cfx::amqp::CertificateSource::Pkcs12 {
+            der: p12,
+            password: "p12-secret".into(),
+        })),
+        "/queues/cfx.mtls",
+        "MTLS.P12",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_client_certificate_from_an_unknown_ca_is_refused() {
+    let Some(broker) = mtls_broker() else { return };
+    let err =
+        Client::connect(&broker.options(Some(broker.pem("stranger.pem", "stranger.key", ""))))
+            .await
+            .unwrap_err();
+    eprintln!("unknown CA: {err}");
+    assert!(
+        matches!(&err, Error::Tls(text) if text.contains("refused the client certificate")),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn a_certificate_for_a_user_the_broker_does_not_have_is_refused_at_sign_in() {
+    let Some(broker) = mtls_broker() else { return };
+    let err = Client::connect(&broker.options(Some(broker.pem("nobody.pem", "nobody.key", ""))))
+        .await
+        .unwrap_err();
+    eprintln!("unknown user: {err}");
+    assert!(
+        matches!(&err, Error::Auth(text) if text.contains("“nobody”")),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn no_client_certificate_is_refused_when_the_broker_requires_one() {
+    let Some(broker) = mtls_broker() else { return };
+    let mut options = broker.options(None);
+    options.username = Some("cfx".into());
+    options.password = Some("cfx-interop".into());
+    let err = Client::connect(&options).await.unwrap_err();
+    eprintln!("no certificate: {err}");
+    assert!(
+        matches!(&err, Error::Tls(text) if text.contains("requires a client certificate")),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn a_user_name_over_mutual_tls_signs_in_with_plain() {
+    let Some(broker) = mtls_broker() else { return };
+    let mut options = broker.options(Some(broker.pem("client.pem", "client.key", "")));
+    options.username = Some("cfx".into());
+    options.password = Some("cfx-interop".into());
+    round_trip(&options, "/queues/cfx.mtls-plain", "MTLS.PLAIN").await;
+}

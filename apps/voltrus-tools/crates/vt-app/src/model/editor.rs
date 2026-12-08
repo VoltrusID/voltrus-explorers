@@ -861,12 +861,14 @@ impl Editor {
                 .cfx
                 .client_form(Self::text(&self.name, cx), cx)
                 .build()
-                .map(|(name, spec)| (name, SessionSpec::CfxClient(spec))),
+                .and_then(cfx::check_client)
+                .map(|(name, spec)| (name, SessionSpec::CfxClient(Box::new(spec)))),
             EditorKind::CfxSimulator => self
                 .cfx
                 .simulator_form(Self::text(&self.name, cx), cx)
                 .build()
-                .map(|(name, spec)| (name, SessionSpec::CfxSimulator(spec))),
+                .and_then(cfx::check_simulator)
+                .map(|(name, spec)| (name, SessionSpec::CfxSimulator(Box::new(spec)))),
             EditorKind::HistorianClient => self
                 .historian
                 .form(Self::text(&self.name, cx), cx)

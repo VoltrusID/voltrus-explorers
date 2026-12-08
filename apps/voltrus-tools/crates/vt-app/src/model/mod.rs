@@ -841,7 +841,7 @@ impl AppModel {
                 self.start_focas_demo(cx);
             }
             Protocol::Cfx => {
-                self.start_cfx_demo(cx);
+                self.start_cfx_demo(false, cx);
             }
             Protocol::SecsGem => {
                 self.start_secsgem_demo(cx);
@@ -1550,7 +1550,7 @@ impl AppModel {
                 self.open_editor(EditorKind::CfxSimulator, None, window, cx)
             }
             Command::CfxDemo => {
-                self.start_cfx_demo(cx);
+                self.start_cfx_demo(false, cx);
             }
             Command::SplitRight => self.split(Axis::Horizontal, cx),
             Command::SplitDown => self.split(Axis::Vertical, cx),

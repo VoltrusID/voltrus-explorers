@@ -248,7 +248,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
             EditorKind::SecsGemSimulator => secsgem::simulator(editor, cx),
             EditorKind::CanClient => can::client(editor, cx),
             EditorKind::CanSimulator => can::simulator(editor, cx),
-            EditorKind::CfxClient => cfx::client(editor, cx),
+            EditorKind::CfxClient => cfx::client(editor, &model.cfx_tls_simulators(), cx),
             EditorKind::CfxSimulator => cfx::simulator(editor, cx),
             EditorKind::HistorianClient => historian::client(editor, cx),
         }

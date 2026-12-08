@@ -3,6 +3,7 @@
 
 pub(crate) mod client;
 pub(crate) mod simulator;
+pub mod tls;
 
 use mt_cfx::Decoded;
 use mt_cfx::amqp::MessageInfo;

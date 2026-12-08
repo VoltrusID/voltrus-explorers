@@ -9,7 +9,7 @@ description = "IPC-CFX (IPC-2591) messages: envelope and body types, field-level
 default = ["amqp"]
 # AMQP 1.0 client (broker subscribe/publish, SDK-style point-to-point requests) and endpoint (acceptor). On by
 # default; `default-features = false` leaves the messages, validation, station state and simulator without tokio.
-amqp = ["dep:fe2o3-amqp", "dep:thiserror", "dep:tokio", "dep:rustls", "dep:tokio-rustls", "dep:rustls-pemfile", "dep:webpki-roots"]
+amqp = ["dep:fe2o3-amqp", "dep:thiserror", "dep:tokio", "dep:rustls", "dep:tokio-rustls", "dep:rustls-pemfile", "dep:webpki-roots", "dep:serde_amqp", "dep:rcgen", "dep:p12-keystore", "dep:pkcs8", "dep:x509-parser", "dep:ring"]
 
 [dependencies]
 serde = { workspace = true }
@@ -22,17 +22,31 @@ flate2 = "1"
 # fe2o3-amqp is MIT/Apache-2.0. Its own TLS features are left off (its "rustls" one pulls aws-lc-rs as the default
 # provider): the TLS stream is made here with tokio-rustls on ring and handed to fe2o3 for SASL and AMQP.
 fe2o3-amqp = { version = "0.18", features = ["acceptor"], optional = true }
-tokio = { version = "1", features = ["rt", "net", "sync", "time", "macros"], optional = true }
+tokio = { version = "1", features = ["rt", "net", "sync", "time", "macros", "io-util"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"], optional = true }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"], optional = true }
 rustls-pemfile = { version = "2", optional = true }
 webpki-roots = { version = "1", optional = true }
+# The SASL frames of EXTERNAL, which fe2o3 only sends over a TLS stream of its own making (same version as fe2o3's).
+serde_amqp = { version = "0.18", optional = true }
+# Client certificates and the simulator's certificates. rcgen (MIT/Apache-2.0) on ring makes the simulator's own CA
+# and the certificates it issues; p12-keystore (MIT/Apache-2.0, pure Rust) reads .p12/.pfx bundles; pkcs8 decrypts
+# an encrypted PEM key; x509-parser (MIT/Apache-2.0) reads names and dates for messages and SASL EXTERNAL.
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring", "x509-parser"], optional = true }
+p12-keystore = { version = "0.4", optional = true }
+pkcs8 = { version = "0.11", features = ["encryption", "pem", "std"], optional = true }
+x509-parser = { version = "0.18", optional = true }
+ring = { version = "0.17", optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true }
 
 [[test]]
 name = "amqp_loopback"
+required-features = ["amqp"]
+
+[[test]]
+name = "tls_loopback"
 required-features = ["amqp"]
 
 [[test]]

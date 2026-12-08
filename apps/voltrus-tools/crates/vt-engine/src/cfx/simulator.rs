@@ -307,12 +307,43 @@ pub(crate) async fn run(
         seed: u64::try_from(now()).unwrap_or(1),
         ..LineOptions::default()
     });
+    let tls = if spec.tls {
+        match super::tls::server_tls(&spec) {
+            Ok(tls) => Some(tls),
+            Err(error) => {
+                fail(out, error);
+                return;
+            }
+        }
+    } else {
+        None
+    };
+    let tls_summary = tls.as_ref().map(|tls| {
+        format!(
+            "; TLS with {}'s certificate{}{}",
+            tls.subject,
+            if spec.own_certificate() {
+                String::new()
+            } else {
+                format!(
+                    " from the simulator's CA (SHA-256 {})",
+                    super::tls::fingerprint(&spec.ca_pem)
+                )
+            },
+            match tls.client_certificates {
+                mt_cfx::amqp::ClientCertificates::Required => ", client certificates required",
+                mt_cfx::amqp::ClientCertificates::Optional => ", client certificates taken",
+                mt_cfx::amqp::ClientCertificates::NotAsked => "",
+            }
+        )
+    });
     let options = EndpointOptions {
         bind: address,
         handles: line.handles(),
         credentials: (!spec.username.trim().is_empty())
             .then(|| (spec.username.trim().to_owned(), spec.password.clone())),
         container_id: format!("voltrus-cfx-sim-{}", spec.port),
+        tls,
     };
     let (endpoint, mut events) = match bind(&options, &mut control, out).await {
         Ok(Some(bound)) => bound,
@@ -332,9 +363,11 @@ pub(crate) async fn run(
     out.log(
         LogLevel::Info,
         format!(
-            "Simulating an SMT line ({}) as CFX endpoints on amqp://{local}{}; receive from any address but a handle, send requests to a handle",
+            "Simulating an SMT line ({}) as CFX endpoints on {}://{local}{}{}; receive from any address but a handle, send requests to a handle",
             line.handles().join(", "),
-            if options.credentials.is_some() { ", user and password required" } else { ", anonymous" }
+            if spec.tls { "amqps" } else { "amqp" },
+            if options.credentials.is_some() { ", user and password required" } else { ", anonymous" },
+            tls_summary.unwrap_or_default()
         ),
     );
     let handles = line.handles();
@@ -422,7 +455,13 @@ pub(crate) async fn run(
                         }
                     }
                 }
-                PeerEvent::Connected { peer } => out.log(LogLevel::Info, format!("{peer} connected")),
+                PeerEvent::Connected { peer, certificate } => out.log(
+                    LogLevel::Info,
+                    match certificate {
+                        Some(subject) => format!("{peer} connected with the client certificate “{subject}”"),
+                        None => format!("{peer} connected"),
+                    },
+                ),
                 PeerEvent::Refused { peer, reason } => {
                     sim.stats.errors += 1;
                     out.log(LogLevel::Warn, format!("{peer} was refused: {reason}"));

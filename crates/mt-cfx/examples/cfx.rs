@@ -7,12 +7,21 @@
 //! cfx publish <url> <address> <boards>         run the line for <boards> boards and publish what it says
 //! ```
 //!
-//! `<url>` takes user info (`amqp://user:pass@host:port`); `CFX_CA` names a CA certificate file for `amqps://`.
+//! `<url>` takes user info (`amqp://user:pass@host:port`); `CFX_CA` names a CA certificate file for `amqps://`;
+//! `CFX_CLIENT_CERT` and `CFX_CLIENT_KEY` (PEM) or `CFX_CLIENT_P12` (with `CFX_CLIENT_PASSWORD`) a client
+//! certificate, which signs in with SASL EXTERNAL when the URL has no user.
+//!
+//! `serve` listens with TLS (AMQPS) when `CFX_SERVE_TLS` names a directory: it makes the simulator's own CA there
+//! (`ca.pem`, its SHA-256 fingerprint in `ca.sha256`), a server certificate from it, and a client certificate
+//! `client.pem` / `client.key` (CN
+//! `cfx-client`); `CFX_SERVE_REQUIRE_CLIENT_CERT=1` then refuses clients without one.
 
 use std::time::Duration;
 
+use mt_cfx::amqp::certs::listener_names;
 use mt_cfx::amqp::{
-    Client, Codec, ConnectOptions, Endpoint, EndpointOptions, PeerEvent, Subscription, request,
+    CertificateSource, Client, Codec, ConnectOptions, Endpoint, EndpointOptions, LocalCa,
+    PeerEvent, ServerTls, Subscription, request,
 };
 use mt_cfx::messages::{AreYouThereRequest, GetEndpointInformationRequest, IdentifyUnitsRequest};
 use mt_cfx::sim::{Line, LineOptions};
@@ -28,7 +37,47 @@ fn options(url: &str) -> ConnectOptions {
     if let Ok(path) = std::env::var("CFX_CA") {
         options.tls.ca_pem = std::fs::read_to_string(path).ok();
     }
+    let password = std::env::var("CFX_CLIENT_PASSWORD").unwrap_or_default();
+    if let Ok(path) = std::env::var("CFX_CLIENT_P12") {
+        options.tls.client_certificate = Some(CertificateSource::Pkcs12 {
+            der: std::fs::read(path).unwrap_or_default(),
+            password,
+        });
+    } else if let Ok(cert) = std::env::var("CFX_CLIENT_CERT") {
+        let key = std::env::var("CFX_CLIENT_KEY").unwrap_or_default();
+        options.tls.client_certificate = Some(CertificateSource::Pem {
+            cert_pem: std::fs::read_to_string(cert).unwrap_or_default(),
+            key_pem: std::fs::read_to_string(key).unwrap_or_default(),
+            password,
+        });
+    }
     options
+}
+
+/// The TLS of `serve`, from `CFX_SERVE_TLS` (see the top of the file).
+fn serve_tls() -> Result<Option<ServerTls>, String> {
+    let Ok(dir) = std::env::var("CFX_SERVE_TLS") else {
+        return Ok(None);
+    };
+    let dir = std::path::PathBuf::from(dir);
+    let ca = LocalCa::generate("CFX interop simulator").map_err(|e| e.to_string())?;
+    let (client_pem, client_key) = ca.issue_client("cfx-client").map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    for (name, text) in [
+        ("ca.pem", &ca.cert_pem),
+        ("client.pem", &client_pem),
+        ("client.key", &client_key),
+    ] {
+        std::fs::write(dir.join(name), text).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(dir.join("ca.sha256"), ca.fingerprint()).map_err(|e| e.to_string())?;
+    let identity = ca
+        .server_identity(&listener_names("127.0.0.1"))
+        .map_err(|e| e.to_string())?;
+    let require = std::env::var("CFX_SERVE_REQUIRE_CLIENT_CERT").is_ok_and(|v| v == "1");
+    ServerTls::new(&identity, std::slice::from_ref(&ca.cert_pem), require)
+        .map(Some)
+        .map_err(|e| e.to_string())
 }
 
 fn now_ms() -> i64 {
@@ -74,8 +123,15 @@ async fn serve(bind: &str, seconds: u64, credentials: Option<(&String, &String)>
         emit(json!({"event": "error", "error": format!("{bind} is not host:port")}));
         return 2;
     };
+    let tls = match serve_tls() {
+        Ok(tls) => tls,
+        Err(err) => {
+            emit(json!({"event": "error", "error": err}));
+            return 1;
+        }
+    };
     let mut line = Line::new(LineOptions {
-        request_uri: format!("amqp://{bind}"),
+        request_uri: format!("{}://{bind}", if tls.is_some() { "amqps" } else { "amqp" }),
         ..LineOptions::default()
     });
     let (endpoint, mut events) = match Endpoint::bind(EndpointOptions {
@@ -83,6 +139,7 @@ async fn serve(bind: &str, seconds: u64, credentials: Option<(&String, &String)>
         handles: line.handles(),
         credentials: credentials.map(|(u, p)| (u.clone(), p.clone())),
         container_id: "voltrus-cfx-sim".into(),
+        tls,
     })
     .await
     {
@@ -121,6 +178,7 @@ async fn serve(bind: &str, seconds: u64, credentials: Option<(&String, &String)>
                 }
                 PeerEvent::Refused { peer, reason } => emit(json!({"event": "refused", "peer": peer.to_string(), "reason": reason})),
                 PeerEvent::Attached { source, reply_link, .. } => emit(json!({"event": "attached", "source": source, "replyLink": reply_link})),
+                PeerEvent::Connected { peer, certificate } => emit(json!({"event": "connected", "peer": peer.to_string(), "certificate": certificate})),
                 _ => {}
             }
         }

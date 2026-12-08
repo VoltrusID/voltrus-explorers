@@ -38,9 +38,9 @@ pub use can::{
     CanRequest, CanSimulatorSpec, CanUsbInfo, can_rate_text, parse_can_id,
 };
 pub use cfx::{
-    CFX_DEFAULT_HANDLE, CFX_PORT, CFX_SIM_PORT, CfxClientSpec, CfxEvent, CfxFault, CfxIdealCycle,
-    CfxIssue, CfxMessage, CfxReply, CfxRequest, CfxRequestKind, CfxSeverity, CfxSimulatorSpec,
-    CfxStation,
+    CFX_DEFAULT_HANDLE, CFX_PORT, CFX_SIM_PORT, CFX_SIMULATOR_CA_FILE, CfxAuthMode, CfxClientSpec,
+    CfxEvent, CfxFault, CfxIdealCycle, CfxIssue, CfxMessage, CfxReply, CfxRequest, CfxRequestKind,
+    CfxSeverity, CfxSimulatorSpec, CfxStation, is_pkcs12_name,
 };
 pub use dnp3::{
     DNP3_MAX_ADDRESS, DNP3_MAX_CONTROL_INDEX, DNP3_PORT, Dnp3Action, Dnp3ControlMode, Dnp3Crob,
@@ -179,9 +179,9 @@ pub enum SessionSpec {
     /// Play a genset's ECUs on a virtual CAN bus in this app.
     CanSimulator(CanSimulatorSpec),
     /// Watch IPC-CFX messages on an AMQP 1.0 broker or endpoint, and send requests to endpoints.
-    CfxClient(CfxClientSpec),
+    CfxClient(Box<CfxClientSpec>),
     /// Play an SMT line as IPC-CFX endpoints on this computer.
-    CfxSimulator(CfxSimulatorSpec),
+    CfxSimulator(Box<CfxSimulatorSpec>),
     /// Read tag history from a SQL-backed historian (read-only).
     #[cfg(feature = "historian")]
     HistorianClient(Box<HistorianSpec>),
@@ -360,8 +360,14 @@ impl SessionSpec {
             ),
             Self::CfxSimulator(spec) => {
                 format!(
-                    "amqp://{} · {}.*",
+                    "{}://{}{} · {}.*",
+                    if spec.tls { "amqps" } else { "amqp" },
                     host_port(&spec.bind, spec.port),
+                    if spec.require_client_cert {
+                        " · mTLS"
+                    } else {
+                        ""
+                    },
                     spec.prefix
                 )
             }

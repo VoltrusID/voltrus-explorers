@@ -140,7 +140,7 @@ fn a_client_watches_the_simulated_line_and_asks_its_stations() {
     let spec = simulator(free_port());
     engine.send(Command::Open {
         session: SIM,
-        spec: SessionSpec::CfxSimulator(spec.clone()),
+        spec: SessionSpec::CfxSimulator(Box::new(spec.clone())),
     });
     engine.until("the simulator to listen", |engine| {
         matches!(engine.sim.state, Some(SessionState::Listening { .. }))
@@ -165,7 +165,7 @@ fn a_client_watches_the_simulated_line_and_asks_its_stations() {
 
     engine.send(Command::Open {
         session: CLIENT,
-        spec: SessionSpec::CfxClient(spec.client()),
+        spec: SessionSpec::CfxClient(Box::new(spec.client())),
     });
     engine.until("boards through the line", |engine| {
         engine
@@ -336,7 +336,7 @@ fn a_wrong_password_is_reported_and_retried() {
     };
     engine.send(Command::Open {
         session: SIM,
-        spec: SessionSpec::CfxSimulator(spec.clone()),
+        spec: SessionSpec::CfxSimulator(Box::new(spec.clone())),
     });
     engine.until("the simulator to listen", |engine| {
         matches!(engine.sim.state, Some(SessionState::Listening { .. }))
@@ -347,7 +347,7 @@ fn a_wrong_password_is_reported_and_retried() {
     };
     engine.send(Command::Open {
         session: CLIENT,
-        spec: SessionSpec::CfxClient(client),
+        spec: SessionSpec::CfxClient(Box::new(client)),
     });
     engine.until("the refusal", |engine| {
         matches!(&engine.client.state, Some(SessionState::Reconnecting { reason, .. }) if reason.contains("sign-in refused"))
@@ -383,4 +383,132 @@ fn requests_without_a_session_are_answered_not_connected() {
     });
     engine.until("the refusal", |engine| !engine.client.replies.is_empty());
     assert_eq!(engine.client.replies[0].2, Err("Not connected".into()));
+}
+
+/// A simulator on AMQPS from its own CA, requiring client certificates.
+fn encrypted(port: u16) -> CfxSimulatorSpec {
+    let (ca_pem, ca_key) = vt_engine::cfx_tls::new_ca("Session test line").expect("CA");
+    CfxSimulatorSpec {
+        tls: true,
+        ca_pem,
+        ca_key,
+        require_client_cert: true,
+        ..simulator(port)
+    }
+}
+
+fn open_both(engine: &mut Engine, spec: &CfxSimulatorSpec, client: CfxClientSpec) {
+    engine.send(Command::Open {
+        session: SIM,
+        spec: SessionSpec::CfxSimulator(Box::new(spec.clone())),
+    });
+    engine.until("the simulator to listen", |engine| {
+        matches!(engine.sim.state, Some(SessionState::Listening { .. }))
+    });
+    engine.send(Command::Open {
+        session: CLIENT,
+        spec: SessionSpec::CfxClient(Box::new(client)),
+    });
+}
+
+fn close_both(engine: &mut Engine) {
+    engine.send(Command::Close { session: CLIENT });
+    engine.send(Command::Close { session: SIM });
+    engine.until("both closed", |engine| {
+        matches!(engine.client.state, Some(SessionState::Closed { .. }))
+            && matches!(engine.sim.state, Some(SessionState::Closed { .. }))
+    });
+}
+
+#[test]
+fn an_encrypted_line_with_client_certificates_runs_and_answers_requests() {
+    let mut engine = Engine::start();
+    let spec = encrypted(free_port());
+    let mut client = spec.client();
+    assert!(
+        client.url.starts_with("amqps://localhost:"),
+        "{}",
+        client.url
+    );
+    vt_engine::cfx_tls::issue_client(&spec, &mut client, "line-1-client").expect("issued");
+    open_both(&mut engine, &spec, client);
+    engine.until("boards through the encrypted line", |engine| {
+        engine
+            .client
+            .station("LINE1.SMT.AOI01")
+            .is_some_and(|station| station.work_completed >= 1)
+    });
+    assert_eq!(engine.client.state, Some(SessionState::Connected));
+    assert!(
+        engine
+            .sim
+            .log
+            .iter()
+            .any(|line| line.contains("amqps://") && line.contains("client certificates required")),
+        "{:?}",
+        engine.sim.log
+    );
+    assert!(
+        engine
+            .sim
+            .log
+            .iter()
+            .any(|line| line.contains("with the client certificate “line-1-client”")),
+        "{:?}",
+        engine.sim.log
+    );
+    // A request goes to the station's amqps:// request address, signed in with the same certificate.
+    engine.send(Command::Cfx {
+        session: CLIENT,
+        request: CfxRequest::Request {
+            uri: String::new(),
+            target: "LINE1.SMT.PLACER01".into(),
+            kind: CfxRequestKind::AreYouThere,
+            timeout_ms: 5000,
+        },
+    });
+    engine.until("the answer", |engine| !engine.client.replies.is_empty());
+    let reply = engine.client.replies[0]
+        .2
+        .as_ref()
+        .expect("answered over mTLS");
+    assert_eq!(reply.response.short_name(), "AreYouThereResponse");
+    close_both(&mut engine);
+}
+
+#[test]
+fn an_encrypted_line_refuses_a_client_without_a_certificate_or_trusting_another_ca() {
+    let mut engine = Engine::start();
+    let spec = encrypted(free_port());
+    // No certificate: the simulator requires one.
+    open_both(&mut engine, &spec, spec.client());
+    engine.until("the refusal", |engine| {
+        matches!(&engine.client.state, Some(SessionState::Reconnecting { reason, .. }) if reason.contains("require a client certificate") || reason.contains("requires a client certificate"))
+    });
+    engine.until("the simulator to say why", |engine| {
+        engine
+            .sim
+            .log
+            .iter()
+            .any(|line| line.contains("sent no certificate"))
+    });
+    engine.send(Command::Close { session: CLIENT });
+    engine.until("the client closed", |engine| {
+        matches!(engine.client.state, Some(SessionState::Closed { .. }))
+    });
+
+    // Trusting another simulator's CA: this one's certificate is not trusted.
+    let (other_ca, _) = vt_engine::cfx_tls::new_ca("Another line").expect("CA");
+    let mut client = spec.client();
+    vt_engine::cfx_tls::issue_client(&spec, &mut client, "line-1-client").expect("issued");
+    client.ca_pem = other_ca;
+    engine.client = Seen::default();
+    engine.send(Command::Open {
+        session: CLIENT,
+        spec: SessionSpec::CfxClient(Box::new(client)),
+    });
+    engine.until("the refusal", |engine| {
+        matches!(&engine.client.state, Some(SessionState::Reconnecting { reason, .. }) if reason.contains("does not trust"))
+    });
+    close_both(&mut engine);
 }

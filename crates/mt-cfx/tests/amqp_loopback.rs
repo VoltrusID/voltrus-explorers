@@ -21,6 +21,7 @@ async fn serve(
         handles: line.handles(),
         credentials,
         container_id: "voltrus-sim".into(),
+        tls: None,
     })
     .await
     .expect("bind");

@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 pub const CFX_PORT: u16 = 5672;
 /// The simulator's default port (5672 is usually a local broker's).
 pub const CFX_SIM_PORT: u16 = 5673;
+/// The name shown for a CA certificate taken from a simulator (not a file).
+pub const CFX_SIMULATOR_CA_FILE: &str = "Simulator's own CA";
 /// The CFX handle Voltrus Tools sends requests as.
 pub const CFX_DEFAULT_HANDLE: &str = "VOLTRUS.TOOLS";
 
@@ -35,6 +37,25 @@ pub struct CfxClientSpec {
     /// The AMQP virtual host (RabbitMQ: `vhost:<name>`); empty for the default.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub virtual_host: String,
+    /// A client certificate for mutual TLS (sign-in by certificate, SASL EXTERNAL): the file's name. Set when
+    /// this client signs in with a certificate ([`CfxAuthMode::Certificate`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub client_cert_file: String,
+    /// The certificate (and its chain) as PEM; empty for a PKCS#12 bundle, which holds it with the key.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub client_cert_pem: String,
+    /// The private key's file name, for display.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub client_key_file: String,
+    /// The private key as PEM. A secret: kept in the system's vault.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub client_key_pem: String,
+    /// A PKCS#12 bundle (`.p12`, `.pfx`), base64. A secret: kept in the system's vault.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub client_pkcs12: String,
+    /// The key's or bundle's password. A secret: kept in the system's vault.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub client_key_password: String,
     /// This side's CFX handle: the `Source` of its requests.
     pub handle: String,
     /// Addresses to receive from: broker queues (`/queues/cfx`), topics, or an endpoint's own source.
@@ -55,6 +76,12 @@ impl Default for CfxClientSpec {
             ca_file: String::new(),
             accept_invalid_certs: false,
             virtual_host: String::new(),
+            client_cert_file: String::new(),
+            client_cert_pem: String::new(),
+            client_key_file: String::new(),
+            client_key_pem: String::new(),
+            client_pkcs12: String::new(),
+            client_key_password: String::new(),
             handle: CFX_DEFAULT_HANDLE.into(),
             subscriptions: vec!["/queues/cfx".into()],
             ideal_cycles: Vec::new(),
@@ -62,7 +89,47 @@ impl Default for CfxClientSpec {
     }
 }
 
+/// How a CFX client signs in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CfxAuthMode {
+    /// SASL ANONYMOUS.
+    #[default]
+    None,
+    /// SASL PLAIN with a user name and password.
+    Password,
+    /// Mutual TLS with a client certificate; the server takes the identity from it (SASL EXTERNAL).
+    Certificate,
+}
+
+impl CfxAuthMode {
+    pub const ALL: [CfxAuthMode; 3] = [Self::None, Self::Password, Self::Certificate];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::Password => "User name and password",
+            Self::Certificate => "Client certificate",
+        }
+    }
+}
+
 impl CfxClientSpec {
+    /// How this client signs in.
+    pub fn auth_mode(&self) -> CfxAuthMode {
+        if !self.client_cert_file.is_empty() {
+            CfxAuthMode::Certificate
+        } else if !self.username.is_empty() {
+            CfxAuthMode::Password
+        } else {
+            CfxAuthMode::None
+        }
+    }
+
+    /// Whether the client certificate is a PKCS#12 bundle (cert and key in one file).
+    pub fn client_cert_is_pkcs12(&self) -> bool {
+        is_pkcs12_name(&self.client_cert_file)
+    }
+
     /// Whether the URL asks for TLS.
     pub fn tls(&self) -> bool {
         self.url.trim().to_ascii_lowercase().starts_with("amqps://")
@@ -89,6 +156,12 @@ impl CfxClientSpec {
     }
 }
 
+/// Whether a file name is a PKCS#12 bundle's (`.p12`, `.pfx`).
+pub fn is_pkcs12_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.ends_with(".p12") || name.ends_with(".pfx")
+}
+
 /// A station's ideal cycle.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CfxIdealCycle {
@@ -110,6 +183,41 @@ pub struct CfxSimulatorSpec {
     pub username: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub password: String,
+    /// Listen with TLS (AMQPS).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tls: bool,
+    /// The simulator's own CA, made on this computer when TLS was turned on: it signs the server certificate
+    /// (unless the user's own is set) and the client certificates handed out. Clients trust the simulator by
+    /// trusting this certificate.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ca_pem: String,
+    /// The CA's private key. A secret: kept in the system's vault.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ca_key: String,
+    /// The user's own server certificate instead of one from the simulator's CA: its file's name, the PEM
+    /// certificate (empty for PKCS#12), the key's file name, the PEM key or the PKCS#12 bundle (base64) and
+    /// its password (secrets, kept in the vault).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cert_file: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cert_pem: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key_file: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key_pem: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pkcs12: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key_password: String,
+    /// Refuse clients without a certificate signed by the simulator's CA or [`Self::client_ca_pem`]. Without
+    /// it, a client may still present one and sign in with it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub require_client_cert: bool,
+    /// Another CA whose client certificates are accepted (a plant's own), PEM, and its file's name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub client_ca_pem: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub client_ca_file: String,
 }
 
 impl Default for CfxSimulatorSpec {
@@ -121,6 +229,18 @@ impl Default for CfxSimulatorSpec {
             takt_ms: 4000,
             username: String::new(),
             password: String::new(),
+            tls: false,
+            ca_pem: String::new(),
+            ca_key: String::new(),
+            cert_file: String::new(),
+            cert_pem: String::new(),
+            key_file: String::new(),
+            key_pem: String::new(),
+            pkcs12: String::new(),
+            key_password: String::new(),
+            require_client_cert: false,
+            client_ca_pem: String::new(),
+            client_ca_file: String::new(),
         }
     }
 }
@@ -130,18 +250,42 @@ impl CfxSimulatorSpec {
     /// The address a client attaches to for the line's messages (any address but a handle works).
     pub const EVENTS_ADDRESS: &'static str = "cfx";
 
-    /// A client that watches the line and can send its stations requests.
+    /// Whether the server certificate is the user's own rather than one from the simulator's CA.
+    pub fn own_certificate(&self) -> bool {
+        !self.cert_file.is_empty()
+    }
+
+    /// A client that watches the line and can send its stations requests. With TLS it trusts the simulator's CA
+    /// (when the simulator's certificate comes from it); a client certificate, when one is required, is issued
+    /// by the app (`vt-engine`'s `cfx_tls::issue_client`).
     pub fn client(&self) -> CfxClientSpec {
         let host = match self.bind.as_str() {
+            "0.0.0.0" | "127.0.0.1" if self.tls => "localhost".to_owned(),
             "0.0.0.0" => "127.0.0.1".to_owned(),
+            "::" | "::1" if self.tls => "localhost".to_owned(),
             "::" => "[::1]".to_owned(),
             bind if bind.contains(':') => format!("[{bind}]"),
             bind => bind.to_owned(),
         };
+        let trusted = self.tls && !self.own_certificate() && !self.ca_pem.is_empty();
         CfxClientSpec {
-            url: format!("amqp://{host}:{}", self.port),
+            url: format!(
+                "{}://{host}:{}",
+                if self.tls { "amqps" } else { "amqp" },
+                self.port
+            ),
             username: self.username.clone(),
             password: self.password.clone(),
+            ca_pem: if trusted {
+                self.ca_pem.clone()
+            } else {
+                String::new()
+            },
+            ca_file: if trusted {
+                CFX_SIMULATOR_CA_FILE.into()
+            } else {
+                String::new()
+            },
             subscriptions: vec![Self::EVENTS_ADDRESS.into()],
             ..CfxClientSpec::default()
         }

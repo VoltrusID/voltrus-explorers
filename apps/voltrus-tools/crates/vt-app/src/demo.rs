@@ -95,6 +95,12 @@ pub enum Scenario {
     CfxInvalid,
     CfxTrend,
     CfxEditor,
+    /// The encrypted line: the simulator on AMQPS requiring client certificates, its client signed in with one.
+    CfxTls,
+    /// The simulator's editor at its Encryption settings (TLS from its own CA, client certificates required).
+    CfxTlsEditor,
+    /// The client's editor signing in with a client certificate.
+    CfxCertEditor,
     /// Synced connections: the sidebar's Team group and a connection's menu
     /// with "Share with team".
     SyncTeam,
@@ -265,6 +271,9 @@ impl Scenario {
         "cfx-invalid",
         "cfx-trend",
         "cfx-editor",
+        "cfx-tls",
+        "cfx-tls-editor",
+        "cfx-cert-editor",
         "sync-team",
         "remote-sites",
         "remote-lapsed",
@@ -385,6 +394,9 @@ impl Scenario {
             "cfx-invalid" => Self::CfxInvalid,
             "cfx-trend" => Self::CfxTrend,
             "cfx-editor" => Self::CfxEditor,
+            "cfx-tls" => Self::CfxTls,
+            "cfx-tls-editor" => Self::CfxTlsEditor,
+            "cfx-cert-editor" => Self::CfxCertEditor,
             "sync-team" => Self::SyncTeam,
             "remote-sites" => Self::RemoteSites,
             "remote-lapsed" => Self::RemoteLapsed,
@@ -543,7 +555,10 @@ pub fn apply(
         | Scenario::CfxRequest
         | Scenario::CfxInvalid
         | Scenario::CfxTrend
-        | Scenario::CfxEditor => cfx(model, scenario, window, cx),
+        | Scenario::CfxEditor
+        | Scenario::CfxTls
+        | Scenario::CfxTlsEditor
+        | Scenario::CfxCertEditor => cfx(model, scenario, window, cx),
         Scenario::SyncTeam | Scenario::SyncLapsed => synced(model, scenario, cx),
         Scenario::RemoteSites | Scenario::RemoteLapsed => remote_sites(model, scenario, cx),
         Scenario::RegisterMap | Scenario::RegisterMapLapsed => {
@@ -1473,7 +1488,11 @@ const CFX_BROKEN: u32 = 7;
 
 /// The IPC-CFX demo: a simulated SMT line and a client on its line view.
 fn cfx(model: &mut AppModel, scenario: Scenario, window: &mut Window, cx: &mut Context<AppModel>) {
-    let Some((client, simulator)) = model.start_cfx_demo(cx) else {
+    let encrypted = matches!(
+        scenario,
+        Scenario::CfxTls | Scenario::CfxTlsEditor | Scenario::CfxCertEditor
+    );
+    let Some((client, simulator)) = model.start_cfx_demo(encrypted, cx) else {
         return;
     };
     let alone = |model: &mut AppModel, cx: &mut Context<AppModel>| {
@@ -1499,9 +1518,14 @@ fn cfx(model: &mut AppModel, scenario: Scenario, window: &mut Window, cx: &mut C
             model.workspace.ui.inspector_open = false;
             model.set_view(PaneView::Trend, cx);
         }
-        Scenario::CfxEditor => {
+        Scenario::CfxEditor | Scenario::CfxCertEditor => {
             model.workspace.ui.inspector_open = false;
             model.open_editor(EditorKind::CfxClient, Some(client), window, cx);
+        }
+        Scenario::CfxTls => model.workspace.ui.inspector_open = false,
+        Scenario::CfxTlsEditor => {
+            model.workspace.ui.inspector_open = false;
+            model.open_editor(EditorKind::CfxSimulator, Some(simulator), window, cx);
         }
         _ => {}
     }

@@ -7,7 +7,9 @@
 //!   [`Endpoint::publish`]es from then on (the SDK's `AddSource`).
 //! - Anything else sent to the endpoint arrives as a [`PeerEvent::Message`] (the SDK's `AddListener`).
 //!
-//! SASL ANONYMOUS is offered when no credentials are set; with credentials only PLAIN with them is.
+//! SASL ANONYMOUS is offered when no credentials are set; with credentials only PLAIN with them is. With TLS
+//! ([`EndpointOptions::tls`]) the listener speaks AMQPS; a client that presents a certificate the trusted CAs
+//! signed may also sign in with EXTERNAL, as the certificate's subject.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -38,6 +40,8 @@ pub struct EndpointOptions {
     /// Required user name and password; `None` lets anyone in anonymously.
     pub credentials: Option<(String, String)>,
     pub container_id: String,
+    /// Listen with TLS (AMQPS) instead of plain AMQP.
+    pub tls: Option<super::ServerTls>,
 }
 
 /// A request a peer sent; answer it through `reply`.
@@ -56,6 +60,8 @@ pub struct EndpointRequest {
 pub enum PeerEvent {
     Connected {
         peer: SocketAddr,
+        /// The subject of the client certificate it presented (TLS with client certificates).
+        certificate: Option<String>,
     },
     /// A peer's sign-in was refused.
     Refused {
@@ -124,18 +130,27 @@ impl std::fmt::Debug for Endpoint {
 #[derive(Clone, Debug)]
 struct Sasl {
     credentials: Option<(String, String)>,
+    /// The verified client certificate's subject: EXTERNAL is offered then.
+    certificate: Option<String>,
 }
 
 impl SaslAcceptor for Sasl {
     fn mechanisms(&self) -> Array<Symbol> {
-        match self.credentials {
-            Some(_) => Array::from(vec![Symbol::from("PLAIN")]),
-            None => Array::from(vec![Symbol::from("ANONYMOUS"), Symbol::from("PLAIN")]),
+        let mut mechanisms = Vec::new();
+        if self.certificate.is_some() {
+            mechanisms.push(Symbol::from("EXTERNAL"));
         }
+        if self.credentials.is_none() {
+            mechanisms.push(Symbol::from("ANONYMOUS"));
+        }
+        mechanisms.push(Symbol::from("PLAIN"));
+        Array::from(mechanisms)
     }
 
     fn on_init(&mut self, init: SaslInit) -> SaslServerFrame {
         let code = match (&self.credentials, init.mechanism.0.as_str()) {
+            (_, "EXTERNAL") if self.certificate.is_some() => SaslCode::Ok,
+            (_, "EXTERNAL") => SaslCode::Auth,
             (None, _) => SaslCode::Ok,
             (Some((user, pass)), "PLAIN") => {
                 let response = init
@@ -185,10 +200,9 @@ impl Endpoint {
             tasks: Arc::default(),
         };
         let accept_shared = shared.clone();
-        let sasl = Sasl {
-            credentials: options.credentials.clone(),
-        };
+        let credentials = options.credentials.clone();
         let container_id = options.container_id.clone();
+        let tls = options.tls.as_ref().map(super::ServerTls::acceptor);
         let accept = tokio::spawn(async move {
             loop {
                 let Ok((stream, peer)) = listener.accept().await else {
@@ -196,30 +210,53 @@ impl Endpoint {
                 };
                 let _ = stream.set_nodelay(true);
                 let shared = accept_shared.clone();
-                let acceptor = ConnectionAcceptor::builder()
-                    .container_id(container_id.clone())
-                    .sasl_acceptor(sasl.clone())
-                    .build();
+                let credentials = credentials.clone();
+                let container_id = container_id.clone();
+                let tls = tls.clone();
                 let task = tokio::spawn(async move {
-                    let mut connection = match acceptor.accept(stream).await {
-                        Ok(connection) => connection,
-                        Err(err) => {
+                    let Some(tls) = tls else {
+                        let sasl = Sasl {
+                            credentials,
+                            certificate: None,
+                        };
+                        serve_connection(stream, sasl, container_id, peer, shared).await;
+                        return;
+                    };
+                    let handshake =
+                        tokio::time::timeout(Duration::from_secs(10), tls.accept(stream)).await;
+                    let stream = match handshake {
+                        Ok(Ok(stream)) => stream,
+                        Ok(Err(err)) => {
                             let _ = shared.events.send(PeerEvent::Refused {
                                 peer,
-                                reason: err.to_string(),
+                                reason: format!("TLS: {}", super::tls::explain_server(&err)),
+                            });
+                            return;
+                        }
+                        Err(_) => {
+                            let _ = shared.events.send(PeerEvent::Refused {
+                                peer,
+                                reason: "TLS: no handshake within 10 s".into(),
                             });
                             return;
                         }
                     };
-                    let _ = shared.events.send(PeerEvent::Connected { peer });
-                    let session_acceptor = SessionAcceptor::new();
-                    while let Ok(session) = session_acceptor.accept(&mut connection).await {
-                        let shared_session = shared.clone();
-                        let task = tokio::spawn(serve_session(session, peer, shared_session));
-                        shared.track(task.abort_handle());
-                    }
-                    let _ = shared.events.send(PeerEvent::Disconnected { peer });
-                    let _ = connection.close().await;
+                    // Only a certificate the verifier accepted is here.
+                    let certificate = stream
+                        .get_ref()
+                        .1
+                        .peer_certificates()
+                        .and_then(|chain| chain.first())
+                        .map(|der| {
+                            super::certs::describe(der)
+                                .map(|info| info.subject)
+                                .unwrap_or_else(|_| "(unreadable certificate)".into())
+                        });
+                    let sasl = Sasl {
+                        credentials,
+                        certificate,
+                    };
+                    serve_connection(stream, sasl, container_id, peer, shared).await;
                 });
                 accept_shared.track(task.abort_handle());
             }
@@ -267,6 +304,43 @@ impl Drop for Endpoint {
             }
         }
     }
+}
+
+async fn serve_connection<Io>(
+    stream: Io,
+    sasl: Sasl,
+    container_id: String,
+    peer: SocketAddr,
+    shared: Shared,
+) where
+    Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + std::fmt::Debug + Send + Unpin + 'static,
+{
+    let certificate = sasl.certificate.clone();
+    let acceptor = ConnectionAcceptor::builder()
+        .container_id(container_id)
+        .sasl_acceptor(sasl)
+        .build();
+    let mut connection = match acceptor.accept(stream).await {
+        Ok(connection) => connection,
+        Err(err) => {
+            let _ = shared.events.send(PeerEvent::Refused {
+                peer,
+                reason: err.to_string(),
+            });
+            return;
+        }
+    };
+    let _ = shared
+        .events
+        .send(PeerEvent::Connected { peer, certificate });
+    let session_acceptor = SessionAcceptor::new();
+    while let Ok(session) = session_acceptor.accept(&mut connection).await {
+        let shared_session = shared.clone();
+        let task = tokio::spawn(serve_session(session, peer, shared_session));
+        shared.track(task.abort_handle());
+    }
+    let _ = shared.events.send(PeerEvent::Disconnected { peer });
+    let _ = connection.close().await;
 }
 
 fn address_of(address: Option<&String>) -> String {

@@ -51,6 +51,7 @@ pub(crate) fn options(spec: &CfxClientSpec, url: &str) -> ConnectOptions {
         ca_pem: (!spec.ca_pem.trim().is_empty()).then(|| spec.ca_pem.clone()),
         accept_invalid_certs: spec.accept_invalid_certs,
         server_name: None,
+        client_certificate: super::tls::client_certificate(spec),
     };
     options.virtual_host = spec.virtual_host.trim().to_owned();
     options.timeout = Duration::from_secs(10);
@@ -346,7 +347,11 @@ fn start_request(
     let shown = sent(&envelope, &format!("{uri} → {target}"));
     pending.push(shown.clone());
     let timeout = Duration::from_millis(timeout_ms.clamp(100, MAX_REQUEST_MS));
-    let plain = options(spec, &uri);
+    let mut plain = options(spec, &uri);
+    if !uri.trim().to_ascii_lowercase().starts_with("amqps://") {
+        // A station's plain request address: the connection's certificate is for TLS only.
+        plain.tls.client_certificate = None;
+    }
     let answers = answers.clone();
     let out = out.clone();
     out.log(

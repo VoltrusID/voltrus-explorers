@@ -8,9 +8,14 @@
 #           samples and a few minutes of its simulated line: the SDK must type every one and lose or change no
 #           field; broken messages: the SDK must throw on exactly the ones mt-cfx calls errors it would throw on
 # p2p       point-to-point requests, the SDK's ExecuteRequest against the mt-cfx endpoint (the simulator) and
-#           mt-cfx's request against an SDK endpoint (GetEndpointInformation, AreYouThere, IdentifyUnits)
-# broker    RabbitMQ 4 in Docker: cargo test --test broker (plain, TLS, wrong password, topic routing), the SDK
-#           publishes (gzip) and mt-cfx subscribes, mt-cfx publishes and the SDK subscribes
+#           mt-cfx's request against an SDK endpoint (GetEndpointInformation, AreYouThere, IdentifyUnits); the SDK
+#           against the simulator over AMQPS (trusting its CA by fingerprint, another fingerprint refused, and
+#           refused without a client certificate when the simulator requires one); mt-cfx against the simulator
+#           with mutual TLS and SASL EXTERNAL
+# broker    RabbitMQ 4 in Docker: cargo test --test broker (plain, TLS, wrong password, topic routing, mutual TLS
+#           with SASL EXTERNAL from PEM, encrypted PKCS#8 and PKCS#12, an unknown CA, an unknown user and no
+#           certificate refused), the SDK publishes (gzip) and mt-cfx subscribes, mt-cfx publishes and the SDK
+#           subscribes
 #
 # Needs Docker (the broker, and the .NET SDK image when no `dotnet` 8 SDK is installed), openssl and cargo.
 # Work files go to $CFX_INTEROP_DIR (default ~/.cache/voltrus-cfx-interop); the broker container is removed at
@@ -58,7 +63,7 @@ sdk() {
     dotnet "$work/bin/CfxInterop.dll" "${@//\/interop/$work}"
   else
     local name="voltrus-cfx-sdk-$$-$RANDOM"
-    docker run --rm --name "$name" --network host -e TZ -v "$work:/interop" "$DOTNET_IMAGE" \
+    docker run --rm --name "$name" --network host -e TZ -e CFX_SDK_TRUST_SHA256 -v "$work:/interop" "$DOTNET_IMAGE" \
       dotnet /interop/bin/CfxInterop.dll "$@"
   fi
 }
@@ -159,12 +164,58 @@ if [[ $what == all || $what == p2p ]]; then
   done
 fi
 
+# ---- point to point over TLS ----
+if [[ $what == all || $what == p2p ]]; then
+  port_tls=${CFX_SIM_TLS_PORT:-35675}
+  port_mtls=${CFX_SIM_MTLS_PORT:-35676}
+  rm -rf "$work/sim-tls" "$work/sim-mtls"
+  CFX_SERVE_TLS="$work/sim-tls" "$cfx" serve "127.0.0.1:$port_tls" 60 > "$work/serve-tls.jsonl" 2>&1 &
+  CFX_SERVE_TLS="$work/sim-mtls" CFX_SERVE_REQUIRE_CLIENT_CERT=1 "$cfx" serve "127.0.0.1:$port_mtls" 60 \
+    > "$work/serve-mtls.jsonl" 2>&1 &
+  for _ in $(seq 1 30); do [[ -f "$work/sim-tls/ca.sha256" && -f "$work/sim-mtls/ca.sha256" ]] && break; sleep 0.5; done
+  sleep 1
+  fingerprint=$(cat "$work/sim-tls/ca.sha256")
+  if CFX_SDK_TRUST_SHA256="$fingerprint" sdk request "amqps://localhost:$port_tls" LINE1.SMT.AOI01 GetEndpointInformation \
+      > "$work/p2p-tls.jsonl" && [[ "$(count_ok "$work/p2p-tls.jsonl" ok)" == 1 ]] \
+      && grep -q '"trusted":true' "$work/p2p-tls.jsonl"; then
+    pass "SDK ExecuteRequest over AMQPS → mt-cfx simulator: answered, its CA trusted by fingerprint"
+  else
+    cat "$work/p2p-tls.jsonl" >&2
+    fail "SDK ExecuteRequest over AMQPS → mt-cfx simulator"
+  fi
+  wrong=$(cat "$work/sim-mtls/ca.sha256")
+  if CFX_SDK_TRUST_SHA256="$wrong" sdk request "amqps://localhost:$port_tls" LINE1.SMT.AOI01 GetEndpointInformation \
+      > "$work/p2p-tls-wrong.jsonl"; then
+    cat "$work/p2p-tls-wrong.jsonl" >&2
+    fail "SDK over AMQPS with another CA's fingerprint was not refused"
+  else
+    pass "SDK over AMQPS trusting another CA's fingerprint: refused"
+  fi
+  if sdk request "amqps://localhost:$port_mtls" LINE1.SMT.AOI01 GetEndpointInformation > "$work/p2p-mtls-sdk.jsonl"; then
+    cat "$work/p2p-mtls-sdk.jsonl" >&2
+    fail "SDK without a client certificate got into the simulator that requires one"
+  elif grep -q '"event":"refused".*no certificate' "$work/serve-mtls.jsonl"; then
+    pass "SDK without a client certificate → simulator requiring one: refused in the TLS handshake (the SDK's ExecuteRequest sends none)"
+  else
+    cat "$work/serve-mtls.jsonl" >&2
+    fail "SDK without a client certificate: refused, but not for the missing certificate"
+  fi
+  if CFX_CA="$work/sim-mtls/ca.pem" CFX_CLIENT_CERT="$work/sim-mtls/client.pem" CFX_CLIENT_KEY="$work/sim-mtls/client.key" \
+      "$cfx" request "amqps://localhost:$port_mtls" LINE1.SMT.AOI01 GetEndpointInformation > "$work/req-mtls.jsonl" \
+      && grep '"event":"connected"' "$work/serve-mtls.jsonl" | grep -q '"certificate":"cfx-client"'; then
+    pass "mt-cfx request over mutual TLS → simulator: SASL EXTERNAL as cfx-client, answered"
+  else
+    cat "$work/req-mtls.jsonl" "$work/serve-mtls.jsonl" >&2
+    fail "mt-cfx request over mutual TLS → simulator"
+  fi
+fi
+
 # ---- broker ----
 if [[ $what == all || $what == broker ]]; then
   if env_lines=$("$here/broker/broker.sh" up "$work/broker"); then
     set -a; eval "$env_lines"; set +a
     if cargo test -q -p mt-cfx --features amqp --test broker > "$work/broker-tests.txt" 2>&1; then
-      pass "RabbitMQ 4: plain and TLS publish/subscribe, wrong password, untrusted CA, topic routing ($(grep -o '[0-9]* passed' "$work/broker-tests.txt" | head -1))"
+      pass "RabbitMQ 4: plain and TLS publish/subscribe, wrong password, untrusted CA, topic routing, mutual TLS + SASL EXTERNAL (PEM, encrypted key, PKCS#12; unknown CA, unknown user, no certificate refused) ($(grep -o '[0-9]* passed' "$work/broker-tests.txt" | head -1))"
     else
       tail -40 "$work/broker-tests.txt" >&2
       fail "cargo test --test broker"
