@@ -28,7 +28,7 @@ vt-assist = ["vt-protocol", "vt-app-core"]
 vt-cli = ["vt-protocol", "vt-engine", "vt-app-core", "vt-store"]
 
 [workspace.package]
-version = "1.3.2"
+version = "1.3.3"
 edition = "2024"
 rust-version = "1.92"
 license = "GPL-3.0-or-later"
