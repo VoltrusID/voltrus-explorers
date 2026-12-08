@@ -151,6 +151,17 @@ fn a_client_watches_the_simulated_line_and_asks_its_stations() {
         10 + 3 * 7,
         "controls, then seven points per station"
     );
+    // Only the faults this test raises by hand: the line's random faults (a feeder running low, a
+    // conveyor jam in the oven) come on their own clock, and a slow runner gives them time to land.
+    let random = engine.sim.point("Random faults").expect("control");
+    engine.send(Command::Write {
+        session: SIM,
+        point: random,
+        value: 0.0,
+    });
+    engine.until("random faults off", |engine| {
+        engine.sim.value("Random faults") == Some(0.0)
+    });
 
     engine.send(Command::Open {
         session: CLIENT,
@@ -267,6 +278,7 @@ fn a_client_watches_the_simulated_line_and_asks_its_stations() {
     );
 
     // A fault raised on the oven stops it: the client sees the state and the open fault.
+    let open_before = engine.client.value("REFLOW01 › Open faults").unwrap_or(0.0);
     let fault = engine.sim.point("Reflow oven fault").expect("control");
     engine.send(Command::Write {
         session: SIM,
@@ -279,7 +291,10 @@ fn a_client_watches_the_simulated_line_and_asks_its_stations() {
             .station("LINE1.SMT.REFLOW01")
             .is_some_and(|station| station.state == Some(5300) && !station.faults.is_empty())
     });
-    assert_eq!(engine.client.value("REFLOW01 › Open faults"), Some(1.0));
+    assert_eq!(
+        engine.client.value("REFLOW01 › Open faults"),
+        Some(open_before + 1.0)
+    );
 
     // Publishing to the endpoint: a valid envelope goes, one with errors is refused with them.
     engine.send(Command::Cfx {
