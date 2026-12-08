@@ -12,6 +12,9 @@ pub struct Theme {
     pub bg: Hsla,
     /// Sidebar and inspector: a step away from the content area.
     pub chrome: Hsla,
+    /// Behind the tab strip: a shade darker than `bg`, so the active tab,
+    /// drawn in `bg`, reads as the top of the page below it.
+    pub tab_strip: Hsla,
     /// Cards, inputs and table headers.
     pub surface: Hsla,
     /// Menus, popovers and dialogs.
@@ -53,6 +56,7 @@ impl Theme {
             dark,
             bg: bg.into(),
             chrome,
+            tab_strip: darker(bg.into(), if dark { 0.035 } else { 0.04 }),
             surface: on_bg(if dark { 0.05 } else { 0.035 }),
             elevated: if dark {
                 on_bg(0.07)
@@ -120,6 +124,14 @@ fn with_alpha(color: Rgba, alpha: f32) -> Rgba {
     Rgba { a: alpha, ..color }
 }
 
+/// `color` with its lightness lowered by `amount` (0–1), hue kept.
+fn darker(color: Hsla, amount: f32) -> Hsla {
+    Hsla {
+        l: (color.l - amount).max(0.0),
+        ..color
+    }
+}
+
 /// Composite a translucent colour over an opaque one.
 fn blend(top: Rgba, bottom: Rgba) -> Hsla {
     let mix = |top_channel: f32, bottom_channel: f32| {
@@ -132,4 +144,27 @@ fn blend(top: Rgba, bottom: Rgba) -> Hsla {
         a: 1.0,
     }
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::theme::{DEFAULT_DARK, DEFAULT_LIGHT, ThemeCatalog};
+
+    /// The active tab is drawn in `bg` on the strip: the strip must be a
+    /// shade darker in both house themes, with the same hue.
+    #[test]
+    fn the_tab_strip_is_a_shade_darker_than_the_page() {
+        let catalog = ThemeCatalog::bundled();
+        for name in [DEFAULT_DARK, DEFAULT_LIGHT] {
+            let theme = catalog.get(name).expect("a house theme");
+            let step = theme.bg.l - theme.tab_strip.l;
+            assert!(
+                (0.02..0.06).contains(&step),
+                "{name}: strip {:?} vs page {:?}",
+                theme.tab_strip,
+                theme.bg
+            );
+            assert_eq!(theme.tab_strip.h, theme.bg.h, "{name}");
+        }
+    }
 }

@@ -1695,3 +1695,64 @@ fn settings_open_ai_plus(cx: &mut TestAppContext) {
     click(cx, "settings-ai-plus-open".into());
     assert_eq!(sheet(&model, cx), Some(Sheet::AiPlus));
 }
+
+/// The active tab is a folder tab: it stands on the strip's bottom edge, over
+/// the strip's line, so it joins the page below. The others stand on the same
+/// edge, and the line runs along the whole strip under them.
+#[gpui::test]
+fn the_active_tab_joins_the_page(cx: &mut TestAppContext) {
+    use vt_app_core::Axis;
+    use vt_protocol::{ModbusMasterSpec, SessionSpec};
+
+    let (model, cx) = open(cx);
+    let (first, second) = model.update(cx, |model, cx| {
+        let mut open = |name: &str| {
+            let connection = model
+                .workspace
+                .add_connection(name, SessionSpec::ModbusMaster(ModbusMasterSpec::default()));
+            model.open_connection(connection, cx);
+            model.workspace.active_tab.expect("a tab")
+        };
+        let first = open("Line 1 PLC");
+        let second = open("Boiler meter");
+        // Split panes share their tab's strip.
+        let third = model.workspace.add_connection(
+            "Line 2 PLC",
+            SessionSpec::ModbusMaster(ModbusMasterSpec::default()),
+        );
+        model
+            .workspace
+            .split(third, Axis::Horizontal, PaneView::Points);
+        model.select_tab(first, cx);
+        (first, second)
+    });
+
+    let strip = bounds(cx, "tab-strip-line".into());
+    let active = bounds(cx, format!("tab-{}", first.0));
+    let other = bounds(cx, format!("tab-{}", second.0));
+    assert_eq!(
+        active.bottom(),
+        strip.bottom(),
+        "the active tab reaches the strip's bottom edge"
+    );
+    assert!(
+        active.top() < strip.top(),
+        "and covers the line under it: {active:?} over {strip:?}"
+    );
+    assert_eq!(
+        other.bottom(),
+        strip.bottom(),
+        "the tabs share one baseline"
+    );
+    assert!(
+        strip.left() <= active.left() && strip.right() >= other.right(),
+        "the line runs along the whole strip"
+    );
+
+    // Selecting the other tab moves the roof.
+    click(cx, format!("tab-{}", second.0));
+    assert_eq!(
+        model.read_with(cx, |model, _| model.workspace.active_tab),
+        Some(second)
+    );
+}

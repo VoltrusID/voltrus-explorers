@@ -24,6 +24,11 @@ pub enum Scenario {
     Editor,
     Palette,
     Light,
+    /// Three tabs, the active one split in two: the folder tab and the
+    /// plain tabs beside it.
+    Tabs,
+    /// The same in the light theme.
+    TabsLight,
     MqttPoints,
     MqttTrend,
     MqttTraffic,
@@ -187,6 +192,8 @@ impl Scenario {
         "editor",
         "palette",
         "light",
+        "tabs",
+        "tabs-light",
         "mqtt-points",
         "mqtt-trend",
         "mqtt-traffic",
@@ -300,6 +307,8 @@ impl Scenario {
             "editor" => Self::Editor,
             "palette" => Self::Palette,
             "light" => Self::Light,
+            "tabs" => Self::Tabs,
+            "tabs-light" => Self::TabsLight,
             "mqtt-points" => Self::MqttPoints,
             "mqtt-trend" => Self::MqttTrend,
             "mqtt-traffic" => Self::MqttTraffic,
@@ -421,7 +430,7 @@ pub fn apply(
     cx: &mut Context<AppModel>,
 ) {
     // Screenshots must not depend on the machine's appearance setting.
-    model.workspace.ui.appearance = if scenario == Scenario::Light {
+    model.workspace.ui.appearance = if matches!(scenario, Scenario::Light | Scenario::TabsLight) {
         Appearance::Light
     } else {
         Appearance::Dark
@@ -430,6 +439,16 @@ pub fn apply(
 
     match scenario {
         Scenario::Welcome => {}
+        Scenario::Tabs | Scenario::TabsLight => {
+            model.start_demo_plant(cx);
+            let plant = model.workspace.active_tab;
+            model.start_mqtt_demo(cx);
+            model.start_demo(vt_protocol::Protocol::S7, cx);
+            model.workspace.ui.inspector_open = false;
+            if let Some(tab) = plant {
+                model.select_tab(tab, cx);
+            }
+        }
         Scenario::Editor => model.open_editor(EditorKind::Master, None, window, cx),
         Scenario::MqttEditor => model.open_editor(EditorKind::MqttClient, None, window, cx),
         Scenario::MqttPoints
