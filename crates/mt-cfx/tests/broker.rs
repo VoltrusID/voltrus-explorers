@@ -309,14 +309,12 @@ impl MtlsBroker {
     }
 }
 
-/// Publish a few line messages over `options` and receive them back from the `cfx.mtls` queue.
-async fn round_trip(options: &ConnectOptions, prefix: &str) {
+/// Publish a few line messages over `options` and receive them back from `queue` (one per test: tests run in
+/// parallel, and consumers of one queue share its messages).
+async fn round_trip(options: &ConnectOptions, queue: &str, prefix: &str) {
     let mut client = Client::connect(options).await.expect("signed in");
     let (tx, mut rx) = mpsc::unbounded_channel();
-    client
-        .subscribe("/queues/cfx.mtls", tx)
-        .await
-        .expect("subscribe");
+    client.subscribe(queue, tx).await.expect("subscribe");
     let sent = line_messages(prefix);
     for envelope in sent.iter().take(5) {
         client
@@ -335,6 +333,7 @@ async fn mutual_tls_with_sasl_external_signs_in_as_the_certificates_common_name(
     // PEM certificate and key.
     round_trip(
         &broker.options(Some(broker.pem("client.pem", "client.key", ""))),
+        "/queues/cfx.mtls",
         "MTLS.PEM",
     )
     .await;
@@ -345,6 +344,7 @@ async fn mutual_tls_with_sasl_external_signs_in_as_the_certificates_common_name(
             "client-encrypted.key",
             "key-secret",
         ))),
+        "/queues/cfx.mtls",
         "MTLS.ENC",
     )
     .await;
@@ -355,6 +355,7 @@ async fn mutual_tls_with_sasl_external_signs_in_as_the_certificates_common_name(
             der: p12,
             password: "p12-secret".into(),
         })),
+        "/queues/cfx.mtls",
         "MTLS.P12",
     )
     .await;
@@ -407,5 +408,5 @@ async fn a_user_name_over_mutual_tls_signs_in_with_plain() {
     let mut options = broker.options(Some(broker.pem("client.pem", "client.key", "")));
     options.username = Some("cfx".into());
     options.password = Some("cfx-interop".into());
-    round_trip(&options, "MTLS.PLAIN").await;
+    round_trip(&options, "/queues/cfx.mtls-plain", "MTLS.PLAIN").await;
 }
