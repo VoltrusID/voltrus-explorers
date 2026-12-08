@@ -445,6 +445,24 @@ mod tests {
                 "nats_server.password",
                 "broker-pw",
             ),
+            (
+                SessionSpec::CfxClient(vt_protocol::CfxClientSpec {
+                    username: "cfx".into(),
+                    password: "cfx-pw".into(),
+                    ..vt_protocol::CfxClientSpec::default()
+                }),
+                "cfx.password",
+                "cfx-pw",
+            ),
+            (
+                SessionSpec::CfxSimulator(vt_protocol::CfxSimulatorSpec {
+                    username: "cfx".into(),
+                    password: "line-pw".into(),
+                    ..vt_protocol::CfxSimulatorSpec::default()
+                }),
+                "cfx_simulator.password",
+                "line-pw",
+            ),
             #[cfg(feature = "historian")]
             (
                 SessionSpec::HistorianClient({

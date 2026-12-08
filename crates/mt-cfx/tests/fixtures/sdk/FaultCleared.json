@@ -1,0 +1,20 @@
+{
+  "MessageName": "CFX.ResourcePerformance.FaultCleared",
+  "Version": "2.1",
+  "TimeStamp": "2026-12-08T11:25:18.4+07:00",
+  "UniqueID": "9a1d2c3b-4e5f-4a6b-8c7d-0e1f2a3b4c5d",
+  "Source": "SDK.LINE.PLACER",
+  "Target": null,
+  "RequestID": null,
+  "MessageBody": {
+    "$type": "CFX.ResourcePerformance.FaultCleared, CFX",
+    "FaultOccurrenceId": "6f1c1b4e-9a63-4c4f-a0a3-6d3b8e2f9c10",
+    "Operator": {
+      "OperatorIdentifier": "OP-0042",
+      "ActorType": "Human",
+      "LastName": "Lee",
+      "FirstName": "Sam",
+      "LoginName": "slee"
+    }
+  }
+}

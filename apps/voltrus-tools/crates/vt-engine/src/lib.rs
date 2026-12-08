@@ -8,6 +8,7 @@
 mod bacnet;
 pub mod ble;
 pub mod can;
+mod cfx;
 mod cnc;
 mod dnp3;
 mod emit;
@@ -145,6 +146,12 @@ pub fn sample_interval_ms(spec: &SessionSpec) -> u64 {
         SessionSpec::CanSimulator(_) => {
             u64::try_from(can::simulator::TICK.as_millis()).unwrap_or(u64::MAX)
         }
+        SessionSpec::CfxClient(_) => {
+            u64::try_from(cfx::client::TICK.as_millis()).unwrap_or(u64::MAX)
+        }
+        SessionSpec::CfxSimulator(_) => {
+            u64::try_from(cfx::simulator::TICK.as_millis()).unwrap_or(u64::MAX)
+        }
         #[cfg(feature = "historian")]
         SessionSpec::HistorianClient(spec) => spec
             .latest_poll_ms
@@ -197,6 +204,8 @@ pub(crate) enum Control {
     Ble(vt_protocol::BleRequest),
     /// CAN clients: send a frame or a DBC message.
     Can(vt_protocol::CanRequest),
+    /// IPC-CFX clients: a request to an endpoint, or a publish.
+    Cfx(vt_protocol::CfxRequest),
     /// Historian sessions: search, browse, pick, read, cancel.
     #[cfg(feature = "historian")]
     Historian(vt_protocol::HistorianRequest),
@@ -283,6 +292,8 @@ async fn run(commands: async_channel::Receiver<Command>, events: async_channel::
                     SessionSpec::SecsGemClient(_) => None,
                     // Virtual CAN buses are claimed by name, not by port.
                     SessionSpec::CanClient(_) | SessionSpec::CanSimulator(_) => None,
+                    SessionSpec::CfxSimulator(simulator) => Some(simulator.port),
+                    SessionSpec::CfxClient(_) => None,
                     #[cfg(feature = "historian")]
                     SessionSpec::HistorianClient(_) => None,
                 };
@@ -399,6 +410,25 @@ async fn run(commands: async_channel::Receiver<Command>, events: async_channel::
                         .can(vt_protocol::CanEvent::Sent(Err("Not connected".into())));
                 }
             }
+            Command::Cfx { session, request } => {
+                if sessions.contains_key(&session) {
+                    forward(&sessions, session, Control::Cfx(request));
+                } else {
+                    let out = Emitter::new(session, events.clone());
+                    match request {
+                        vt_protocol::CfxRequest::Request { target, kind, .. } => {
+                            out.cfx(vt_protocol::CfxEvent::Reply {
+                                target,
+                                kind,
+                                result: Err("Not connected".into()),
+                            });
+                        }
+                        vt_protocol::CfxRequest::Publish { address, .. } => {
+                            out.published(address, Err("Not connected".into()));
+                        }
+                    }
+                }
+            }
             Command::ListCanAdapters { session } => {
                 let events = events.clone();
                 tokio::spawn(async move {
@@ -512,6 +542,8 @@ async fn run_session(spec: SessionSpec, control: mpsc::UnboundedReceiver<Control
         }
         SessionSpec::CanClient(spec) => can::client::run(spec, control, &out).await,
         SessionSpec::CanSimulator(spec) => can::simulator::run(spec, control, &out).await,
+        SessionSpec::CfxClient(spec) => cfx::client::run(spec, control, &out).await,
+        SessionSpec::CfxSimulator(spec) => cfx::simulator::run(spec, control, &out).await,
         #[cfg(feature = "historian")]
         SessionSpec::HistorianClient(spec) => historian::run(*spec, control, &out).await,
     }

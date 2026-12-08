@@ -1,0 +1,15 @@
+{
+  "MessageName": "CFX.EndpointConnected",
+  "Version": "2.1",
+  "TimeStamp": "2026-12-08T11:25:18.4+07:00",
+  "UniqueID": "9a1d2c3b-4e5f-4a6b-8c7d-0e1f2a3b4c5d",
+  "Source": "SDK.LINE.PLACER",
+  "Target": null,
+  "RequestID": null,
+  "MessageBody": {
+    "$type": "CFX.EndpointConnected, CFX",
+    "CFXHandle": "SDK.LINE.PLACER",
+    "RequestNetworkUri": "amqp://127.0.0.1:5673",
+    "RequestTargetAddress": "SDK.LINE.PLACER"
+  }
+}

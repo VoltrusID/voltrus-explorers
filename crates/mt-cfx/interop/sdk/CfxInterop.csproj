@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The official IPC-CFX SDK (Apache-2.0), referenced from the clone run.sh makes at a pinned commit. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <NoWarn>CS0618;CS8632;NU1603;NU1701</NoWarn>
+    <CfxSdkDir Condition="'$(CfxSdkDir)' == ''">../../../../target/cfx-interop/CFX</CfxSdkDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(CfxSdkDir)/CFX/CFX.csproj" SetTargetFramework="TargetFramework=net8.0" />
+  </ItemGroup>
+</Project>

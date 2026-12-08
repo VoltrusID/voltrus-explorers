@@ -38,7 +38,7 @@ export const BUNDLE_APPS = [
 export const LINUX_TESTS = [
   "mt-protocol", "mt-modbus", "mt-bacnet", "mt-dnp3", "mt-iec104", "mt-s7", "mt-ble", "mt-enip", "mt-serial", "mt-nats",
   "mt-mqtt", "mt-opcua", "mt-mtconnect", "focas-proto", "mt-secsgem", "mt-can", "mt-logic", "mt-melsec", "mt-fins",
-  "mt-ethercat", "mt-store", "mt-update", "mt-connect-core", "mt-connect", "oee-edge", "mt-historian",
+  "mt-ethercat", "mt-store", "mt-update", "mt-connect-core", "mt-connect", "oee-edge", "mt-historian", "mt-cfx",
 ];
 export const MACOS_TESTS = LINUX_TESTS.filter((c) => c !== "mt-ble" && c !== "oee-edge");
 /** Crates Modbus Poll for Windows links, tested on Windows. */

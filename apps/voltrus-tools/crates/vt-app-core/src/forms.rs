@@ -51,6 +51,9 @@ pub use secsgem::{SecsGemClientForm, SecsGemSimulatorForm, parse_ids};
 mod ble;
 
 pub use ble::BleClientForm;
+mod cfx;
+
+pub use cfx::{CfxClientForm, CfxSimulatorForm, MAX_CFX_ADDRESSES, valid_handle};
 mod can;
 
 pub use can::{CanAdapterKind, CanClientForm, CanSimulatorForm};

@@ -85,6 +85,8 @@ pub struct Live {
     pub ble: Vec<vt_protocol::BleCharacteristicInfo>,
     /// CAN clients: the DBC, the last send and the controller's state.
     pub can: super::can::CanLive,
+    /// IPC-CFX: the message stream, the stations and the last request's answer.
+    pub cfx: super::cfx::CfxLive,
 }
 
 impl Default for Live {
@@ -120,6 +122,7 @@ impl Default for Live {
             s7_plc_reading: false,
             ble: Vec::new(),
             can: super::can::CanLive::default(),
+            cfx: super::cfx::CfxLive::default(),
         }
     }
 }
@@ -145,6 +148,10 @@ impl Live {
         self.mqtt_qos.clear();
         self.s7_plc = None;
         self.can = super::can::CanLive::default();
+        // The stream and stations of the last run stay for reading; a waiting request is answered no more.
+        if matches!(self.cfx.reply, Some(super::cfx::Reply::Waiting { .. })) {
+            self.cfx.reply = None;
+        }
         // A connecting S7 client reads its CPU first.
         self.s7_plc_reading = true;
         let capacity = history_capacity(sample_ms);
@@ -299,6 +306,7 @@ impl Live {
             EventKind::BleDevices(_) => {}
             EventKind::BleGatt(characteristics) => self.ble = characteristics,
             EventKind::Can(event) => self.can.apply(event),
+            EventKind::Cfx(event) => self.cfx.apply(event),
             // The adapter picker's answer: the editor takes it, not a session.
             EventKind::CanAdapters(_) => {}
         }

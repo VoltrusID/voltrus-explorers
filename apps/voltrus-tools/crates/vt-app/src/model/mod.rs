@@ -9,6 +9,7 @@ pub mod assistant;
 pub mod bacnet;
 pub mod ble;
 pub mod can;
+pub mod cfx;
 pub mod cloud;
 pub mod cnc;
 pub mod dnp3;
@@ -205,6 +206,8 @@ pub struct AppModel {
     pub serial_consoles: HashMap<ConnectionId, SerialConsole>,
     /// The inspector's NATS publish/request form and JetStream browsers.
     pub nats: nats::NatsPanel,
+    /// The inspector's IPC-CFX request form.
+    pub cfx: cfx::CfxPanel,
     /// Historian connections: tag pickers, range trends, compare, export.
     pub historian: historian::HistorianModel,
     _tasks: Vec<Task<()>>,
@@ -339,6 +342,7 @@ impl AppModel {
             publish: PublishForm::new(window, cx),
             serial_consoles: HashMap::new(),
             nats: nats::NatsPanel::new(window, cx),
+            cfx: cfx::CfxPanel::new(window, cx),
             historian: historian::HistorianModel::new(window, cx),
             _tasks: vec![pump],
             _subscriptions: subscriptions,
@@ -836,6 +840,9 @@ impl AppModel {
             Protocol::Focas => {
                 self.start_focas_demo(cx);
             }
+            Protocol::Cfx => {
+                self.start_cfx_demo(cx);
+            }
             Protocol::SecsGem => {
                 self.start_secsgem_demo(cx);
             }
@@ -1306,6 +1313,12 @@ impl AppModel {
         }
         if editing.is_none()
             && add_client
+            && let SessionSpec::CfxSimulator(simulator) = &spec
+        {
+            self.add_cfx_client(&name, simulator, cx);
+        }
+        if editing.is_none()
+            && add_client
             && let SessionSpec::NatsServer(server) = &spec
             && server.template.is_some()
         {
@@ -1531,6 +1544,13 @@ impl AppModel {
             }
             Command::CanDemo => {
                 self.start_can_demo(cx);
+            }
+            Command::NewCfxClient => self.open_editor(EditorKind::CfxClient, None, window, cx),
+            Command::NewCfxSimulator => {
+                self.open_editor(EditorKind::CfxSimulator, None, window, cx)
+            }
+            Command::CfxDemo => {
+                self.start_cfx_demo(cx);
             }
             Command::SplitRight => self.split(Axis::Horizontal, cx),
             Command::SplitDown => self.split(Axis::Vertical, cx),

@@ -45,6 +45,9 @@ pub use can::{CanFields, NEW_CAN_CLIENT_NAME, NEW_CAN_SIMULATOR_NAME, dbc_summar
 mod historian;
 
 pub use historian::{HistorianFields, NEW_HISTORIAN_NAME};
+mod cfx;
+
+pub use cfx::{CfxFields, NEW_CFX_CLIENT_NAME, NEW_CFX_SIMULATOR_NAME};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditorKind {
@@ -75,6 +78,8 @@ pub enum EditorKind {
     SecsGemSimulator,
     CanClient,
     CanSimulator,
+    CfxClient,
+    CfxSimulator,
     HistorianClient,
 }
 
@@ -122,6 +127,8 @@ impl EditorKind {
             (Protocol::SecsGem, Role::Simulator) => Self::SecsGemSimulator,
             (Protocol::Can, Role::Client) => Self::CanClient,
             (Protocol::Can, Role::Simulator) => Self::CanSimulator,
+            (Protocol::Cfx, Role::Client) => Self::CfxClient,
+            (Protocol::Cfx, Role::Simulator) => Self::CfxSimulator,
             (Protocol::Historian, Role::Client) => Self::HistorianClient,
             // A historian is only ever read.
             (Protocol::Historian, Role::Simulator) => return None,
@@ -158,6 +165,8 @@ impl EditorKind {
             SessionSpec::SecsGemSimulator(_) => Self::SecsGemSimulator,
             SessionSpec::CanClient(_) => Self::CanClient,
             SessionSpec::CanSimulator(_) => Self::CanSimulator,
+            SessionSpec::CfxClient(_) => Self::CfxClient,
+            SessionSpec::CfxSimulator(_) => Self::CfxSimulator,
             SessionSpec::HistorianClient(_) => Self::HistorianClient,
         }
     }
@@ -220,6 +229,7 @@ pub struct Editor {
     pub secsgem: SecsGemFields,
     pub can: CanFields,
     pub historian: HistorianFields,
+    pub cfx: CfxFields,
     /// "Find register map…": the AI register-map panel, shown in place of
     /// the Modbus form while open.
     pub register_map: Option<Box<super::register_map::RegisterMapPanel>>,
@@ -276,6 +286,7 @@ impl Editor {
         let secsgem = SecsGemFields::new(editing.as_ref().map(|(_, _, spec)| spec), cx);
         let can = CanFields::new(editing.as_ref().map(|(_, _, spec)| spec), cx);
         let historian = HistorianFields::new(editing.as_ref().map(|(_, _, spec)| spec), cx);
+        let cfx = CfxFields::new(editing.as_ref().map(|(_, _, spec)| spec), cx);
         let mut mqtt_client = MqttClientSpec::default();
         let mut mqtt_broker = MqttBrokerSpec::default();
         let (name, master, slave) = match editing {
@@ -347,6 +358,8 @@ impl Editor {
                 | SessionSpec::SecsGemSimulator(_)
                 | SessionSpec::CanClient(_)
                 | SessionSpec::CanSimulator(_)
+                | SessionSpec::CfxClient(_)
+                | SessionSpec::CfxSimulator(_)
                 | SessionSpec::HistorianClient(_),
             )) => (
                 name,
@@ -387,6 +400,8 @@ impl Editor {
                     EditorKind::SecsGemSimulator => NEW_SECSGEM_SIMULATOR_NAME.to_owned(),
                     EditorKind::CanClient => NEW_CAN_CLIENT_NAME.to_owned(),
                     EditorKind::CanSimulator => NEW_CAN_SIMULATOR_NAME.to_owned(),
+                    EditorKind::CfxClient => NEW_CFX_CLIENT_NAME.to_owned(),
+                    EditorKind::CfxSimulator => NEW_CFX_SIMULATOR_NAME.to_owned(),
                     EditorKind::HistorianClient => NEW_HISTORIAN_NAME.to_owned(),
                 },
                 ModbusMasterSpec::default(),
@@ -490,6 +505,7 @@ impl Editor {
             secsgem,
             can,
             historian,
+            cfx,
             register_map: None,
             commissioning: None,
             library: None,
@@ -549,6 +565,9 @@ impl Editor {
             editor.watch(&field, window, cx);
         }
         for field in editor.historian.inputs() {
+            editor.watch(&field, window, cx);
+        }
+        for field in editor.cfx.inputs() {
             editor.watch(&field, window, cx);
         }
         editor.name.update(cx, |name, _| name.focus(window));
@@ -838,6 +857,16 @@ impl Editor {
                 .simulator_form(Self::text(&self.name, cx), cx)
                 .build()
                 .map(|(name, spec)| (name, SessionSpec::CanSimulator(spec))),
+            EditorKind::CfxClient => self
+                .cfx
+                .client_form(Self::text(&self.name, cx), cx)
+                .build()
+                .map(|(name, spec)| (name, SessionSpec::CfxClient(spec))),
+            EditorKind::CfxSimulator => self
+                .cfx
+                .simulator_form(Self::text(&self.name, cx), cx)
+                .build()
+                .map(|(name, spec)| (name, SessionSpec::CfxSimulator(spec))),
             EditorKind::HistorianClient => self
                 .historian
                 .form(Self::text(&self.name, cx), cx)

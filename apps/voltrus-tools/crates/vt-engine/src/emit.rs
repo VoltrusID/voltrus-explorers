@@ -126,6 +126,10 @@ impl Emitter {
         self.emit(EventKind::Historian(event));
     }
 
+    pub(crate) fn cfx(&self, event: vt_protocol::CfxEvent) {
+        self.emit(EventKind::Cfx(event));
+    }
+
     pub(crate) fn can(&self, event: vt_protocol::CanEvent) {
         self.emit(EventKind::Can(event));
     }

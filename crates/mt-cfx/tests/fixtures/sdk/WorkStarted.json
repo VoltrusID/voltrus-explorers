@@ -1,0 +1,50 @@
+{
+  "MessageName": "CFX.Production.WorkStarted",
+  "Version": "2.1",
+  "TimeStamp": "2026-12-08T11:25:18.4+07:00",
+  "UniqueID": "9a1d2c3b-4e5f-4a6b-8c7d-0e1f2a3b4c5d",
+  "Source": "SDK.LINE.PLACER",
+  "Target": null,
+  "RequestID": null,
+  "MessageBody": {
+    "$type": "CFX.Production.WorkStarted, CFX",
+    "PrimaryIdentifier": "PCB-00042",
+    "HermesIdentifier": "H-00000042",
+    "TransactionID": "2e5c6b1a-7d0f-4c3e-8a9b-1c2d3e4f5a6b",
+    "Lane": 1,
+    "UnitCount": 2,
+    "Units": [
+      {
+        "UnitIdentifier": "PCB-00042-1",
+        "PositionNumber": 1,
+        "PositionName": "Circuit 1",
+        "X": 60.0,
+        "Y": 40.0,
+        "Z": null,
+        "Rotation": 0.0,
+        "FlipX": false,
+        "FlipY": false,
+        "Status": "Pass"
+      },
+      {
+        "UnitIdentifier": "PCB-00042-2",
+        "PositionNumber": 2,
+        "PositionName": "Circuit 2",
+        "X": 170.0,
+        "Y": 40.0,
+        "Z": 1.6,
+        "Rotation": 180.0,
+        "FlipX": true,
+        "FlipY": false,
+        "Status": "Fail"
+      }
+    ],
+    "RecipeName": "CTRL-BOARD-A",
+    "Revision": "C",
+    "RelevantSurface": "PrimarySurface",
+    "WorkOrderIdentifier": {
+      "WorkOrderId": "WO-2026-0917",
+      "Batch": "B-12"
+    }
+  }
+}

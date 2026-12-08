@@ -31,8 +31,8 @@ use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
 use vt_protocol::{
-    BleRequest, CanAdapter, Command, Dnp3Action, HistorianRequest, NatsRequest, OpcuaRequest,
-    Protocol, Role, SessionId, SessionSpec, opcua_host_port,
+    BleRequest, CanAdapter, CfxRequest, CfxRequestKind, Command, Dnp3Action, HistorianRequest,
+    NatsRequest, OpcuaRequest, Protocol, Role, SessionId, SessionSpec, opcua_host_port,
 };
 
 /// One assistant action (a tool call), for logs and pending cards.
@@ -85,6 +85,15 @@ pub fn target_of(spec: &SessionSpec) -> String {
     format!("{:?} {}", spec.protocol(), spec.address().trim())
 }
 
+/// `host:port` of an AMQP URI, as a CFX client's address reads.
+fn cfx_host_port(uri: &str) -> String {
+    vt_protocol::CfxClientSpec {
+        url: uri.to_owned(),
+        ..vt_protocol::CfxClientSpec::default()
+    }
+    .host_port()
+}
+
 fn loopback(host: &str) -> bool {
     let host = host.trim().trim_start_matches('[').trim_end_matches(']');
     host == "localhost" || host == "::1" || host.starts_with("127.")
@@ -118,6 +127,7 @@ fn open_effect(spec: &SessionSpec) -> Effect {
         SessionSpec::SerialDevice(_) => Effect::Local,
         SessionSpec::S7Server(spec) => serve(&spec.bind),
         SessionSpec::NatsServer(spec) => serve(&spec.bind),
+        SessionSpec::CfxSimulator(spec) => serve(&spec.bind),
         SessionSpec::CanSimulator(spec) => match spec.hardware() {
             Some(CanAdapter::Virtual { .. }) | None => Effect::Local,
             Some(_) => Effect::DeviceWrite,
@@ -136,6 +146,7 @@ fn open_effect(spec: &SessionSpec) -> Effect {
         | SessionSpec::NatsClient(_)
         | SessionSpec::BleClient(_)
         | SessionSpec::CanClient(_)
+        | SessionSpec::CfxClient(_)
         | SessionSpec::HistorianClient(_) => Effect::Connect {
             target: target_of(spec),
         },
@@ -213,6 +224,23 @@ pub fn effect_of(command: &Command, simulator: &dyn Fn(SessionId) -> bool) -> Ef
             | HistorianRequest::Read { .. }
             | HistorianRequest::Latest
             | HistorianRequest::Cancel { .. } => Effect::Read,
+        },
+        Command::Cfx { session, request } => match request {
+            // A request to another address than the connection's opens a connection there.
+            CfxRequest::Request { uri, .. } if !uri.trim().is_empty() => Effect::Connect {
+                target: format!("{:?} {}", Protocol::Cfx, cfx_host_port(uri)),
+            },
+            CfxRequest::Request { kind, .. } => on(
+                session,
+                match kind {
+                    CfxRequestKind::GetEndpointInformation | CfxRequestKind::AreYouThere => {
+                        Effect::Read
+                    }
+                    // Makes the equipment's reader read now.
+                    CfxRequestKind::IdentifyUnits => Effect::DeviceWrite,
+                },
+            ),
+            CfxRequest::Publish { .. } => on(session, Effect::DeviceWrite),
         },
         Command::Ble { session, request } => on(
             session,
@@ -365,6 +393,7 @@ pub fn session_of(command: &Command) -> Option<SessionId> {
         | Command::Ble { session, .. }
         | Command::Opcua { session, .. }
         | Command::Can { session, .. }
+        | Command::Cfx { session, .. }
         | Command::ListCanAdapters { session }
         | Command::Historian { session, .. } => Some(*session),
     }

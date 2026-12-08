@@ -21,6 +21,7 @@ members = [
     "crates/focas-proto",
     "crates/mt-secsgem",
     "crates/mt-can",
+    "crates/mt-cfx",
     "crates/mt-logic",
     "crates/mt-melsec",
     "crates/mt-fins",

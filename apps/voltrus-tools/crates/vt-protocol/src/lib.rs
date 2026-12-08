@@ -8,6 +8,7 @@
 mod bacnet;
 mod ble;
 mod can;
+mod cfx;
 mod dnp3;
 mod enip;
 mod focas;
@@ -35,6 +36,11 @@ pub use can::{
     CAN_BITRATES, CAN_DATA_BITRATES, CAN_MAX_EXT_ID, CAN_MAX_STD_ID, CAN_VIRTUAL_BUS, CanAdapter,
     CanAdapters, CanClientSpec, CanDbc, CanDbcInfo, CanEvent, CanMessageInfo, CanPortInfo,
     CanRequest, CanSimulatorSpec, CanUsbInfo, can_rate_text, parse_can_id,
+};
+pub use cfx::{
+    CFX_DEFAULT_HANDLE, CFX_PORT, CFX_SIM_PORT, CfxClientSpec, CfxEvent, CfxFault, CfxIdealCycle,
+    CfxIssue, CfxMessage, CfxReply, CfxRequest, CfxRequestKind, CfxSeverity, CfxSimulatorSpec,
+    CfxStation,
 };
 pub use dnp3::{
     DNP3_MAX_ADDRESS, DNP3_MAX_CONTROL_INDEX, DNP3_PORT, Dnp3Action, Dnp3ControlMode, Dnp3Crob,
@@ -172,6 +178,10 @@ pub enum SessionSpec {
     CanClient(CanClientSpec),
     /// Play a genset's ECUs on a virtual CAN bus in this app.
     CanSimulator(CanSimulatorSpec),
+    /// Watch IPC-CFX messages on an AMQP 1.0 broker or endpoint, and send requests to endpoints.
+    CfxClient(CfxClientSpec),
+    /// Play an SMT line as IPC-CFX endpoints on this computer.
+    CfxSimulator(CfxSimulatorSpec),
     /// Read tag history from a SQL-backed historian (read-only).
     #[cfg(feature = "historian")]
     HistorianClient(Box<HistorianSpec>),
@@ -194,6 +204,7 @@ impl SessionSpec {
             Self::FocasClient(_) | Self::FocasSimulator(_) => Protocol::Focas,
             Self::SecsGemClient(_) | Self::SecsGemSimulator(_) => Protocol::SecsGem,
             Self::CanClient(_) | Self::CanSimulator(_) => Protocol::Can,
+            Self::CfxClient(_) | Self::CfxSimulator(_) => Protocol::Cfx,
             #[cfg(feature = "historian")]
             Self::HistorianClient(_) => Protocol::Historian,
         }
@@ -224,6 +235,8 @@ impl SessionSpec {
             }
             Self::CanClient(_) => Role::Client,
             Self::CanSimulator(_) => Role::Simulator,
+            Self::CfxClient(_) => Role::Client,
+            Self::CfxSimulator(_) => Role::Simulator,
             #[cfg(feature = "historian")]
             Self::HistorianClient(_) => Role::Client,
         }
@@ -335,6 +348,23 @@ impl SessionSpec {
             Self::SecsGemSimulator(spec) => host_port(&spec.bind, spec.port),
             Self::CanClient(spec) => spec.describe(),
             Self::CanSimulator(spec) => format!("{} · genset", spec.describe()),
+            Self::CfxClient(spec) => format!(
+                "{}{} · {}",
+                if spec.tls() { "amqps://" } else { "amqp://" },
+                spec.host_port(),
+                match spec.subscriptions.as_slice() {
+                    [] => "requests only".to_owned(),
+                    [only] => only.clone(),
+                    many => format!("{} addresses", many.len()),
+                }
+            ),
+            Self::CfxSimulator(spec) => {
+                format!(
+                    "amqp://{} · {}.*",
+                    host_port(&spec.bind, spec.port),
+                    spec.prefix
+                )
+            }
             #[cfg(feature = "historian")]
             Self::HistorianClient(spec) => spec.describe(),
         }
@@ -375,6 +405,8 @@ impl SessionSpec {
                 Some(adapter) => adapter.label(),
                 None => format!("virtual {}", spec.bus),
             },
+            Self::CfxClient(spec) => spec.host_port(),
+            Self::CfxSimulator(spec) => host_port(&spec.bind, spec.port),
             #[cfg(feature = "historian")]
             Self::HistorianClient(spec) if spec.db.kind == HistorianDbKind::Demo => {
                 "built-in demo".into()
@@ -421,6 +453,7 @@ pub enum Protocol {
     Mtconnect,
     Focas,
     SecsGem,
+    Cfx,
     /// Read-only: a client, never a simulator. Behind the `historian` feature (the app enables it).
     #[cfg(feature = "historian")]
     Historian,
@@ -442,6 +475,7 @@ impl Protocol {
         Protocol::Mtconnect,
         Protocol::Focas,
         Protocol::SecsGem,
+        Protocol::Cfx,
         #[cfg(feature = "historian")]
         Protocol::Historian,
     ];
@@ -462,6 +496,7 @@ impl Protocol {
             Self::Mtconnect => "MTConnect",
             Self::Focas => "FANUC CNC",
             Self::SecsGem => "SECS/GEM",
+            Self::Cfx => "IPC-CFX",
             #[cfg(feature = "historian")]
             Self::Historian => "Historian",
         }
@@ -484,6 +519,7 @@ impl Protocol {
             Self::Mtconnect => "MT",
             Self::Focas => "FC",
             Self::SecsGem => "SG",
+            Self::Cfx => "CX",
             #[cfg(feature = "historian")]
             Self::Historian => "HI",
         }
@@ -530,6 +566,9 @@ impl Protocol {
             }
             Self::SecsGem => {
                 "Semiconductor equipment over HSMS: status variables, equipment constants, events and alarms with SML traffic, and a chamber simulator"
+            }
+            Self::Cfx => {
+                "Electronics assembly messages over AMQP 1.0: live stream with field-level validation, station state and OEE, endpoint requests, and an SMT line simulator"
             }
             #[cfg(feature = "historian")]
             Self::Historian => {
@@ -625,7 +664,7 @@ mod tests {
         assert_eq!(bus.address(), "virtual vbus0");
         assert_eq!(
             Protocol::ALL.len(),
-            if cfg!(feature = "historian") { 15 } else { 14 }
+            if cfg!(feature = "historian") { 16 } else { 15 }
         );
         assert_eq!(
             mtconnect_host_port("https://demo.mtconnect.org/path?x=1"),

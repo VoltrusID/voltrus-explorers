@@ -1,0 +1,57 @@
+# IPC-CFX interoperability: mt-cfx against the official CFX SDK (.NET) both ways, and against RabbitMQ 4 (plain and
+# TLS). See crates/mt-cfx/interop/README.md.
+#
+# Runs when the crate or this workflow changes, weekly (the SDK is pinned, so a failure there means our side or the
+# runner image changed), and by hand. Not part of `ci-ok`: the SDK is third-party code fetched at run time.
+name: CFX interop
+
+on:
+  push:
+    branches: [main]
+    paths: ['crates/mt-cfx/**', '.github/workflows/cfx-interop.yml']
+  pull_request:
+    paths: ['crates/mt-cfx/**', '.github/workflows/cfx-interop.yml']
+  schedule:
+    - cron: '41 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cfx-interop-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  interop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: cfx-interop
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # The runner image ships the .NET 8 SDK, Docker and openssl; the CFX SDK is cloned at the pinned commit by run.sh.
+      - name: Interop run
+        env:
+          CFX_INTEROP_DIR: ${{ runner.temp }}/cfx-interop
+        run: crates/mt-cfx/interop/run.sh all
+
+      - name: Logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cfx-interop
+          path: |
+            ${{ runner.temp }}/cfx-interop/*.jsonl
+            ${{ runner.temp }}/cfx-interop/broker-tests.txt
+          retention-days: 14

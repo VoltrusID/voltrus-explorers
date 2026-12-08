@@ -344,7 +344,7 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
                 }
                 PaneView::Log => log::render(connection_id, live, width, scroll.log, cx),
                 PaneView::Device => {
-                    super::device::render(model, connection_id, &connection.spec, live, cx)
+                    super::device::render(model, connection_id, &connection.spec, live, width, cx)
                 }
             }
         }

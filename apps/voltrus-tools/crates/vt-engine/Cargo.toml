@@ -24,6 +24,7 @@ mt-mtconnect = { path = "../../../../crates/mt-mtconnect" }
 focas-proto = { path = "../../../../crates/focas-proto" }
 mt-secsgem = { path = "../../../../crates/mt-secsgem" }
 mt-can = { path = "../../../../crates/mt-can" }
+mt-cfx = { path = "../../../../crates/mt-cfx" }
 async-channel.workspace = true
 # rumqttc's MQTT codec frames the simulator's broker; prost encodes its
 # Sparkplug B payloads. Same versions as mt-mqtt uses.

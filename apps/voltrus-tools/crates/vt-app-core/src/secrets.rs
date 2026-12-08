@@ -71,6 +71,10 @@ pub(crate) fn for_each_secret(
             NatsAuth::Credentials { creds, .. } => visit("nats.creds", creds),
         },
         SessionSpec::NatsServer(server) => visit("nats_server.password", &mut server.password),
+        SessionSpec::CfxClient(client) => visit("cfx.password", &mut client.password),
+        SessionSpec::CfxSimulator(simulator) => {
+            visit("cfx_simulator.password", &mut simulator.password)
+        }
         #[cfg(feature = "historian")]
         SessionSpec::HistorianClient(client) => {
             visit("historian.password", &mut client.db.password)

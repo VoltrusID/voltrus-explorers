@@ -123,6 +123,7 @@ fn session_of(command: &EngineCommand) -> Option<SessionId> {
         | EngineCommand::Ble { session, .. }
         | EngineCommand::Opcua { session, .. }
         | EngineCommand::Can { session, .. }
+        | EngineCommand::Cfx { session, .. }
         | EngineCommand::ListCanAdapters { session }
         | EngineCommand::Historian { session, .. } => Some(*session),
     }
@@ -2119,6 +2120,8 @@ mod tests {
             }
             (Protocol::Can, Role::Client) => SessionSpec::CanClient(Default::default()),
             (Protocol::Can, Role::Simulator) => SessionSpec::CanSimulator(Default::default()),
+            (Protocol::Cfx, Role::Client) => SessionSpec::CfxClient(Default::default()),
+            (Protocol::Cfx, Role::Simulator) => SessionSpec::CfxSimulator(Default::default()),
             (Protocol::Historian, Role::Client) => {
                 SessionSpec::HistorianClient(Box::new(vt_protocol::HistorianSpec::demo()))
             }
