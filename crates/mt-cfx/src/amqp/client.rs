@@ -60,7 +60,10 @@ impl std::fmt::Debug for Client {
     }
 }
 
-fn open_error(err: OpenError, url: &AmqpUrl) -> Error {
+/// `no_certificate`: TLS without a client certificate. Windows' TLS stack can drop the server's
+/// "certificate required" alert and report only the closed connection, so then a closed connection
+/// during sign-in also names the missing certificate.
+fn open_error(err: OpenError, url: &AmqpUrl, no_certificate: bool) -> Error {
     match err {
         OpenError::SaslError { code, .. } => Error::Auth(format!(
             "{} refused the user name and password ({code:?})",
@@ -70,6 +73,14 @@ fn open_error(err: OpenError, url: &AmqpUrl) -> Error {
             Error::Tls(explain_alert(&io.to_string()).unwrap_or_default())
         }
         OpenError::Io(io) => match io.kind() {
+            std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::ConnectionReset
+                if no_certificate =>
+            {
+                Error::Tls(format!(
+                    "{} closed the connection while signing in: the server may require a client certificate (choose one under Sign-in), or the user name or password is wrong",
+                    url.authority()
+                ))
+            }
             std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::ConnectionReset => {
                 Error::Auth(format!(
                     "{} closed the connection while signing in (wrong user name or password, or the broker needs TLS)",
@@ -207,7 +218,13 @@ async fn open(options: &ConnectOptions) -> Result<(ConnectionHandle<()>, AmqpUrl
                 timeout.as_secs()
             ))
         })?
-        .map_err(|err| open_error(err, &url))?;
+        .map_err(|err| {
+            open_error(
+                err,
+                &url,
+                url.tls && options.tls.client_certificate.is_none(),
+            )
+        })?;
     Ok((connection, url))
 }
 

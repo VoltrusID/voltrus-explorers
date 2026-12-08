@@ -483,7 +483,7 @@ fn an_encrypted_line_refuses_a_client_without_a_certificate_or_trusting_another_
     // No certificate: the simulator requires one.
     open_both(&mut engine, &spec, spec.client());
     engine.until("the refusal", |engine| {
-        matches!(&engine.client.state, Some(SessionState::Reconnecting { reason, .. }) if reason.contains("requires a client certificate"))
+        matches!(&engine.client.state, Some(SessionState::Reconnecting { reason, .. }) if reason.contains("require a client certificate") || reason.contains("requires a client certificate"))
     });
     engine.until("the simulator to say why", |engine| {
         engine
