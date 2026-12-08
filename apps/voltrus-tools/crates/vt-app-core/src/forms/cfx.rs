@@ -1,6 +1,8 @@
 //! IPC-CFX client and line simulator forms.
 
-use vt_protocol::{CFX_DEFAULT_HANDLE, CfxClientSpec, CfxIdealCycle, CfxSimulatorSpec};
+use vt_protocol::{
+    CFX_DEFAULT_HANDLE, CfxAuthMode, CfxClientSpec, CfxIdealCycle, CfxSimulatorSpec, is_pkcs12_name,
+};
 
 use super::cnc::bind_address;
 use super::{Field, FormError, error, name, number};
@@ -119,8 +121,17 @@ fn ideal_cycles(text: &str) -> Result<Vec<CfxIdealCycle>, FormError> {
 pub struct CfxClientForm {
     pub name: String,
     pub url: String,
+    pub auth: CfxAuthMode,
     pub username: String,
     pub password: String,
+    /// The client certificate chosen in an open panel: the file's name and its PEM text (empty for PKCS#12,
+    /// whose bytes are in `client_pkcs12` as base64), the key's file name and PEM text, and the password.
+    pub client_cert_file: String,
+    pub client_cert_pem: String,
+    pub client_key_file: String,
+    pub client_key_pem: String,
+    pub client_pkcs12: String,
+    pub client_key_password: String,
     /// The CA file's name and PEM text (chosen in an open panel).
     pub ca_file: String,
     pub ca_pem: String,
@@ -137,8 +148,15 @@ impl CfxClientForm {
         Self {
             name: name.to_owned(),
             url: spec.url.clone(),
+            auth: spec.auth_mode(),
             username: spec.username.clone(),
             password: spec.password.clone(),
+            client_cert_file: spec.client_cert_file.clone(),
+            client_cert_pem: spec.client_cert_pem.clone(),
+            client_key_file: spec.client_key_file.clone(),
+            client_key_pem: spec.client_key_pem.clone(),
+            client_pkcs12: spec.client_pkcs12.clone(),
+            client_key_password: spec.client_key_password.clone(),
             ca_file: spec.ca_file.clone(),
             ca_pem: spec.ca_pem.clone(),
             accept_invalid_certs: spec.accept_invalid_certs,
@@ -169,26 +187,67 @@ impl CfxClientForm {
                 ));
             }
         };
-        let username = self.username.trim().to_owned();
-        if username.is_empty() && !self.password.is_empty() {
-            return Err(error(
-                Field::Username,
-                "Enter the user name the password is for",
-            ));
-        }
         let tls = url.starts_with("amqps://");
+        let (username, password) = match self.auth {
+            CfxAuthMode::None | CfxAuthMode::Certificate => (String::new(), String::new()),
+            CfxAuthMode::Password => {
+                let username = self.username.trim().to_owned();
+                if username.is_empty() {
+                    return Err(error(
+                        Field::Username,
+                        "Enter the user name to sign in with",
+                    ));
+                }
+                (username, self.password.clone())
+            }
+        };
+        let certificate = self.auth == CfxAuthMode::Certificate;
+        if certificate {
+            if !tls {
+                return Err(error(
+                    Field::Endpoint,
+                    "Signing in with a client certificate needs TLS: use amqps:// (port 5671)",
+                ));
+            }
+            if self.client_cert_file.is_empty() {
+                return Err(error(
+                    Field::Certificate,
+                    "Choose the client certificate (PEM, or a .p12 / .pfx bundle)",
+                ));
+            }
+            if !is_pkcs12_name(&self.client_cert_file) && self.client_key_pem.trim().is_empty() {
+                return Err(error(
+                    Field::PrivateKey,
+                    "Choose the private key that belongs to the certificate",
+                ));
+            }
+        }
         if !tls && (!self.ca_pem.trim().is_empty() || self.accept_invalid_certs) {
             return Err(error(
                 Field::Certificate,
                 "Certificate settings are for amqps:// (TLS); this address is plain amqp://",
             ));
         }
+        let pkcs12 = certificate && is_pkcs12_name(&self.client_cert_file);
+        let kept = |value: &str, keep: bool| {
+            if keep {
+                value.to_owned()
+            } else {
+                String::new()
+            }
+        };
         Ok((
             name,
             CfxClientSpec {
                 url,
                 username,
-                password: self.password.clone(),
+                password,
+                client_cert_file: kept(&self.client_cert_file, certificate),
+                client_cert_pem: kept(&self.client_cert_pem, certificate && !pkcs12),
+                client_key_file: kept(&self.client_key_file, certificate && !pkcs12),
+                client_key_pem: kept(&self.client_key_pem, certificate && !pkcs12),
+                client_pkcs12: kept(&self.client_pkcs12, pkcs12),
+                client_key_password: kept(&self.client_key_password, certificate),
                 ca_pem: self.ca_pem.clone(),
                 ca_file: self.ca_file.clone(),
                 accept_invalid_certs: self.accept_invalid_certs,
@@ -210,6 +269,21 @@ pub struct CfxSimulatorForm {
     pub takt_s: String,
     pub username: String,
     pub password: String,
+    pub tls: bool,
+    /// The simulator's own CA (made by the app when TLS is turned on).
+    pub ca_pem: String,
+    pub ca_key: String,
+    /// Use the user's own server certificate rather than one from the simulator's CA.
+    pub own_certificate: bool,
+    pub cert_file: String,
+    pub cert_pem: String,
+    pub key_file: String,
+    pub key_pem: String,
+    pub pkcs12: String,
+    pub key_password: String,
+    pub require_client_cert: bool,
+    pub client_ca_file: String,
+    pub client_ca_pem: String,
 }
 
 impl CfxSimulatorForm {
@@ -222,6 +296,19 @@ impl CfxSimulatorForm {
             takt_s: format!("{}", spec.takt_ms as f64 / 1000.0),
             username: spec.username.clone(),
             password: spec.password.clone(),
+            tls: spec.tls,
+            ca_pem: spec.ca_pem.clone(),
+            ca_key: spec.ca_key.clone(),
+            own_certificate: spec.own_certificate(),
+            cert_file: spec.cert_file.clone(),
+            cert_pem: spec.cert_pem.clone(),
+            key_file: spec.key_file.clone(),
+            key_pem: spec.key_pem.clone(),
+            pkcs12: spec.pkcs12.clone(),
+            key_password: spec.key_password.clone(),
+            require_client_cert: spec.require_client_cert,
+            client_ca_file: spec.client_ca_file.clone(),
+            client_ca_pem: spec.client_ca_pem.clone(),
         }
     }
 
@@ -258,6 +345,42 @@ impl CfxSimulatorForm {
                 "Enter the password clients sign in with",
             ));
         }
+        if self.tls {
+            if self.ca_pem.trim().is_empty() || self.ca_key.trim().is_empty() {
+                return Err(error(
+                    Field::Certificate,
+                    "The simulator's CA is missing: turn TLS off and on again to make a new one",
+                ));
+            }
+            if self.own_certificate {
+                if self.cert_file.is_empty() {
+                    return Err(error(
+                        Field::Certificate,
+                        "Choose the simulator's certificate (PEM, or a .p12 / .pfx bundle), or use one from its own CA",
+                    ));
+                }
+                if !is_pkcs12_name(&self.cert_file) && self.key_pem.trim().is_empty() {
+                    return Err(error(
+                        Field::PrivateKey,
+                        "Choose the private key that belongs to the simulator's certificate",
+                    ));
+                }
+            }
+        } else if self.require_client_cert {
+            return Err(error(
+                Field::Certificate,
+                "Client certificates need TLS: turn on Listen with TLS",
+            ));
+        }
+        let own = self.tls && self.own_certificate;
+        let pkcs12 = own && is_pkcs12_name(&self.cert_file);
+        let kept = |value: &str, keep: bool| {
+            if keep {
+                value.to_owned()
+            } else {
+                String::new()
+            }
+        };
         Ok((
             name(&self.name)?,
             CfxSimulatorSpec {
@@ -267,6 +390,19 @@ impl CfxSimulatorForm {
                 takt_ms: (takt * 1000.0).round() as u64,
                 username,
                 password: self.password.clone(),
+                tls: self.tls,
+                // Kept with TLS off, so turning it back on keeps what clients already trust.
+                ca_pem: self.ca_pem.clone(),
+                ca_key: self.ca_key.clone(),
+                cert_file: kept(&self.cert_file, own),
+                cert_pem: kept(&self.cert_pem, own && !pkcs12),
+                key_file: kept(&self.key_file, own && !pkcs12),
+                key_pem: kept(&self.key_pem, own && !pkcs12),
+                pkcs12: kept(&self.pkcs12, pkcs12),
+                key_password: kept(&self.key_password, own),
+                require_client_cert: self.tls && self.require_client_cert,
+                client_ca_file: kept(&self.client_ca_file, self.tls),
+                client_ca_pem: kept(&self.client_ca_pem, self.tls),
             },
         ))
     }
@@ -329,10 +465,39 @@ mod tests {
             ),
             (
                 CfxClientForm {
+                    auth: CfxAuthMode::Password,
                     password: "pw".into(),
                     ..client()
                 },
                 Field::Username,
+            ),
+            (
+                CfxClientForm {
+                    auth: CfxAuthMode::Certificate,
+                    client_cert_file: "c.pem".into(),
+                    client_cert_pem: "PEM".into(),
+                    client_key_pem: "KEY".into(),
+                    ..client()
+                },
+                Field::Endpoint,
+            ),
+            (
+                CfxClientForm {
+                    url: "amqps://broker".into(),
+                    auth: CfxAuthMode::Certificate,
+                    ..client()
+                },
+                Field::Certificate,
+            ),
+            (
+                CfxClientForm {
+                    url: "amqps://broker".into(),
+                    auth: CfxAuthMode::Certificate,
+                    client_cert_file: "c.pem".into(),
+                    client_cert_pem: "PEM".into(),
+                    ..client()
+                },
+                Field::PrivateKey,
             ),
             (
                 CfxClientForm {
@@ -358,6 +523,102 @@ mod tests {
         ] {
             assert_eq!(form.build().map_err(|e| e.field), Err(field), "{form:?}");
         }
+    }
+
+    #[test]
+    fn the_sign_in_mode_keeps_only_its_own_fields() {
+        let form = CfxClientForm {
+            url: "amqps://broker:5671".into(),
+            auth: CfxAuthMode::Certificate,
+            username: "left-over".into(),
+            password: "left-over".into(),
+            client_cert_file: "line.pem".into(),
+            client_cert_pem: "CERT".into(),
+            client_key_file: "line.key".into(),
+            client_key_pem: "KEY".into(),
+            client_pkcs12: "stale".into(),
+            client_key_password: "pw".into(),
+            ..client()
+        };
+        let (_, spec) = form.build().expect("valid");
+        assert_eq!(spec.auth_mode(), CfxAuthMode::Certificate);
+        assert!(spec.username.is_empty() && spec.password.is_empty());
+        assert!(spec.client_pkcs12.is_empty());
+        assert_eq!(spec.client_key_pem, "KEY");
+        assert_eq!(
+            CfxClientForm::from_spec("x", &spec).auth,
+            CfxAuthMode::Certificate
+        );
+
+        // A PKCS#12 bundle needs no key file.
+        let p12 = CfxClientForm {
+            client_cert_file: "line.pfx".into(),
+            client_cert_pem: String::new(),
+            client_key_pem: String::new(),
+            client_pkcs12: "BASE64".into(),
+            ..form.clone()
+        };
+        let (_, spec) = p12.build().expect("valid");
+        assert_eq!(
+            (spec.client_pkcs12.as_str(), spec.client_key_pem.as_str()),
+            ("BASE64", "")
+        );
+
+        // Back to no sign-in: the certificate and the password go.
+        let none = CfxClientForm {
+            auth: CfxAuthMode::None,
+            ..form
+        };
+        let (_, spec) = none.build().expect("valid");
+        assert_eq!(spec.auth_mode(), CfxAuthMode::None);
+        assert!(spec.client_cert_file.is_empty() && spec.client_key_pem.is_empty());
+        assert!(spec.client_key_password.is_empty());
+    }
+
+    #[test]
+    fn a_tls_simulator_form_needs_its_ca_and_an_own_certificate_needs_its_key() {
+        let base = CfxSimulatorForm {
+            tls: true,
+            ca_pem: "CA".into(),
+            ca_key: "CAKEY".into(),
+            ..CfxSimulatorForm::from_spec("Line sim", &CfxSimulatorSpec::default())
+        };
+        let (_, spec) = base.build().expect("valid");
+        assert!(spec.tls && !spec.own_certificate());
+        assert_eq!(spec.client().url, "amqps://localhost:5673");
+        assert_eq!(spec.client().ca_pem, "CA");
+        let no_ca = CfxSimulatorForm {
+            ca_key: String::new(),
+            ..base.clone()
+        };
+        assert_eq!(no_ca.build().map_err(|e| e.field), Err(Field::Certificate));
+        let own_without_key = CfxSimulatorForm {
+            own_certificate: true,
+            cert_file: "server.pem".into(),
+            cert_pem: "CERT".into(),
+            ..base.clone()
+        };
+        assert_eq!(
+            own_without_key.build().map_err(|e| e.field),
+            Err(Field::PrivateKey)
+        );
+        let own = CfxSimulatorForm {
+            key_pem: "KEY".into(),
+            ..own_without_key
+        };
+        let (_, spec) = own.build().expect("valid");
+        assert!(spec.own_certificate());
+        // The client of a simulator with its own certificate trusts nothing extra by itself.
+        assert!(spec.client().ca_pem.is_empty());
+        let required_without_tls = CfxSimulatorForm {
+            tls: false,
+            require_client_cert: true,
+            ..base
+        };
+        assert_eq!(
+            required_without_tls.build().map_err(|e| e.field),
+            Err(Field::Certificate)
+        );
     }
 
     #[test]

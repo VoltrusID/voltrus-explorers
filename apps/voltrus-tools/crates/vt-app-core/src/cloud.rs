@@ -446,22 +446,52 @@ mod tests {
                 "broker-pw",
             ),
             (
-                SessionSpec::CfxClient(vt_protocol::CfxClientSpec {
+                SessionSpec::CfxClient(Box::new(vt_protocol::CfxClientSpec {
                     username: "cfx".into(),
                     password: "cfx-pw".into(),
                     ..vt_protocol::CfxClientSpec::default()
-                }),
+                })),
                 "cfx.password",
                 "cfx-pw",
             ),
             (
-                SessionSpec::CfxSimulator(vt_protocol::CfxSimulatorSpec {
+                SessionSpec::CfxSimulator(Box::new(vt_protocol::CfxSimulatorSpec {
                     username: "cfx".into(),
                     password: "line-pw".into(),
                     ..vt_protocol::CfxSimulatorSpec::default()
-                }),
+                })),
                 "cfx_simulator.password",
                 "line-pw",
+            ),
+            (
+                SessionSpec::CfxClient(Box::new(vt_protocol::CfxClientSpec {
+                    client_cert_file: "line-client.pem".into(),
+                    client_cert_pem: "-----BEGIN CERTIFICATE-----\nMIIB".into(),
+                    client_key_file: "line-client.key".into(),
+                    client_key_pem: "-----BEGIN PRIVATE KEY-----\nMIGH".into(),
+                    ..vt_protocol::CfxClientSpec::default()
+                })),
+                "cfx.client_key",
+                "-----BEGIN PRIVATE KEY-----\nMIGH",
+            ),
+            (
+                SessionSpec::CfxClient(Box::new(vt_protocol::CfxClientSpec {
+                    client_cert_file: "line-client.p12".into(),
+                    client_pkcs12: "MIIKcQIBAzCCCjcGCSqGSIb3".into(),
+                    ..vt_protocol::CfxClientSpec::default()
+                })),
+                "cfx.client_pkcs12",
+                "MIIKcQIBAzCCCjcGCSqGSIb3",
+            ),
+            (
+                SessionSpec::CfxSimulator(Box::new(vt_protocol::CfxSimulatorSpec {
+                    tls: true,
+                    ca_pem: "-----BEGIN CERTIFICATE-----\nMIIB".into(),
+                    ca_key: "-----BEGIN PRIVATE KEY-----\nCAKEY".into(),
+                    ..vt_protocol::CfxSimulatorSpec::default()
+                })),
+                "cfx_simulator.ca_key",
+                "-----BEGIN PRIVATE KEY-----\nCAKEY",
             ),
             #[cfg(feature = "historian")]
             (

@@ -6,7 +6,8 @@
 //   endpoint <uri> <handle> <seconds>  open an SDK endpoint taking requests at <uri> (answers GetEndpointInformation,
 //                                      AreYouThere) and print each request it gets
 //   request <uri> <target> <kind>      send GetEndpointInformation | AreYouThere | IdentifyUnits | Unsupported to an
-//                                      endpoint and print the response
+//                                      endpoint and print the response; for amqps://, CFX_SDK_TRUST_SHA256 (a CA's
+//                                      SHA-256 fingerprint) makes the SDK accept only a server whose chain has it
 //   publish <broker> <address> <n>     publish <n> rounds of the sample messages to a broker address (gzip, the SDK's default)
 //   subscribe <broker> <address> <s>   subscribe to a broker address for <s> seconds and print what arrives
 //
@@ -20,6 +21,8 @@ using CFX.ResourcePerformance;
 using CFX.Sensor.Identification;
 using CFX.Structures;
 using CFX.Transport;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -273,9 +276,28 @@ static class Program
             "IdentifyUnits" => new IdentifyUnitsRequest(),
             _ => new CFX.Production.GetActiveRecipeRequest(),
         };
+        var trust = (Environment.GetEnvironmentVariable("CFX_SDK_TRUST_SHA256") ?? "").Replace(":", "").ToUpperInvariant();
+        var checkedCert = new JObject();
+        if (trust.Length > 0)
+        {
+            // The SDK accepts any server certificate for a request unless this handler says Invalid.
+            endpoint.OnValidateCertificate += (source, certificate, chain, errors) =>
+            {
+                var hashes = new List<string>();
+                if (certificate != null) hashes.Add(new X509Certificate2(certificate).GetCertHashString(HashAlgorithmName.SHA256));
+                if (chain != null)
+                    foreach (var element in chain.ChainElements) hashes.Add(element.Certificate.GetCertHashString(HashAlgorithmName.SHA256));
+                bool match = hashes.Contains(trust);
+                checkedCert["subject"] = certificate?.Subject;
+                checkedCert["chain"] = new JArray(hashes);
+                checkedCert["trusted"] = match;
+                return match ? ValidateCertificateResult.Valid : ValidateCertificateResult.Invalid;
+            };
+        }
         var request = new CFXEnvelope(body) { Target = target };
         var response = endpoint.ExecuteRequest(uri, request);
         var result = new JObject { ["event"] = "response", ["kind"] = kind };
+        if (trust.Length > 0) result["certificate"] = checkedCert;
         if (response == null) { result["ok"] = false; result["error"] = "no response"; Emit(result); return 1; }
         result["messageName"] = response.MessageName;
         result["bodyType"] = response.MessageBody?.GetType().FullName;

@@ -1,7 +1,7 @@
 //! CFX over AMQP 1.0, as the SDK's `AmqpCFXEndpoint` does it.
 //!
 //! - [`Client`]: one connection to a broker or an endpoint, plain or TLS (AMQPS), with SASL PLAIN (user name and
-//!   password) or ANONYMOUS; it subscribes to addresses ([`Client::subscribe`]) and publishes envelopes
+//!   password), ANONYMOUS, or EXTERNAL with a client certificate (mutual TLS); it subscribes to addresses ([`Client::subscribe`]) and publishes envelopes
 //!   ([`Client::publish`]).
 //! - [`request`]: an SDK-style point-to-point request: a fresh connection to the endpoint's request URI, a
 //!   receiver link from the target's handle to a private reply address, a sender to the handle, one message out
@@ -14,17 +14,20 @@
 //! `subject` = `<handle>.<MessageName>`, application properties `cfx-topic`, `cfx-message`, `cfx-handle` and
 //! `cfx-target`.
 
+pub mod certs;
 mod client;
 mod endpoint;
 mod message;
+mod sasl;
 mod tls;
 
 use std::time::Duration;
 
+pub use certs::{CertificateInfo, CertificateSource, Identity, LocalCa};
 pub use client::{Client, Incoming, RequestOutcome, Subscription, request};
 pub use endpoint::{Endpoint, EndpointOptions, EndpointRequest, PeerEvent};
 pub use message::{Codec, MessageInfo, to_amqp};
-pub use tls::TlsOptions;
+pub use tls::{ClientCertificates, ServerTls, TlsOptions};
 
 /// Why an AMQP operation failed, in words for the person at the screen.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -37,6 +40,9 @@ pub enum Error {
     Tls(String),
     #[error("sign-in refused: {0}")]
     Auth(String),
+    /// A certificate or key that cannot be used (a whole sentence).
+    #[error("{0}")]
+    Certificate(String),
     #[error("AMQP: {0}")]
     Protocol(String),
     #[error("{0}")]

@@ -297,8 +297,10 @@ standalone Tauri apps in this repository.
   test) publishes over AMQP 1.0. Connect to a broker (RabbitMQ, ActiveMQ
   Artemis, Azure Service Bus…) or straight to an endpoint, `amqp://` or
   `amqps://` (the built-in web roots, a CA certificate you add, or any
-  certificate for a lab broker), with a user name and password (SASL PLAIN) or
-  anonymously, and receive from any addresses (`/queues/cfx`, topics, an
+  certificate for a lab broker), with a user name and password (SASL PLAIN),
+  with a client certificate (mutual TLS, SASL EXTERNAL: a PEM certificate and
+  key, an encrypted PKCS#8 key with its password, or a .p12 / .pfx bundle; the
+  key stays in the system's password vault) or anonymously, and receive from any addresses (`/queues/cfx`, topics, an
   endpoint's own source). The **Line** view (⌘5) lists every message newest
   first with its envelope, its JSON and every problem with the JSON path it is
   at, each an error (the official SDK could not read it, or it means nothing:
@@ -319,7 +321,12 @@ standalone Tauri apps in this repository.
   against the SDK in CI (`crates/mt-cfx/interop`).
 - **IPC-CFX line simulator**: an SMT line (a placer, a reflow oven and an AOI
   with a barcode reader) served as CFX endpoints on any port (default 5673),
-  anonymous or with a user and password. Boards flow through it at the takt
+  anonymous or with a user and password, over plain AMQP or AMQPS. With TLS
+  it makes a CA of its own (fingerprint shown, CA saved to a file on request;
+  a client added next to it, or any connection through TLS › Trust a
+  simulator, trusts it) or takes your own certificate, and it can require
+  client certificates from its CA or one you add, signing those clients in as
+  the certificate's subject. Boards flow through it at the takt
   you set; the placer installs materials and runs low on a feeder now and
   then, the oven jams its conveyor, the AOI reads each board's barcode and
   fails a share of them. Its controls stop the line, raise a fault on any
@@ -401,6 +408,7 @@ cargo run -p vt-app --release -- --demo points   # welcome, points, trend, traff
                                                  # can-inspector, can-editor,
                                                  # cfx-line, cfx-request,
                                                  # cfx-invalid, cfx-trend, cfx-editor,
+                                                 # cfx-tls, cfx-tls-editor, cfx-cert-editor,
                                                  # new-simulator-small (960 × 600),
                                                  # new-connection-ai, settings, about,
                                                  # ai-community, ai-pro, palette-ai

@@ -9,6 +9,7 @@ mod bacnet;
 pub mod ble;
 pub mod can;
 mod cfx;
+pub use cfx::tls as cfx_tls;
 mod cnc;
 mod dnp3;
 mod emit;
@@ -542,8 +543,8 @@ async fn run_session(spec: SessionSpec, control: mpsc::UnboundedReceiver<Control
         }
         SessionSpec::CanClient(spec) => can::client::run(spec, control, &out).await,
         SessionSpec::CanSimulator(spec) => can::simulator::run(spec, control, &out).await,
-        SessionSpec::CfxClient(spec) => cfx::client::run(spec, control, &out).await,
-        SessionSpec::CfxSimulator(spec) => cfx::simulator::run(spec, control, &out).await,
+        SessionSpec::CfxClient(spec) => cfx::client::run(*spec, control, &out).await,
+        SessionSpec::CfxSimulator(spec) => cfx::simulator::run(*spec, control, &out).await,
         #[cfg(feature = "historian")]
         SessionSpec::HistorianClient(spec) => historian::run(*spec, control, &out).await,
     }
