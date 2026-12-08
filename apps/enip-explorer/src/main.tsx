@@ -26,8 +26,8 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
     {route === "#/sim" ? (
       <EnipDevicePanel />
     ) : (
-      <ProProvider appName="EtherNet/IP Explorer" features={PRO_FEATURES}>
-        <UpdateProvider appName="EtherNet/IP Explorer">
+      <ProProvider appName="Voltrus EtherNet/IP Explorer" features={PRO_FEATURES}>
+        <UpdateProvider appName="Voltrus EtherNet/IP Explorer">
           <App />
         </UpdateProvider>
       </ProProvider>

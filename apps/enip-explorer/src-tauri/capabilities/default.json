@@ -1,6 +1,6 @@
 {
   "identifier": "default",
-  "description": "Default capabilities for EtherNet/IP Explorer",
+  "description": "Default capabilities for Voltrus EtherNet/IP Explorer",
   "windows": [
     "main",
     "device-panel"
