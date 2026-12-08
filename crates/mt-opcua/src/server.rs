@@ -289,11 +289,10 @@ impl OpcUaServer {
         self.node_manager = Some(node_manager);
         self.handle = Some(handle);
 
-        // Bind IPv6 wildcard (dual-stack): accepts both ::1 and 127.0.0.1.
-        // macOS resolves "localhost" to ::1 first, so an IPv4-only 0.0.0.0 bind
-        // would reject discovery/connection attempts through that name.
-        let listener = TcpListener::bind(format!("[::]:{port}"))
-            .await
+        // Every interface, IPv4 and IPv6 (dual-stack, also on Windows): clients reach the server by
+        // 127.0.0.1, [::1] or `localhost`, whichever address the name resolves to first.
+        let listener = crate::listen::listen(std::net::Ipv6Addr::UNSPECIFIED.into(), port)
+            .and_then(TcpListener::from_std)
             .map_err(|e| anyhow!("Bind failed: {e}"))?;
 
         let actual_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);

@@ -7,6 +7,7 @@ pub mod opcua_client;
 pub mod cert;
 pub mod pki;
 pub mod ingest;
+pub mod listen;
 
 pub use client::OpcUaClient;
 pub use server::{OpcUaServer, ServerNodeDef};
