@@ -233,6 +233,9 @@ pub(crate) async fn run(
         let mut last_heard = Instant::now();
         let feed = link.feed.clone();
         let mut batch: Vec<(u32, DataValue)> = Vec::new();
+        // Data changes received, including those a newer change of the same point replaced before
+        // this loop took them (the table shows only the newest).
+        let mut counted = feed.received();
         loop {
             tokio::select! {
                 () = feed.changed() => {
@@ -240,7 +243,9 @@ pub(crate) async fn run(
                     // per point, filed by client handle.
                     feed.take(&mut batch);
                     tracing::trace!(changes = batch.len(), "data changes");
-                    stats.frames += batch.len() as u64;
+                    let received = feed.received();
+                    stats.frames += received - counted;
+                    counted = received;
                     if !batch.is_empty() {
                         last_heard = Instant::now();
                     }
