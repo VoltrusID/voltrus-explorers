@@ -728,6 +728,54 @@ fn the_port_is_held_while_the_certificates_are_made() {
     assert!(engine.send(Command::Shutdown));
 }
 
+/// A client's first values are the server's: no frame of Bad readings stands in for them until the
+/// subscription's first publish. Seen on macOS CI: the demo's OPC UA rows joined the watch list
+/// as the client connected and read "Bad" until that publish came, late on a busy runner.
+#[test]
+fn a_new_client_reports_the_servers_values_first() {
+    pki_root();
+    let (engine, receiver) = vt_engine::start().expect("the engine");
+    let mut events = Events::new(receiver);
+    let port = free_port();
+    let server = SessionId(1);
+    assert!(engine.send(Command::Open {
+        session: server,
+        spec: SessionSpec::OpcuaServer(OpcuaServerSpec {
+            port,
+            ..OpcuaServerSpec::default()
+        }),
+    }));
+    assert!(matches!(
+        state(&mut events, server),
+        SessionState::Listening { .. }
+    ));
+    let served = points(&mut events, server);
+    let nodes: Vec<OpcuaNode> = served[..4]
+        .iter()
+        .map(|point| OpcuaNode::new(point.address.clone(), point.name.clone()))
+        .collect();
+    let session = SessionId(2);
+    assert!(engine.send(Command::Open {
+        session,
+        spec: SessionSpec::OpcuaClient(OpcuaClientSpec {
+            // A publish long after the session is up, as from a busy server.
+            publishing_ms: 5_000,
+            ..client(port, nodes)
+        }),
+    }));
+    assert_eq!(state(&mut events, session), SessionState::Connected);
+    let first = events.wait(session, |kind| match kind {
+        EventKind::Values(frame) => Some(frame.readings.clone()),
+        _ => None,
+    });
+    assert_eq!(first.len(), 4);
+    for (reading, point) in first.iter().zip(&served) {
+        assert_eq!(reading.quality, Quality::Good, "{}", point.name);
+        assert!(reading.value.is_finite(), "{}", point.name);
+    }
+    assert!(engine.send(Command::Shutdown));
+}
+
 /// 2,500 tags on a server that takes at most 1,000 monitored items per subscription (async-opcua's
 /// default), once announcing that limit and once keeping it to itself: every tag is monitored in
 /// three subscriptions, without an error, a refusal or a direct read of the values.

@@ -59,6 +59,14 @@ print_stdout = "deny"
 lto = "thin"
 codegen-units = 4
 
+# OPC UA's RSA keys (a server's, its user certificate's, a client's): a 2048-bit
+# key took 10-25 s unoptimised, so a fresh test or debug run waited half a
+# minute for its first OPC UA value. Optimised, it takes well under a second.
+[profile.dev.package.rsa]
+opt-level = 3
+[profile.dev.package.num-bigint-dig]
+opt-level = 3
+
 # gpui 0.2.2 from crates.io plus Metal memory and frame-pacing fixes, and
 # without the private CGSSetWindowBackgroundBlurRadius App Review rejects,
 # kept in the VoltrusID fork of muxy-app/gpui (Apache-2.0) and pinned by commit.

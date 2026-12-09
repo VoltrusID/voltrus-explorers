@@ -416,3 +416,119 @@ fn the_demo_runs_without_its_fault() {
         stderr(&output)
     );
 }
+
+/// Busy threads on every core until dropped, which stops and joins them.
+struct Busy {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    threads: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl Busy {
+    fn start() -> Self {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let cores = std::thread::available_parallelism().map_or(2, std::num::NonZero::get);
+        let threads = (0..cores)
+            .map(|_| {
+                let stop = stop.clone();
+                std::thread::spawn(move || {
+                    let mut n: u64 = 0;
+                    while !stop.load(Ordering::Relaxed) {
+                        n = std::hint::black_box(n.wrapping_mul(6_364_136_223_846_793_005) + 1);
+                    }
+                })
+            })
+            .collect();
+        Self { stop, threads }
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Two `voltrus demo` started at the same moment on a busy computer, each in a fresh home (so
+/// each makes its OPC UA keys first): both pick the same free ports, so one finds them taken
+/// and picks again, and each one's clients read its own simulators. Within 30 s every row of
+/// both is Good, and none says Bad on the way: rows wait ("Connecting…") until a value comes. Seen on a
+/// MacBook Air (a demo with 4 of 9 rows good) and on macOS CI (an OPC UA row read Bad).
+#[test]
+fn two_demos_at_once_on_a_busy_computer_turn_every_row_good() {
+    let _demo = demo_lock();
+    let homes = [(); 2].map(|()| tempfile::tempdir().expect("a temporary home"));
+    let busy = Busy::start();
+    let demos: Vec<std::process::Child> = homes
+        .iter()
+        .map(|home| {
+            let report = home.path().join("demo.csv");
+            std::process::Command::new(env!("CARGO_BIN_EXE_voltrus"))
+                // Both run the whole time, so each holds its ports while the other picks.
+                .args(["demo", "--no-fault", "--seconds", "30"])
+                .args(["--refresh", "200", "-o", "ndjson", "--report"])
+                .arg(&report)
+                .env("HOME", home.path())
+                .env("XDG_DATA_HOME", home.path().join(".local/share"))
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .expect("run voltrus")
+        })
+        .collect();
+    let outputs: Vec<std::process::Output> = demos
+        .into_iter()
+        .map(|demo| demo.wait_with_output().expect("voltrus ran"))
+        .collect();
+    drop(busy);
+    let mut endpoints = Vec::new();
+    for (output, home) in outputs.iter().zip(&homes) {
+        assert!(output.status.success(), "{}", stderr(output));
+        // Simulators that failed to start are reported as `voltrus: <device>: <why>`.
+        assert!(
+            !stderr(output).contains("voltrus: Demo · "),
+            "{}",
+            stderr(output)
+        );
+        let lists: Vec<Value> = stdout(output)
+            .lines()
+            .filter(|line| line.starts_with('{'))
+            .map(|line| serde_json::from_str(line).expect("JSON"))
+            .collect();
+        for list in &lists {
+            for row in list["rows"].as_array().expect("rows") {
+                assert_ne!(row["quality"], "Bad", "{list}");
+            }
+        }
+        let last = lists.last().expect("a watch list");
+        let rows = last["rows"].as_array().expect("rows");
+        assert_eq!(rows.len(), 9, "{last}");
+        for row in rows {
+            assert_eq!(row["quality"], "Good", "{row}");
+        }
+        let report = fs::read_to_string(home.path().join("demo.csv")).expect("the report");
+        // Every value the watch list recorded, from the first, was good (quality is a record's
+        // last field; OPC UA texts span lines).
+        assert!(report.contains(",good\n"), "{report}");
+        for line in report.lines() {
+            assert!(!line.ends_with(",bad"), "{line}");
+        }
+        let mut own: Vec<String> = report
+            .lines()
+            .filter(|line| line.starts_with("Demo · "))
+            .filter_map(|line| line.split(',').nth(1).map(str::to_owned))
+            .collect();
+        own.sort();
+        own.dedup();
+        endpoints.push(own);
+    }
+    assert!(
+        endpoints[0]
+            .iter()
+            .all(|endpoint| !endpoints[1].contains(endpoint)),
+        "each demo reads its own simulators: {endpoints:?}"
+    );
+}

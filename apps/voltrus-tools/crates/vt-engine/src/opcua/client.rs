@@ -223,14 +223,18 @@ pub(crate) async fn run(
         out.state(SessionState::Connected);
         let mut states = vec![PointState::default(); link.points.len()];
         let mut dirty = vec![false; link.points.len()];
-        out.values(frame(&states, 0));
+        // The first values are read, not made up: a point with no value yet would read as Bad
+        // until the subscription's first publish, which a busy server sends late.
+        let mut changed = initial_read(&link, &mut states, &mut dirty, out).await;
+        if link.points.is_empty() {
+            out.values(frame(&states, 0));
+        }
         out.stats(stats);
 
         let mut flush = tokio::time::interval(FLUSH);
         flush.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut health = tokio::time::interval(HEALTH);
         health.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        let mut changed = false;
         // When the subscription has been quiet, values are read directly now and then, so a
         // change the subscription did not deliver still shows.
         let mut last_heard = Instant::now();
@@ -714,6 +718,41 @@ fn report_refusals(results: &[(String, Result<(), String>)], out: &Emitter) {
         if let Err(error) = result {
             out.log(LogLevel::Warn, format!("Not monitoring {node_id}: {error}"));
         }
+    }
+}
+
+/// Read the points' values once, right after they are monitored, into `states`. Returns whether
+/// it read them; when the read fails, the points wait for the subscription's first publish.
+async fn initial_read(
+    link: &Link,
+    states: &mut [PointState],
+    dirty: &mut [bool],
+    out: &Emitter,
+) -> bool {
+    if link.points.is_empty() {
+        return false;
+    }
+    let ids: Vec<String> = link
+        .points
+        .iter()
+        .map(|point| point.node_id.clone())
+        .collect();
+    match tokio::time::timeout(REQUEST_WAIT, link.client.read_values(&ids)).await {
+        Ok(Ok(read)) => {
+            for ((state, dirty), value) in states.iter_mut().zip(dirty.iter_mut()).zip(read) {
+                *state = PointState::from_read(value);
+                *dirty = true;
+            }
+            true
+        }
+        Ok(Err(error)) => {
+            out.log(
+                LogLevel::Warn,
+                format!("Reading the first values failed: {error}"),
+            );
+            false
+        }
+        Err(_) => false,
     }
 }
 
