@@ -23,6 +23,7 @@ mod mtconnect;
 mod nats;
 pub mod opcua;
 mod s7;
+mod scan;
 mod secsgem;
 mod serial;
 pub mod templates;
@@ -259,6 +260,8 @@ async fn settle(closing: &mut Vec<Closing>, port: u16) {
 async fn run(commands: async_channel::Receiver<Command>, events: async_channel::Sender<Event>) {
     let mut sessions: HashMap<SessionId, Session> = HashMap::new();
     let mut closing: Vec<Closing> = Vec::new();
+    // Network scans, by the id the app gave each: Close under it stops one.
+    let mut scans: HashMap<SessionId, JoinHandle<()>> = HashMap::new();
     while let Ok(command) = commands.recv().await {
         match command {
             Command::Open { session, spec } => {
@@ -312,6 +315,30 @@ async fn run(commands: async_channel::Receiver<Command>, events: async_channel::
                         port,
                     },
                 );
+            }
+            Command::Close { session } if scans.contains_key(&session) => {
+                if let Some(scan) = scans.remove(&session)
+                    && !scan.is_finished()
+                {
+                    scan.abort();
+                    let _ = events
+                        .send(Event {
+                            session,
+                            kind: EventKind::Scan(vt_protocol::ScanEvent::Done {
+                                result: Ok(()),
+                                cancelled: true,
+                            }),
+                        })
+                        .await;
+                }
+            }
+            Command::ScanNetwork { session, spec } => {
+                scans.retain(|_, scan| !scan.is_finished());
+                if let Some(previous) = scans.remove(&session) {
+                    previous.abort();
+                }
+                let out = Emitter::new(session, events.clone());
+                scans.insert(session, tokio::spawn(scan::run(spec, out)));
             }
             Command::Close { session } => match sessions.remove(&session) {
                 Some(running) => running.close(&mut closing),
@@ -503,6 +530,9 @@ async fn run(commands: async_channel::Receiver<Command>, events: async_channel::
     }
     for running in sessions.into_values() {
         let _ = running.control.send(Control::Close);
+    }
+    for scan in scans.into_values() {
+        scan.abort();
     }
 }
 

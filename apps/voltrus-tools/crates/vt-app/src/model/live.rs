@@ -309,6 +309,8 @@ impl Live {
             EventKind::Cfx(event) => self.cfx.apply(event),
             // The adapter picker's answer: the editor takes it, not a session.
             EventKind::CanAdapters(_) => {}
+            // The network scan's answers: its sheet takes them.
+            EventKind::Scan(_) => {}
         }
     }
 

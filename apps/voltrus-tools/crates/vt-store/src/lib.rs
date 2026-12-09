@@ -335,6 +335,11 @@ pub enum Feature {
     /// subscription or the trial, not the fallback licence or the old
     /// unlock.
     RegisterLibrary,
+    /// The network scan: Modbus, S7, OPC UA, MQTT, EtherNet/IP and BACnet
+    /// found on a range of addresses. Like the BACnet and EtherNet/IP device
+    /// pickers it goes beyond Community's three clients, so it is Pro (the
+    /// trial, the fallback licence and the old unlock included).
+    NetworkScan,
 }
 
 impl Feature {

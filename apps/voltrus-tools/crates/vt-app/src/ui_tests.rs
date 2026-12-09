@@ -2150,3 +2150,201 @@ fn try_demo_runs_in_community_and_fills_the_watch_list(cx: &mut TestAppContext) 
         );
     });
 }
+
+/// A port nothing listens on yet, for a simulator to take.
+fn loopback_port() -> u16 {
+    std::net::TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|listener| listener.local_addr())
+        .map(|address| address.port())
+        .expect("a free port")
+}
+
+/// The scan sheet checks the range as it is typed: malformed and very large ranges are refused
+/// before anything is sent, a range over a /24 waits for a second click, and Community gets the
+/// upsell instead of a scan. Nothing here is ever scanned.
+#[gpui::test]
+fn the_scan_sheet_checks_the_range_before_scanning(cx: &mut TestAppContext) {
+    use crate::model::Overlay;
+
+    let (model, cx) = open(cx);
+    model.update(cx, |model, cx| {
+        model.apply_licence(Licence::Unrestricted, cx)
+    });
+    dismiss(&model, cx);
+    cx.update(|window, cx| model.update(cx, |model, cx| model.open_scan(window, cx)));
+    cx.run_until_parked();
+    assert!(model.read_with(cx, |model, _| matches!(model.overlay, Overlay::Scan)));
+    bounds(cx, "scan-sheet".into());
+    let field = model.read_with(cx, |model, _| {
+        model.scan.range.clone().expect("the range field")
+    });
+    let running = |cx: &VisualTestContext| model.read_with(cx, |model, _| model.scan.running);
+
+    // Not an address, then a /16: refused as typed, and Scan sends nothing.
+    for text in ["plc.local", "10.0.0.0/16"] {
+        type_into(cx, &field, text);
+        bounds(cx, "scan-range-error".into());
+        click(cx, "scan-start".into());
+        assert_eq!(running(cx), None, "{text} was scanned");
+    }
+    let error = model.read_with(cx, |model, cx| model.scan.parsed(cx).expect_err("too big"));
+    assert!(error.contains("65534 addresses"), "{error}");
+
+    // A /23 is more than a /24: the first click asks, and still sends nothing.
+    type_into(cx, &field, "10.0.0.0/23");
+    click(cx, "scan-start".into());
+    bounds(cx, "scan-confirm".into());
+    assert_eq!(running(cx), None);
+    model.read_with(cx, |model, _| {
+        assert_eq!(model.scan.confirm.as_deref(), Some("10.0.0.0/23"));
+    });
+    // Typing another range drops the question.
+    type_into(cx, &field, "10.0.0.0/24");
+    model.read_with(cx, |model, _| assert_eq!(model.scan.confirm, None));
+
+    // With no protocol picked there is nothing to look for.
+    for protocol in vt_protocol::ScanProtocol::ALL {
+        model.update(cx, |model, cx| model.toggle_scan_protocol(protocol, cx));
+    }
+    model.update(cx, |model, cx| model.start_scan(cx));
+    model.read_with(cx, |model, _| {
+        assert_eq!(model.scan.running, None);
+        assert!(
+            model
+                .scan
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("at least one"))
+        );
+    });
+    click(cx, "scan-protocol-s7".into());
+    model.read_with(cx, |model, _| {
+        assert_eq!(model.scan.protocols, [vt_protocol::ScanProtocol::S7]);
+    });
+
+    // Community: the scan is Pro, so Scan opens the upsell and sends nothing.
+    community(&model, cx);
+    cx.update(|window, cx| model.update(cx, |model, cx| model.open_scan(window, cx)));
+    type_into(cx, &field, "127.0.0.1");
+    click(cx, "scan-start".into());
+    assert_eq!(running(cx), None);
+    assert_eq!(sheet(&model, cx), Some(Sheet::Upsell(Upsell::NetworkScan)));
+}
+
+/// A scan of this computer lists the app's own simulators with their protocol, address and
+/// identity, and a row opens the new-connection editor filled in for it: nothing is saved or
+/// connected until Save and connect.
+#[gpui::test]
+fn a_loopback_scan_lists_the_simulators_and_a_row_fills_in_the_editor(cx: &mut TestAppContext) {
+    use crate::model::Overlay;
+    use vt_protocol::{
+        MqttBrokerSpec, S7ServerSpec, ScanDetail, ScanProtocol, SessionSpec, SessionState,
+    };
+
+    let (model, cx) = open(cx);
+    model.update(cx, |model, cx| {
+        model.apply_licence(Licence::Unrestricted, cx)
+    });
+    dismiss(&model, cx);
+    let (s7, mqtt) = (loopback_port(), loopback_port());
+    let simulators = model.update(cx, |model, cx| {
+        let plc = model.workspace.add_connection(
+            "Line 3 PLC",
+            SessionSpec::S7Server(S7ServerSpec {
+                port: s7,
+                ..S7ServerSpec::default()
+            }),
+        );
+        let broker = model.workspace.add_connection(
+            "Gateway broker",
+            SessionSpec::MqttBroker(MqttBrokerSpec {
+                port: mqtt,
+                ..MqttBrokerSpec::default()
+            }),
+        );
+        model.connect(plc, cx);
+        model.connect(broker, cx);
+        [plc, broker]
+    });
+    wait(cx, "both simulators listen", |cx| {
+        model.read_with(cx, |model, _| {
+            simulators.iter().all(|id| {
+                model
+                    .live
+                    .get(id)
+                    .is_some_and(|live| matches!(live.state, SessionState::Listening { .. }))
+            })
+        })
+    });
+    let saved = model.read_with(cx, |model, _| model.workspace.connections.len());
+
+    cx.update(|window, cx| model.update(cx, |model, cx| model.open_scan(window, cx)));
+    let field = model.read_with(cx, |model, _| {
+        model.scan.range.clone().expect("the range field")
+    });
+    type_into(cx, &field, "localhost");
+    // The fastest pace keeps the test short; still only this computer.
+    model.update(cx, |model, cx| model.set_scan_rate(100, cx));
+    click(cx, "scan-start".into());
+    // On a fast machine the loopback scan can finish before the next check, so wait for its
+    // results rather than asserting that it is still running.
+    wait(cx, "the scan finishes with results", |cx| {
+        model.read_with(cx, |model, _| {
+            model.scan.running.is_none() && !model.scan.hits.is_empty()
+        })
+    });
+
+    let hits = model.read_with(cx, |model, _| model.scan.hits.clone());
+    let plc = hits
+        .iter()
+        .position(|hit| hit.protocol() == ScanProtocol::S7 && hit.port == s7)
+        .unwrap_or_else(|| panic!("the S7 simulator was not found: {hits:#?}"));
+    assert_eq!(hits[plc].address, "127.0.0.1");
+    assert!(matches!(hits[plc].detail, ScanDetail::S7 { rack: 0, .. }));
+    assert!(!hits[plc].identity().is_empty());
+    assert!(
+        hits.iter()
+            .any(|hit| hit.protocol() == ScanProtocol::Mqtt && hit.port == mqtt),
+        "the broker was not found: {hits:#?}"
+    );
+    model.read_with(cx, |model, _| {
+        let (done, total) = model.scan.progress;
+        assert!(total > 0 && done == total, "{done} of {total}");
+    });
+
+    // The PLC's row: the S7 editor, filled in, not saved.
+    click(cx, format!("scan-hit-{plc}"));
+    model.read_with(cx, |model, cx| {
+        let Overlay::Editor(editor) = &model.overlay else {
+            panic!("the row opened no editor")
+        };
+        assert_eq!(editor.editing, None, "a new connection, not a saved one");
+        let (name, spec) = editor.build(cx).expect("the filled-in form is valid");
+        assert!(name.ends_with("(127.0.0.1)"), "{name}");
+        let SessionSpec::S7Client(spec) = spec else {
+            panic!("{spec:?}")
+        };
+        assert_eq!(
+            (spec.host.as_str(), spec.port, spec.rack),
+            ("127.0.0.1", s7, 0)
+        );
+        assert_eq!(model.workspace.connections.len(), saved);
+    });
+    // Closing the editor saves nothing; the results are still there.
+    cx.update(|window, cx| model.update(cx, |model, cx| model.close_overlay(window, cx)));
+    cx.update(|window, cx| model.update(cx, |model, cx| model.open_scan(window, cx)));
+    bounds(cx, format!("scan-hit-{plc}"));
+    model.read_with(cx, |model, _| {
+        assert_eq!(model.workspace.connections.len(), saved);
+    });
+
+    // Save and connect is the user's go-ahead.
+    click(cx, format!("scan-hit-{plc}"));
+    click(cx, "editor-save".to_owned());
+    model.read_with(cx, |model, _| {
+        assert!(matches!(model.overlay, Overlay::None));
+        assert_eq!(model.workspace.connections.len(), saved + 1);
+        let added = model.workspace.connections.last().expect("added");
+        assert!(matches!(added.spec, SessionSpec::S7Client(_)));
+    });
+}

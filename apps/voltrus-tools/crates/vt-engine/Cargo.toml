@@ -44,6 +44,9 @@ mt-nats = { path = "../../../../crates/mt-nats" }
 async-nats = "0.53"
 futures-util = "0.3"
 tracing.workspace = true
+# The network scan's MQTT-over-TLS probe (8883), on ring as mt-cfx uses them.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
 # Where the OPC UA certificates live: under the app's data directory.
 dirs = "7"
 
@@ -55,6 +58,8 @@ historian = ["dep:mt-historian", "vt-protocol/historian"]
 
 [dev-dependencies]
 async-trait = "0.1"
+# The scan test's MQTTS front: a self-signed certificate (same version and features as mt-cfx).
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring", "x509-parser"] }
 tempfile = "3"
 # The OPC UA session test prints the stack's trace when a step times out.
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }

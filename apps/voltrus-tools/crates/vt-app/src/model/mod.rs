@@ -29,6 +29,7 @@ pub mod remote;
 pub mod report;
 pub mod review;
 pub mod s7;
+pub mod scan;
 pub mod secsgem;
 pub mod serial;
 pub mod terminal;
@@ -107,6 +108,8 @@ pub enum Overlay {
         site: String,
         at: Point<Pixels>,
     },
+    /// The network scan sheet; its state is [`AppModel::scan`].
+    Scan,
 }
 
 pub enum Drag {
@@ -249,6 +252,8 @@ pub struct AppModel {
     pub assistant: assistant::Assistant,
     /// The watch list's rows as the sessions report them.
     pub watch: watch::WatchModel,
+    /// The network scan sheet's range, protocols and results.
+    pub scan: scan::ScanState,
 }
 
 impl AppModel {
@@ -371,6 +376,7 @@ impl AppModel {
             library: library::LibraryState::default(),
             assistant,
             watch: watch::WatchModel::new(),
+            scan: scan::ScanState::default(),
         };
         model.refresh_approved();
         model.ensure_assistant_input(window, cx);
@@ -407,6 +413,16 @@ impl AppModel {
                 kind: vt_protocol::EventKind::EnipDevices(found),
             } => {
                 self.enip_devices_found(session, found);
+                return;
+            }
+            // So does the network scan.
+            Event {
+                session,
+                kind: vt_protocol::EventKind::Scan(answer),
+            } => {
+                if self.scan_event(session, answer) {
+                    cx.notify();
+                }
                 return;
             }
             // The port picker's list runs under a request id too.
@@ -1610,6 +1626,7 @@ impl AppModel {
             // lookup by manufacturer and model second.
             Command::FindRegisterMap => self.open_assistant(window, cx),
             Command::RegisterLibrary => self.open_register_library(window, cx),
+            Command::ScanNetwork => self.open_scan(window, cx),
             Command::ReportProblem => cx.open_url(&crate::feedback::mailto_here()),
             Command::OpenForum => cx.open_url(crate::actions::FORUM_URL),
             Command::Theme(name) => self.choose_theme(&name, window, cx),

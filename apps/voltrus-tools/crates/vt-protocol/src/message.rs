@@ -148,6 +148,14 @@ pub enum Command {
     /// virtual buses a CAN client can open; the answer comes back as
     /// [`EventKind::CanAdapters`] under `session`, which names the request.
     ListCanAdapters { session: SessionId },
+    /// Probe a range of addresses the user chose for the protocols in
+    /// `spec`; progress, hits and the end come back as [`EventKind::Scan`]
+    /// under `session`, which names the scan (no session runs under it).
+    /// [`Command::Close`] under the same id stops it.
+    ScanNetwork {
+        session: SessionId,
+        spec: crate::ScanSpec,
+    },
 }
 
 /// Engine → app.
@@ -240,6 +248,8 @@ pub enum EventKind {
     CanAdapters(Result<CanAdapters, String>),
     /// IPC-CFX sessions: messages, stations and request answers.
     Cfx(CfxEvent),
+    /// Answers to [`Command::ScanNetwork`].
+    Scan(crate::ScanEvent),
 }
 
 /// The text behind one point's latest value.
@@ -385,6 +395,15 @@ mod tests {
             },
             Command::ListCanAdapters {
                 session: SessionId(3),
+            },
+            Command::ScanNetwork {
+                session: SessionId(4),
+                spec: crate::ScanSpec {
+                    range: "192.168.1.0/24".into(),
+                    probes: vec![crate::ScanProbe::standard(crate::ScanProtocol::S7)],
+                    rate_per_s: 50,
+                    timeout_ms: 800,
+                },
             },
         ];
         for command in commands {

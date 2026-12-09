@@ -110,6 +110,8 @@ pub enum Command {
     TryDemoWithPoints,
     /// Save the watch list or a session's capture as CSV or an HTML report.
     Export(super::report::Source, super::report::Format),
+    /// The network scan sheet.
+    ScanNetwork,
 }
 
 /// What a command needs from the licence, for its Pro badge.
@@ -119,6 +121,8 @@ pub enum Needs {
     Session(vt_protocol::Protocol, Role),
     /// A demo plant.
     Demo,
+    /// The network scan.
+    Scan,
 }
 
 impl Command {
@@ -172,6 +176,7 @@ impl Command {
             | Self::CfxDemo
             | Self::NatsDemo
             | Self::BleDemo => Needs::Demo,
+            Self::ScanNetwork => Needs::Scan,
             _ => return None,
         })
     }
@@ -303,6 +308,10 @@ pub fn keywords(command: &Command) -> &'static str {
             "register map library device preset template modbus meter drive vfd inverter \
              checked manufacturer model"
         }
+        Command::ScanNetwork => {
+            "scan network subnet discover find devices ip range plc lan sweep modbus s7 opc ua mqtt \
+             ethernet/ip bacnet"
+        }
         Command::Settings => "settings preferences options appearance privacy ping data folder",
         Command::NewTab => "tab open connection",
         Command::ChooseTheme => "appearance colours colors dark light",
@@ -368,7 +377,7 @@ pub fn section(command: &Command) -> Section {
         | NewSecsGemSimulator | SecsGemDemo | NewCanClient | NewCanSimulator | CanDemo
         | NewCfxClient | NewCfxSimulator | CfxDemo | NewNatsClient | NewNatsServer | NatsDemo
         | NewBleClient | BleDemo | NewHistorianClient | HistorianDemo | FindRegisterMap
-        | RegisterLibrary | TryDemo | TryDemoWithPoints => Section::New,
+        | RegisterLibrary | TryDemo | TryDemoWithPoints | ScanNetwork => Section::New,
     }
 }
 
@@ -726,6 +735,12 @@ fn commands(model: &AppModel) -> Vec<Entry> {
         detail: format!("Open a connection or start one · {}", vt_ui::shortcut("⌘T")).into(),
         icon: Icon::Plus,
         command: Command::NewTab,
+    });
+    entries.push(Entry {
+        title: "Scan the network…".into(),
+        detail: "Find Modbus, S7, OPC UA, MQTT, EtherNet/IP and BACnet devices on a subnet".into(),
+        icon: Icon::Network,
+        command: Command::ScanNetwork,
     });
     entries.push(Entry {
         title: "Register library…".into(),

@@ -117,6 +117,19 @@ sends `Command::DiscoverBacnet` under a fresh id from the session counter, and
 the engine answers with one `EventKind::BacnetDevices` under that id, which
 the app hands to the open editor instead of a session. The EtherNet/IP picker
 does the same with `Command::DiscoverEnip` and `EventKind::EnipDevices`.
+The network scan (`vt-app/src/model/scan.rs`, `views/scan.rs`) sends
+`Command::ScanNetwork` with a range the user typed and the probes to send
+(`vt-app-core::scan::probes`: each protocol's usual port, plus this app's
+simulators' ports when the range holds loopback); `vt-engine/src/scan.rs`
+paces the connection attempts, answers with `EventKind::Scan` progress, hits
+and an end under the scan's id, and stops when the app sends `Command::Close`
+under that id. Every probe only identifies: Modbus FC 43/14 (else one
+holding register read), S7 COTP and the SZL module identification through
+`mt-s7`, OPC UA Hello and FindServers, MQTT CONNECT/CONNACK and DISCONNECT,
+EtherNet/IP ListIdentity and BACnet Who-Is through the pickers' code.
+`ScanRange::parse` in `vt-protocol` refuses ranges over 1024 addresses on
+both sides; a hit fills in the new-connection editor
+(`vt-app-core::scan::prefill`) and never connects by itself.
 
 Requests that belong to a running session but are no point write go through
 its control channel and come back under the session: MQTT's

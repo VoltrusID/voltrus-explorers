@@ -95,6 +95,8 @@ pub enum Upsell {
     Historian(super::historian::HistorianLimit),
     /// Adding a map from the register library.
     RegisterLibrary,
+    /// The network scan.
+    NetworkScan,
     /// Another Pro action.
     Pro,
 }
@@ -125,6 +127,7 @@ fn session_of(command: &EngineCommand) -> Option<SessionId> {
         | EngineCommand::Can { session, .. }
         | EngineCommand::Cfx { session, .. }
         | EngineCommand::ListCanAdapters { session }
+        | EngineCommand::ScanNetwork { session, .. }
         | EngineCommand::Historian { session, .. } => Some(*session),
     }
 }
@@ -208,6 +211,7 @@ impl Gate {
                     _ => true,
                 }
             }
+            EngineCommand::ScanNetwork { .. } => pro || refuse(Upsell::NetworkScan),
             EngineCommand::Open { session, spec } => {
                 let (protocol, role) = (spec.protocol(), spec.role());
                 let demo =
@@ -570,6 +574,11 @@ impl Licensing {
     /// Whether the demo plants are locked.
     pub fn demo_locked(&self) -> bool {
         !self.licence.allows(Feature::DemoPlant)
+    }
+
+    /// Whether the network scan is locked.
+    pub fn scan_locked(&self) -> bool {
+        !self.licence.allows(Feature::NetworkScan)
     }
 
     /// Whether this copy sends the daily usage ping (sold builds, not
@@ -2412,6 +2421,37 @@ mod tests {
             assert!(!gate.admit(&command), "{command:?} passed in Community");
             assert!(gate.take_refused().is_some());
         }
+    }
+
+    /// The network scan is Pro, even for the free clients' protocols: Community gets its own
+    /// upsell; Pro and the trial scan.
+    #[test]
+    fn the_network_scan_is_pro() {
+        let scan = EngineCommand::ScanNetwork {
+            session: SessionId(4),
+            spec: vt_protocol::ScanSpec {
+                range: "127.0.0.1".into(),
+                probes: vec![vt_protocol::ScanProbe::standard(
+                    vt_protocol::ScanProtocol::Modbus,
+                )],
+                rate_per_s: 50,
+                timeout_ms: 800,
+            },
+        };
+        let community = Gate::new(Licence::Expired.pro_features());
+        assert!(!community.admit(&scan));
+        assert_eq!(community.take_refused(), Some(Upsell::NetworkScan));
+        assert!(!Licence::Expired.allows(Feature::NetworkScan));
+        // Stopping it always passes.
+        assert!(community.admit(&EngineCommand::Close {
+            session: SessionId(4)
+        }));
+        let trial = Licence::Trial {
+            ends: 0,
+            days_left: 3,
+        };
+        assert!(Gate::new(trial.pro_features()).admit(&scan));
+        assert!(trial.allows(Feature::NetworkScan));
     }
 
     #[test]

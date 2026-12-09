@@ -20,6 +20,7 @@ mod mqtt;
 mod mtconnect;
 mod nats;
 mod s7;
+mod scan;
 mod secsgem;
 mod serial;
 mod value;
@@ -77,6 +78,11 @@ pub use nats::{
 pub use s7::{
     S7_DEFAULT_PDU, S7_MAX_PDU, S7_MIN_PDU, S7_PORT, S7Address, S7Area, S7Block, S7ClientSpec,
     S7CpuInfo, S7DiagEntry, S7PlcReport, S7ServerSpec, S7TagSpec, S7Type, S7Width,
+};
+pub use scan::{
+    RangeSize, SCAN_DEFAULT_RATE, SCAN_DEFAULT_TIMEOUT_MS, SCAN_MAX_HOSTS, SCAN_MAX_IN_FLIGHT,
+    SCAN_MAX_RATE, SCAN_MAX_TIMEOUT_MS, SCAN_RATES, SCAN_WARN_HOSTS, ScanDetail, ScanEvent,
+    ScanHit, ScanProbe, ScanProtocol, ScanRange, ScanSpec,
 };
 pub use secsgem::{
     SECSGEM_MAX_IDS, SECSGEM_MAX_REPORT_VIDS, SECSGEM_PORT, SECSGEM_SIM_PORT, SecsGemClientSpec,

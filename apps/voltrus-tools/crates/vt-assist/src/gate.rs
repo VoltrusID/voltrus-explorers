@@ -178,9 +178,10 @@ pub fn effect_of(command: &Command, simulator: &dyn Fn(SessionId) -> bool) -> Ef
         | Command::Relinquish { session, .. }
         | Command::Publish { session, .. }
         | Command::SerialSend { session, .. } => on(session, Effect::DeviceWrite),
-        Command::DiscoverBacnet { .. } | Command::DiscoverEnip { .. } | Command::ScanBle { .. } => {
-            Effect::Network
-        }
+        Command::DiscoverBacnet { .. }
+        | Command::DiscoverEnip { .. }
+        | Command::ScanBle { .. }
+        | Command::ScanNetwork { .. } => Effect::Network,
         Command::Dnp3 { session, action } => on(
             session,
             match action {
@@ -395,6 +396,7 @@ pub fn session_of(command: &Command) -> Option<SessionId> {
         | Command::Can { session, .. }
         | Command::Cfx { session, .. }
         | Command::ListCanAdapters { session }
+        | Command::ScanNetwork { session, .. }
         | Command::Historian { session, .. } => Some(*session),
     }
 }

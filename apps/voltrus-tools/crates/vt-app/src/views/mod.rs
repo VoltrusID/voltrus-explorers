@@ -36,6 +36,7 @@ mod register_map;
 mod remote;
 mod review;
 mod s7;
+mod scan;
 pub mod sidebar;
 mod splits;
 pub mod status_bar;
@@ -296,6 +297,7 @@ impl Render for AppModel {
                     this.child(connection_menu::render(self, window, cx))
                 }
                 Overlay::RemoteSite { .. } => this.child(remote::render(self, window, cx)),
+                Overlay::Scan => this.child(scan::render(self, cx)),
             })
             .child(review::render(self, cx))
             .child(confirm::render(self, cx))

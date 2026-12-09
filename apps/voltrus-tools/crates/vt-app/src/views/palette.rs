@@ -159,6 +159,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                         super::licence::badge_protocol(model, protocol, role)
                                     }
                                     Some(Needs::Demo) => super::licence::badge_demo(model),
+                                    Some(Needs::Scan) => super::licence::badge_scan(model),
                                     None => false,
                                 },
                                 |this| {

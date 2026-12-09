@@ -199,6 +199,9 @@ pub enum Scenario {
     /// name is too long for it: the name shortened in the middle, the text
     /// wrapped inside the toast, and its Connect button.
     ToastLong,
+    /// The network scan of this computer: an S7 PLC, an OPC UA server and
+    /// an MQTT broker (simulators) found, with address, protocol and identity.
+    NetworkScan,
 }
 
 impl Scenario {
@@ -318,6 +321,7 @@ impl Scenario {
         "toast-long",
         "watch",
         "try-demo",
+        "network-scan",
     ];
 
     /// The window size the scenario is captured at, when not the usual
@@ -443,6 +447,7 @@ impl Scenario {
             "assistant-pdf-consent" => Self::AssistantPdfConsent,
             "assistant-pdf-review" => Self::AssistantPdfReview,
             "toast-long" => Self::ToastLong,
+            "network-scan" => Self::NetworkScan,
             _ => return None,
         })
     }
@@ -694,6 +699,7 @@ pub fn apply(
             model.show_pdf_consent("PM-300_user_manual.pdf", b"%PDF-1.7\n", cx);
         }
         Scenario::ToastLong => toast_long(model, cx),
+        Scenario::NetworkScan => network_scan(model, window, cx),
         Scenario::AssistantPdfReview => {
             model.open_assistant(window, cx);
             let answer = include_str!("../../vt-assist/tests/golden/assist-extract-sample.json");
@@ -2310,3 +2316,47 @@ fn toast_long(model: &mut AppModel, cx: &mut Context<AppModel>) {
 /// A connection name longer than any toast is wide.
 pub const TOAST_LONG_NAME: &str =
     "eastron-sdm630-three-phase-energy-meter-holding-registers (line 4, panel MCC-2)";
+
+/// Three simulators on this computer, as in the launch film's scan: the line 3 PLC, the plant's
+/// OPC UA server and the gateway's broker; then the scan sheet scanning 127.0.0.1.
+fn network_scan(model: &mut AppModel, window: &mut Window, cx: &mut Context<AppModel>) {
+    use vt_protocol::{MqttBrokerSpec, OpcuaServerSpec, S7ServerSpec, SessionSpec};
+
+    // S7's own port needs privileges on Linux; macOS and Windows give it.
+    let s7_port = if cfg!(target_os = "linux") {
+        1102
+    } else {
+        vt_protocol::S7_PORT
+    };
+    let simulators = [
+        (
+            "Line 3 PLC",
+            SessionSpec::S7Server(S7ServerSpec {
+                port: s7_port,
+                ..S7ServerSpec::default()
+            }),
+        ),
+        (
+            "Plant OPC UA server",
+            SessionSpec::OpcuaServer(OpcuaServerSpec::default()),
+        ),
+        (
+            "Gateway broker",
+            SessionSpec::MqttBroker(MqttBrokerSpec::default()),
+        ),
+    ];
+    for (name, spec) in simulators {
+        let id = model.workspace.add_connection(name, spec);
+        model.connect(id, cx);
+    }
+    model.workspace.ui.inspector_open = false;
+    model.open_scan(window, cx);
+    if let Some(field) = model.scan.range.clone() {
+        field.update(cx, |field, cx| field.set_text("127.0.0.1", cx));
+    }
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(Duration::from_secs(2)).await;
+        let _ = this.update(cx, |model, cx| model.start_scan(cx));
+    })
+    .detach();
+}
