@@ -6,7 +6,7 @@ Voltrus Tools ships in three flavours from the same source:
 | --- | --- | --- |
 | Source, CI (`voltrus-tools.yml`), GitHub | `cargo build -p vt-app` | everything unlocked, nothing sold ([`Licence::Unrestricted`](../crates/vt-store/src/lib.rs)) |
 | Mac App Store | `cargo build -p vt-app --features store` ([`scripts/build-mas.sh`](../scripts/build-mas.sh)) | free download: [Community](#tiers) for good, a 14-day Pro trial, [Voltrus Tools Pro](#voltrus-tools-pro) as an auto-renewable subscription (old one-time unlocks are still honoured) |
-| Direct download (DMG) | `cargo build -p vt-app --features license` ([`scripts/build-dmg.sh`](../scripts/build-dmg.sh)) | free download: Community for good, a 14-day Pro trial, Voltrus Tools Pro from the Voltrus account; old licence keys keep working; see [Direct download](#direct-download-licence-key) |
+| Direct download (Mac DMG, Windows installer and zip, Linux AppImage) | `cargo build -p vt-app --features license` ([`scripts/build-dmg.sh`](../scripts/build-dmg.sh), [`build-windows.ps1`](../scripts/build-windows.ps1), [`build-appimage.sh`](../scripts/build-appimage.sh)) | free download: Community for good, a 14-day Pro trial, Voltrus Tools Pro from the Voltrus account; old licence keys keep working; see [Direct download](#direct-download-licence-key) |
 
 `store` and `license` are exclusive: enabling both is a compile error. App Review rejected the App Store build under
 guideline 4.3, so the direct download is the one on sale; the App Store sections below stay for the record and for a
@@ -468,12 +468,21 @@ API key, staples it and checks it with `spctl`.
 ### Release
 
 1. Bump `version` in `apps/voltrus-tools/Cargo.toml` (`[workspace.package]`) and merge to `main`.
-2. Build, sign, notarize and upload the DMG as a run artifact:
+2. Build, sign, notarize and upload the DMG as a run artifact, with the Windows and Linux downloads beside it:
 
    ```bash
    gh workflow run release.yml -R VoltrusID/voltrus-explorers --ref main \
-     -f app=voltrus-tools -f appstore=false -f dmg=true
+     -f app=voltrus-tools -f appstore=false -f dmg=true -f windows=true -f linux=true
    ```
+
+   `windows`: `scripts/build-windows.ps1` builds `Voltrus-Tools-<version>-windows-<x64|arm64>-setup.exe` (NSIS,
+   `packaging/windows/installer.nsi`: per user, Start menu, the two link schemes, an uninstaller) and
+   `-portable.zip` with the `license` feature, unsigned (SmartScreen warns once); `scripts/smoke-windows.ps1` installs
+   each on a Windows runner of its architecture, checks `--version`, the registry, a link reaching the running
+   instance, Try demo (`--demo try-demo`, and `voltrus demo` headless: 9 of 9 points good), then uninstalls.
+   `linux`: `scripts/build-appimage.sh` builds `Voltrus-Tools-<version>-linux-x86_64.AppImage` on ubuntu-22.04
+   (linuxdeploy), and `scripts/smoke-linux.sh` starts it under Xvfb with Mesa's software Vulkan (first screen,
+   desktop entry, Try demo, `voltrus demo`). Screenshots are in the `*-smoke-*` artifacts.
 
    (`appstore` defaults to true; leave it on to build the store `.pkg` in the same run.) The `voltrus-tools` job
    bundles before any secret is on the runner, then imports the `DEVELOPER_ID_*` identity with
@@ -483,13 +492,19 @@ API key, staples it and checks it with `spctl`.
 
    ```bash
    scripts/publish-direct.sh voltrus-tools <version> --run <run id>
+   # or, from downloaded and unzipped artifacts (gh run download can drop the connection on big files):
+   scripts/publish-direct.sh voltrus-tools <version> <folder>
    ```
+
+   The Windows and Linux files in the run (or folder) are uploaded beside the DMG and served at
+   `/latest?platform=windows`, `windows-portable`, `windows-arm64`, `windows-arm64-portable` and `linux`.
 
    That script's `voltrus-tools` entry and the `dl-voltrus-tools` worker (bucket, `/latest`, the `/license/*`
    routes against the Polar product) are set up separately, outside this app.
 
    It also writes the version's "notify only" update rows (`darwin-aarch64-update`, `darwin-x86_64-update`: the DMG,
-   no signature). Copies from 1.4.5 on (`license` builds on a Mac, `vt-store` `update_check`) ask
+   no signature; `windows-x86_64-update`, `windows-aarch64-update`, `linux-x86_64-update`: the installer and the
+   AppImage). Copies from 1.4.5 on (`license` builds on a Mac, `vt-store` `update_check`) ask
    `dl-voltrus-tools.voltrus.id/update/darwin/<arch>/<their version>` at most once a day; the worker (`notifyOnly`)
    answers with the newer version and `/latest`, and the app shows a banner with "What's new" (this version's
    `changes/released/voltrus-tools/<version>.md` on GitHub) and "Download" (`/latest` in the browser). Nothing is
@@ -499,8 +514,15 @@ API key, staples it and checks it with `spctl`.
    scripts/publish-direct.sh voltrus-tools <version> --feed-only
    ```
 
-   The Mac App Store build has no check (`#[cfg(not(feature = "store"))]`). Windows doesn't check either: the worker
-   has no Voltrus Tools Windows build or feed yet.
+   Windows and Linux copies from 1.4.7 on ask `/update/windows/<x86_64|aarch64>/…` and `/update/linux/x86_64/…` the
+   same way; their "Download" opens `/latest?platform=windows` (`windows-arm64`, `linux`). The Mac App Store build has
+   no check (`#[cfg(not(feature = "store"))]`).
+
+   On Linux the AppImage writes `~/.local/share/applications/id.voltrus.tools.desktop` at launch (its path, the
+   `voltrus-voltrus-tools:` and `voltrus-tools:` schemes, `xdg-mime default`) so the browser's sign-in redirect
+   reaches it; a second launch hands its link to the running one over `$XDG_RUNTIME_DIR/id.voltrus.tools.sock`. On
+   Windows the installer registers the schemes; a portable copy registers them for itself when sign-in starts. Linux
+   keeps the trial's marks in `licence.json` only (no Keychain or Credential Manager).
 
 ## Microsoft Store (Windows)
 
