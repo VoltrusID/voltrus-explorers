@@ -344,6 +344,20 @@ fn every_command() -> Vec<(Command, &'static str)> {
             "device write",
         ),
         (Command::ListCanAdapters { session: s }, "local"),
+        (
+            Command::ScanNetwork {
+                session: s,
+                spec: vt_protocol::ScanSpec {
+                    range: "10.0.0.0/24".into(),
+                    probes: vec![vt_protocol::ScanProbe::standard(
+                        vt_protocol::ScanProtocol::Modbus,
+                    )],
+                    rate_per_s: 50,
+                    timeout_ms: 800,
+                },
+            },
+            "network",
+        ),
     ]
 }
 

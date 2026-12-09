@@ -86,6 +86,11 @@ pub fn badge_any_role(model: &AppModel, protocol: Protocol) -> bool {
     badge_protocol(model, protocol, Role::Client)
 }
 
+/// Whether to badge the network scan as Pro.
+pub fn badge_scan(model: &AppModel) -> bool {
+    model.licensing.sells() && model.licensing.scan_locked()
+}
+
 /// Whether to badge the demo plants as Pro.
 pub fn badge_demo(model: &AppModel) -> bool {
     model.licensing.sells() && model.licensing.demo_locked()
@@ -973,6 +978,7 @@ fn upsell_text(model: &AppModel, upsell: Upsell) -> (SharedString, SharedString,
     let body = match upsell {
         Upsell::Historian(_) => HISTORIAN_BODY,
         Upsell::RegisterLibrary => REGISTER_LIBRARY_BODY,
+        Upsell::NetworkScan => NETWORK_SCAN_BODY,
         _ => {
             "Community keeps the Modbus, MQTT and OPC UA clients and a historian viewer free. \
              Pro adds every simulator and protocol."
@@ -980,6 +986,11 @@ fn upsell_text(model: &AppModel, upsell: Upsell) -> (SharedString, SharedString,
     };
     (upsell_title(upsell).into(), body.into(), vec![Part::Price])
 }
+
+/// What the network scan's upsell says.
+const NETWORK_SCAN_BODY: &str = "The network scan finds the Modbus, S7, OPC UA, MQTT, \
+     EtherNet/IP and BACnet devices on a subnet you choose, with who made them, and opens a \
+     connection to one in a click. Community keeps the Modbus, MQTT and OPC UA clients free.";
 
 /// What the historian upsell says Community keeps and Pro adds.
 const HISTORIAN_BODY: &str = "Community reads 3 tags at a time from the last 7 days of any \
@@ -1012,6 +1023,7 @@ fn upsell_title(upsell: Upsell) -> String {
         Upsell::RegisterLibrary => {
             "Adding from the register library needs a Voltrus Tools Pro subscription".to_owned()
         }
+        Upsell::NetworkScan => "The network scan is part of Voltrus Tools Pro".to_owned(),
         Upsell::Pro => "This is part of Voltrus Tools Pro".to_owned(),
     }
 }

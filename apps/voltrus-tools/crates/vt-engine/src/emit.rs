@@ -134,6 +134,10 @@ impl Emitter {
         self.emit(EventKind::Can(event));
     }
 
+    pub(crate) fn scan(&self, event: vt_protocol::ScanEvent) {
+        self.emit(EventKind::Scan(event));
+    }
+
     pub(crate) fn ble_gatt(&self, characteristics: Vec<vt_protocol::BleCharacteristicInfo>) {
         self.emit(EventKind::BleGatt(characteristics));
     }

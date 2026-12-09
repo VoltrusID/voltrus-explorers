@@ -132,6 +132,23 @@ pub(crate) async fn endpoints(url: String) -> Result<Vec<OpcuaEndpoint>, String>
     Ok(endpoints)
 }
 
+/// The network scan's identity read: FindServers on `url`, the first server's application name.
+/// `None` when the server does not answer within `wait`.
+pub(crate) async fn server_name(url: &str, wait: Duration) -> Option<String> {
+    init_pki();
+    // The client's certificate, made before the wait starts: a new key can take longer than it.
+    OpcUaProtocolClient::prepare_certificate().await.ok()?;
+    let servers = tokio::time::timeout(wait, OpcUaProtocolClient::find_servers(url))
+        .await
+        .ok()?
+        .ok()?;
+    servers
+        .into_iter()
+        .next()
+        .map(|server| server.application_name)
+        .filter(|name| !name.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{clock, import_user_file_into};

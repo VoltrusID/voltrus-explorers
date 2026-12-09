@@ -174,10 +174,57 @@ pub fn render(model: &AppModel, window: &Window, cx: &mut Context<AppModel>) -> 
                     ),
             )
     });
-    // Right under "Modbus connection", in view without scrolling.
+    // The network scan: a new connection to whatever answers on a subnet.
+    let scan = (role == Role::Client).then(|| {
+        div()
+            .id("new-menu-scan")
+            .flex()
+            .items_center()
+            .gap(SPACE_5)
+            .px(SPACE_4)
+            .py(SPACE_3)
+            .rounded(RADIUS_MD)
+            .cursor_pointer()
+            .hover(|style| style.bg(theme.hover))
+            .on_click(cx.listener(|model, _, window, cx| {
+                model.open_scan(window, cx);
+            }))
+            .child(protocol_badge(Icon::Network, theme.accent, px(28.0)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(SPACE_3)
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child("Scan the network…"),
+                            )
+                            .when(super::licence::badge_scan(model), |this| {
+                                this.child(super::licence::pro_badge(
+                                    ("new-menu-scan-pro", 0usize),
+                                    cx,
+                                ))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(FONT_SMALL)
+                            .text_color(theme.fg_muted)
+                            .child("Find the PLCs, servers and brokers on a subnet"),
+                    ),
+            )
+    });
+    // Right under "Modbus connection", in view without scrolling; the scan first.
     let mut items = items;
     let first = usize::from(!items.is_empty());
-    for row in [find_map, library].into_iter().flatten().rev() {
+    for row in [scan, find_map, library].into_iter().flatten().rev() {
         items.insert(first, row.into_any_element());
     }
     let gap = SPACE_3;
