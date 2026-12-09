@@ -104,7 +104,13 @@ impl Demo {
                 self.sessions[index].points.extend(points);
                 self.resolve(index);
             }
-            EventKind::State(state) => self.sessions[index].state = state,
+            EventKind::State(state) => {
+                eprintln!("DIAG {} state {:?}", self.sessions[index].name, state);
+                self.sessions[index].state = state
+            }
+            EventKind::Log(entry) => {
+                eprintln!("DIAG {} log {:?}", self.sessions[index].name, entry);
+            }
             EventKind::Values(frame) => {
                 for row in self.rows.iter_mut().filter(|row| row.session == index) {
                     let Some(reading) = row

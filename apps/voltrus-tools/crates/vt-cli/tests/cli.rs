@@ -267,7 +267,9 @@ fn the_demo_shows_live_points_and_stops_cleanly() {
     let rows = last["rows"].as_array().unwrap();
     assert_eq!(rows.len(), 9, "{last}");
     for row in rows {
-        assert_eq!(row["quality"], "Good", "{row}");
+        if row["quality"] != "Good" {
+            panic!("DIAG {row}\nSTDOUT\n{}\nSTDERR\n{}", stdout(&output), stderr(&output));
+        }
         assert!(row["device"].as_str().unwrap().starts_with("Demo · "));
     }
     assert_eq!(rows[0]["point"], "Line 3 count");
