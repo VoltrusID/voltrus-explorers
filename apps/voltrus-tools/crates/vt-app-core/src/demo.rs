@@ -168,6 +168,17 @@ pub fn picks(pick: &str, name: &str) -> bool {
     name == pick || (pick.starts_with('/') && name.ends_with(pick))
 }
 
+/// The point name a pick stands for before its session lists its points:
+/// the watch list shows its rows under it from the start. The gateway's
+/// topic picks (`/ac_power`) carry its prefix.
+pub fn pick_name(pick: &str) -> String {
+    if pick.starts_with('/') {
+        format!("{MQTT_PREFIX}{pick}")
+    } else {
+        pick.to_owned()
+    }
+}
+
 /// The demo's connections: simulators first, then the clients reading them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tour {
@@ -608,6 +619,9 @@ meter-b,1,Other,holding,0,uint16,,1,
         assert_eq!(watched, 3 + 2 + 2);
         assert!(picks("/ac_power", "line3/gateway/ac_power"));
         assert!(!picks("ac_power", "line3/gateway/ac_power"));
+        assert_eq!(pick_name("/ac_power"), "line3/gateway/ac_power");
+        assert!(picks("/ac_power", &pick_name("/ac_power")));
+        assert_eq!(pick_name("Good count"), "Good count");
         assert!(picks("Line 3 count", "Line 3 count"));
         // The scripted fault silences a watched gateway topic, of the broker.
         let gateway = tour

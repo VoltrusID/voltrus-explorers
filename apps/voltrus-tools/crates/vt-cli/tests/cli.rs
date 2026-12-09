@@ -461,6 +461,89 @@ fn demos_started_together_turn_every_row_good_in_a_short_run() {
     }
 }
 
+/// `voltrus demo`'s very first watch list (a fresh home: its OPC UA server makes its keys first)
+/// already lists all 9 rows, device and point named, and every row without a value says
+/// "Connecting…" (the OPC UA ones among them), not "—", "Waiting" or "Bad". Then every row turns
+/// Good. The launch film records these first seconds.
+#[test]
+fn the_demo_lists_every_row_as_connecting_from_its_first_frame() {
+    let _demo = demo_lock();
+    let home = tempfile::tempdir().expect("a temporary home");
+    let output = common::voltrus(
+        home.path(),
+        &[
+            "demo",
+            "--no-fault",
+            "--until-live",
+            "--seconds",
+            "120",
+            "--refresh",
+            "200",
+            "-o",
+            "ndjson",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let lists: Vec<Value> = stdout(&output)
+        .lines()
+        .filter(|line| line.starts_with('{'))
+        .map(|line| serde_json::from_str(line).expect("JSON"))
+        .collect();
+    let first = lists.first().expect("a watch list");
+    let rows = first["rows"].as_array().expect("rows");
+    assert_eq!(rows.len(), 9, "{first}");
+    let mut opcua = 0;
+    for row in rows {
+        assert!(
+            row["device"]
+                .as_str()
+                .is_some_and(|device| device.starts_with("Demo · ")),
+            "{row}"
+        );
+        assert!(
+            row["point"].as_str().is_some_and(|point| !point.is_empty()),
+            "{row}"
+        );
+        if row["value"] == "—" {
+            assert_eq!(row["quality"], "Connecting…", "{row}");
+        } else {
+            assert_eq!(row["quality"], "Good", "{row}");
+        }
+        if row["device"] == "Demo · Plant (OPC UA)" {
+            opcua += 1;
+            assert_eq!(row["quality"], "Connecting…", "{row}");
+            assert!(
+                row["point"]
+                    .as_str()
+                    .is_some_and(|point| point.starts_with("Reactor › ")),
+                "{row}"
+            );
+        }
+    }
+    assert_eq!(opcua, 2, "{first}");
+    let gateway: Vec<&str> = rows
+        .iter()
+        .filter(|row| row["device"] == "Demo · Gateway (MQTT)")
+        .filter_map(|row| row["point"].as_str())
+        .collect();
+    assert_eq!(
+        gateway,
+        ["line3/gateway/ac_power", "line3/gateway/dc_power"],
+        "{first}"
+    );
+    for list in &lists {
+        for row in list["rows"].as_array().expect("rows") {
+            assert_ne!(row["quality"], "Bad", "{list}");
+        }
+    }
+    let last = lists.last().expect("a watch list");
+    let rows = last["rows"].as_array().expect("rows");
+    assert_eq!(rows.len(), 9, "{last}");
+    for row in rows {
+        assert_eq!(row["quality"], "Good", "{row}");
+    }
+}
+
 /// Busy threads on every core until dropped, which stops and joins them.
 struct Busy {
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,

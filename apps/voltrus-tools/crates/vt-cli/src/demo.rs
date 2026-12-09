@@ -32,6 +32,8 @@ struct Session {
     spec: SessionSpec,
     points: Vec<PointInfo>,
     state: SessionState,
+    /// Whether it read anything yet.
+    read: bool,
 }
 
 /// One watch list row: a picked point of a client session.
@@ -63,6 +65,7 @@ impl Demo {
                 spec: device.spec.clone(),
                 points: Vec::new(),
                 state: SessionState::Connecting,
+                read: false,
             })
             .collect();
         let rows = tour
@@ -123,6 +126,7 @@ impl Demo {
             }
             EventKind::State(state) => self.sessions[index].state = state,
             EventKind::Values(frame) => {
+                self.sessions[index].read = true;
                 for row in self.rows.iter_mut().filter(|row| row.session == index) {
                     let Some(reading) = row
                         .point
@@ -140,6 +144,7 @@ impl Demo {
                 }
             }
             EventKind::Payloads(texts) => {
+                self.sessions[index].read = true;
                 let at = now_ms();
                 for row in self.rows.iter_mut().filter(|row| row.session == index) {
                     if let Some(text) = texts.iter().find(|text| Some(text.point) == row.point) {
@@ -191,7 +196,7 @@ impl Demo {
                 let range = |value: Option<f64>| value.map_or_else(|| "—".into(), report::number);
                 [
                     self.sessions[row.session].name.clone(),
-                    info.map_or_else(|| row.pick.clone(), |info| info.name.clone()),
+                    info.map_or_else(|| demo::pick_name(&row.pick), |info| info.name.clone()),
                     info.map(|info| info.address.clone()).unwrap_or_default(),
                     value,
                     self.status(row, now),
@@ -206,21 +211,29 @@ impl Demo {
     }
 
     fn status(&self, row: &Watched, now: u64) -> String {
+        if !row.track.seen() && self.starting(row) {
+            return "Connecting…".into();
+        }
         if let Some(since) = row.track.stale_since(now, self.stale_ms) {
             return format!("Stale since {} UTC", &rfc3339(since)[11..16]);
         }
         match (row.track.seen(), row.track.good) {
-            (false, _)
-                if matches!(
-                    self.sessions[row.session].state,
-                    SessionState::Connecting | SessionState::Reconnecting { .. }
-                ) =>
-            {
-                "Connecting…".into()
-            }
             (false, _) => "Waiting".into(),
             (true, true) => "Good".into(),
             (true, false) => "Bad".into(),
+        }
+    }
+
+    /// Whether a row nothing arrived for yet waits on its session starting:
+    /// the session connects (or reconnects; every client does until its
+    /// simulator listens), hasn't read anything yet, or hasn't listed the
+    /// row's point yet. As in the app, such a row says "Connecting…".
+    fn starting(&self, row: &Watched) -> bool {
+        let session = &self.sessions[row.session];
+        match session.state {
+            SessionState::Connecting | SessionState::Reconnecting { .. } => true,
+            SessionState::Closed { .. } => false,
+            _ => !session.read || row.point.is_none(),
         }
     }
 
@@ -236,7 +249,8 @@ impl Demo {
                     device: session.name.clone(),
                     endpoint: session.spec.endpoint(),
                     protocol: session.spec.protocol().name().to_owned(),
-                    point: info.map_or_else(|| row.pick.clone(), |info| info.name.clone()),
+                    point: info
+                        .map_or_else(|| demo::pick_name(&row.pick), |info| info.name.clone()),
                     address: info.map(|info| info.address.clone()).unwrap_or_default(),
                     unit: info.map(|info| info.unit.clone()).unwrap_or_default(),
                     status: self.status(row, now),
