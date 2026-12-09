@@ -11,7 +11,7 @@ use vt_ui::chart::{format_value, sparkline};
 use vt_ui::components::{IconButton, pill, truncated, truncated_with_tooltip};
 use vt_ui::theme::*;
 
-use super::clock;
+use super::local_clock;
 use crate::model::AppModel;
 use crate::model::live::Live;
 
@@ -167,9 +167,9 @@ pub fn render(
                     .font_family(MONO)
                     .text_color(theme.fg_dim)
                     .child(truncated(if columns.data_type {
-                        format!("updated {} UTC", clock(live.last_frame_ms))
+                        format!("updated {}", local_clock(live.last_frame_ms))
                     } else {
-                        clock(live.last_frame_ms)
+                        local_clock(live.last_frame_ms)
                     })),
             )
         });
