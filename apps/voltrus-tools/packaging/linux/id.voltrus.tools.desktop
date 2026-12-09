@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Voltrus Tools
+Comment=Industrial protocol tools in one native app
+Exec=voltrus-tools %u
+Icon=id.voltrus.tools
+Terminal=false
+Categories=Development;Engineering;
+StartupWMClass=id.voltrus.tools
+MimeType=x-scheme-handler/voltrus-voltrus-tools;x-scheme-handler/voltrus-tools;

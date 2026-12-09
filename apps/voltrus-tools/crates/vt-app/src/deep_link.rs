@@ -1,15 +1,16 @@
 //! Deep links (`voltrus-voltrus-tools:` and `voltrus-tools:` URLs, see
-//! `vt_app_core::links`) and, on Windows, one running instance per user.
+//! `vt_app_core::links`) and, on Windows and Linux, one running instance per
+//! user.
 //!
 //! Windows opens a deep link, such as the Voltrus sign-in redirect or "Open
 //! in Voltrus Tools" from Voltrus Commissioning, by starting the app with the
 //! URL as its argument: through the MSIX manifest's `windows.protocol`
 //! extensions, or through the registry keys of the unpackaged exe (see
-//! `packaging/windows/README.md`). Linux does the same for a launcher that
-//! registers the `x-scheme-handler` types and passes `%u` (no Linux package
-//! ships one yet). A second
-//! launch hands its URLs to the running instance over a named pipe and
-//! exits, so the redirect reaches the window that started the sign-in and
+//! `packaging/windows/README.md`; the installer writes them). Linux does the
+//! same for a launcher that registers the `x-scheme-handler` types and passes
+//! `%u`: the AppImage writes one at launch (`crate::linux_desktop`). A second
+//! launch hands its URLs to the running instance over a named pipe (a Unix
+//! socket in `$XDG_RUNTIME_DIR` on Linux) and exits, so the redirect reaches the window that started the sign-in and
 //! two instances never write the same workspace file. The running instance
 //! brings its window forward and passes the URLs on ([`receiver`]); an empty
 //! batch is a plain second launch.
@@ -68,22 +69,37 @@ pub fn receiver() -> Receiver<Vec<String>> {
     queue().1.clone()
 }
 
-/// Windows: hand `urls` to the running instance if there is one, or become
-/// the one that receives later launches. Elsewhere every launch runs.
+/// Windows and Linux: hand `urls` to the running instance if there is one,
+/// or become the one that receives later launches. On macOS the system
+/// sends links to the running app itself.
 pub fn single_instance(urls: &[String]) -> Instance {
     #[cfg(windows)]
     {
         pipe::claim(urls)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        socket::claim(urls)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = urls;
         Instance::First
     }
 }
 
+/// Windows, before the sign-in goes to the browser: make sure the browser's
+/// redirect starts this exe. The installer registers the schemes; a copy
+/// from the portable zip (or one moved since) registers them here, per user
+/// (`HKCU\Software\Classes`). The Store package declares them in its
+/// manifest, so it is left alone. Elsewhere nothing to do.
+pub fn ensure_registered() {
+    #[cfg(windows)]
+    registry::ensure();
+}
+
 /// One launch's message on the pipe: its deep links, one per line.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 fn encode(urls: &[String]) -> String {
     let mut message = String::new();
     for url in urls {
@@ -94,7 +110,7 @@ fn encode(urls: &[String]) -> String {
 }
 
 /// The deep links in a message from the pipe; anything else is dropped.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 fn decode(message: &str) -> Vec<String> {
     message
         .lines()
@@ -229,6 +245,144 @@ mod pipe {
     }
 }
 
+#[cfg(windows)]
+mod registry {
+    use std::os::windows::process::CommandExt as _;
+    use std::process::Command;
+
+    use vt_app_core::links::SCHEMES;
+
+    /// `CREATE_NO_WINDOW`: no console flashes up for `reg.exe`.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    fn reg(args: &[&str]) -> Option<std::process::Output> {
+        Command::new("reg")
+            .args(args)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()
+    }
+
+    pub(super) fn ensure() {
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        let exe = exe.to_string_lossy().into_owned();
+        // An MSIX package (Microsoft Store, sideloaded) lives here.
+        if exe.to_ascii_lowercase().contains("\\windowsapps\\") {
+            return;
+        }
+        let command = format!("\"{exe}\" \"%1\"");
+        for scheme in SCHEMES {
+            let key = format!(r"HKCU\Software\Classes\{scheme}");
+            let open = format!(r"{key}\shell\open\command");
+            let current = reg(&["query", &open, "/ve"])
+                .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+                .unwrap_or_default();
+            if current.contains(&command) {
+                continue;
+            }
+            reg(&["add", &key, "/ve", "/d", "URL:Voltrus Tools", "/f"]);
+            reg(&["add", &key, "/v", "URL Protocol", "/d", "", "/f"]);
+            reg(&[
+                "add",
+                &format!(r"{key}\DefaultIcon"),
+                "/ve",
+                "/d",
+                &format!("\"{exe}\",0"),
+                "/f",
+            ]);
+            reg(&["add", &open, "/ve", "/d", &command, "/f"]);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod socket {
+    //! The Unix socket `$XDG_RUNTIME_DIR/id.voltrus.tools.sock`. That folder
+    //! belongs to the signed-in user alone (mode 0700), so nobody else can
+    //! reach the socket or put one in its place. Without it every launch
+    //! runs on its own.
+
+    use std::io::{self, Read as _, Write as _};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    use super::{Instance, MAX_URL, decode, deliver, encode};
+
+    /// The most one launch may send.
+    const MAX_MESSAGE: u64 = 4 * MAX_URL as u64;
+
+    fn socket_path() -> Option<PathBuf> {
+        std::env::var_os("XDG_RUNTIME_DIR")
+            .filter(|dir| !dir.is_empty())
+            .map(|dir| PathBuf::from(dir).join("id.voltrus.tools.sock"))
+    }
+
+    pub(super) fn claim(urls: &[String]) -> Instance {
+        let Some(path) = socket_path() else {
+            return Instance::First;
+        };
+        claim_at(&path, urls, deliver)
+    }
+
+    /// `claim` at `path`, handing later launches to `sink`.
+    pub(super) fn claim_at(path: &Path, urls: &[String], sink: fn(Vec<String>)) -> Instance {
+        for _ in 0..20 {
+            if forward(path, urls).is_ok() {
+                return Instance::Forwarded;
+            }
+            match UnixListener::bind(path) {
+                Ok(listener) => {
+                    if serve(listener, sink).is_ok() {
+                        return Instance::First;
+                    }
+                }
+                // A socket nobody answers on: left by an instance that
+                // crashed. Clear it and try again.
+                Err(error) if error.kind() == io::ErrorKind::AddrInUse => {
+                    if UnixStream::connect(path).is_err() {
+                        let _ = std::fs::remove_file(path);
+                        continue;
+                    }
+                }
+                Err(_) => {}
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // Neither worked: run anyway rather than refuse to start.
+        eprintln!("voltrus-tools: could not reach or start the single-instance socket");
+        Instance::First
+    }
+
+    /// Send this launch to the instance listening on `path`.
+    fn forward(path: &Path, urls: &[String]) -> io::Result<()> {
+        let mut stream = UnixStream::connect(path)?;
+        stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+        stream.write_all(encode(urls).as_bytes())?;
+        stream.flush()?;
+        stream.shutdown(std::net::Shutdown::Write)
+    }
+
+    /// Listen on a thread of its own for the life of the app.
+    fn serve(listener: UnixListener, sink: fn(Vec<String>)) -> io::Result<()> {
+        std::thread::Builder::new()
+            .name("vt-instance".into())
+            .spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(stream) = stream else { continue };
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut bytes = Vec::new();
+                    if stream.take(MAX_MESSAGE).read_to_end(&mut bytes).is_ok() {
+                        sink(decode(&String::from_utf8_lossy(&bytes)));
+                    }
+                }
+            })
+            .map(drop)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -270,6 +424,36 @@ mod tests {
         );
         let long = format!("voltrus-voltrus-tools:{}", "a".repeat(MAX_URL));
         assert!(decode(&long).is_empty());
+    }
+
+    /// Linux: the first launch listens, a second one hands its links over;
+    /// a socket left by a crashed instance is taken over.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_second_linux_launch_hands_over() {
+        use std::sync::Mutex;
+        static GOT: Mutex<Vec<Vec<String>>> = Mutex::new(Vec::new());
+        fn sink(urls: Vec<String>) {
+            GOT.lock().unwrap().push(urls);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("id.voltrus.tools.sock");
+        // A crashed instance's socket file: nobody listens on it.
+        drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+        assert!(path.exists());
+        assert_eq!(socket::claim_at(&path, &[], sink), Instance::First);
+        let link = "voltrus-voltrus-tools://connect?code=linux".to_owned();
+        assert_eq!(
+            socket::claim_at(&path, std::slice::from_ref(&link), sink),
+            Instance::Forwarded
+        );
+        for _ in 0..100 {
+            if !GOT.lock().unwrap().is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(*GOT.lock().unwrap(), vec![vec![link]]);
     }
 
     #[test]

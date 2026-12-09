@@ -1,11 +1,17 @@
 //! Voltrus Tools: industrial protocol tools in one native window.
 
+// Release builds on Windows are GUI programs: no console window beside the
+// app. (`--version` still prints when its output is redirected.)
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod actions;
 mod cli_install;
 mod deep_link;
 mod demo;
 mod feedback;
 mod help_links;
+#[cfg(target_os = "linux")]
+mod linux_desktop;
 mod model;
 // The sold builds' licensing talks to StoreKit, the Keychain and the network: the interaction
 // tests run in source builds.
@@ -29,6 +35,16 @@ use model::{AppModel, Boot};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
+    // `--version`: print it and exit, before any window (install checks).
+    if args.iter().skip(1).any(|arg| arg == "--version") {
+        use std::io::Write as _;
+        let _ = writeln!(
+            std::io::stdout(),
+            "Voltrus Tools {}",
+            env!("CARGO_PKG_VERSION")
+        );
+        return ExitCode::SUCCESS;
+    }
     let demo = match args.iter().position(|arg| arg == "--demo") {
         Some(index) => match args
             .get(index + 1)
@@ -75,6 +91,9 @@ fn main() -> ExitCode {
         if !deep_links.is_empty() {
             deep_link::deliver(deep_links);
         }
+        // The AppImage: in the application list and the link schemes' handler.
+        #[cfg(target_os = "linux")]
+        linux_desktop::register_appimage();
     }
 
     // Demo and licence-preview runs never touch the user's saved workspace.

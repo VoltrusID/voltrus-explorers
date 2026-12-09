@@ -3,14 +3,18 @@
 //! the same shape the Tauri Explorers ask:
 //!
 //! ```text
-//! GET https://dl-voltrus-tools.voltrus.id/update/darwin/<aarch64|x86_64>/<this version>
+//! GET https://dl-voltrus-tools.voltrus.id/update/<target>/<arch>/<this version>
 //! ```
 //!
+//! with `darwin/aarch64` or `darwin/x86_64` (the DMG), `windows/x86_64` or
+//! `windows/aarch64` (the installer) and `linux/x86_64` (the AppImage).
+//!
 //! The worker answers 204 when nothing is newer, or `{"version": "X.Y.Z",
-//! "notes": …, "url": …}` when a newer DMG is out. Voltrus Tools has no
+//! "notes": …, "url": …}` when a newer version is out. Voltrus Tools has no
 //! signed update package, so its feed rows are "notify only": nothing is
-//! downloaded or installed, the app shows a banner that links to
-//! [`DOWNLOAD_URL`] and to the release notes ([`notes_url`]).
+//! downloaded or installed, the app shows a banner that links to this
+//! computer's download ([`download_url`]) and to the release notes
+//! ([`notes_url`]).
 //!
 //! - Nothing but the path is sent: no install id, licence, account or
 //!   device. The worker logs update checks like every other request.
@@ -22,8 +26,9 @@
 //! - Not compiled into the Mac App Store build (`store`): the App Store
 //!   updates the app itself, and App Review guideline 2.4.5 forbids
 //!   pointing to downloads elsewhere. Source builds have the code but never
-//!   check ([`available`]). Windows has no Voltrus Tools feed on the worker
-//!   yet ([`target`] is `None`), so it does not check either.
+//!   check ([`available`]). Other systems than macOS, Windows and Linux on
+//!   x86_64 (and Windows on ARM) have no download, so no feed ([`target`]
+//!   is `None`) and no check.
 
 use std::path::Path;
 use std::time::Duration;
@@ -32,7 +37,8 @@ use serde::{Deserialize, Serialize};
 
 /// The download worker's update feed.
 pub const FEED_URL: &str = "https://dl-voltrus-tools.voltrus.id/update";
-/// Where "Download" goes: the newest DMG, as on voltrus.id.
+/// Where "Download" goes on a Mac: the newest DMG, as on voltrus.id.
+/// Windows and Linux add their `platform` ([`download_url`]).
 pub const DOWNLOAD_URL: &str = "https://dl-voltrus-tools.voltrus.id/latest";
 /// The state file, beside `licence.json`.
 pub const FILE: &str = "update-check.json";
@@ -78,8 +84,8 @@ pub const fn available() -> bool {
     cfg!(feature = "license")
 }
 
-/// The feed's `<target>/<arch>` for this computer, or `None` where the
-/// worker has no Voltrus Tools feed (Windows, Linux).
+/// The feed's `<target>/<arch>` for this computer, or `None` where there is
+/// no Voltrus Tools download to tell about.
 pub fn target() -> Option<&'static str> {
     target_for(std::env::consts::OS, std::env::consts::ARCH)
 }
@@ -88,7 +94,30 @@ pub fn target_for(os: &str, arch: &str) -> Option<&'static str> {
     match (os, arch) {
         ("macos", "aarch64") => Some("darwin/aarch64"),
         ("macos", "x86_64") => Some("darwin/x86_64"),
+        ("windows", "x86_64") => Some("windows/x86_64"),
+        ("windows", "aarch64") => Some("windows/aarch64"),
+        ("linux", "x86_64") => Some("linux/x86_64"),
         _ => None,
+    }
+}
+
+/// Where "Download" goes on this computer: the newest DMG on a Mac, the
+/// newest installer on Windows, the newest AppImage on Linux.
+pub fn download_url() -> String {
+    download_url_for(std::env::consts::OS, std::env::consts::ARCH)
+}
+
+pub fn download_url_for(os: &str, arch: &str) -> String {
+    let platform = match (os, arch) {
+        ("windows", "aarch64") => Some("windows-arm64"),
+        ("windows", _) => Some("windows"),
+        ("linux", "aarch64") => Some("linux-arm64"),
+        ("linux", _) => Some("linux"),
+        _ => None,
+    };
+    match platform {
+        Some(platform) => format!("{DOWNLOAD_URL}?platform={platform}"),
+        None => DOWNLOAD_URL.to_owned(),
     }
 }
 
@@ -277,8 +306,37 @@ mod tests {
             "https://dl-voltrus-tools.voltrus.id/update/darwin/aarch64/1.4.5"
         );
         assert_eq!(target_for("macos", "x86_64"), Some("darwin/x86_64"));
-        assert_eq!(target_for("windows", "x86_64"), None, "no Windows feed yet");
-        assert_eq!(target_for("linux", "x86_64"), None);
+        assert_eq!(target_for("windows", "x86_64"), Some("windows/x86_64"));
+        assert_eq!(target_for("windows", "aarch64"), Some("windows/aarch64"));
+        assert_eq!(target_for("linux", "x86_64"), Some("linux/x86_64"));
+        assert_eq!(
+            target_for("linux", "aarch64"),
+            None,
+            "no ARM Linux download"
+        );
+        assert_eq!(target_for("freebsd", "x86_64"), None);
+        assert_eq!(
+            feed_url(FEED_URL, "windows/x86_64", "1.4.7"),
+            "https://dl-voltrus-tools.voltrus.id/update/windows/x86_64/1.4.7"
+        );
+    }
+
+    #[test]
+    fn download_goes_to_this_systems_file() {
+        assert_eq!(download_url_for("macos", "aarch64"), DOWNLOAD_URL);
+        assert_eq!(download_url_for("macos", "x86_64"), DOWNLOAD_URL);
+        assert_eq!(
+            download_url_for("windows", "x86_64"),
+            "https://dl-voltrus-tools.voltrus.id/latest?platform=windows"
+        );
+        assert_eq!(
+            download_url_for("windows", "aarch64"),
+            "https://dl-voltrus-tools.voltrus.id/latest?platform=windows-arm64"
+        );
+        assert_eq!(
+            download_url_for("linux", "x86_64"),
+            "https://dl-voltrus-tools.voltrus.id/latest?platform=linux"
+        );
     }
 
     #[test]
