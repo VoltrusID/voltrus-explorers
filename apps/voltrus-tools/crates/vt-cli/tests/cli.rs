@@ -268,7 +268,11 @@ fn the_demo_shows_live_points_and_stops_cleanly() {
     assert_eq!(rows.len(), 9, "{last}");
     for row in rows {
         if row["quality"] != "Good" {
-            panic!("DIAG {row}\nSTDOUT\n{}\nSTDERR\n{}", stdout(&output), stderr(&output));
+            panic!(
+                "DIAG {row}\nSTDOUT\n{}\nSTDERR\n{}",
+                stdout(&output),
+                stderr(&output)
+            );
         }
         assert!(row["device"].as_str().unwrap().starts_with("Demo · "));
     }
