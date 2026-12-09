@@ -240,6 +240,7 @@ fn simulator_templates_are_listed() {
 /// makes its OPC UA certificates first), and it stops with the watch list saved as a report.
 #[test]
 fn the_demo_shows_live_points_and_stops_cleanly() {
+    let _demo = demo_lock();
     let home = tempfile::tempdir().unwrap();
     let report = home.path().join("demo.csv");
     let output = common::voltrus(
@@ -275,4 +276,143 @@ fn the_demo_shows_live_points_and_stops_cleanly() {
     let csv = fs::read_to_string(&report).unwrap();
     assert!(csv.starts_with("device,endpoint,protocol,point,address,"));
     assert!(csv.contains("Demo · Line 3 PLC (Modbus),127.0.0.1:"));
+}
+
+/// `voltrus demo` runs one at a time: each picks free loopback ports, and two picking at once
+/// could pick the same.
+fn demo_lock() -> std::sync::MutexGuard<'static, ()> {
+    static DEMO: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    DEMO.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// A home whose demo ran once: a fresh home makes its OPC UA certificates first, which can take
+/// longer than a timed run's stale threshold.
+fn warm_home() -> tempfile::TempDir {
+    let home = tempfile::tempdir().expect("a temporary home");
+    let output = common::voltrus(
+        home.path(),
+        &[
+            "demo",
+            "--no-fault",
+            "--until-live",
+            "--seconds",
+            "120",
+            "-o",
+            "ndjson",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    home
+}
+
+/// The last watch list `voltrus demo -o ndjson` printed.
+fn last_watch_list(output: &std::process::Output) -> Value {
+    stdout(output)
+        .lines()
+        .rfind(|line| line.starts_with('{'))
+        .map(|line| serde_json::from_str(line).expect("JSON"))
+        .expect("a watch list")
+}
+
+/// `voltrus demo --fault-after`: the scripted fault fires on time, the MQTT gateway's topic goes
+/// quiet and only its row turns stale; every other row stays good. Both the watch list and
+/// stderr say it is scripted.
+#[test]
+fn the_demo_fault_stales_only_the_gateway_row() {
+    let _demo = demo_lock();
+    let home = warm_home();
+    let output = common::voltrus(
+        home.path(),
+        &[
+            "demo",
+            "--fault-after",
+            "4",
+            "--stale",
+            "3",
+            "--seconds",
+            "12",
+            "--refresh",
+            "500",
+            "-o",
+            "ndjson",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("voltrus: Scripted fault: the MQTT gateway stopped at "),
+        "{}",
+        stderr(&output)
+    );
+    let last = last_watch_list(&output);
+    let fault = last["fault"].as_str().unwrap();
+    assert!(
+        fault.starts_with("Scripted fault: the MQTT gateway stopped at "),
+        "{fault}"
+    );
+    assert!(fault.contains("line3/gateway/ac_power"), "{fault}");
+    let rows = last["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 9, "{last}");
+    for row in rows {
+        let quality = row["quality"].as_str().unwrap();
+        if row["point"].as_str().unwrap().ends_with("/ac_power") {
+            assert!(quality.starts_with("Stale since "), "{row}");
+            assert!(quality.ends_with(" UTC"), "{row}");
+        } else {
+            assert_eq!(quality, "Good", "{row}");
+        }
+    }
+}
+
+/// `voltrus demo --no-fault` keeps every row live past when the fault would fire, and says so at
+/// the start; the default run says when the gateway will stop. `--no-fault` with
+/// `--fault-after` is a usage error.
+#[test]
+fn the_demo_runs_without_its_fault() {
+    let _demo = demo_lock();
+    let home = warm_home();
+    let output = common::voltrus(
+        home.path(),
+        &[
+            "demo",
+            "--no-fault",
+            "--stale",
+            "3",
+            "--seconds",
+            "9",
+            "-o",
+            "ndjson",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let last = last_watch_list(&output);
+    assert!(last["fault"].is_null(), "{last}");
+    let rows = last["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 9, "{last}");
+    for row in rows {
+        assert_eq!(row["quality"], "Good", "{row}");
+    }
+
+    let output = common::voltrus(
+        home.path(),
+        &["demo", "--seconds", "2", "--no-s7", "-o", "table"],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(
+        text.contains("Scripted fault: the MQTT gateway stops at "),
+        "{text}"
+    );
+    assert!(text.contains("--no-fault runs without it"), "{text}");
+
+    let output = common::voltrus(
+        home.path(),
+        &["demo", "--no-fault", "--fault-after", "5", "--seconds", "1"],
+    );
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("--fault-after"),
+        "{}",
+        stderr(&output)
+    );
 }

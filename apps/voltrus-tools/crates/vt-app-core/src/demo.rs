@@ -51,6 +51,33 @@ const MQTT_WATCH: [&str; 2] = ["/ac_power", "/dc_power"];
 /// The Modbus template the gateway's broker publishes.
 const MQTT_TEMPLATE: &str = "sma-inverter";
 
+/// The scripted fault: this long after the demo starts, the gateway stops
+/// publishing [`FAULT_TOPIC`] while its other topics and the other
+/// protocols keep flowing, so the watch list flags that one row as stale.
+pub const FAULT_AFTER_S: u64 = 60;
+/// The gateway topic the scripted fault silences (a pick, as in
+/// [`picks`]). One of the watched topics, so the watch list shows it.
+pub const FAULT_TOPIC: &str = MQTT_WATCH[0];
+
+/// What the demo says before the scripted fault fires: `at` is the time it
+/// fires, `HH:MM`.
+pub fn fault_label(at: &str) -> String {
+    format!("Scripted fault: the MQTT gateway stops at {at}")
+}
+
+/// What the demo says once the scripted fault fired at `at` (`HH:MM`).
+pub fn fault_fired_label(at: &str) -> String {
+    format!(
+        "Scripted fault: the MQTT gateway stopped at {at} ({MQTT_PREFIX}{FAULT_TOPIC} went quiet)"
+    )
+}
+
+/// Whether `spec` is the demo's gateway broker, the session the scripted
+/// fault mutes a topic of.
+pub fn is_gateway(spec: &SessionSpec) -> bool {
+    matches!(spec, SessionSpec::MqttBroker(broker) if broker.prefix == MQTT_PREFIX)
+}
+
 /// The S7 template the demo plays, and its tags worth watching.
 pub const S7_TEMPLATE: &str = "line";
 const S7_WATCH: [&str; 2] = ["Good count", "Line speed"];
@@ -570,6 +597,24 @@ meter-b,1,Other,holding,0,uint16,,1,
         assert!(picks("/ac_power", "line3/gateway/ac_power"));
         assert!(!picks("ac_power", "line3/gateway/ac_power"));
         assert!(picks("Line 3 count", "Line 3 count"));
+        // The scripted fault silences a watched gateway topic, of the broker.
+        let gateway = tour
+            .devices
+            .iter()
+            .find(|device| device.name == "Demo · Gateway (MQTT)")
+            .unwrap();
+        assert!(gateway.watch.iter().any(|pick| pick == FAULT_TOPIC));
+        let brokers: Vec<&str> = tour
+            .devices
+            .iter()
+            .filter(|device| is_gateway(&device.spec))
+            .map(|device| device.name.as_str())
+            .collect();
+        assert_eq!(brokers, ["Demo · MQTT broker"]);
+        assert_eq!(
+            fault_label("10:42"),
+            "Scripted fault: the MQTT gateway stops at 10:42"
+        );
         assert!(tour.devices.iter().all(|device| on_loopback(&device.spec)));
         let mut elsewhere = tour.devices[3].spec.clone();
         if let SessionSpec::ModbusMaster(spec) = &mut elsewhere {

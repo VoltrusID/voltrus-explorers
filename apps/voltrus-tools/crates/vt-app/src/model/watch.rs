@@ -405,6 +405,7 @@ impl AppModel {
     /// Notice rows that went stale (or fresh) since the last tick.
     pub fn watch_tick(&mut self, cx: &mut Context<Self>) {
         let now = now();
+        self.demo_fault_tick(now, cx);
         let stale: HashSet<WatchId> = self
             .workspace
             .watch

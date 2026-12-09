@@ -81,6 +81,13 @@ pub struct DemoArgs {
     /// When it stops, save the watch list there: .csv for CSV, anything else as an HTML report.
     #[arg(long)]
     pub report: Option<std::path::PathBuf>,
+    /// Seconds after the start when the scripted fault fires: the MQTT gateway stops publishing
+    /// one topic while everything else keeps flowing, so its watch list row goes stale.
+    #[arg(long, value_name = "SECS", default_value_t = vt_app_core::demo::FAULT_AFTER_S)]
+    pub fault_after: u64,
+    /// Run without the scripted fault: every watched point keeps updating.
+    #[arg(long, conflicts_with = "fault_after")]
+    pub no_fault: bool,
 }
 
 /// How many times to read.

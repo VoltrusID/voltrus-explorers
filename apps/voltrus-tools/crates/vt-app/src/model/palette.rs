@@ -108,6 +108,11 @@ pub enum Command {
     TryDemo,
     /// The demo with the person's register-page point list as its PLC.
     TryDemoWithPoints,
+    /// Turn the demo's scripted fault (the MQTT gateway going quiet) on or
+    /// off.
+    DemoFault(bool),
+    /// End the scripted fault: the demo's gateway publishes again.
+    RestoreGateway,
     /// Save the watch list or a session's capture as CSV or an HTML report.
     Export(super::report::Source, super::report::Format),
     /// The network scan sheet.
@@ -323,6 +328,9 @@ pub fn keywords(command: &Command) -> &'static str {
             "try demo tour sample simulator start getting started point list csv register page"
         }
         Command::Export(..) => "export save report csv html pdf print capture diagnostic",
+        Command::DemoFault(_) | Command::RestoreGateway => {
+            "demo scripted fault gateway mqtt stale quiet stop restore resume off on"
+        }
         Command::Watch(..) | Command::ToggleWatchList => {
             "watch list pin monitor stale compare side by side"
         }
@@ -363,7 +371,7 @@ pub fn section(command: &Command) -> Section {
     match command {
         Open(_) | Toggle(_) | Edit(_) => Section::Connections,
         Dnp3(..) | SerialMacro(..) | ReadS7Plc(_) | NatsRequest | NatsJetStream | Watch(..)
-        | Export(..) => Section::Actions,
+        | Export(..) | DemoFault(_) | RestoreGateway => Section::Actions,
         SplitRight | SplitDown | ClosePane | ToggleSidebar | ToggleInspector | ToggleWatchList
         | View(_) | ChooseTheme | About | ReportProblem | ShowPro | Quit | Settings | NewTab
         | OpenForum => Section::View,
@@ -799,6 +807,7 @@ fn commands(model: &AppModel) -> Vec<Entry> {
     entries.extend(super::can::palette_entries());
     entries.extend(super::cfx::palette_entries(model));
     entries.extend(super::watch::palette_entries(model));
+    entries.extend(super::tour::palette_entries(model));
     entries.extend(super::report::palette_entries(model));
     entries
 }

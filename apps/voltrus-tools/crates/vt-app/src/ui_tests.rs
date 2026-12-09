@@ -108,6 +108,23 @@ fn pane_of(model: &Entity<AppModel>, connection: ConnectionId, cx: &VisualTestCo
     })
 }
 
+/// "Try demo" tests one at a time, on ports above the ones other tests take: each picks free
+/// loopback ports, and one replacing its PLC could free a port another's client reads.
+fn demo_lock() -> std::sync::MutexGuard<'static, ()> {
+    static DEMO: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let guard = DEMO
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // The other tests' simulators take the first free ports of the same ranges meanwhile.
+    crate::model::tour::TEST_PORTS_TAKEN.with(|ports| {
+        *ports.borrow_mut() = [5020..5060, 4840..4880, 1883..1923, 1102..1142]
+            .into_iter()
+            .flatten()
+            .collect();
+    });
+    guard
+}
+
 /// Runs the app until `done`, letting the engine (real threads, real time) answer meanwhile.
 fn wait(
     cx: &mut VisualTestContext,
@@ -2066,6 +2083,7 @@ fn the_watch_list_and_a_capture_export_to_csv_and_html(cx: &mut TestAppContext) 
 #[gpui::test]
 fn try_demo_runs_in_community_and_fills_the_watch_list(cx: &mut TestAppContext) {
     use crate::views::watch::{Status, rows};
+    let _demo = demo_lock();
 
     let (model, cx) = open(cx);
     community(&model, cx);
@@ -2347,4 +2365,185 @@ fn a_loopback_scan_lists_the_simulators_and_a_row_fills_in_the_editor(cx: &mut T
         let added = model.workspace.connections.last().expect("added");
         assert!(matches!(added.spec, SessionSpec::S7Client(_)));
     });
+}
+
+/// The rows of the demo's watch list that are the scripted fault's gateway topic, and the rest.
+fn fault_rows(
+    model: &Entity<AppModel>,
+    cx: &mut VisualTestContext,
+) -> (Vec<crate::views::watch::Row>, Vec<crate::views::watch::Row>) {
+    use vt_app_core::demo::{FAULT_TOPIC, picks};
+    model.read_with(cx, |model, _| {
+        crate::views::watch::rows(model, crate::model::watch::now())
+            .into_iter()
+            .partition(|row| picks(FAULT_TOPIC, &row.name))
+    })
+}
+
+/// "Try demo"'s scripted fault: its banner says when the MQTT gateway stops; when it fires, the
+/// gateway's topic goes quiet and only its watch list row turns "Stale since HH:MM" while every
+/// other row (the gateway's other topic, Modbus, OPC UA, S7) stays Good. "Restore gateway" makes
+/// it publish again.
+#[gpui::test]
+fn the_demo_fault_stales_only_the_gateway_row_and_says_it_is_scripted(cx: &mut TestAppContext) {
+    use crate::model::tour::Fault;
+    use crate::views::watch::Status;
+    let _demo = demo_lock();
+
+    let (model, cx) = open(cx);
+    community(&model, cx);
+    model.update(cx, |model, cx| {
+        model.demo_fault.after_ms = 2_000;
+        model.set_stale_after(5, cx);
+    });
+    click(cx, "welcome-try-demo".into());
+    wait(cx, "every picked point is watched and live", |cx| {
+        let (gateway, others) = fault_rows(&model, cx);
+        gateway.len() == 1
+            && others.len() == 8
+            && gateway
+                .iter()
+                .chain(&others)
+                .all(|row| row.status == Status::Live)
+    });
+    // Before it fires, the banner says when it will.
+    let armed = model.read_with(cx, |model, _| model.demo_fault_label());
+    let armed = armed.expect("the banner shows");
+    assert!(
+        armed.starts_with("Scripted fault: the MQTT gateway stops at "),
+        "{armed}"
+    );
+    bounds(cx, "watch-demo-fault".into());
+
+    // The watch list's ticker fires it once its time comes.
+    wait(cx, "the scripted fault fires", |cx| {
+        model.update(cx, |model, cx| model.watch_tick(cx));
+        model.read_with(cx, |model, _| {
+            matches!(model.demo_fault.state, Fault::Fired { .. })
+        })
+    });
+    wait(cx, "the gateway's row goes stale", |cx| {
+        let (gateway, others) = fault_rows(&model, cx);
+        for row in &others {
+            assert_eq!(
+                row.status,
+                Status::Live,
+                "{} {} stays live",
+                row.device,
+                row.name
+            );
+        }
+        matches!(gateway[0].status, Status::Stale(_))
+    });
+    let (gateway, others) = fault_rows(&model, cx);
+    let stale = gateway[0].status_text();
+    assert!(stale.starts_with("Stale since "), "{stale}");
+    assert_eq!(gateway[0].device, "Demo · Gateway (MQTT)");
+    assert!(
+        others
+            .iter()
+            .any(|row| row.device == "Demo · Gateway (MQTT)" && row.status == Status::Live),
+        "the gateway's other topic keeps flowing"
+    );
+    let fired = model
+        .read_with(cx, |model, _| model.demo_fault_label())
+        .expect("the banner stays");
+    assert!(
+        fired.starts_with("Scripted fault: the MQTT gateway stopped at "),
+        "{fired}"
+    );
+    // The row went stale at its last message, up to a publish before the banner's time.
+    let at = model.read_with(cx, |model, _| match model.demo_fault.state {
+        Fault::Fired { at_ms, .. } => at_ms,
+        state => panic!("{state:?}"),
+    });
+    let minutes = [at, at - 2_000].map(|at| crate::views::watch::local_time(at, false));
+    assert!(fired.contains(&minutes[0]), "{fired}");
+    assert!(
+        minutes
+            .iter()
+            .any(|minute| stale.ends_with(minute.as_str())),
+        "{fired} / {stale}"
+    );
+    bounds(cx, "watch-demo-fault".into());
+
+    // "Restore gateway": the topic flows again and the banner goes.
+    click(cx, "watch-demo-fault-restore".into());
+    wait(cx, "the gateway's row is live again", |cx| {
+        fault_rows(&model, cx).0[0].status == Status::Live
+    });
+    assert_eq!(
+        model.read_with(cx, |model, _| model.demo_fault_label()),
+        None
+    );
+}
+
+/// The scripted fault's off switch: "Turn off fault" in the banner (or ⌘K ▸ Turn off the demo's
+/// scripted fault) keeps every row live past the fault's time, is saved, and holds when the
+/// demo starts again; ⌘K turns it back on.
+#[gpui::test]
+fn the_demo_without_its_fault_keeps_every_row_live(cx: &mut TestAppContext) {
+    use crate::model::palette::{self, Command, Mode};
+    use crate::model::tour::Fault;
+    use crate::views::watch::Status;
+
+    let _demo = demo_lock();
+    let (model, cx) = open(cx);
+    community(&model, cx);
+    model.update(cx, |model, cx| {
+        model.demo_fault.after_ms = 1_000;
+        model.set_stale_after(5, cx);
+    });
+    click(cx, "welcome-try-demo".into());
+    wait(cx, "the demo's points are live", |cx| {
+        let (gateway, others) = fault_rows(&model, cx);
+        gateway.len() == 1
+            && gateway
+                .iter()
+                .chain(&others)
+                .all(|row| row.status == Status::Live)
+    });
+    click(cx, "watch-demo-fault-off".into());
+    model.read_with(cx, |model, _| {
+        assert!(model.workspace.demo_no_fault);
+        assert_eq!(model.demo_fault.state, Fault::Idle);
+        assert_eq!(model.demo_fault_label(), None);
+    });
+    // Past the fault's time and the stale threshold, nothing went quiet.
+    let until = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < until {
+        model.update(cx, |model, cx| model.watch_tick(cx));
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let (gateway, others) = fault_rows(&model, cx);
+    for row in gateway.iter().chain(&others) {
+        assert_eq!(row.status, Status::Live, "{} {}", row.device, row.name);
+    }
+    // Starting the demo again keeps it off.
+    model.update(cx, |model, cx| model.try_demo(None, cx));
+    assert_eq!(
+        model.read_with(cx, |model, _| model.demo_fault.state),
+        Fault::Idle
+    );
+
+    // ⌘K turns it back on: armed again, with its banner.
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| {
+            let command = palette::entries(model, Mode::Commands, "scripted fault")
+                .iter()
+                .map(|entry| entry.command.clone())
+                .find(|command| matches!(command, Command::DemoFault(_)))
+                .expect("the palette offers the fault");
+            assert_eq!(command, Command::DemoFault(true));
+            model.run(command, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    model.read_with(cx, |model, _| {
+        assert!(!model.workspace.demo_no_fault);
+        assert!(matches!(model.demo_fault.state, Fault::Armed { .. }));
+        assert!(model.demo_fault_label().is_some());
+    });
+    bounds(cx, "watch-demo-fault".into());
 }

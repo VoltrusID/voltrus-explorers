@@ -47,6 +47,8 @@ pub struct Demo {
     sessions: Vec<Session>,
     rows: Vec<Watched>,
     stale_ms: u64,
+    /// What the scripted fault says now, if the demo runs one.
+    fault: Option<String>,
 }
 
 impl Demo {
@@ -80,7 +82,22 @@ impl Demo {
             sessions,
             rows,
             stale_ms,
+            fault: None,
         }
+    }
+
+    /// The gateway broker's session and the point the scripted fault
+    /// silences, once the broker lists its topics.
+    fn fault_target(&self) -> Option<(SessionId, u32)> {
+        let session = self
+            .sessions
+            .iter()
+            .find(|session| demo::is_gateway(&session.spec))?;
+        let point = session
+            .points
+            .iter()
+            .find(|point| demo::picks(demo::FAULT_TOPIC, &point.name))?;
+        Some((session.id, point.id))
     }
 
     fn take(&mut self, event: Event) {
@@ -231,7 +248,10 @@ impl Demo {
             .collect();
         Report {
             title: "Voltrus Tools demo: watch list".into(),
-            subtitle: "Simulators on 127.0.0.1 started by voltrus demo".into(),
+            subtitle: match &self.fault {
+                Some(fault) => format!("Simulators on 127.0.0.1 started by voltrus demo. {fault}."),
+                None => "Simulators on 127.0.0.1 started by voltrus demo".into(),
+            },
             generated_ms: now,
             utc_offset_s: 0,
             generator: concat!("voltrus ", env!("CARGO_PKG_VERSION")).into(),
@@ -297,6 +317,13 @@ pub async fn run(args: DemoArgs, cx: &Context) -> Result<(), Failure> {
     }
     let stale_ms = args.stale.clamp(1, 86_400) * 1000;
     let mut demo = Demo::new(&tour, &ids, started, stale_ms);
+    // The scripted fault: when the gateway stops publishing one topic.
+    let mut fault_at = (!args.no_fault)
+        .then(|| Instant::now() + Duration::from_secs(args.fault_after.min(86_400)));
+    if !args.no_fault {
+        let at = started + args.fault_after.min(86_400) * 1000;
+        demo.fault = Some(demo::fault_label(&utc_minute(at)));
+    }
     let format = cx.format;
     let tty = io::stdout().is_terminal();
     {
@@ -322,6 +349,18 @@ pub async fn run(args: DemoArgs, cx: &Context) -> Result<(), Failure> {
             for warning in &tour.warnings {
                 writeln!(out, "  note: {warning}")?;
             }
+            match &demo.fault {
+                Some(fault) => writeln!(
+                    out,
+                    "{fault} ({}{} goes quiet; --no-fault runs without it).",
+                    demo::MQTT_PREFIX,
+                    demo::FAULT_TOPIC
+                )?,
+                None => writeln!(
+                    out,
+                    "No scripted fault: every watched point keeps updating."
+                )?,
+            }
             writeln!(out, "Ctrl-C to stop.")?;
         }
         out.flush()?;
@@ -342,7 +381,32 @@ pub async fn run(args: DemoArgs, cx: &Context) -> Result<(), Failure> {
                 None => std::future::pending().await,
             }
         };
+        let until_fault = async {
+            match fault_at {
+                Some(at) => tokio::time::sleep_until(at).await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
+            () = until_fault => {
+                match demo.fault_target() {
+                    Some((session, point)) => {
+                        driver.send(vt_protocol::Command::Mute { session, point, muted: true });
+                        fault_at = None;
+                        let label = demo::fault_fired_label(&utc_minute(now_ms()));
+                        if format == Format::Table && !tty {
+                            let mut out = io::stdout().lock();
+                            writeln!(out, "{label}")?;
+                            out.flush()?;
+                        } else if format != Format::Table {
+                            eprintln!("voltrus: {label}");
+                        }
+                        demo.fault = Some(label);
+                    }
+                    // The broker hasn't listed its topics yet.
+                    None => fault_at = Some(Instant::now() + Duration::from_millis(250)),
+                }
+            }
             event = driver.next_any() => match event {
                 Some(event) => {
                     demo.take(event);
@@ -379,6 +443,12 @@ pub async fn run(args: DemoArgs, cx: &Context) -> Result<(), Failure> {
         eprintln!("voltrus: {failure}");
     }
     Ok(())
+}
+
+/// `HH:MM UTC` of a Unix-epoch millisecond time, as the watch list's
+/// "Stale since" says it.
+fn utc_minute(at_ms: u64) -> String {
+    format!("{} UTC", &rfc3339(at_ms)[11..16])
 }
 
 fn write_report(demo: &Demo, path: &PathBuf) -> Result<(), Failure> {
@@ -419,6 +489,9 @@ fn print(demo: &Demo, format: Format, redraw: bool, printed_header: &mut bool) -
                 writeln!(out)?;
             }
             writeln!(out, "Watch list at {} UTC", &rfc3339(now)[11..19])?;
+            if let Some(fault) = &demo.fault {
+                writeln!(out, "{fault}")?;
+            }
             table(&mut out, &HEADER, &rows)?;
         }
         Format::Json | Format::Ndjson => {
@@ -431,7 +504,11 @@ fn print(demo: &Demo, format: Format, redraw: bool, printed_header: &mut bool) -
                     })
                 })
                 .collect();
-            writeln!(out, "{}", json!({"at": rfc3339(now), "rows": rows}))?;
+            writeln!(
+                out,
+                "{}",
+                json!({"at": rfc3339(now), "fault": demo.fault, "rows": rows})
+            )?;
         }
         Format::Csv => {
             if !*printed_header {

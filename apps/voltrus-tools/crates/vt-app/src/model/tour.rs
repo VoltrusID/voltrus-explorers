@@ -5,9 +5,18 @@ use gpui::{Context, PathPromptOptions};
 use vt_app_core::ConnectionId;
 use vt_app_core::demo::{self, Ports};
 use vt_engine::templates;
-use vt_protocol::{Role, S7ServerSpec, SessionSpec};
+use vt_protocol::{Command as EngineCommand, Role, S7ServerSpec, SessionId, SessionSpec};
 
-use super::AppModel;
+use super::{AppModel, watch};
+use crate::views::watch::local_time;
+
+#[cfg(test)]
+thread_local! {
+    /// Ports "Try demo" leaves alone in tests: the demo tests keep off the
+    /// low ports the other tests' simulators take at the same time.
+    pub static TEST_PORTS_TAKEN: std::cell::RefCell<Vec<u16>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
 
 impl AppModel {
     /// Connections "Try demo" saved, simulators first.
@@ -55,6 +64,8 @@ impl AppModel {
                 _ => None,
             })
             .collect();
+        #[cfg(test)]
+        let taken = [taken, TEST_PORTS_TAKEN.with(|ports| ports.borrow().clone())].concat();
         let ports = match Ports::free(&taken) {
             Ok(ports) => ports,
             Err(error) => {
@@ -144,6 +155,7 @@ impl AppModel {
             self.workspace.open(first);
         }
         self.workspace.ui.watch_open = true;
+        self.arm_demo_fault();
         self.start_watch_ticker(cx);
         self.save(cx);
         cx.notify();
@@ -180,4 +192,222 @@ impl AppModel {
         })
         .detach();
     }
+}
+
+/// Where "Try demo"'s scripted fault stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Fault {
+    /// Off, or no demo started.
+    #[default]
+    Idle,
+    /// Fires at this time (ms since the Unix epoch).
+    Armed { at_ms: u64 },
+    /// Fired at `at_ms`: the gateway broker's session no longer publishes
+    /// `point`.
+    Fired {
+        at_ms: u64,
+        connection: ConnectionId,
+        session: SessionId,
+        point: u32,
+    },
+}
+
+/// The scripted fault and how long after the demo starts it fires.
+#[derive(Debug, Clone, Copy)]
+pub struct FaultModel {
+    pub state: Fault,
+    /// Milliseconds after the demo starts ([`demo::FAULT_AFTER_S`]; tests
+    /// shorten it).
+    pub after_ms: u64,
+}
+
+impl Default for FaultModel {
+    fn default() -> Self {
+        Self {
+            state: Fault::Idle,
+            after_ms: demo::FAULT_AFTER_S * 1000,
+        }
+    }
+}
+
+impl AppModel {
+    /// The demo's gateway broker connection, if "Try demo" saved one.
+    fn demo_gateway(&self) -> Option<ConnectionId> {
+        self.workspace
+            .connections
+            .iter()
+            .find(|connection| connection.demo && demo::is_gateway(&connection.spec))
+            .map(|connection| connection.id)
+    }
+
+    /// Arm the scripted fault for a demo (re)started now, unless it is off
+    /// or the gateway is already quiet.
+    fn arm_demo_fault(&mut self) {
+        if self.workspace.demo_no_fault || self.demo_gateway().is_none() {
+            self.demo_fault.state = Fault::Idle;
+            return;
+        }
+        match self.demo_fault.state {
+            Fault::Fired {
+                connection,
+                session,
+                ..
+            } if self
+                .live
+                .get(&connection)
+                .is_some_and(|live| live.session == Some(session)) => {}
+            Fault::Armed { .. } => {}
+            _ => {
+                self.demo_fault.state = Fault::Armed {
+                    at_ms: watch::now() + self.demo_fault.after_ms,
+                };
+            }
+        }
+    }
+
+    /// Fire the scripted fault once its time came: the gateway broker stops
+    /// publishing [`demo::FAULT_TOPIC`]. Called by the watch list's ticker.
+    pub(super) fn demo_fault_tick(&mut self, now_ms: u64, cx: &mut Context<Self>) {
+        let Fault::Armed { at_ms } = self.demo_fault.state else {
+            return;
+        };
+        if now_ms < at_ms {
+            return;
+        }
+        // The broker must be running and list its topics; until then the
+        // fault waits.
+        let Some(connection) = self.demo_gateway() else {
+            self.demo_fault.state = Fault::Idle;
+            return;
+        };
+        let Some((session, point)) = self.live.get(&connection).and_then(|live| {
+            let session = live.session?;
+            let point = live
+                .points
+                .iter()
+                .find(|point| demo::picks(demo::FAULT_TOPIC, &point.name))?;
+            Some((session, point.id))
+        }) else {
+            return;
+        };
+        self.engine.send(EngineCommand::Mute {
+            session,
+            point,
+            muted: true,
+        });
+        self.demo_fault.state = Fault::Fired {
+            at_ms: now_ms,
+            connection,
+            session,
+            point,
+        };
+        cx.notify();
+    }
+
+    /// The label the demo shows for its scripted fault while the gateway
+    /// runs: when it stops, or that it stopped. `None` when there is none.
+    pub fn demo_fault_label(&self) -> Option<String> {
+        let running = self
+            .demo_gateway()
+            .is_some_and(|gateway| self.is_running(gateway));
+        match self.demo_fault.state {
+            Fault::Idle => None,
+            _ if !running => None,
+            Fault::Armed { at_ms } => Some(demo::fault_label(&local_time(at_ms, false))),
+            Fault::Fired { at_ms, .. } => Some(demo::fault_fired_label(&local_time(at_ms, false))),
+        }
+    }
+
+    /// "Restore gateway": the broker publishes the quiet topic again. The
+    /// fault stays off until the demo starts again.
+    pub fn restore_demo_gateway(&mut self, cx: &mut Context<Self>) {
+        if let Fault::Fired {
+            connection,
+            session,
+            point,
+            ..
+        } = self.demo_fault.state
+            && self
+                .live
+                .get(&connection)
+                .is_some_and(|live| live.session == Some(session))
+        {
+            self.engine.send(EngineCommand::Mute {
+                session,
+                point,
+                muted: false,
+            });
+        }
+        self.demo_fault.state = Fault::Idle;
+        cx.notify();
+    }
+
+    /// Turn the demo's scripted fault on (it fires [`demo::FAULT_AFTER_S`]
+    /// from now while the demo runs) or off (the gateway publishes again).
+    /// Saved with the workspace.
+    pub fn set_demo_fault(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.workspace.demo_no_fault = !on;
+        if on {
+            let running = self
+                .demo_gateway()
+                .is_some_and(|gateway| self.is_running(gateway));
+            if running {
+                self.arm_demo_fault();
+                self.start_watch_ticker(cx);
+            }
+        } else {
+            self.restore_demo_gateway(cx);
+        }
+        self.save(cx);
+        cx.notify();
+    }
+}
+
+/// The palette's scripted fault commands while the demo runs.
+pub fn palette_entries(model: &AppModel) -> Vec<super::palette::Entry> {
+    use super::palette::{Command, Entry};
+    use vt_ui::Icon;
+    let running = model
+        .demo_gateway()
+        .is_some_and(|gateway| model.is_running(gateway));
+    if !running {
+        return Vec::new();
+    }
+    let mut entries = Vec::new();
+    if matches!(model.demo_fault.state, Fault::Fired { .. }) {
+        entries.push(Entry {
+            title: "Restore the demo's MQTT gateway".into(),
+            detail: format!(
+                "Publish {}{} again: ends the scripted fault",
+                demo::MQTT_PREFIX,
+                demo::FAULT_TOPIC
+            )
+            .into(),
+            icon: Icon::Play,
+            command: Command::RestoreGateway,
+        });
+    }
+    let on = !model.workspace.demo_no_fault;
+    entries.push(Entry {
+        title: if on {
+            "Turn off the demo's scripted fault"
+        } else {
+            "Turn on the demo's scripted fault"
+        }
+        .into(),
+        detail: if on {
+            "Every demo point keeps updating; the MQTT gateway never stops".into()
+        } else {
+            format!(
+                "The MQTT gateway stops publishing {}{} {} s after the demo starts",
+                demo::MQTT_PREFIX,
+                demo::FAULT_TOPIC,
+                demo::FAULT_AFTER_S
+            )
+            .into()
+        },
+        icon: Icon::Zap,
+        command: Command::DemoFault(!on),
+    });
+    entries
 }

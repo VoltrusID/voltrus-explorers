@@ -172,7 +172,7 @@ pub fn effect_of(command: &Command, simulator: &dyn Fn(SessionId) -> bool) -> Ef
     match command {
         Command::Open { spec, .. } => open_effect(spec),
         Command::Close { .. } | Command::Shutdown => Effect::Local,
-        Command::Lock { .. } => Effect::Local,
+        Command::Lock { .. } | Command::Mute { .. } => Effect::Local,
         Command::ListSerialPorts { .. } | Command::ListCanAdapters { .. } => Effect::Local,
         Command::Write { session, .. }
         | Command::Relinquish { session, .. }
@@ -379,6 +379,7 @@ pub fn session_of(command: &Command) -> Option<SessionId> {
         | Command::Close { session }
         | Command::Write { session, .. }
         | Command::Lock { session, .. }
+        | Command::Mute { session, .. }
         | Command::Publish { session, .. }
         | Command::Relinquish { session, .. }
         | Command::DiscoverBacnet { session, .. }

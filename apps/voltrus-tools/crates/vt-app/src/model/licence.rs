@@ -110,6 +110,7 @@ fn session_of(command: &EngineCommand) -> Option<SessionId> {
         | EngineCommand::Close { session }
         | EngineCommand::Write { session, .. }
         | EngineCommand::Lock { session, .. }
+        | EngineCommand::Mute { session, .. }
         | EngineCommand::Publish { session, .. }
         | EngineCommand::Relinquish { session, .. }
         | EngineCommand::DiscoverBacnet { session, .. }

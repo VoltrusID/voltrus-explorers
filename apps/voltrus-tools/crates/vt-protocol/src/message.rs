@@ -44,6 +44,14 @@ pub enum Command {
         point: u32,
         locked: bool,
     },
+    /// Simulators that publish (the MQTT broker's device): stop sending
+    /// point `point`, as a device whose gateway went quiet does, or send it
+    /// again. The demo's scripted fault.
+    Mute {
+        session: SessionId,
+        point: u32,
+        muted: bool,
+    },
     /// Message protocols (MQTT): publish `payload` to `topic`. Clients send it
     /// to their broker; a broker simulator delivers it as if a client had.
     Publish {

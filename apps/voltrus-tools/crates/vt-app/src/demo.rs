@@ -195,6 +195,9 @@ pub enum Scenario {
     Watch,
     /// "Try demo": the demo line and its watch list.
     TryDemo,
+    /// "Try demo" a few seconds after its scripted fault fired: the MQTT
+    /// gateway's row stale, the banner saying it is scripted.
+    TryDemoFault,
     /// The smallest window (960 × 600) with the toast for a connection whose
     /// name is too long for it: the name shortened in the middle, the text
     /// wrapped inside the toast, and its Connect button.
@@ -322,6 +325,7 @@ impl Scenario {
         "watch",
         "try-demo",
         "network-scan",
+        "try-demo-fault",
     ];
 
     /// The window size the scenario is captured at, when not the usual
@@ -336,6 +340,7 @@ impl Scenario {
             "points" => Self::Points,
             "watch" => Self::Watch,
             "try-demo" => Self::TryDemo,
+            "try-demo-fault" => Self::TryDemoFault,
             "trend" => Self::Trend,
             "traffic" => Self::Traffic,
             "simulator" => Self::Simulator,
@@ -728,6 +733,14 @@ pub fn apply(
         Scenario::TryDemo => {
             model.workspace.ui.inspector_open = false;
             model.workspace.ui.watch_height = 300.0;
+            model.try_demo(None, cx);
+        }
+        Scenario::TryDemoFault => {
+            model.workspace.ui.inspector_open = false;
+            model.workspace.ui.watch_height = 330.0;
+            model.workspace.watch.stale_after_s = 10;
+            model.workspace.demo_no_fault = false;
+            model.demo_fault.after_ms = 3_000;
             model.try_demo(None, cx);
         }
         Scenario::Palette => {
