@@ -98,11 +98,23 @@ impl Ports {
     /// Free loopback ports, each the first free one of its range (the
     /// protocol's usual test ports), skipping `taken`.
     pub fn free(taken: &[u16]) -> Result<Self, String> {
+        Self::free_from(taken, 0)
+    }
+
+    /// [`free`](Self::free), with each range searched from `offset` ports
+    /// past its start (wrapping round). Demos started together all find the
+    /// same first free ports; ones that lost that race search again from
+    /// different offsets so they do not pick the same next ports.
+    pub fn free_from(taken: &[u16], offset: u16) -> Result<Self, String> {
         let mut used: Vec<u16> = taken.to_vec();
         let mut pick = |range: std::ops::Range<u16>, what: &str| {
             let (first, last) = (range.start, range.end - 1);
+            let skip = usize::from(offset) % range.len();
             let port = range
                 .clone()
+                .cycle()
+                .skip(skip)
+                .take(range.len())
                 .find(|port| !used.contains(port) && TcpListener::bind((HOST, *port)).is_ok())
                 .ok_or_else(|| format!("No free port between {first} and {last} for the {what}"))?;
             used.push(port);
@@ -635,5 +647,15 @@ meter-b,1,Other,holding,0,uint16,,1,
         for port in all {
             assert!(TcpListener::bind((HOST, port)).is_ok());
         }
+    }
+
+    #[test]
+    fn an_offset_search_starts_past_the_first_ports_and_wraps() {
+        let ports = Ports::free_from(&[], 40).unwrap();
+        assert!((5060..5100).contains(&ports.modbus), "{ports:?}");
+        assert!((4880..4940).contains(&ports.opcua), "{ports:?}");
+        // The Modbus search starts at its range's last port, taken, so wraps to the start.
+        let ports = Ports::free_from(&[5099], 79).unwrap();
+        assert!((5020..5099).contains(&ports.modbus), "{ports:?}");
     }
 }

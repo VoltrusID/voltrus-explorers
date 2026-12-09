@@ -210,6 +210,14 @@ impl Demo {
             return format!("Stale since {} UTC", &rfc3339(since)[11..16]);
         }
         match (row.track.seen(), row.track.good) {
+            (false, _)
+                if matches!(
+                    self.sessions[row.session].state,
+                    SessionState::Connecting | SessionState::Reconnecting { .. }
+                ) =>
+            {
+                "Connecting…".into()
+            }
             (false, _) => "Waiting".into(),
             (true, true) => "Good".into(),
             (true, false) => "Bad".into(),
@@ -280,16 +288,17 @@ impl Demo {
     }
 }
 
-/// The demo's sessions for `args`: the tour on free ports, with the S7 pair
-/// from the engine's template.
-pub fn plan(args: &DemoArgs) -> Result<Tour, Failure> {
+/// The demo's sessions for `args`: the tour on free ports (none of
+/// `taken`, each range searched from `offset`: see [`Ports::free_from`]),
+/// with the S7 pair from the engine's template.
+pub fn plan(args: &DemoArgs, taken: &[u16], offset: u16) -> Result<Tour, Failure> {
     let csv = match &args.points {
         Some(path) => Some(std::fs::read_to_string(path).map_err(|error| {
             Failure::usage(format!("Could not read {}: {error}", path.display()))
         })?),
         None => None,
     };
-    let ports = Ports::free(&[]).map_err(Failure::device)?;
+    let ports = Ports::free_from(taken, offset).map_err(Failure::device)?;
     let s7 = if args.no_s7 {
         None
     } else {
@@ -306,17 +315,133 @@ pub fn plan(args: &DemoArgs) -> Result<Tour, Failure> {
     demo::tour(ports, csv.as_deref(), s7).map_err(Failure::usage)
 }
 
-pub async fn run(args: DemoArgs, cx: &Context) -> Result<(), Failure> {
-    let tour = plan(&args)?;
-    let mut driver = Driver::start().map_err(Failure::device)?;
-    let started = now_ms();
-    let mut ids = Vec::new();
-    for device in &tour.devices {
-        // Simulators first: their clients find them listening.
-        ids.push(driver.open(device.spec.clone()));
+/// How many times the demo picks new ports when another program took one of
+/// its simulators' ports between the pick and the simulator's bind.
+const PLAN_TRIES: usize = 5;
+/// Longest the clients wait for their simulators to listen (a new OPC UA
+/// server makes its keys first, seconds in a debug build).
+const LISTEN_WAIT: Duration = Duration::from_secs(120);
+
+/// The started demo: its tour, a session id per device, and what the
+/// simulators said while the clients waited for them.
+struct Started {
+    tour: Tour,
+    ids: Vec<SessionId>,
+    said: Vec<Event>,
+}
+
+/// Start the demo's simulators, then its clients once every simulator
+/// listens (or `until`): a client that reaches its server before the server
+/// answers waits out its connect timeout before it tries again. A port
+/// another program took between the pick and the bind (another `voltrus
+/// demo` picking at the same moment) gets the demo new ports.
+async fn start(args: &DemoArgs, driver: &mut Driver, until: Instant) -> Result<Started, Failure> {
+    let mut taken: Vec<u16> = Vec::new();
+    for attempt in 0..PLAN_TRIES {
+        let tour = plan(args, &taken, repick_offset(attempt))?;
+        let ids: Vec<SessionId> = tour.devices.iter().map(|_| driver.next_id()).collect();
+        let simulators: Vec<usize> = (0..tour.devices.len())
+            .filter(|index| tour.devices[*index].spec.role() == Role::Simulator)
+            .collect();
+        for index in &simulators {
+            driver.send(vt_protocol::Command::Open {
+                session: ids[*index],
+                spec: tour.devices[*index].spec.clone(),
+            });
+        }
+        let mut waiting = simulators.clone();
+        let mut open = simulators.clone();
+        let mut in_use = false;
+        let mut said = Vec::new();
+        let deadline = until.min(Instant::now() + LISTEN_WAIT);
+        while !waiting.is_empty() {
+            let Ok(Some(event)) = tokio::time::timeout_at(deadline, driver.next_any()).await else {
+                break;
+            };
+            let Some(index) = ids.iter().position(|id| *id == event.session) else {
+                continue;
+            };
+            match &event.kind {
+                EventKind::State(SessionState::Listening { .. }) => {
+                    waiting.retain(|waiting| *waiting != index);
+                }
+                EventKind::State(SessionState::Closed { error }) => {
+                    waiting.retain(|waiting| *waiting != index);
+                    open.retain(|open| *open != index);
+                    in_use |= error
+                        .as_deref()
+                        .is_some_and(|error| error.contains(" in use "));
+                }
+                _ => {}
+            }
+            said.push(event);
+        }
+        if in_use {
+            // Only the ones still open: closing a closed session waits out
+            // `Driver::close`'s timeout for a Closed it already said.
+            for index in &open {
+                driver.close(ids[*index]).await;
+            }
+            taken.extend(tour.devices.iter().filter_map(|device| port(&device.spec)));
+            continue;
+        }
+        for (index, device) in tour.devices.iter().enumerate() {
+            if device.spec.role() == Role::Client {
+                driver.send(vt_protocol::Command::Open {
+                    session: ids[index],
+                    spec: device.spec.clone(),
+                });
+            }
+        }
+        return Ok(Started { tour, ids, said });
     }
+    Err(Failure::device(
+        "Other programs kept taking the demo's ports; try again".to_owned(),
+    ))
+}
+
+/// Where the port search of `attempt` starts in each range: the usual ports
+/// first, then an offset of this process's own, so demos that lost the same
+/// race for the usual ports do not pick the same next ones too.
+fn repick_offset(attempt: usize) -> u16 {
+    if attempt == 0 {
+        return 0;
+    }
+    let seed = (u64::from(std::process::id()) << 8 | u64::try_from(attempt).unwrap_or(0))
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    // The ranges are under 128 ports; a multiplicative hash's top bits mix best.
+    u16::try_from(seed >> 57).unwrap_or(0)
+}
+
+/// The port a demo simulator listens on.
+fn port(spec: &SessionSpec) -> Option<u16> {
+    match spec {
+        SessionSpec::ModbusSlave(spec) => spec.tcp_port(),
+        SessionSpec::OpcuaServer(spec) => Some(spec.port),
+        SessionSpec::MqttBroker(spec) => Some(spec.port),
+        SessionSpec::S7Server(spec) => Some(spec.port),
+        _ => None,
+    }
+}
+
+pub async fn run(args: DemoArgs, cx: &Context) -> Result<(), Failure> {
+    let mut driver = Driver::start().map_err(Failure::device)?;
+    let end = args
+        .seconds
+        .map(|seconds| Instant::now() + Duration::from_secs(seconds));
+    let Started { tour, ids, said } = start(
+        &args,
+        &mut driver,
+        end.unwrap_or_else(|| Instant::now() + LISTEN_WAIT),
+    )
+    .await?;
+    // The watch list, and the scripted fault's clock, start with the clients.
+    let started = now_ms();
     let stale_ms = args.stale.clamp(1, 86_400) * 1000;
     let mut demo = Demo::new(&tour, &ids, started, stale_ms);
+    for event in said {
+        demo.take(event);
+    }
     // The scripted fault: when the gateway stops publishing one topic.
     let mut fault_at = (!args.no_fault)
         .then(|| Instant::now() + Duration::from_secs(args.fault_after.min(86_400)));
@@ -368,9 +493,6 @@ pub async fn run(args: DemoArgs, cx: &Context) -> Result<(), Failure> {
 
     let mut refresh = tokio::time::interval(Duration::from_millis(args.refresh.clamp(200, 60_000)));
     refresh.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let end = args
-        .seconds
-        .map(|seconds| Instant::now() + Duration::from_secs(seconds));
     let ctrl_c = tokio::signal::ctrl_c();
     tokio::pin!(ctrl_c);
     let mut printed_header = false;

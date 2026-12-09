@@ -6,7 +6,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, ElementId, FontWeight, div, px};
 use vt_app_core::ConnectionId;
 use vt_app_core::watch::{STALE_CHOICES, WatchId};
-use vt_protocol::Protocol;
+use vt_protocol::{Protocol, SessionState};
 use vt_ui::Icon;
 use vt_ui::chart::format_value;
 use vt_ui::components::{
@@ -38,6 +38,8 @@ pub enum Status {
     Stale(u64),
     /// Nothing arrived yet.
     Waiting,
+    /// Nothing arrived yet: the session is still connecting (or reconnecting).
+    Connecting,
 }
 
 /// One row as the list shows it.
@@ -66,6 +68,7 @@ impl Row {
             Status::Bad => "Bad".into(),
             Status::Stale(since) => format!("Stale since {}", local_time(since, false)),
             Status::Waiting => "Waiting".into(),
+            Status::Connecting => "Connecting…".into(),
         }
     }
 }
@@ -102,12 +105,18 @@ pub fn rows(model: &AppModel, now_ms: u64) -> Vec<Row> {
                 },
                 _ => "—".to_owned(),
             };
+            let connecting = live.is_some_and(|live| {
+                matches!(
+                    live.state,
+                    SessionState::Connecting | SessionState::Reconnecting { .. }
+                )
+            });
             let status = match (model.stale_since(entry, now_ms), track) {
                 (Some(since), _) => Status::Stale(since),
-                (None, Some(track)) if !track.seen() => Status::Waiting,
-                (None, Some(track)) if !track.good => Status::Bad,
-                (None, Some(_)) => Status::Live,
-                (None, None) => Status::Waiting,
+                (None, Some(track)) if track.seen() && !track.good => Status::Bad,
+                (None, Some(track)) if track.seen() => Status::Live,
+                (None, _) if connecting => Status::Connecting,
+                (None, _) => Status::Waiting,
             };
             let range = |value: Option<f64>| value.map_or_else(|| "—".to_owned(), format_value);
             Row {
@@ -402,7 +411,7 @@ fn row_element(index: usize, row: Row, theme: &Theme, cx: &mut Context<AppModel>
         Status::Live => (theme.success, Icon::CircleCheck),
         Status::Bad => (theme.danger, Icon::CircleAlert),
         Status::Stale(_) => (theme.danger, Icon::Clock),
-        Status::Waiting => (theme.fg_dim, Icon::Circle),
+        Status::Waiting | Status::Connecting => (theme.fg_dim, Icon::Circle),
     };
     let status = row.status_text();
     let id = row.id;

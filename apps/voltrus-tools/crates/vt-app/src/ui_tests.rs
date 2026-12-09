@@ -2495,9 +2495,12 @@ fn the_demo_without_its_fault_keeps_every_row_live(cx: &mut TestAppContext) {
         model.set_stale_after(5, cx);
     });
     click(cx, "welcome-try-demo".into());
+    // Every row: a client's rows join the list once it connects, so a check of the rows there
+    // are passed before the OPC UA client was in (seen on macOS CI).
     wait(cx, "the demo's points are live", |cx| {
         let (gateway, others) = fault_rows(&model, cx);
         gateway.len() == 1
+            && others.len() == 8
             && gateway
                 .iter()
                 .chain(&others)
