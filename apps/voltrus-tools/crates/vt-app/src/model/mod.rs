@@ -254,6 +254,8 @@ pub struct AppModel {
     pub watch: watch::WatchModel,
     /// The network scan sheet's range, protocols and results.
     pub scan: scan::ScanState,
+    /// "Try demo"'s scripted fault: the MQTT gateway going quiet.
+    pub demo_fault: tour::FaultModel,
 }
 
 impl AppModel {
@@ -377,6 +379,7 @@ impl AppModel {
             assistant,
             watch: watch::WatchModel::new(),
             scan: scan::ScanState::default(),
+            demo_fault: tour::FaultModel::default(),
         };
         model.refresh_approved();
         model.ensure_assistant_input(window, cx);
@@ -1614,6 +1617,8 @@ impl AppModel {
                 self.try_demo(None, cx);
             }
             Command::TryDemoWithPoints => self.try_demo_with_points(cx),
+            Command::DemoFault(on) => self.set_demo_fault(on, cx),
+            Command::RestoreGateway => self.restore_demo_gateway(cx),
             Command::Export(source, format) => self.export_report(source, format, cx),
             Command::View(view) => self.set_view(view, cx),
             Command::ChooseTheme => self.open_palette(Mode::Themes, window, cx),

@@ -176,6 +176,10 @@ pub struct Workspace {
     /// Points pinned from any session into one live list.
     #[serde(skip_serializing_if = "WatchList::is_default")]
     pub watch: WatchList,
+    /// "Try demo" without its scripted fault (the gateway topic going
+    /// quiet a minute in): the person turned it off.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub demo_no_fault: bool,
     /// Vault items of deleted connections, removed at the next save.
     #[serde(skip)]
     pub forgotten_secrets: Vec<String>,

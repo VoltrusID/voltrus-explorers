@@ -172,6 +172,20 @@ pub(crate) async fn run(
                         out.locked(point, locked);
                     }
                 }
+                Some(Control::Mute { point, muted }) => {
+                    if let Some(device) = &mut device
+                        && let Some(topic) = device.mute(point, muted)
+                    {
+                        out.log(
+                            LogLevel::Warn,
+                            if muted {
+                                format!("Stopped publishing {topic}")
+                            } else {
+                                format!("Publishing {topic} again")
+                            },
+                        );
+                    }
+                }
                 Some(Control::Publish { topic, payload, qos, retain }) => {
                     if !vt_protocol::valid_topic(&topic) {
                         out.published(topic.clone(), Err(format!("“{topic}” is not a topic to publish to")));
@@ -383,20 +397,24 @@ struct Device {
     topics: Vec<String>,
     started: Instant,
     sparkplug: Option<Node>,
+    /// Values not published (`Control::Mute`): their topics go quiet.
+    muted: Vec<bool>,
 }
 
 impl Device {
     fn new(profile: SimDeviceProfile, spec: &MqttBrokerSpec) -> Self {
         let prefix = spec.prefix.trim_matches('/').to_owned();
-        let topics = profile
+        let topics: Vec<String> = profile
             .registers
             .iter()
             .map(|register| format!("{prefix}/{}", register.name.to_lowercase()))
             .collect();
+        let muted = vec![false; topics.len()];
         Self {
             simulation: Simulation::new(profile),
             prefix,
             topics,
+            muted,
             started: Instant::now(),
             sparkplug: spec.sparkplug.then_some(Node { seq: 0, bd_seq: 0 }),
         }
@@ -441,7 +459,17 @@ impl Device {
     /// Publish every value, the nameplate and, with Sparkplug, its data (or
     /// its births when `birth`).
     fn publish(&mut self, broker: &mut Broker, birth: bool, traffic: &mut Vec<TrafficFrame>) {
-        for (topic, value) in self.topics.iter().zip(&self.simulation.values) {
+        let mut sent: usize = 0;
+        for ((topic, value), muted) in self
+            .topics
+            .iter()
+            .zip(&self.simulation.values)
+            .zip(&self.muted)
+        {
+            if *muted {
+                continue;
+            }
+            sent += 1;
             broker.publish(
                 topic,
                 format_number(*value).into_bytes(),
@@ -464,7 +492,7 @@ impl Device {
         );
         traffic.push(frame(
             Direction::Tx,
-            format!("PUBLISH {} topics", self.topics.len() + 1),
+            format!("PUBLISH {} topics", sent + 1),
             format!("{}/# · QoS 0 · retained", self.prefix),
             0,
         ));
@@ -547,6 +575,7 @@ impl Device {
             .values
             .iter()
             .enumerate()
+            .filter(|(index, _)| !self.muted.get(*index).copied().unwrap_or(false))
             .map(|(index, value)| pb::Metric {
                 alias: Some(alias(index)),
                 datatype: Some(DOUBLE),
@@ -678,7 +707,9 @@ impl Device {
         self.simulation.values[index] = value;
         // Hold the value: otherwise the next tick drifts it away.
         self.simulation.locks.set(index, true);
-        if let Some(topic) = self.topics.get(index) {
+        if let Some(topic) = self.topics.get(index)
+            && !self.muted[index]
+        {
             broker.publish(
                 topic,
                 format_number(value).into_bytes(),
@@ -693,6 +724,14 @@ impl Device {
             ));
         }
         Ok(())
+    }
+
+    /// Stop publishing a value, or publish it again. Returns its topic when
+    /// `point` exists.
+    fn mute(&mut self, point: u32, muted: bool) -> Option<&str> {
+        let index = usize::try_from(point).ok()?;
+        *self.muted.get_mut(index)? = muted;
+        self.topics.get(index).map(String::as_str)
     }
 
     /// Hold or release a value. Returns whether `point` exists.

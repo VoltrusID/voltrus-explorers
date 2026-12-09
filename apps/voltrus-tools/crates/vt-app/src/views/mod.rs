@@ -330,6 +330,16 @@ pub(crate) fn clock(at_ms: u64) -> String {
     )
 }
 
+/// `hh:mm:ss.mmm` of a Unix-epoch millisecond time, in this computer's time zone: what the
+/// watch list and the demo's banner show, so one moment reads the same everywhere on screen.
+pub(crate) fn local_clock(at_ms: u64) -> String {
+    use chrono::TimeZone;
+    i64::try_from(at_ms)
+        .ok()
+        .and_then(|ms| chrono::Local.timestamp_millis_opt(ms).single())
+        .map_or_else(|| clock(at_ms), |t| t.format("%H:%M:%S%.3f").to_string())
+}
+
 /// Resize handle for the edge of a side panel; the caller places it.
 pub(crate) fn resize_handle(
     id: &'static str,

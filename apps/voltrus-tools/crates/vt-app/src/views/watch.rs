@@ -130,6 +130,64 @@ pub fn rows(model: &AppModel, now_ms: u64) -> Vec<Row> {
         .collect()
 }
 
+/// The demo's scripted fault, said plainly so nobody takes the quiet
+/// gateway for a real bug: when it stops (or that it stopped), with
+/// "Restore gateway" once it did and a way to turn it off.
+fn demo_fault(model: &AppModel, theme: &Theme, cx: &mut Context<AppModel>) -> Option<AnyElement> {
+    let label = model.demo_fault_label()?;
+    let fired = matches!(
+        model.demo_fault.state,
+        crate::model::tour::Fault::Fired { .. }
+    );
+    Some(
+        div()
+            .id("watch-demo-fault")
+            .debug_selector(|| "watch-demo-fault".into())
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(SPACE_4)
+            .min_h(px(30.0))
+            .px(SPACE_6)
+            .bg(theme.warning.alpha(0.12))
+            .border_b_1()
+            .border_color(theme.border)
+            .text_size(FONT_SMALL)
+            .child(vt_ui::icon(Icon::CircleAlert, ICON_SM, theme.warning))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(truncated_with_tooltip("watch-demo-fault-label", label)),
+            )
+            .when(fired, |this| {
+                this.child(
+                    Button::new("watch-demo-fault-restore", "Restore gateway")
+                        .icon(Icon::Play)
+                        .compact()
+                        .tooltip("The gateway publishes the topic again")
+                        .on_click(cx.listener(|model, _, _, cx| {
+                            model.restore_demo_gateway(cx);
+                        })),
+                )
+            })
+            .child(
+                Button::new("watch-demo-fault-off", "Turn off fault")
+                    .compact()
+                    .ghost()
+                    .tooltip(format!(
+                        "Run the demo without its scripted fault ({} ▸ Turn on the demo's \
+                         scripted fault brings it back)",
+                        vt_ui::shortcut("⌘K")
+                    ))
+                    .on_click(cx.listener(|model, _, _, cx| {
+                        model.set_demo_fault(false, cx);
+                    })),
+            )
+            .into_any_element(),
+    )
+}
+
 /// A Unix-epoch millisecond time on this computer's clock: `HH:MM:SS`, or
 /// `HH:MM` without seconds.
 pub fn local_time(at_ms: u64, seconds: bool) -> String {
@@ -313,6 +371,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         .border_t_1()
         .border_color(theme.border)
         .child(header)
+        .children(demo_fault(model, &theme, cx))
         .child(columns)
         .child(body)
         .child(

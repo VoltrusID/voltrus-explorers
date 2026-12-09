@@ -112,7 +112,10 @@ impl AppModel {
                     connections.len()
                 },
                 self.workspace.watch.stale_after_s
-            ),
+            ) + &self
+                .demo_fault_label()
+                .map(|fault| format!(" · {fault}"))
+                .unwrap_or_default(),
             generated_ms: now_ms,
             utc_offset_s: utc_offset_s(),
             generator: generator(),

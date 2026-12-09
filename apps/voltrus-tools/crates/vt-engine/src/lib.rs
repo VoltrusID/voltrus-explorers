@@ -172,6 +172,11 @@ pub(crate) enum Control {
         point: u32,
         locked: bool,
     },
+    /// Publishing simulators: stop sending a point, or send it again.
+    Mute {
+        point: u32,
+        muted: bool,
+    },
     /// Message protocols: publish to a topic.
     Publish {
         topic: String,
@@ -361,6 +366,11 @@ async fn run(commands: async_channel::Receiver<Command>, events: async_channel::
                 point,
                 locked,
             } => forward(&sessions, session, Control::Lock { point, locked }),
+            Command::Mute {
+                session,
+                point,
+                muted,
+            } => forward(&sessions, session, Control::Mute { point, muted }),
             Command::Publish {
                 session,
                 topic,

@@ -109,6 +109,8 @@ voltrus demo                                   # live watch list until Ctrl-C
 voltrus demo --points modbus-point-list.csv    # your register page's point list as the PLC
 voltrus demo --seconds 60 --report line3.html  # stop after a minute, save the watch list
 voltrus demo --until-live -o json              # stop once every watched point is good
+voltrus demo --fault-after 20 --stale 10       # the scripted fault sooner, flagged sooner
+voltrus demo --no-fault                        # every watched point keeps updating
 ```
 
 The app's "Try demo" from a terminal: a Modbus TCP PLC simulated from a
@@ -121,6 +123,14 @@ It prints the watch list (value, quality, last change in UTC, min and max;
 milliseconds, and stops every session it started on Ctrl-C or after
 `--seconds`. `--report` saves the watch list on exit: `.csv` as CSV, any
 other name as the self-contained HTML report.
+
+The demo has a scripted fault, so there is something to find: `--fault-after`
+seconds after the start (60 by default) the MQTT gateway stops publishing
+`line3/gateway/ac_power` while its other topics and the other protocols keep
+flowing, and `--stale` seconds later only that row turns "Stale since". The
+demo says so at the start ("Scripted fault: the MQTT gateway stops at HH:MM
+UTC"), when it fires, above every watch list it prints (`fault` in JSON) and
+in the report. `--no-fault` runs without it.
 
 `voltrus demo` is free in every licence, like the app's "Try demo": it
 only talks to the simulators it starts on this computer.
