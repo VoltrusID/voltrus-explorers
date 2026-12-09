@@ -2,6 +2,7 @@
 # Publish the notarized Developer ID DMG of a direct-download app to its download worker: R2 bucket + D1 releases.
 #
 #   scripts/publish-direct.sh <app> <version> [--run <run-id> | <path-to.dmg>] [--notes "text" | --notes-file f] [--dry-run] [--no-console]
+#   scripts/publish-direct.sh voltrus-tools <version> --feed-only [--dry-run]
 #
 # <app> is modbus-poll, bacnet-explorer, dnp3-explorer, enip-explorer (DMG beside the Mac App Store build), serial-monitor, ble-inspector, cnc-explorer, secsgem-explorer, can-explorer, logic-analyzer, mc-fins-explorer, ethercat-explorer, mqtt-explorer, nats-explorer, opcua-explorer, s7-explorer or voltrus-tools: they are not on GitHub Releases or the App Store; the console
 # (console.voltrus.id) and voltrus.id link https://dl-<app>.voltrus.id/latest, which this script feeds.
@@ -22,17 +23,21 @@
 # to changes/released/<app>/<version>.md (bun run release:prepare <app>, changes/README.md), which the script also records
 # in the Voltrus console (app_releases: console.voltrus.id/app/whats-new and the Licenses page) once the worker serves the
 # new file. --no-console skips that; --notes overrides the text the app shows, not the console's.
+# Voltrus Tools has no update package: its darwin-*-update rows are "notify only" rows that name the DMG, without a
+# signature. Its worker (notifyOnly, voltrus-dl-workers) answers /update/darwin/<arch>/<version> with the newer version
+# and /latest, and the app shows a banner that links to the download (vt-store update_check). --feed-only writes just
+# those rows for a version already published here (a backfill): nothing is uploaded and the console is not touched.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO="${REPO:-VoltrusID/voltrus-explorers}"
 ACCOUNT_ID="b7e6f8457bd39fa37a7eea5249799754"
-usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 1; }
+usage() { sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 1; }
 
 APP="${1:-}"; VERSION="${2:-}"
 [[ -n "$APP" && -n "$VERSION" ]] || usage
 shift 2
-RUN=""; SRC=""; NOTES=""; DRY=0; CONSOLE=1
+RUN=""; SRC=""; NOTES=""; DRY=0; CONSOLE=1; FEED_ONLY=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --run)     RUN="${2:?--run needs a run id}"; shift 2 ;;
@@ -40,6 +45,7 @@ while [[ $# -gt 0 ]]; do
     --notes-file) NOTES="$(cat "${2:?--notes-file needs a file}")"; shift 2 ;;
     --dry-run) DRY=1; shift ;;
     --no-console) CONSOLE=0; shift ;;
+    --feed-only) FEED_ONLY=1; CONSOLE=0; shift ;;
     -*)        echo "unknown option: $1" >&2; usage ;;
     *)         [[ -z "$SRC" ]] || usage; SRC="$1"; shift ;;
   esac
@@ -55,7 +61,7 @@ if [[ -z "$NOTES" ]]; then
   if [[ -f "$RELEASED" ]]; then NOTES="$(grep -v '^#' "$RELEASED" | sed '/^[[:space:]]*$/d')"; else NOTES="Bug fixes and improvements."; fi
 fi
 
-APP_STORE=0
+APP_STORE=0; FEED=""
 case "$APP" in
   serial-monitor)
     PRODUCT="Serial Monitor"; BASE="https://dl-serial-monitor.voltrus.id"
@@ -132,7 +138,8 @@ case "$APP" in
   voltrus-tools)
     PRODUCT="Voltrus Tools"; BASE="https://dl-voltrus-tools.voltrus.id"
     BUCKET="voltrus-tools-releases"; DB="voltrus-tools-releases-db"; DB_ID="be9c6964-9314-4e42-8e7b-993ab39da7c0"
-    NAME_RE='voltrus[ _.-]*tools' ;;
+    NAME_RE='voltrus[ _.-]*tools'
+    FEED=notify ;;
   *) echo "not a direct-download app: $APP (serial-monitor | ble-inspector | cnc-explorer | secsgem-explorer | can-explorer | logic-analyzer | mc-fins-explorer | ethercat-explorer | mqtt-explorer | nats-explorer | opcua-explorer | s7-explorer | voltrus-tools)" >&2; exit 1 ;;
 esac
 if (( APP_STORE && CONSOLE )); then
@@ -147,9 +154,23 @@ fi
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 step() { echo "==> $*"; }
+size_of() { stat -f%z "$1" 2>/dev/null || stat -c%s "$1"; }
+check_key() {
+  [[ "$KEY" == *"-$VERSION-"* || "$KEY" == *"_${VERSION}_"* ]] || { echo "file name $KEY does not carry version $VERSION" >&2; exit 1; }
+  [[ "$KEY" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "unexpected characters in file name $KEY" >&2; exit 1; }
+  # The worker ignores files whose name does not match this (guards against another product's file in its bucket).
+  echo "$KEY" | grep -qiE "$NAME_RE" || { echo "file name $KEY must contain '$NAME_RE' or the worker will not serve it" >&2; exit 1; }
+}
+if (( FEED_ONLY )); then
+  [[ "$FEED" == notify ]] || { echo "--feed-only is for an app with a notify-only update feed (voltrus-tools)" >&2; exit 1; }
+  [[ -z "$RUN" && -z "$SRC" ]] || { echo "--feed-only uploads nothing: give no --run or path" >&2; exit 1; }
+fi
 
-# ---- find the DMG ---------------------------------------------------------------------------------------------
-if [[ -n "$RUN" ]]; then
+# ---- find the DMG (--feed-only: the published one, read from D1 below) -------------------------------------------
+KEY=""; SIZE=0
+if (( FEED_ONLY )); then
+  :
+elif [[ -n "$RUN" ]]; then
   step "downloading the artifact of run $RUN"
   gh run download "$RUN" -R "$REPO" --pattern "$APP-macos-*" -D "$TMP/artifact"
   DMGS=( $(find "$TMP/artifact" -name '*.dmg') )
@@ -160,15 +181,12 @@ elif [[ -z "$SRC" ]]; then
   [[ -f "${DMGS[0]}" ]] || { echo "no local build/$APP/dmg/*-$VERSION-universal.dmg; pass --run <id> or a path" >&2; exit 1; }
   SRC="${DMGS[0]}"
 fi
-[[ -f "$SRC" && "$SRC" == *.dmg ]] || { echo "not a .dmg file: $SRC" >&2; exit 1; }
-
-KEY="$(basename "$SRC")"; KEY="${KEY// /_}"
-[[ "$KEY" == *"-$VERSION-"* || "$KEY" == *"_${VERSION}_"* ]] || { echo "file name $KEY does not carry version $VERSION" >&2; exit 1; }
-[[ "$KEY" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "unexpected characters in file name $KEY" >&2; exit 1; }
-# The worker ignores files whose name does not match this (guards against another product's file in its bucket).
-echo "$KEY" | grep -qiE "$NAME_RE" || { echo "file name $KEY must contain '$NAME_RE' or the worker will not serve it" >&2; exit 1; }
-SIZE="$(stat -f%z "$SRC" 2>/dev/null || stat -c%s "$SRC")"
-size_of() { stat -f%z "$1" 2>/dev/null || stat -c%s "$1"; }
+if (( ! FEED_ONLY )); then
+  [[ -f "$SRC" && "$SRC" == *.dmg ]] || { echo "not a .dmg file: $SRC" >&2; exit 1; }
+  KEY="$(basename "$SRC")"; KEY="${KEY// /_}"
+  check_key
+  SIZE="$(size_of "$SRC")"
+fi
 
 # ---- update package (apps that update themselves) -------------------------------------------------------------
 UPD=""; UKEY=""; USIG=""; USIZE=0
@@ -188,7 +206,9 @@ if [[ -f "$ROOT/apps/$APP/src-tauri/tauri.updater.conf.json" ]]; then
   fi
 fi
 
-if [[ "$(uname)" == Darwin ]]; then
+if (( FEED_ONLY )); then
+  :
+elif [[ "$(uname)" == Darwin ]]; then
   step "checking notarization"
   xcrun stapler validate "$SRC"
   spctl --assess --type open --context context:primary-signature --verbose=2 "$SRC"
@@ -221,7 +241,15 @@ d1_value() { # first column of the first row of a SELECT, empty when there is no
 }
 
 # ---- build number: reuse the row of this version, else the next free one ---------------------------------------------
-if (( DRY )); then
+if (( FEED_ONLY )); then
+  # The version must be published already: its build number and its DMG row.
+  BUILD="$(d1_value "SELECT version FROM releases WHERE short_version_string = '$VERSION' LIMIT 1")"
+  [[ -n "$BUILD" ]] || { echo "$PRODUCT $VERSION is not published in $DB; publish it first (without --feed-only)" >&2; exit 1; }
+  KEY="$(d1_value "SELECT r2_key FROM release_files WHERE version = $BUILD AND platform = 'darwin-aarch64' LIMIT 1")"
+  SIZE="$(d1_value "SELECT size FROM release_files WHERE version = $BUILD AND platform = 'darwin-aarch64' LIMIT 1")"
+  [[ -n "$KEY" && "$SIZE" =~ ^[0-9]+$ ]] || { echo "$PRODUCT $VERSION (build $BUILD) has no darwin-aarch64 DMG row in $DB" >&2; exit 1; }
+  check_key
+elif (( DRY )); then
   BUILD="<next build number>"
 else
   BUILD="$(d1_value "SELECT version FROM releases WHERE short_version_string = '$VERSION' LIMIT 1")"
@@ -235,7 +263,8 @@ esc() { printf '%s' "${1//\'/\'\'}"; }
 URL="$BASE/releases/$KEY"
 PUB_DATE="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
 SQL="$TMP/publish.sql"
-cat > "$SQL" <<EOF
+: > "$SQL"
+(( FEED_ONLY )) || cat > "$SQL" <<EOF
 INSERT INTO releases (version, short_version_string, title, description, enclosure_url, ed_signature, length, pub_date)
 VALUES ($BUILD, '$VERSION', '$(esc "$PRODUCT $VERSION")', '$(esc "$NOTES")', '$(esc "$URL")', 'unsigned', $SIZE, '$PUB_DATE')
 ON CONFLICT(version) DO UPDATE SET short_version_string = excluded.short_version_string, title = excluded.title,
@@ -253,7 +282,21 @@ INSERT INTO release_files (version, platform, filename, r2_key, size, signature)
 INSERT INTO release_files (version, platform, filename, r2_key, size, signature) VALUES ($BUILD, 'darwin-x86_64-update', '$(esc "$UKEY")', '$(esc "$UKEY")', $USIZE, '$USIG');
 EOF
 fi
+if [[ "$FEED" == notify ]]; then
+  # Notify-only feed rows: the DMG, no signature (nothing can install it; the app links to /latest).
+  cat >> "$SQL" <<EOF
+DELETE FROM release_files WHERE version = $BUILD AND platform IN ('darwin-aarch64-update', 'darwin-x86_64-update');
+INSERT INTO release_files (version, platform, filename, r2_key, size, signature) VALUES ($BUILD, 'darwin-aarch64-update', '$(esc "$KEY")', '$(esc "$KEY")', $SIZE, NULL);
+INSERT INTO release_files (version, platform, filename, r2_key, size, signature) VALUES ($BUILD, 'darwin-x86_64-update', '$(esc "$KEY")', '$(esc "$KEY")', $SIZE, NULL);
+EOF
+fi
 
+if (( DRY && FEED_ONLY )); then
+  echo "dry run: $PRODUCT $VERSION feed rows only (build $BUILD, $KEY)"
+  echo "+ wrangler d1 execute $DB --remote --file publish.sql:"
+  cat "$SQL"
+  exit 0
+fi
 if (( DRY )); then
   echo "dry run: $PRODUCT $VERSION, $SRC ($SIZE bytes)"
   echo "+ wrangler r2 object put $BUCKET/$KEY --file $SRC --content-type application/x-apple-diskimage --remote"
@@ -264,8 +307,10 @@ if (( DRY )); then
   exit 0
 fi
 
-step "uploading $KEY to R2 bucket $BUCKET"
-wr r2 object put "$BUCKET/$KEY" --file "$SRC" --content-type application/x-apple-diskimage --remote
+if (( ! FEED_ONLY )); then
+  step "uploading $KEY to R2 bucket $BUCKET"
+  wr r2 object put "$BUCKET/$KEY" --file "$SRC" --content-type application/x-apple-diskimage --remote
+fi
 if [[ -n "$UPD" ]]; then
   step "uploading $UKEY to R2 bucket $BUCKET"
   wr r2 object put "$BUCKET/$UKEY" --file "$UPD" --content-type application/gzip --remote
@@ -275,12 +320,14 @@ step "recording $PRODUCT $VERSION (build $BUILD) in D1 $DB"
 wr d1 execute "$DB" --remote --file "$SQL"
 
 # ---- check what the public sees ---------------------------------------------------------------------------------
-step "checking $BASE/latest"
-LOCATION="$(curl -s -o /dev/null -w '%{redirect_url}' "$BASE/latest?channel=direct")"
-echo "    /latest -> ${LOCATION:-(no redirect)}"
-if [[ "$LOCATION" != "$URL" ]]; then
-  echo "!! /latest does not point at the new file yet; compare with a newer semver already in the bucket, or the worker may be cached" >&2
-  exit 1
+if (( ! FEED_ONLY )); then
+  step "checking $BASE/latest"
+  LOCATION="$(curl -s -o /dev/null -w '%{redirect_url}' "$BASE/latest?channel=direct")"
+  echo "    /latest -> ${LOCATION:-(no redirect)}"
+  if [[ "$LOCATION" != "$URL" ]]; then
+    echo "!! /latest does not point at the new file yet; compare with a newer semver already in the bucket, or the worker may be cached" >&2
+    exit 1
+  fi
 fi
 if [[ -n "$UPD" ]]; then
   step "checking the update feed"
@@ -296,6 +343,27 @@ assert f.get("signature") == want_sig, "feed signature differs from the .sig"
 ' "$VERSION" "$BASE/releases/$UKEY" "$USIG" || { echo "!! /update/darwin/$arch does not offer $UKEY yet" >&2; exit 1; }
     echo "    /update/darwin/$arch -> $VERSION ($UKEY)"
   done
+fi
+if [[ "$FEED" == notify ]]; then
+  # A caller on 0.0.1 is offered the newest notify row: this version, or one already newer.
+  step "checking the notify-only update feed"
+  for arch in aarch64 x86_64; do
+    FEED_JSON="$(curl -s "$BASE/update/darwin/$arch/0.0.1")"
+    echo "    /update/darwin/$arch/0.0.1 -> ${FEED_JSON:-(204, nothing)}"
+    echo "$FEED_JSON" | python3 -c '
+import json, sys
+f = json.load(sys.stdin)
+version, latest = sys.argv[1:3]
+parse = lambda v: tuple(map(int, v.split(".")))
+assert parse(f.get("version", "0.0.0")) >= parse(version), ("feed offers", f.get("version"), "expected at least", version)
+assert f.get("url") == latest, ("feed url", f.get("url"), "expected", latest)
+assert "signature" not in f, "a notify-only answer has no signature"
+' "$VERSION" "$BASE/latest" || { echo "!! /update/darwin/$arch does not announce $VERSION (is the worker deployed with notifyOnly?)" >&2; exit 1; }
+  done
+fi
+if (( FEED_ONLY )); then
+  echo "feed rows written: $PRODUCT $VERSION (build $BUILD, $KEY)"
+  exit 0
 fi
 echo "published: $BASE/latest -> $KEY"
 if (( CONSOLE )); then

@@ -169,6 +169,12 @@ fn main() -> ExitCode {
                 if let Some(preview) = preview {
                     model.preview_licence(preview, window, cx);
                 }
+                // The direct download's daily update check, in the
+                // background; never in demo or preview launches.
+                #[cfg(not(feature = "store"))]
+                if demo.is_none() && preview.is_none() {
+                    model.start_update_check(cx);
+                }
                 model
             });
             // Closing the window ends the app: save and stop the sessions

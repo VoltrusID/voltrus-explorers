@@ -45,6 +45,8 @@ mod terminal;
 mod toast;
 mod traffic;
 mod trend;
+#[cfg(not(feature = "store"))]
+mod update;
 pub mod watch;
 mod welcome;
 
@@ -86,21 +88,20 @@ impl Render for AppModel {
         };
         let chrome = &self.chrome;
 
-        let content = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .child(
-                AnyView::from(chrome.tabs.clone()).cached(
-                    div()
-                        .flex_none()
-                        .w_full()
-                        .h(TITLE_BAR_HEIGHT)
-                        .style()
-                        .clone(),
-                ),
-            )
+        let content = div().flex().flex_col().flex_1().min_w_0().child(
+            AnyView::from(chrome.tabs.clone()).cached(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .h(TITLE_BAR_HEIGHT)
+                    .style()
+                    .clone(),
+            ),
+        );
+        // The direct download's update banner, under the tab bar.
+        #[cfg(not(feature = "store"))]
+        let content = content.children(update::render(self, cx));
+        let content = content
             .child(
                 div()
                     .flex()

@@ -2547,3 +2547,77 @@ fn the_demo_without_its_fault_keeps_every_row_live(cx: &mut TestAppContext) {
     });
     bounds(cx, "watch-demo-fault".into());
 }
+
+/// Whether `selector` is on screen after the window draws again.
+#[cfg(not(feature = "store"))]
+fn shown(cx: &mut VisualTestContext, selector: &'static str) -> bool {
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    cx.debug_bounds(selector).is_some()
+}
+
+/// The direct download's update banner: shown for a newer version only, "What's new" and
+/// "Download" open the notes and the DMG in the browser (nothing is installed), ✕ hides it.
+#[cfg(not(feature = "store"))]
+#[gpui::test]
+fn the_update_banner_links_to_the_notes_and_the_download(cx: &mut TestAppContext) {
+    use vt_store::update_check::{DOWNLOAD_URL, notes_url};
+
+    let (model, cx) = open(cx);
+    cx.run_until_parked();
+    assert!(!shown(cx, "update-banner"), "no offer, no banner");
+
+    // The same or an older version is not offered.
+    for version in [env!("CARGO_PKG_VERSION"), "0.9.0"] {
+        model.update(cx, |model, cx| model.show_update(Some(version.into()), cx));
+        cx.run_until_parked();
+        assert!(!shown(cx, "update-banner"), "{version}");
+    }
+
+    model.update(cx, |model, cx| model.show_update(Some("99.0.0".into()), cx));
+    let banner = bounds(cx, "update-banner".into());
+    assert!(
+        banner.top() >= vt_ui::theme::TITLE_BAR_HEIGHT,
+        "under the tab bar"
+    );
+    assert!(shown(cx, "update-banner-text"));
+
+    click(cx, "update-whats-new".into());
+    assert_eq!(cx.opened_url(), Some(notes_url("99.0.0")));
+    click(cx, "update-download".into());
+    assert_eq!(cx.opened_url().as_deref(), Some(DOWNLOAD_URL));
+    assert!(shown(cx, "update-banner"), "the links leave it up");
+
+    click(cx, "update-dismiss".into());
+    assert_eq!(
+        model.read_with(cx, |model, _| model.update.offer.clone()),
+        None,
+        "dismissed (gpui keeps old debug bounds, so the model says it)"
+    );
+}
+
+/// Settings' check box turns the check off, and the banner with it.
+#[cfg(not(feature = "store"))]
+#[gpui::test]
+fn settings_turn_the_update_check_off(cx: &mut TestAppContext) {
+    let (model, cx) = open(cx);
+    model.update(cx, |model, cx| {
+        model.update.force = true;
+        model.show_update(Some("99.0.0".into()), cx);
+        model.open_licence_sheet(Sheet::Settings, cx);
+    });
+    click(cx, "update-check-box".into());
+    let (enabled, offer) = model.read_with(cx, |model, _| {
+        (model.update.enabled, model.update.offer.clone())
+    });
+    assert!(!enabled);
+    assert_eq!(offer, None);
+    // Off: a late answer shows nothing.
+    model.update(cx, |model, cx| model.show_update(Some("99.0.0".into()), cx));
+    assert_eq!(
+        model.read_with(cx, |model, _| model.update.offer.clone()),
+        None
+    );
+    click(cx, "update-check-box".into());
+    assert!(model.read_with(cx, |model, _| model.update.enabled));
+}

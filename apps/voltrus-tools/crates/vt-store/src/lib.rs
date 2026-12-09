@@ -62,6 +62,8 @@ pub mod pricing;
 pub mod remote;
 #[cfg(feature = "connect")]
 pub mod signed;
+#[cfg(not(feature = "store"))]
+pub mod update_check;
 
 /// The free "14-day Trial" non-consumable: buying it starts the trial.
 pub const TRIAL_PRODUCT: &str = "com.joyodigitama.voltrustools.trial14";
@@ -1999,5 +2001,22 @@ mod tier_tests {
             Some(T0 + DAY)
         );
         assert_eq!(later.keep_fallback(None).fallback_cutoff, Some(T0 + DAY));
+    }
+}
+
+/// The Mac App Store build has no update check: the App Store updates the app, and App Review
+/// guideline 2.4.5 forbids pointing to downloads elsewhere. `update_check` is not compiled with
+/// `store`, so everything in vt-app that uses it (the model's `update`, the banner, the Settings
+/// row, the launch check) must carry the same `cfg` or the App Store build would not compile.
+#[cfg(all(test, feature = "store"))]
+mod store_build_tests {
+    #[test]
+    fn the_app_store_build_compiles_no_update_check() {
+        let lib = include_str!("lib.rs");
+        assert!(lib.contains("#[cfg(not(feature = \"store\"))]\npub mod update_check;"));
+        assert!(
+            !lib.contains("\npub mod update_check;\n#[cfg"),
+            "the declaration keeps its gate"
+        );
     }
 }

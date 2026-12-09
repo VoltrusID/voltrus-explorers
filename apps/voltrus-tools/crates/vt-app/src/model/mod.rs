@@ -34,6 +34,8 @@ pub mod secsgem;
 pub mod serial;
 pub mod terminal;
 pub mod tour;
+#[cfg(not(feature = "store"))]
+pub mod update;
 pub mod watch;
 
 use std::cell::RefCell;
@@ -256,6 +258,9 @@ pub struct AppModel {
     pub scan: scan::ScanState,
     /// "Try demo"'s scripted fault: the MQTT gateway going quiet.
     pub demo_fault: tour::FaultModel,
+    /// The direct download's update notice (not in the App Store build).
+    #[cfg(not(feature = "store"))]
+    pub update: update::UpdateNotice,
 }
 
 impl AppModel {
@@ -380,6 +385,8 @@ impl AppModel {
             watch: watch::WatchModel::new(),
             scan: scan::ScanState::default(),
             demo_fault: tour::FaultModel::default(),
+            #[cfg(not(feature = "store"))]
+            update: update::UpdateNotice::new(),
         };
         model.refresh_approved();
         model.ensure_assistant_input(window, cx);

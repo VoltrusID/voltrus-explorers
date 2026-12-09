@@ -488,6 +488,20 @@ API key, staples it and checks it with `spctl`.
    That script's `voltrus-tools` entry and the `dl-voltrus-tools` worker (bucket, `/latest`, the `/license/*`
    routes against the Polar product) are set up separately, outside this app.
 
+   It also writes the version's "notify only" update rows (`darwin-aarch64-update`, `darwin-x86_64-update`: the DMG,
+   no signature). Copies from 1.4.5 on (`license` builds on a Mac, `vt-store` `update_check`) ask
+   `dl-voltrus-tools.voltrus.id/update/darwin/<arch>/<their version>` at most once a day; the worker (`notifyOnly`)
+   answers with the newer version and `/latest`, and the app shows a banner with "What's new" (this version's
+   `changes/released/voltrus-tools/<version>.md` on GitHub) and "Download" (`/latest` in the browser). Nothing is
+   installed. A DMG published without those rows announces nothing; to add them for a version already published:
+
+   ```bash
+   scripts/publish-direct.sh voltrus-tools <version> --feed-only
+   ```
+
+   The Mac App Store build has no check (`#[cfg(not(feature = "store"))]`). Windows doesn't check either: the worker
+   has no Voltrus Tools Windows build or feed yet.
+
 ## Microsoft Store (Windows)
 
 CI's `windows` job builds the MSIX (`scripts/build-msix.ps1`, artifact
