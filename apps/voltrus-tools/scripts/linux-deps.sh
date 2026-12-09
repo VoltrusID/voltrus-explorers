@@ -6,4 +6,4 @@ sudo apt-get update -q
 sudo apt-get install -y -q --no-install-recommends \
   pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev \
   libx11-dev libx11-xcb-dev libxcb1-dev libudev-dev libdbus-1-dev libssl-dev \
-  xvfb xauth mesa-vulkan-drivers libvulkan1 imagemagick file
+  xvfb xauth openbox mesa-vulkan-drivers libvulkan1 imagemagick file

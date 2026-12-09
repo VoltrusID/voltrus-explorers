@@ -38,6 +38,14 @@ export APPIMAGE_EXTRACT_AND_RUN=1
 unset WAYLAND_DISPLAY
 [[ -n "${DISPLAY:-}" ]] || fail "no DISPLAY: run it under xvfb-run"
 
+# GPUI on X11 only draws once a window manager has mapped its window: a bare X server shows black.
+if command -v openbox >/dev/null; then
+  openbox > "$EVIDENCE/openbox.log" 2>&1 &
+  WM=$!
+  trap 'kill "$WM" 2>/dev/null || true' EXIT
+  sleep 1
+fi
+
 shot() { import -window root "$EVIDENCE/$1.png" && echo "screenshot $EVIDENCE/$1.png" || echo "no screenshot $1"; }
 
 # 1. --version
