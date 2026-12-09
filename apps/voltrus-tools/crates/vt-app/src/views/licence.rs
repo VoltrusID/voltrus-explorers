@@ -341,7 +341,8 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
 }
 
 /// The Settings sheet above the account row: appearance and themes, the
-/// usage ping (sold builds) and the data folder.
+/// usage ping (sold builds), the update check (the direct download on a
+/// Mac) and the data folder.
 fn settings_body(model: &AppModel, cx: &mut Context<AppModel>) -> Vec<AnyElement> {
     use vt_app_core::Appearance;
     use vt_ui::components::{Segment, checkbox, segmented};
@@ -427,6 +428,38 @@ fn settings_body(model: &AppModel, cx: &mut Context<AppModel>) -> Vec<AnyElement
                                 "Once a day: the app version, the system, the build, the plan \
                                  and a random install id. Nothing about your connections, \
                                  devices, data or account. Also off with VOLTRUS_NO_PING=1."
+                                    .into(),
+                                cx,
+                            )
+                        }),
+                )
+                .into_any_element(),
+        );
+    }
+
+    #[cfg(not(feature = "store"))]
+    if model.update.checks() {
+        let enabled = model.update.enabled;
+        parts.push(
+            group("Updates", cx)
+                .child(
+                    div()
+                        .id("update-check")
+                        .child(checkbox(
+                            "update-check-box",
+                            enabled,
+                            "Check for updates once a day",
+                            cx.listener(move |model, _, _, cx| {
+                                model.set_update_check(!enabled, cx);
+                            }),
+                            cx,
+                        ))
+                        .tooltip(|_, cx| {
+                            Tooltip::view(
+                                "Once a day: asks dl-voltrus-tools.voltrus.id whether a newer \
+                                 version is out, sending only this version and the Mac's \
+                                 processor type. A newer one shows a banner with a download \
+                                 link; nothing is installed for you."
                                     .into(),
                                 cx,
                             )
