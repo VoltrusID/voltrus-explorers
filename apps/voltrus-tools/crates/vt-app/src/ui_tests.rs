@@ -1840,3 +1840,137 @@ fn the_unfocused_pane_of_a_split_is_dimmed(cx: &mut TestAppContext) {
     );
     assert!(dimmed(cx, right), "and the other one is");
 }
+
+/// Points pinned from two sessions (the demo plant's client and its simulator) share one live
+/// list: the eye button in the points table pins one, the palette another. Each row shows its
+/// value, quality, last change and range; a row that stops updating turns "stale since"; the
+/// threshold and the list are saved with the workspace.
+#[gpui::test]
+fn the_watch_list_pins_points_from_any_session_and_flags_stale_ones(cx: &mut TestAppContext) {
+    use crate::model::palette::{self, Command, Mode};
+    use crate::views::watch::{Status, rows};
+
+    let (model, cx) = open(cx);
+    let (client, simulator) = model
+        .update(cx, |model, cx| model.start_demo_plant(cx))
+        .expect("the demo plant starts");
+    let live = |connection: ConnectionId, cx: &VisualTestContext| {
+        model.read_with(cx, |model, _| {
+            model.live.get(&connection).is_some_and(|live| {
+                live.state.is_live() && !live.points.is_empty() && live.last_frame_ms > 0
+            })
+        })
+    };
+    wait(cx, "both sessions report values", |cx| {
+        live(client, cx) && live(simulator, cx)
+    });
+    // Only the client's pane stays, so its row buttons are the only ones drawn.
+    let simulator_pane = pane_of(&model, simulator, cx);
+    model.update(cx, |model, cx| {
+        model.workspace.close_pane(simulator_pane);
+        cx.notify();
+    });
+    assert!(!model.read_with(cx, |model, _| model.workspace.ui.watch_open));
+
+    // The eye button of the client's first point pins it and opens the list.
+    click(cx, "watch-0".into());
+    let first = model.read_with(cx, |model, _| {
+        assert!(model.workspace.ui.watch_open, "pinning shows the list");
+        assert!(model.is_watched(client, 0));
+        model.live[&client].points[0].name.clone()
+    });
+    // The palette pins the simulator's selected point.
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| {
+            model.workspace.open(simulator);
+            model.select_point(simulator, 1, cx);
+            let entries = palette::entries(model, Mode::Commands, "watch");
+            let command = entries
+                .iter()
+                .map(|entry| entry.command.clone())
+                .find(|command| matches!(command, Command::Watch(..)))
+                .expect("the palette offers the selected point");
+            assert_eq!(command, Command::Watch(simulator, 1));
+            model.run(command, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    wait(cx, "both rows have a value", |cx| {
+        model.read_with(cx, |model, _| {
+            let rows = rows(model, crate::model::watch::now());
+            rows.len() == 2 && rows.iter().all(|row| row.status == Status::Live)
+        })
+    });
+    model.read_with(cx, |model, _| {
+        let rows = rows(model, crate::model::watch::now());
+        assert_eq!(rows[0].connection, client);
+        assert_eq!(rows[0].name, first);
+        assert_eq!(rows[1].connection, simulator);
+        for row in &rows {
+            assert_ne!(row.value, "—", "{row:?}");
+            assert_ne!(row.changed, "—", "{row:?}");
+            assert_eq!(row.status_text(), "Good");
+        }
+    });
+    bounds(cx, "watch-row-0".into());
+    bounds(cx, "watch-row-1".into());
+
+    // The threshold is one of the list's choices; a second here for the test.
+    click(cx, "watch-stale-segment-0".into());
+    assert_eq!(
+        model.read_with(cx, |model, _| model.workspace.watch.stale_after_s),
+        10
+    );
+    model.update(cx, |model, cx| model.set_stale_after(1, cx));
+
+    // The simulator stops: its row and the client's (reads now fail) stop updating.
+    model.update(cx, |model, cx| model.disconnect(simulator, cx));
+    wait(cx, "the simulator stops", |cx| {
+        model.read_with(cx, |model, _| !model.is_running(simulator))
+    });
+    std::thread::sleep(Duration::from_millis(1_200));
+    model.update(cx, |model, cx| model.watch_tick(cx));
+    wait(cx, "the simulator's row goes stale", |cx| {
+        model.read_with(cx, |model, _| {
+            rows(model, crate::model::watch::now())
+                .iter()
+                .find(|row| row.connection == simulator)
+                .is_some_and(|row| matches!(row.status, Status::Stale(_)))
+        })
+    });
+    model.read_with(cx, |model, _| {
+        let rows = rows(model, crate::model::watch::now());
+        let stale = rows
+            .iter()
+            .find(|row| row.connection == simulator)
+            .expect("the simulator's row");
+        let text = stale.status_text();
+        assert!(text.starts_with("Stale since "), "{text}");
+        assert_eq!(text.len(), "Stale since HH:MM".len(), "{text}");
+    });
+
+    // Saved with the workspace, and read back the same.
+    let saved = model.read_with(cx, |model, _| {
+        serde_json::to_string(&model.workspace).expect("the workspace serialises")
+    });
+    let back: Workspace = serde_json::from_str(&saved).expect("and reads back");
+    assert_eq!(back.watch.len(), 2);
+    assert_eq!(back.watch.stale_after_s, 1);
+    assert!(back.ui.watch_open);
+
+    // The row's ✕ takes it off; deleting a connection takes its rows.
+    click(cx, "watch-remove-0".into());
+    model.read_with(cx, |model, _| {
+        assert_eq!(model.workspace.watch.len(), 1);
+        assert!(!model.is_watched(client, 0));
+    });
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| {
+            model.delete_connection(simulator, window, cx)
+        });
+    });
+    model.read_with(cx, |model, _| {
+        assert!(model.workspace.watch.is_empty());
+        assert!(model.watch.tracks.is_empty());
+    });
+}

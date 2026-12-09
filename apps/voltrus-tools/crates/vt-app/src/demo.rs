@@ -190,6 +190,9 @@ pub enum Scenario {
     /// A PDF manual's rows from the assistant service in review: page
     /// citations, an unreadable type, a scanned row, the 0 / 1 choice.
     AssistantPdfReview,
+    /// The watch list: the demo plant's meter (Modbus) and the MQTT demo's
+    /// inverter side by side; the broker stops, so its rows go stale.
+    Watch,
     /// The smallest window (960 × 600) with the toast for a connection whose
     /// name is too long for it: the name shortened in the middle, the text
     /// wrapped inside the toast, and its Connect button.
@@ -311,6 +314,7 @@ impl Scenario {
         "assistant-pdf-consent",
         "assistant-pdf-review",
         "toast-long",
+        "watch",
     ];
 
     /// The window size the scenario is captured at, when not the usual
@@ -323,6 +327,7 @@ impl Scenario {
         Some(match name {
             "welcome" => Self::Welcome,
             "points" => Self::Points,
+            "watch" => Self::Watch,
             "trend" => Self::Trend,
             "traffic" => Self::Traffic,
             "simulator" => Self::Simulator,
@@ -709,6 +714,7 @@ pub fn apply(
                 input.update(cx, |input, cx| input.set_text("ai", cx));
             }
         }
+        Scenario::Watch => watch(model, cx),
         Scenario::Palette => {
             model.start_demo_plant(cx);
             model.workspace.ui.inspector_open = false;
@@ -770,6 +776,44 @@ pub fn apply(
             }
         }
     }
+}
+
+/// The watch list with rows from two protocols. The MQTT broker stops once
+/// they are pinned, and its rows turn "stale since" after 10 s.
+fn watch(model: &mut AppModel, cx: &mut Context<AppModel>) {
+    let Some((meter, _)) = model.start_demo_plant(cx) else {
+        return;
+    };
+    let Some((mqtt, broker)) = model.start_mqtt_demo(cx) else {
+        return;
+    };
+    model.workspace.ui.inspector_open = false;
+    model.workspace.ui.watch_height = 260.0;
+    model.workspace.watch.stale_after_s = 10;
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(MQTT_SETTLE).await;
+        let _ = this.update(cx, |model, cx| {
+            for point in [INTERESTING[0], INTERESTING[1]] {
+                model.watch_add(meter, point, cx);
+            }
+            let topics: Vec<u32> = model.live.get(&mqtt).map_or_else(Vec::new, |live| {
+                live.points
+                    .iter()
+                    .filter(|point| {
+                        MQTT_TREND[..2]
+                            .iter()
+                            .any(|name| point.name.ends_with(name))
+                    })
+                    .map(|point| point.id)
+                    .collect()
+            });
+            for point in topics {
+                model.watch_add(mqtt, point, cx);
+            }
+            model.disconnect(broker, cx);
+        });
+    })
+    .detach();
 }
 
 /// What the MQTT demo trends: the Sparkplug metrics of the inverter, which

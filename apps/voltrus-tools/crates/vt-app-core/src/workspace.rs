@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use vt_protocol::SessionSpec;
 
 use crate::cloud::{CloudLink, CloudState};
+use crate::watch::WatchList;
 use crate::{Axis, Layout};
 
 macro_rules! id {
@@ -112,6 +113,9 @@ pub struct UiState {
     /// The assistant panel, docked at the window's right edge.
     pub assistant_open: bool,
     pub assistant_width: f32,
+    /// The watch list, docked under the panes.
+    pub watch_open: bool,
+    pub watch_height: f32,
     pub appearance: Appearance,
     pub dark_theme: String,
     pub light_theme: String,
@@ -126,6 +130,8 @@ impl Default for UiState {
             inspector_width: 300.0,
             assistant_open: false,
             assistant_width: 360.0,
+            watch_open: false,
+            watch_height: 220.0,
             appearance: Appearance::System,
             dark_theme: "Voltrus".into(),
             light_theme: "Voltrus Light".into(),
@@ -163,6 +169,9 @@ pub struct Workspace {
     /// computer only; nothing sends it.
     #[serde(skip_serializing_if = "is_zero")]
     pub profinet_demand: u32,
+    /// Points pinned from any session into one live list.
+    #[serde(skip_serializing_if = "WatchList::is_default")]
+    pub watch: WatchList,
     /// Vault items of deleted connections, removed at the next save.
     #[serde(skip)]
     pub forgotten_secrets: Vec<String>,
@@ -253,6 +262,7 @@ impl Workspace {
         }
         self.forget_secrets(id);
         self.connections.retain(|connection| connection.id != id);
+        self.watch.entries.retain(|entry| entry.connection != id);
         let doomed: Vec<PaneId> = self
             .panes
             .iter()
@@ -425,6 +435,8 @@ impl Workspace {
             .collect();
         self.panes
             .retain(|pane| connections.contains(&pane.connection));
+        self.watch.retain_connections(&connections);
+        self.watch.repair();
         let mut seen: HashSet<PaneId> = HashSet::new();
         let known: HashSet<PaneId> = self.panes.iter().map(|pane| pane.id).collect();
         self.tabs.retain_mut(|tab| {
@@ -469,6 +481,10 @@ impl Workspace {
         }
         ui.sidebar_width = ui.sidebar_width.clamp(180.0, 480.0);
         ui.inspector_width = ui.inspector_width.clamp(240.0, 560.0);
+        if !ui.watch_height.is_finite() {
+            ui.watch_height = UiState::default().watch_height;
+        }
+        ui.watch_height = ui.watch_height.clamp(120.0, 640.0);
     }
 }
 
@@ -521,6 +537,28 @@ mod tests {
         workspace.remove_connection(sim);
         assert!(workspace.tabs.is_empty());
         assert_eq!(workspace.active_tab, None);
+    }
+
+    #[test]
+    fn the_watch_list_follows_its_connections() {
+        let mut workspace = Workspace::default();
+        let plc = workspace.add_connection("PLC", master());
+        let broker = workspace.add_connection("Broker", master());
+        workspace.watch.add(plc, "Count", "40001");
+        workspace.watch.add(broker, "line3/count", "line3/count");
+        workspace.remove_connection(plc);
+        assert_eq!(workspace.watch.len(), 1);
+        // A file naming a connection that is gone.
+        workspace.watch.add(ConnectionId(77), "x", "y");
+        workspace.repair();
+        assert_eq!(workspace.watch.len(), 1);
+        assert_eq!(workspace.watch.entries[0].connection, broker);
+        // Saved and read back with the workspace; an empty list isn't written.
+        let text = serde_json::to_string(&workspace).unwrap();
+        let back: Workspace = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.watch, workspace.watch);
+        let empty = serde_json::to_string(&Workspace::default()).unwrap();
+        assert!(!empty.contains("\"watch\""), "{empty}");
     }
 
     #[test]

@@ -100,6 +100,10 @@ pub enum Command {
     FindRegisterMap,
     /// The register library: a new Modbus connection from a checked map.
     RegisterLibrary,
+    /// Pin a point to the watch list, or take it off.
+    Watch(ConnectionId, u32),
+    /// Show or hide the watch list.
+    ToggleWatchList,
 }
 
 /// What a command needs from the licence, for its Pro badge.
@@ -300,6 +304,9 @@ pub fn keywords(command: &Command) -> &'static str {
         Command::ReportProblem => "feedback bug support help",
         Command::OpenForum => "forum community help ask questions",
         Command::Quit => "exit close",
+        Command::Watch(..) | Command::ToggleWatchList => {
+            "watch list pin monitor stale compare side by side"
+        }
         _ => "",
     }
 }
@@ -336,11 +343,12 @@ pub fn section(command: &Command) -> Section {
     use Command::*;
     match command {
         Open(_) | Toggle(_) | Edit(_) => Section::Connections,
-        Dnp3(..) | SerialMacro(..) | ReadS7Plc(_) | NatsRequest | NatsJetStream => Section::Actions,
-        SplitRight | SplitDown | ClosePane | ToggleSidebar | ToggleInspector | View(_)
-        | ChooseTheme | About | ReportProblem | ShowPro | Quit | Settings | NewTab | OpenForum => {
-            Section::View
+        Dnp3(..) | SerialMacro(..) | ReadS7Plc(_) | NatsRequest | NatsJetStream | Watch(..) => {
+            Section::Actions
         }
+        SplitRight | SplitDown | ClosePane | ToggleSidebar | ToggleInspector | ToggleWatchList
+        | View(_) | ChooseTheme | About | ReportProblem | ShowPro | Quit | Settings | NewTab
+        | OpenForum => Section::View,
         Theme(_) => Section::Themes,
         NewMaster | NewSlave | QuickStart | NewMqttClient | NewMqttBroker | MqttDemo
         | NewBacnetClient | NewBacnetDevice | BacnetDemo | NewOpcuaClient | NewOpcuaServer
@@ -752,6 +760,7 @@ fn commands(model: &AppModel) -> Vec<Entry> {
     entries.extend(super::secsgem::palette_entries());
     entries.extend(super::can::palette_entries());
     entries.extend(super::cfx::palette_entries(model));
+    entries.extend(super::watch::palette_entries(model));
     entries
 }
 

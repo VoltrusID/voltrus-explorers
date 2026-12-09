@@ -31,6 +31,7 @@ pub mod s7;
 pub mod secsgem;
 pub mod serial;
 pub mod terminal;
+pub mod watch;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -115,6 +116,11 @@ pub enum Drag {
         start_x: Pixels,
         start_width: f32,
     },
+    /// The watch list's top edge.
+    Watch {
+        start_y: Pixels,
+        start_height: f32,
+    },
     Split {
         tab: TabId,
         path: Vec<Branch>,
@@ -175,6 +181,7 @@ pub struct Chrome {
     pub tabs: Entity<CachedView>,
     pub inspector: Entity<CachedView>,
     pub status_bar: Entity<CachedView>,
+    pub watch: Entity<CachedView>,
     /// One per open pane, made as panes appear.
     pub panes: HashMap<PaneId, Entity<CachedView>>,
 }
@@ -238,6 +245,8 @@ pub struct AppModel {
     pub library: library::LibraryState,
     /// Documents dropped on the window, their proposals and the review.
     pub assistant: assistant::Assistant,
+    /// The watch list's rows as the sessions report them.
+    pub watch: watch::WatchModel,
 }
 
 impl AppModel {
@@ -336,6 +345,7 @@ impl AppModel {
                     |model, _, cx| views::status_bar::render(model, cx).into_any_element(),
                     cx,
                 ),
+                watch: CachedView::new(|model, _, cx| views::watch::render(model, cx), cx),
                 panes: HashMap::new(),
             },
             write_input,
@@ -358,6 +368,7 @@ impl AppModel {
             ai_available: None,
             library: library::LibraryState::default(),
             assistant,
+            watch: watch::WatchModel::new(),
         };
         model.refresh_approved();
         model.ensure_assistant_input(window, cx);
@@ -369,6 +380,7 @@ impl AppModel {
         }
         model.start_licensing(cx);
         model.start_handoffs(window, cx);
+        model.start_watch_ticker(cx);
         if let Some(notice) = boot.notice {
             model.show_toast(notice, true, cx);
         }
@@ -468,8 +480,18 @@ impl AppModel {
             &event.kind,
             vt_protocol::EventKind::State(vt_protocol::SessionState::Connected)
         );
+        let observed = (self.watches(connection)
+            && self
+                .live
+                .get(&connection)
+                .is_some_and(|live| live.session == Some(event.session)))
+        .then(|| watch::Observed::of(&event.kind))
+        .flatten();
         if let Some(live) = self.live.get_mut(&connection) {
             live.apply_from(event.session, event.kind);
+        }
+        if let Some(observed) = observed {
+            self.watch_observe(connection, observed);
         }
         if closed {
             self.sessions.remove(&event.session);
@@ -694,6 +716,7 @@ impl AppModel {
         self.stop(connection);
         self.live.remove(&connection);
         self.workspace.remove_connection(connection);
+        self.prune_watch();
         self.close_overlay(window, cx);
         self.save(cx);
     }
@@ -1557,6 +1580,8 @@ impl AppModel {
             Command::ClosePane => self.close_pane(cx),
             Command::ToggleSidebar => self.toggle_sidebar(cx),
             Command::ToggleInspector => self.toggle_inspector(cx),
+            Command::Watch(connection, point) => self.toggle_watch(connection, point, cx),
+            Command::ToggleWatchList => self.toggle_watch_list(cx),
             Command::View(view) => self.set_view(view, cx),
             Command::ChooseTheme => self.open_palette(Mode::Themes, window, cx),
             Command::About => self.open_licence_sheet(licence::Sheet::About, cx),
@@ -1731,6 +1756,13 @@ impl AppModel {
             } => {
                 let width = start_width - f32::from(position.x - *start_x);
                 self.workspace.ui.inspector_width = width.clamp(240.0, 560.0);
+            }
+            Drag::Watch {
+                start_y,
+                start_height,
+            } => {
+                let height = start_height - f32::from(position.y - *start_y);
+                self.workspace.ui.watch_height = height.clamp(120.0, 640.0);
             }
             Drag::Split {
                 tab,

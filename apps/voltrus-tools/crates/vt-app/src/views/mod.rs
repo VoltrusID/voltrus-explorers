@@ -44,6 +44,7 @@ mod terminal;
 mod toast;
 mod traffic;
 mod trend;
+pub mod watch;
 mod welcome;
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -73,10 +74,13 @@ impl Render for AppModel {
         let has_tabs = self.workspace.active_tab().is_some();
         let cursor = match &self.drag {
             None => None,
-            Some(Drag::Split {
-                axis: Axis::Vertical,
-                ..
-            }) => Some(CursorStyle::ResizeUpDown),
+            Some(
+                Drag::Split {
+                    axis: Axis::Vertical,
+                    ..
+                }
+                | Drag::Watch { .. },
+            ) => Some(CursorStyle::ResizeUpDown),
             Some(_) => Some(CursorStyle::ResizeLeftRight),
         };
         let chrome = &self.chrome;
@@ -124,7 +128,19 @@ impl Render for AppModel {
                     .when(ui.assistant_open, |this| {
                         this.child(assistant::render(self, cx))
                     }),
-            );
+            )
+            .when(ui.watch_open, |this| {
+                this.child(
+                    AnyView::from(chrome.watch.clone()).cached(
+                        div()
+                            .flex_none()
+                            .w_full()
+                            .h(px(ui.watch_height))
+                            .style()
+                            .clone(),
+                    ),
+                )
+            });
         div()
             .id("root")
             .size_full()
@@ -164,6 +180,12 @@ impl Render for AppModel {
             .on_action(cx.listener(|model, _: &ToggleInspector, _, cx| model.toggle_inspector(cx)))
             .on_action(cx.listener(|model, _: &ToggleAssistant, window, cx| {
                 model.toggle_assistant(window, cx);
+            }))
+            .on_action(cx.listener(|model, _: &ToggleWatchList, _, cx| {
+                model.toggle_watch_list(cx);
+            }))
+            .on_action(cx.listener(|model, _: &AddToWatchList, _, cx| {
+                model.watch_selected(cx);
             }))
             .on_action(cx.listener(|model, _: &ImportDocument, window, cx| {
                 model.choose_document(window, cx);
