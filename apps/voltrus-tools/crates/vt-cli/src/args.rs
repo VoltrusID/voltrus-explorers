@@ -52,6 +52,35 @@ pub enum Command {
     Licence,
     /// Serve the read tools to an AI agent over MCP (stdio, or HTTP on this computer).
     Mcp(McpArgs),
+    /// Start the demo line on this computer (Modbus TCP, OPC UA, MQTT and S7 simulators on
+    /// 127.0.0.1) and print its watch list until Ctrl-C. Free in every licence.
+    Demo(DemoArgs),
+}
+
+#[derive(Debug, Args, Clone)]
+pub struct DemoArgs {
+    /// A register page's point list (modbus-point-list.csv) for the Modbus PLC, instead of the
+    /// built-in line 3 PLC: its registers are simulated, read and watched.
+    #[arg(long)]
+    pub points: Option<std::path::PathBuf>,
+    /// Stop after this many seconds (default: at Ctrl-C).
+    #[arg(long)]
+    pub seconds: Option<u64>,
+    /// Seconds without an update before a row shows as stale.
+    #[arg(long, default_value_t = 30)]
+    pub stale: u64,
+    /// Milliseconds between watch list prints.
+    #[arg(long, default_value_t = 1000)]
+    pub refresh: u64,
+    /// Stop as soon as every watched point has a good value (a quick check that the demo runs).
+    #[arg(long)]
+    pub until_live: bool,
+    /// Leave out the S7 simulator.
+    #[arg(long)]
+    pub no_s7: bool,
+    /// When it stops, save the watch list there: .csv for CSV, anything else as an HTML report.
+    #[arg(long)]
+    pub report: Option<std::path::PathBuf>,
 }
 
 /// How many times to read.

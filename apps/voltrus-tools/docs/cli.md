@@ -102,6 +102,29 @@ voltrus sim s7 --port 1102
 
 They listen on 127.0.0.1 unless you pass `--bind 0.0.0.0`.
 
+### Demo
+
+```sh
+voltrus demo                                   # live watch list until Ctrl-C
+voltrus demo --points modbus-point-list.csv    # your register page's point list as the PLC
+voltrus demo --seconds 60 --report line3.html  # stop after a minute, save the watch list
+voltrus demo --until-live -o json              # stop once every watched point is good
+```
+
+The app's "Try demo" from a terminal: a Modbus TCP PLC simulated from a
+point list in the register page's format (`modbus-point-list.csv`; a
+built-in line 3 PLC without `--points`), the OPC UA plant server, an MQTT
+broker publishing a gateway's topics and an S7 packaging line (leave it out
+with `--no-s7`), all on 127.0.0.1 and on free ports, with a client of each.
+It prints the watch list (value, quality, last change in UTC, min and max;
+"Stale since" after `--stale` seconds without an update) every `--refresh`
+milliseconds, and stops every session it started on Ctrl-C or after
+`--seconds`. `--report` saves the watch list on exit: `.csv` as CSV, any
+other name as the self-contained HTML report.
+
+`voltrus demo` is free in every licence, like the app's "Try demo": it
+only talks to the simulators it starts on this computer.
+
 ### Saved connections
 
 ```sh
@@ -269,7 +292,7 @@ Voltrus account and a legacy licence key (`vt-store/src/local.rs`).
 | Licence | Command-line tool and MCP server |
 | --- | --- |
 | 14-day trial, Pro, Team seat, fallback licence, one-time unlock | Everything |
-| Community (trial not started or ended) | Only `voltrus licence` and `--help`; the rest exits with code 3 and says how to upgrade |
+| Community (trial not started or ended) | Only `voltrus licence`, `voltrus demo` and `--help`; the rest exits with code 3 and says how to upgrade |
 | Source build | Everything |
 
 Sign in and start the trial or subscribe in the app; `voltrus` follows at

@@ -193,6 +193,8 @@ pub enum Scenario {
     /// The watch list: the demo plant's meter (Modbus) and the MQTT demo's
     /// inverter side by side; the broker stops, so its rows go stale.
     Watch,
+    /// "Try demo": the demo line and its watch list.
+    TryDemo,
     /// The smallest window (960 × 600) with the toast for a connection whose
     /// name is too long for it: the name shortened in the middle, the text
     /// wrapped inside the toast, and its Connect button.
@@ -315,6 +317,7 @@ impl Scenario {
         "assistant-pdf-review",
         "toast-long",
         "watch",
+        "try-demo",
     ];
 
     /// The window size the scenario is captured at, when not the usual
@@ -328,6 +331,7 @@ impl Scenario {
             "welcome" => Self::Welcome,
             "points" => Self::Points,
             "watch" => Self::Watch,
+            "try-demo" => Self::TryDemo,
             "trend" => Self::Trend,
             "traffic" => Self::Traffic,
             "simulator" => Self::Simulator,
@@ -715,6 +719,11 @@ pub fn apply(
             }
         }
         Scenario::Watch => watch(model, cx),
+        Scenario::TryDemo => {
+            model.workspace.ui.inspector_open = false;
+            model.workspace.ui.watch_height = 300.0;
+            model.try_demo(None, cx);
+        }
         Scenario::Palette => {
             model.start_demo_plant(cx);
             model.workspace.ui.inspector_open = false;

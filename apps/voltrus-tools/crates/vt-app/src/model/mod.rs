@@ -32,6 +32,7 @@ pub mod s7;
 pub mod secsgem;
 pub mod serial;
 pub mod terminal;
+pub mod tour;
 pub mod watch;
 
 use std::cell::RefCell;
@@ -492,7 +493,7 @@ impl AppModel {
             live.apply_from(event.session, event.kind);
         }
         if let Some(observed) = observed {
-            self.watch_observe(connection, observed);
+            self.watch_observe(connection, observed, cx);
         }
         if closed {
             self.sessions.remove(&event.session);
@@ -510,13 +511,20 @@ impl AppModel {
     }
 
     pub fn connect(&mut self, connection: ConnectionId, cx: &mut Context<Self>) {
-        let Some((spec, needs_secret, name)) = self
-            .workspace
-            .connection(connection)
-            .map(|saved| (saved.spec.clone(), saved.needs_secret, saved.name.clone()))
+        let Some((spec, needs_secret, name, demo)) =
+            self.workspace.connection(connection).map(|saved| {
+                (
+                    saved.spec.clone(),
+                    saved.needs_secret,
+                    saved.name.clone(),
+                    saved.demo,
+                )
+            })
         else {
             return;
         };
+        // "Try demo" runs in every licence while it stays on this computer.
+        let demo = demo && vt_app_core::demo::on_loopback(&spec);
         // Synced from another computer: its password, token or key stays
         // there and is asked for once here.
         if needs_secret {
@@ -528,7 +536,7 @@ impl AppModel {
             );
             return;
         }
-        if !self.session_allowed(spec.protocol(), spec.role(), cx) {
+        if !demo && !self.session_allowed(spec.protocol(), spec.role(), cx) {
             return;
         }
         self.stop(connection);
@@ -540,6 +548,9 @@ impl AppModel {
             .entry(connection)
             .or_default()
             .restart(session, vt_engine::sample_interval_ms(&spec));
+        if demo {
+            self.licensing.gate.allow_demo(session);
+        }
         self.engine.send(EngineCommand::Open { session, spec });
         if historian {
             self.historian_prepare(connection, cx);
@@ -1583,6 +1594,10 @@ impl AppModel {
             Command::ToggleInspector => self.toggle_inspector(cx),
             Command::Watch(connection, point) => self.toggle_watch(connection, point, cx),
             Command::ToggleWatchList => self.toggle_watch_list(cx),
+            Command::TryDemo => {
+                self.try_demo(None, cx);
+            }
+            Command::TryDemoWithPoints => self.try_demo_with_points(cx),
             Command::Export(source, format) => self.export_report(source, format, cx),
             Command::View(view) => self.set_view(view, cx),
             Command::ChooseTheme => self.open_palette(Mode::Themes, window, cx),

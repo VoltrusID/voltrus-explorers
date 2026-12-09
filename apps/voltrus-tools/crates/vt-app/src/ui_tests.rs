@@ -2058,3 +2058,95 @@ fn the_watch_list_and_a_capture_export_to_csv_and_html(cx: &mut TestAppContext) 
     assert!(report.contains(&format!("{device} session capture")));
     assert!(report.contains("<svg class=\"chart\""));
 }
+
+/// "Try demo" works in Community: the demo line's simulators and clients start on this computer,
+/// and the watch list fills with live points of every protocol. Other simulators stay Pro. A
+/// second click starts the same connections again; a register page's point list replaces the
+/// demo's PLC.
+#[gpui::test]
+fn try_demo_runs_in_community_and_fills_the_watch_list(cx: &mut TestAppContext) {
+    use crate::views::watch::{Status, rows};
+
+    let (model, cx) = open(cx);
+    community(&model, cx);
+    click(cx, "welcome-try-demo".into());
+    assert_eq!(sheet(&model, cx), None, "no upsell for the demo");
+    let demo = model.read_with(cx, |model, _| model.demo_connections());
+    assert_eq!(demo.len(), 8, "four simulators and their clients");
+    model.read_with(cx, |model, _| {
+        for connection in &demo {
+            let saved = model.workspace.connection(*connection).expect("saved");
+            assert!(saved.demo && saved.name.starts_with("Demo · "));
+            assert!(
+                vt_app_core::demo::on_loopback(&saved.spec),
+                "{}",
+                saved.name
+            );
+            assert!(model.is_running(*connection), "{} started", saved.name);
+        }
+        assert!(model.workspace.ui.watch_open);
+        assert_eq!(model.workspace.tabs.len(), 4, "a tab per client");
+    });
+    wait(cx, "every picked point is watched and live", |cx| {
+        model.read_with(cx, |model, _| {
+            let rows = rows(model, crate::model::watch::now());
+            rows.len() == 9 && rows.iter().all(|row| row.status == Status::Live)
+        })
+    });
+    model.read_with(cx, |model, _| {
+        let rows = rows(model, crate::model::watch::now());
+        let devices: Vec<&str> = rows.iter().map(|row| row.device.as_str()).collect();
+        for device in [
+            "Demo · Line 3 PLC (Modbus)",
+            "Demo · Plant (OPC UA)",
+            "Demo · Gateway (MQTT)",
+            "Demo · Packaging line (S7)",
+        ] {
+            assert!(devices.contains(&device), "{device} in {devices:?}");
+        }
+        assert_eq!(rows[0].name, "Line 3 count");
+    });
+    bounds(cx, "watch-row-8".into());
+
+    // The demo's exception covers its own connections only.
+    assert!(
+        model
+            .update(cx, |model, cx| model.start_demo_plant(cx))
+            .is_none()
+    );
+    assert_eq!(sheet(&model, cx), Some(Sheet::Upsell(Upsell::Demo)));
+    dismiss(&model, cx);
+
+    // Again: the same connections, started again, nothing added.
+    model.update(cx, |model, cx| model.try_demo(None, cx));
+    assert_eq!(
+        model.read_with(cx, |model, _| model.demo_connections()),
+        demo
+    );
+
+    // A point list from the register page replaces the demo's PLC.
+    let csv = "device,unit_id,name,area,offset,data_type,word_order,scale,unit\n\
+               pump-skid,2,Discharge pressure,holding,10,float32,ABCD,1,bar\n\
+               pump-skid,2,Flow,input,20,uint16,,0.1,m3/h\n";
+    model.update(cx, |model, cx| model.try_demo(Some(csv.to_owned()), cx));
+    wait(cx, "the point list's points are watched and live", |cx| {
+        model.read_with(cx, |model, _| {
+            rows(model, crate::model::watch::now()).iter().any(|row| {
+                row.device == "Demo · Pump Skid (Modbus)"
+                    && row.name == "Discharge pressure"
+                    && row.status == Status::Live
+            })
+        })
+    });
+    model.read_with(cx, |model, _| {
+        assert_eq!(model.demo_connections().len(), 8);
+        assert!(
+            !model
+                .workspace
+                .connections
+                .iter()
+                .any(|connection| connection.name.contains("Line 3 PLC")),
+            "the old PLC is gone"
+        );
+    });
+}

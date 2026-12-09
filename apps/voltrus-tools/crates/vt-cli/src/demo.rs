@@ -1,0 +1,451 @@
+//! `voltrus demo`: the app's "Try demo" from the command line. Starts the
+//! demo's simulators on 127.0.0.1 (Modbus TCP from a register page's point
+//! list, OPC UA, MQTT, S7), reads them, and prints their watch list until
+//! Ctrl-C (or `--seconds`), then stops everything it started.
+//!
+//! Free in every licence, as in the app: it only talks to simulators on
+//! this computer.
+
+use std::io::{self, IsTerminal as _, Write as _};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use serde_json::json;
+use tokio::time::{Instant, MissedTickBehavior};
+use vt_app_core::demo::{self, Ports, Tour};
+use vt_app_core::report::{self, Report, Sample, Series};
+use vt_app_core::watch::WatchTrack;
+use vt_protocol::{
+    Event, EventKind, PointInfo, Protocol, Quality, Role, SessionId, SessionSpec, SessionState,
+};
+
+use crate::args::DemoArgs;
+use crate::commands::{Context, Failure};
+use crate::driver::Driver;
+use crate::output::{Format, csv_field, table};
+use crate::time::{now_ms, rfc3339};
+
+/// One of the demo's sessions.
+struct Session {
+    id: SessionId,
+    name: String,
+    spec: SessionSpec,
+    points: Vec<PointInfo>,
+    state: SessionState,
+}
+
+/// One watch list row: a picked point of a client session.
+struct Watched {
+    session: usize,
+    pick: String,
+    point: Option<u32>,
+    track: WatchTrack,
+}
+
+/// The demo's sessions and watch list, fed by the engine's events.
+pub struct Demo {
+    sessions: Vec<Session>,
+    rows: Vec<Watched>,
+    stale_ms: u64,
+}
+
+impl Demo {
+    fn new(tour: &Tour, ids: &[SessionId], started_ms: u64, stale_ms: u64) -> Self {
+        let sessions: Vec<Session> = tour
+            .devices
+            .iter()
+            .zip(ids)
+            .map(|(device, id)| Session {
+                id: *id,
+                name: device.name.clone(),
+                spec: device.spec.clone(),
+                points: Vec::new(),
+                state: SessionState::Connecting,
+            })
+            .collect();
+        let rows = tour
+            .devices
+            .iter()
+            .enumerate()
+            .flat_map(|(session, device)| {
+                device.watch.iter().map(move |pick| Watched {
+                    session,
+                    pick: pick.clone(),
+                    point: None,
+                    track: WatchTrack::new(started_ms),
+                })
+            })
+            .collect();
+        Self {
+            sessions,
+            rows,
+            stale_ms,
+        }
+    }
+
+    fn take(&mut self, event: Event) {
+        let Some(index) = self
+            .sessions
+            .iter()
+            .position(|session| session.id == event.session)
+        else {
+            return;
+        };
+        let message = matches!(
+            self.sessions[index].spec.protocol(),
+            Protocol::Mqtt | Protocol::Nats | Protocol::Can | Protocol::Ble | Protocol::Cfx
+        );
+        match event.kind {
+            EventKind::Points(points) => {
+                self.sessions[index].points = points;
+                self.resolve(index);
+            }
+            EventKind::PointsAdded(points) => {
+                self.sessions[index].points.extend(points);
+                self.resolve(index);
+            }
+            EventKind::State(state) => self.sessions[index].state = state,
+            EventKind::Values(frame) => {
+                for row in self.rows.iter_mut().filter(|row| row.session == index) {
+                    let Some(reading) = row
+                        .point
+                        .and_then(|point| usize::try_from(point).ok())
+                        .and_then(|slot| frame.readings.get(slot))
+                    else {
+                        continue;
+                    };
+                    let good = reading.quality == Quality::Good;
+                    let changed = !row.track.seen()
+                        || good != row.track.good
+                        || reading.value.to_bits() != row.track.value.to_bits();
+                    row.track
+                        .observe(frame.at_ms, reading.value, good, !message || changed);
+                }
+            }
+            EventKind::Payloads(texts) => {
+                let at = now_ms();
+                for row in self.rows.iter_mut().filter(|row| row.session == index) {
+                    if let Some(text) = texts.iter().find(|text| Some(text.point) == row.point) {
+                        row.track.message(at, text.text.clone());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn resolve(&mut self, index: usize) {
+        let points = &self.sessions[index].points;
+        for row in self.rows.iter_mut().filter(|row| row.session == index) {
+            row.point = points
+                .iter()
+                .find(|point| demo::picks(&row.pick, &point.name))
+                .map(|point| point.id);
+        }
+    }
+
+    fn info(&self, row: &Watched) -> Option<&PointInfo> {
+        let point = usize::try_from(row.point?).ok()?;
+        self.sessions[row.session].points.get(point)
+    }
+
+    /// The watch list as text cells: device, point, address, value,
+    /// quality, last change (UTC), min, max.
+    pub fn table(&self, now: u64) -> Vec<[String; 8]> {
+        self.rows
+            .iter()
+            .map(|row| {
+                let info = self.info(row);
+                let unit = info.map(|info| info.unit.as_str()).unwrap_or_default();
+                let value = if row.track.seen() && row.track.good {
+                    if row.track.value.is_finite() {
+                        let number = report::number(row.track.value);
+                        if unit.is_empty() {
+                            number
+                        } else {
+                            format!("{number} {unit}")
+                        }
+                    } else {
+                        row.track.text.clone().unwrap_or_default()
+                    }
+                } else {
+                    "—".into()
+                };
+                let range = |value: Option<f64>| value.map_or_else(|| "—".into(), report::number);
+                [
+                    self.sessions[row.session].name.clone(),
+                    info.map_or_else(|| row.pick.clone(), |info| info.name.clone()),
+                    info.map(|info| info.address.clone()).unwrap_or_default(),
+                    value,
+                    self.status(row, now),
+                    row.track
+                        .changed_ms
+                        .map_or_else(|| "—".into(), |at| rfc3339(at)[11..19].to_owned()),
+                    range(row.track.min),
+                    range(row.track.max),
+                ]
+            })
+            .collect()
+    }
+
+    fn status(&self, row: &Watched, now: u64) -> String {
+        if let Some(since) = row.track.stale_since(now, self.stale_ms) {
+            return format!("Stale since {} UTC", &rfc3339(since)[11..16]);
+        }
+        match (row.track.seen(), row.track.good) {
+            (false, _) => "Waiting".into(),
+            (true, true) => "Good".into(),
+            (true, false) => "Bad".into(),
+        }
+    }
+
+    /// The watch list as a report (`--report`).
+    pub fn report(&self, now: u64) -> Report {
+        let series = self
+            .rows
+            .iter()
+            .map(|row| {
+                let session = &self.sessions[row.session];
+                let info = self.info(row);
+                Series {
+                    device: session.name.clone(),
+                    endpoint: session.spec.endpoint(),
+                    protocol: session.spec.protocol().name().to_owned(),
+                    point: info.map_or_else(|| row.pick.clone(), |info| info.name.clone()),
+                    address: info.map(|info| info.address.clone()).unwrap_or_default(),
+                    unit: info.map(|info| info.unit.clone()).unwrap_or_default(),
+                    status: self.status(row, now),
+                    samples: row
+                        .track
+                        .samples
+                        .iter()
+                        .map(|sample| Sample {
+                            at_ms: sample.at_ms,
+                            value: sample.value,
+                            good: sample.good,
+                            text: sample.text.clone(),
+                        })
+                        .collect(),
+                }
+            })
+            .collect();
+        Report {
+            title: "Voltrus Tools demo: watch list".into(),
+            subtitle: "Simulators on 127.0.0.1 started by voltrus demo".into(),
+            generated_ms: now,
+            utc_offset_s: 0,
+            generator: concat!("voltrus ", env!("CARGO_PKG_VERSION")).into(),
+            series,
+        }
+    }
+
+    /// Simulators that failed to start, with why.
+    fn failures(&self) -> Vec<String> {
+        self.sessions
+            .iter()
+            .filter_map(|session| match &session.state {
+                SessionState::Closed { error: Some(error) } => {
+                    Some(format!("{}: {error}", session.name))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Whether every picked point has a good value.
+    pub fn live(&self) -> bool {
+        self.rows
+            .iter()
+            .all(|row| row.track.seen() && row.track.good)
+    }
+}
+
+/// The demo's sessions for `args`: the tour on free ports, with the S7 pair
+/// from the engine's template.
+pub fn plan(args: &DemoArgs) -> Result<Tour, Failure> {
+    let csv = match &args.points {
+        Some(path) => Some(std::fs::read_to_string(path).map_err(|error| {
+            Failure::usage(format!("Could not read {}: {error}", path.display()))
+        })?),
+        None => None,
+    };
+    let ports = Ports::free(&[]).map_err(Failure::device)?;
+    let s7 = if args.no_s7 {
+        None
+    } else {
+        vt_engine::templates::find_s7(demo::S7_TEMPLATE).map(|template| {
+            (
+                vt_protocol::S7ServerSpec {
+                    template: template.id.clone(),
+                    ..vt_protocol::S7ServerSpec::default()
+                },
+                vt_engine::templates::s7_client_for(template, demo::HOST, ports.s7),
+            )
+        })
+    };
+    demo::tour(ports, csv.as_deref(), s7).map_err(Failure::usage)
+}
+
+pub async fn run(args: DemoArgs, cx: &Context) -> Result<(), Failure> {
+    let tour = plan(&args)?;
+    let mut driver = Driver::start().map_err(Failure::device)?;
+    let started = now_ms();
+    let mut ids = Vec::new();
+    for device in &tour.devices {
+        // Simulators first: their clients find them listening.
+        ids.push(driver.open(device.spec.clone()));
+    }
+    let stale_ms = args.stale.clamp(1, 86_400) * 1000;
+    let mut demo = Demo::new(&tour, &ids, started, stale_ms);
+    let format = cx.format;
+    let tty = io::stdout().is_terminal();
+    {
+        let mut out = io::stdout().lock();
+        if format == Format::Table {
+            writeln!(
+                out,
+                "Voltrus Tools demo: {} sessions on 127.0.0.1.",
+                ids.len()
+            )?;
+            for device in &tour.devices {
+                writeln!(
+                    out,
+                    "  {:<9} {}  {}",
+                    match device.spec.role() {
+                        Role::Simulator => "simulator",
+                        Role::Client => "client",
+                    },
+                    device.name,
+                    device.spec.endpoint()
+                )?;
+            }
+            for warning in &tour.warnings {
+                writeln!(out, "  note: {warning}")?;
+            }
+            writeln!(out, "Ctrl-C to stop.")?;
+        }
+        out.flush()?;
+    }
+
+    let mut refresh = tokio::time::interval(Duration::from_millis(args.refresh.clamp(200, 60_000)));
+    refresh.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let end = args
+        .seconds
+        .map(|seconds| Instant::now() + Duration::from_secs(seconds));
+    let ctrl_c = tokio::signal::ctrl_c();
+    tokio::pin!(ctrl_c);
+    let mut printed_header = false;
+    loop {
+        let until_end = async {
+            match end {
+                Some(end) => tokio::time::sleep_until(end).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            event = driver.next_any() => match event {
+                Some(event) => {
+                    demo.take(event);
+                    if args.until_live && demo.live() {
+                        break;
+                    }
+                }
+                None => break,
+            },
+            _ = refresh.tick() => {
+                print(&demo, format, tty, &mut printed_header)?;
+            }
+            _ = until_end => break,
+            _ = &mut ctrl_c => break,
+        }
+    }
+    print(&demo, format, false, &mut printed_header)?;
+    // Clients first, then the simulators they read.
+    for id in ids.iter().rev() {
+        driver.close(*id).await;
+    }
+    let failures = demo.failures();
+    if let Some(path) = &args.report {
+        write_report(&demo, path)?;
+    }
+    if format == Format::Table {
+        let mut out = io::stdout().lock();
+        writeln!(out, "Stopped every simulator the demo started.")?;
+        if let Some(path) = &args.report {
+            writeln!(out, "Report saved to {}", path.display())?;
+        }
+    }
+    for failure in &failures {
+        eprintln!("voltrus: {failure}");
+    }
+    Ok(())
+}
+
+fn write_report(demo: &Demo, path: &PathBuf) -> Result<(), Failure> {
+    let report = demo.report(now_ms());
+    let csv = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("csv"));
+    let text = if csv {
+        report::to_csv(&report)
+    } else {
+        report::to_html(&report)
+    };
+    std::fs::write(path, text)
+        .map_err(|error| Failure::device(format!("Could not save {}: {error}", path.display())))
+}
+
+const HEADER: [&str; 8] = [
+    "DEVICE",
+    "POINT",
+    "ADDRESS",
+    "VALUE",
+    "QUALITY",
+    "CHANGED (UTC)",
+    "MIN",
+    "MAX",
+];
+
+fn print(demo: &Demo, format: Format, redraw: bool, printed_header: &mut bool) -> io::Result<()> {
+    let now = now_ms();
+    let rows = demo.table(now);
+    let mut out = io::stdout().lock();
+    match format {
+        Format::Table => {
+            if redraw {
+                // Home and clear: a live table on a terminal.
+                write!(out, "\x1b[H\x1b[2J")?;
+            } else {
+                writeln!(out)?;
+            }
+            writeln!(out, "Watch list at {} UTC", &rfc3339(now)[11..19])?;
+            table(&mut out, &HEADER, &rows)?;
+        }
+        Format::Json | Format::Ndjson => {
+            let rows: Vec<_> = rows
+                .iter()
+                .map(|row| {
+                    json!({
+                        "device": row[0], "point": row[1], "address": row[2], "value": row[3],
+                        "quality": row[4], "changed_utc": row[5], "min": row[6], "max": row[7],
+                    })
+                })
+                .collect();
+            writeln!(out, "{}", json!({"at": rfc3339(now), "rows": rows}))?;
+        }
+        Format::Csv => {
+            if !*printed_header {
+                writeln!(
+                    out,
+                    "at,device,point,address,value,quality,changed_utc,min,max"
+                )?;
+                *printed_header = true;
+            }
+            for row in &rows {
+                let cells: Vec<String> = row.iter().map(|cell| csv_field(cell)).collect();
+                writeln!(out, "{},{}", rfc3339(now), cells.join(","))?;
+            }
+        }
+    }
+    out.flush()
+}

@@ -388,7 +388,7 @@ impl MasterForm {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SlaveForm {
     pub name: String,
     /// TCP listens on `bind`:`port`; RTU answers on the serial port.
@@ -402,6 +402,9 @@ pub struct SlaveForm {
     pub unit_id: String,
     pub template: Option<String>,
     pub registers: String,
+    /// A point list's simulated values (the demo's), kept as they are: the
+    /// editor has no fields for them.
+    pub points: Vec<vt_protocol::ModbusSimPoint>,
 }
 
 impl SlaveForm {
@@ -421,6 +424,7 @@ impl SlaveForm {
             unit_id: spec.unit_id.to_string(),
             template: spec.template.clone(),
             registers: spec.registers.to_string(),
+            points: spec.points.clone(),
         }
     }
 
@@ -486,6 +490,7 @@ impl SlaveForm {
                 template: self.template.clone(),
                 registers: number(&self.registers, Field::Registers, "Registers", 1, most)?,
                 serial,
+                points: self.points.clone(),
             },
         ))
     }

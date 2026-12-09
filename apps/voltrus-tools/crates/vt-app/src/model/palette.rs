@@ -104,6 +104,10 @@ pub enum Command {
     Watch(ConnectionId, u32),
     /// Show or hide the watch list.
     ToggleWatchList,
+    /// "Try demo": the demo line and its watch list, free.
+    TryDemo,
+    /// The demo with the person's register-page point list as its PLC.
+    TryDemoWithPoints,
     /// Save the watch list or a session's capture as CSV or an HTML report.
     Export(super::report::Source, super::report::Format),
 }
@@ -306,6 +310,9 @@ pub fn keywords(command: &Command) -> &'static str {
         Command::ReportProblem => "feedback bug support help",
         Command::OpenForum => "forum community help ask questions",
         Command::Quit => "exit close",
+        Command::TryDemo | Command::TryDemoWithPoints => {
+            "try demo tour sample simulator start getting started point list csv register page"
+        }
         Command::Export(..) => "export save report csv html pdf print capture diagnostic",
         Command::Watch(..) | Command::ToggleWatchList => {
             "watch list pin monitor stale compare side by side"
@@ -361,7 +368,7 @@ pub fn section(command: &Command) -> Section {
         | NewSecsGemSimulator | SecsGemDemo | NewCanClient | NewCanSimulator | CanDemo
         | NewCfxClient | NewCfxSimulator | CfxDemo | NewNatsClient | NewNatsServer | NatsDemo
         | NewBleClient | BleDemo | NewHistorianClient | HistorianDemo | FindRegisterMap
-        | RegisterLibrary => Section::New,
+        | RegisterLibrary | TryDemo | TryDemoWithPoints => Section::New,
     }
 }
 
@@ -434,6 +441,20 @@ fn commands(model: &AppModel) -> Vec<Entry> {
             command: Command::Edit(connection.id),
         });
     }
+    entries.push(Entry {
+        title: "Try the demo".into(),
+        detail: "A small line on this computer: Modbus, OPC UA, MQTT and S7 simulators, \
+                 their clients and a watch list"
+            .into(),
+        icon: Icon::Zap,
+        command: Command::TryDemo,
+    });
+    entries.push(Entry {
+        title: "Try the demo with your point list…".into(),
+        detail: "A register page's modbus-point-list.csv simulated as the demo's PLC".into(),
+        icon: Icon::Zap,
+        command: Command::TryDemoWithPoints,
+    });
     let fixed = [
         (
             "New Modbus connection…",

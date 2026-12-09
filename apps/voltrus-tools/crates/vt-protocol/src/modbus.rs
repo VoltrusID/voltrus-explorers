@@ -533,8 +533,95 @@ pub fn encode_registers(value: f64, data_type: DataType, order: WordOrder) -> Ve
     }
 }
 
+/// A value a Modbus simulator serves from a point list (the register page's
+/// `modbus-point-list.csv`) instead of a device template: it moves within
+/// its range, or counts up, on the clock, so two simulators of one list agree.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModbusSimPoint {
+    pub name: String,
+    /// Holding or input: the simulator serves both from one image.
+    pub area: Area,
+    pub start: u16,
+    pub data_type: DataType,
+    #[serde(default)]
+    pub word_order: WordOrder,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub unit: String,
+    /// Engineering value = register value x `scale` + `offset`.
+    #[serde(default = "unit_scale")]
+    pub scale: f64,
+    #[serde(default)]
+    pub offset: f64,
+    /// The engineering range it moves within.
+    pub min: f64,
+    pub max: f64,
+    /// Counts up `rate` per second from `min`, wrapping past `max`, instead
+    /// of wandering.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub counter: bool,
+    #[serde(default = "unit_scale")]
+    pub rate: f64,
+}
+
+impl ModbusSimPoint {
+    /// Registers it spans.
+    pub fn end(&self) -> u32 {
+        u32::from(self.start) + u32::from(self.data_type.words())
+    }
+
+    /// Its engineering value at `at_ms` (Unix-epoch milliseconds): a counter
+    /// steps once per `1 / rate` seconds since midnight UTC (a shift's
+    /// count, not the epoch's); any other value follows a slow
+    /// wave inside its range, its period and phase taken from its name and
+    /// address.
+    pub fn value_at(&self, at_ms: u64) -> f64 {
+        let (low, high) = if self.max >= self.min {
+            (self.min, self.max)
+        } else {
+            (self.max, self.min)
+        };
+        #[allow(clippy::cast_precision_loss)]
+        let seconds = at_ms as f64 / 1000.0;
+        if self.counter {
+            let span = (high - low).floor() + 1.0;
+            let steps = (seconds.rem_euclid(86_400.0) * self.rate.abs().max(1e-6)).floor();
+            return low + steps.rem_euclid(span.max(1.0));
+        }
+        let seed = self.name.bytes().fold(u32::from(self.start), |hash, byte| {
+            hash.wrapping_mul(31).wrapping_add(u32::from(byte))
+        });
+        let period = 45.0 + f64::from(seed % 90);
+        let phase = f64::from(seed % 628) / 100.0;
+        let wave = (std::f64::consts::TAU * seconds / period + phase).sin()
+            + 0.25 * (std::f64::consts::TAU * seconds / (period / 7.0) + phase * 2.0).sin();
+        let middle = (low + high) / 2.0;
+        let value = middle + (high - low) / 2.0 * 0.8 * wave / 1.25;
+        if self.data_type.is_float() {
+            value
+        } else {
+            // Integer registers carry whole steps of the scale.
+            let step = if self.scale == 0.0 {
+                1.0
+            } else {
+                self.scale.abs()
+            };
+            ((value - self.offset) / step).round() * step + self.offset
+        }
+    }
+
+    /// The registers carrying `value` (engineering units), on the wire.
+    pub fn encode(&self, value: f64) -> Vec<u16> {
+        let scale = if self.scale == 0.0 { 1.0 } else { self.scale };
+        encode_registers(
+            (value - self.offset) / scale,
+            self.data_type,
+            self.word_order,
+        )
+    }
+}
+
 /// Serve a register image.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModbusSlaveSpec {
     pub bind: String,
     pub port: u16,
@@ -549,6 +636,10 @@ pub struct ModbusSlaveSpec {
     /// `bind` and `port` are kept for switching back. Always 8 data bits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub serial: Option<SerialLink>,
+    /// Values from a point list, driven on the clock, when no template is
+    /// set (`template` wins). The image grows to hold them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<ModbusSimPoint>,
 }
 
 impl ModbusSlaveSpec {
@@ -579,6 +670,7 @@ impl Default for ModbusSlaveSpec {
             template: None,
             registers: 200,
             serial: None,
+            points: Vec::new(),
         }
     }
 }

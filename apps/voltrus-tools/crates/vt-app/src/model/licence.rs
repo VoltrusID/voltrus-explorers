@@ -143,6 +143,9 @@ pub struct Gate {
     /// Sessions of free clients, open or opening: they keep running when
     /// the trial ends.
     free: RefCell<HashSet<SessionId>>,
+    /// Sessions of "Try demo" about to open: free when they stay on this
+    /// computer.
+    demo: RefCell<HashSet<SessionId>>,
     refused: Cell<Option<Upsell>>,
 }
 
@@ -207,7 +210,9 @@ impl Gate {
             }
             EngineCommand::Open { session, spec } => {
                 let (protocol, role) = (spec.protocol(), spec.role());
-                let free = is_free(protocol, role);
+                let demo =
+                    self.demo.borrow_mut().remove(session) && vt_app_core::demo::on_loopback(spec);
+                let free = is_free(protocol, role) || demo;
                 if free {
                     self.free.borrow_mut().insert(*session);
                 } else {
@@ -221,6 +226,12 @@ impl Gate {
                     || refuse(Upsell::Pro)
             }
         }
+    }
+
+    /// Let `session`, a demo connection's, open in Community too when it
+    /// runs on this computer only.
+    pub fn allow_demo(&self, session: SessionId) {
+        self.demo.borrow_mut().insert(session);
     }
 
     /// What was refused since the last call, if anything.

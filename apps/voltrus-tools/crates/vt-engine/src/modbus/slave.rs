@@ -18,8 +18,8 @@ use mt_modbus::{
 use tokio::sync::mpsc;
 use tokio::time::{Instant, MissedTickBehavior};
 use vt_protocol::{
-    Area, Direction, LogLevel, ModbusSlaveSpec, PointInfo, Quality, Reading, SerialLink,
-    SessionState, Stats, TrafficFrame, ValueFrame,
+    Area, Direction, LogLevel, ModbusSimPoint, ModbusSlaveSpec, PointInfo, Quality, Reading,
+    SerialLink, SessionState, Stats, TrafficFrame, ValueFrame, decode_registers,
 };
 
 use super::{function_name, parity};
@@ -81,6 +81,11 @@ pub(crate) async fn run(
                 "Simulating {} {} on {address}, unit {}",
                 profile.manufacturer, profile.model, spec.unit_id
             ),
+            None if !spec.points.is_empty() => format!(
+                "Simulating {} points of a point list on {address}, unit {}",
+                spec.points.len(),
+                spec.unit_id
+            ),
             None => format!(
                 "Serving {registers} holding registers on {address}, unit {}",
                 spec.unit_id
@@ -92,6 +97,10 @@ pub(crate) async fn run(
 
     let mut image = match profile {
         Some(profile) => Image::Template(Template::new(profile.clone())),
+        None if !spec.points.is_empty() => Image::Points {
+            held: vec![None; spec.points.len()],
+            points: spec.points.clone(),
+        },
         None => Image::Plain { count: registers },
     };
     out.points(image.points());
@@ -172,7 +181,8 @@ pub(crate) async fn run(
                 None | Some(Control::Close) => break,
                 Some(Control::Write { point, value }) => {
                     let result = image.set(point, value, &state, out);
-                    let held = result.is_ok() && matches!(image, Image::Template(_));
+                    let held = result.is_ok()
+                        && matches!(image, Image::Template(_) | Image::Points { .. });
                     out.written(point, result);
                     if held {
                         out.locked(point, true);
@@ -391,6 +401,15 @@ fn register_count(spec: &ModbusSlaveSpec, profile: Option<&SimDeviceProfile>) ->
             let end = u32::from(profile.base_address) + templates::register_span(profile);
             u16::try_from(end).unwrap_or(u16::MAX).max(spec.registers)
         }
+        None if !spec.points.is_empty() => {
+            let end = spec
+                .points
+                .iter()
+                .map(ModbusSimPoint::end)
+                .max()
+                .unwrap_or(1);
+            u16::try_from(end).unwrap_or(u16::MAX).max(1)
+        }
         None => spec
             .registers
             .clamp(1, ModbusSlaveSpec::MAX_PLAIN_REGISTERS),
@@ -502,7 +521,15 @@ impl Template {
 
 enum Image {
     Template(Template),
-    Plain { count: u16 },
+    Plain {
+        count: u16,
+    },
+    /// A point list's values, driven on the clock; `held` are the values a
+    /// master or the app set.
+    Points {
+        points: Vec<ModbusSimPoint>,
+        held: Vec<Option<f64>>,
+    },
 }
 
 impl Image {
@@ -536,6 +563,20 @@ impl Image {
                     })
                     .collect()
             }
+            Self::Points { points, .. } => points
+                .iter()
+                .enumerate()
+                .map(|(index, point)| PointInfo {
+                    id: u32::try_from(index).unwrap_or(u32::MAX),
+                    name: point.name.clone(),
+                    address: point.area.modicon_label(point.start),
+                    data_type: point.data_type.name().into(),
+                    unit: point.unit.clone(),
+                    writable: true,
+                    boolean: false,
+                    states: Vec::new(),
+                })
+                .collect(),
             Self::Plain { count } => (0..*count)
                 .map(|address| PointInfo {
                     id: u32::from(address),
@@ -555,6 +596,20 @@ impl Image {
     /// reported), optionally step it, and write it back to the registers.
     /// Plain images are the registers themselves.
     fn sync(&mut self, state: &Arc<Mutex<SlaveState>>, tick: bool, out: &Emitter) {
+        if let Self::Points { points, held } = self {
+            let at = now_ms();
+            if let Ok(mut state) = state.lock() {
+                for (point, held) in points.iter().zip(held.iter()) {
+                    let value = held.unwrap_or_else(|| point.value_at(at));
+                    let words = point.encode(value);
+                    let start = usize::from(point.start);
+                    if let Some(slot) = state.registers.get_mut(start..start + words.len()) {
+                        slot.copy_from_slice(&words);
+                    }
+                }
+            }
+            return;
+        }
         let Self::Template(template) = self else {
             return;
         };
@@ -610,6 +665,30 @@ impl Image {
                     })
                     .collect()
             }
+            Self::Points { points, .. } => points
+                .iter()
+                .map(|point| {
+                    let start = usize::from(point.start);
+                    let width = usize::from(point.data_type.words());
+                    let words = state
+                        .registers
+                        .get(start..start + width)
+                        .unwrap_or_default();
+                    let mut raw = [0u16; 4];
+                    for (slot, word) in raw.iter_mut().zip(words) {
+                        *slot = *word;
+                    }
+                    match decode_registers(words, point.data_type, point.word_order) {
+                        Some(value) => Reading {
+                            value: value * point.scale + point.offset,
+                            raw,
+                            raw_len: u8::try_from(words.len()).unwrap_or(4),
+                            quality: Quality::Good,
+                        },
+                        None => Reading::bad(),
+                    }
+                })
+                .collect(),
             Self::Plain { count } => state
                 .registers
                 .iter()
@@ -665,6 +744,16 @@ impl Image {
                 self.sync(state, false, out);
                 Ok(())
             }
+            Self::Points { points, held } => {
+                if index >= points.len() {
+                    return Err(format!("No point {point}"));
+                }
+                if let Some(slot) = held.get_mut(index) {
+                    *slot = Some(value);
+                }
+                self.sync(state, false, out);
+                Ok(())
+            }
             Self::Plain { count } => {
                 if index >= usize::from(*count) {
                     return Err(format!("No point {point}"));
@@ -685,6 +774,16 @@ impl Image {
 
     /// Hold or release a template value. Returns whether `point` exists.
     fn lock(&mut self, point: u32, locked: bool) -> bool {
+        if let Self::Points { points, held } = self {
+            let Some(index) = usize::try_from(point)
+                .ok()
+                .filter(|index| *index < points.len())
+            else {
+                return false;
+            };
+            held[index] = locked.then(|| points[index].value_at(now_ms()));
+            return true;
+        }
         let Self::Template(template) = self else {
             return false;
         };

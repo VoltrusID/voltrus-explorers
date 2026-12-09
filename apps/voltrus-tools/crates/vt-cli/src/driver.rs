@@ -63,6 +63,11 @@ impl Driver {
         }
     }
 
+    /// The next event of any session; `None` once the engine has stopped.
+    pub async fn next_any(&self) -> Option<Event> {
+        self.events.recv().await.ok()
+    }
+
     /// Open `spec`, wait for its points and one frame of values, close it.
     pub async fn snapshot(
         &mut self,
