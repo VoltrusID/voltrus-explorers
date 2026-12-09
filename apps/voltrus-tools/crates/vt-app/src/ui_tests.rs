@@ -2647,7 +2647,7 @@ fn shown(cx: &mut VisualTestContext, selector: &'static str) -> bool {
 #[cfg(not(feature = "store"))]
 #[gpui::test]
 fn the_update_banner_links_to_the_notes_and_the_download(cx: &mut TestAppContext) {
-    use vt_store::update_check::{DOWNLOAD_URL, notes_url};
+    use vt_store::update_check::{download_url, notes_url};
 
     let (model, cx) = open(cx);
     cx.run_until_parked();
@@ -2671,7 +2671,7 @@ fn the_update_banner_links_to_the_notes_and_the_download(cx: &mut TestAppContext
     click(cx, "update-whats-new".into());
     assert_eq!(cx.opened_url(), Some(notes_url("99.0.0")));
     click(cx, "update-download".into());
-    assert_eq!(cx.opened_url().as_deref(), Some(DOWNLOAD_URL));
+    assert_eq!(cx.opened_url(), Some(download_url()));
     assert!(shown(cx, "update-banner"), "the links leave it up");
 
     click(cx, "update-dismiss".into());

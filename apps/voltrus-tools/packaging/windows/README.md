@@ -5,6 +5,7 @@
 | `AppxManifest.xml` | The MSIX manifest, with `@…@` placeholders filled by `scripts/build-msix.ps1`. |
 | `Assets/` | The Start menu, taskbar and Store logos at every scale, from `packaging/AppIcon.svg`, and `AppIcon-small.svg` at 32 px and below (`scripts/windows-assets.sh`). |
 | `store/StoreLogo-300x300.png` | The 300 × 300 logo for the Store listing in Partner Center (uploaded by hand, not packaged), from the same script. |
+| `installer.nsi` | The direct download's NSIS installer (per user, `%LOCALAPPDATA%\Programs\Voltrus Tools`), built with the portable zip by `scripts/build-windows.ps1` and checked by `scripts/smoke-windows.ps1` in release.yml. |
 | `voltrus-tools.ico` | The exe's icon (resource 1, which gpui uses for its windows), embedded by `crates/vt-app/build.rs`. The exe's application manifest (per-monitor DPI awareness v2) comes from gpui's default `windows-manifest` feature. |
 
 CI (`.github/workflows/voltrus-tools.yml`, job `windows`, on main and `full-ci` pull requests) builds the exe
@@ -109,8 +110,10 @@ Windows Registry Editor Version 5.00
 @="\"C:\\Program Files\\Voltrus Tools\\voltrus-tools.exe\" \"%1\""
 ```
 
-(with the exe's real path; an installer writes these keys and removes them on
-uninstall). Either way Windows starts the exe with the URL as its argument.
+(with the exe's real path). The direct download's installer
+(`installer.nsi`, built by `scripts/build-windows.ps1`) writes these keys and
+removes them on uninstall; a copy from the portable zip writes them for itself
+when sign-in starts (`deep_link::ensure_registered`). Either way Windows starts the exe with the URL as its argument.
 The app runs one instance per user: a second launch sends its URLs to the
 running one over the named pipe `\\.\pipe\id.voltrus.tools-<user>` and
 exits, and the running window comes forward (`crates/vt-app/src/deep_link.rs`).

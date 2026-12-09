@@ -1173,6 +1173,7 @@ impl AppModel {
         // hold the sheet busy; the deep link completes the sign-in whenever
         // it arrives.
         self.licensing.busy = None;
+        crate::deep_link::ensure_registered();
         cx.open_url(&url);
         self.licensing.notice = Some((
             "Finish signing in in your browser. Voltrus Tools continues when you come back.".into(),

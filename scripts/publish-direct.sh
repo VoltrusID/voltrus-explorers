@@ -1,7 +1,7 @@
 #!/bin/bash
 # Publish the notarized Developer ID DMG of a direct-download app to its download worker: R2 bucket + D1 releases.
 #
-#   scripts/publish-direct.sh <app> <version> [--run <run-id> | <path-to.dmg>] [--notes "text" | --notes-file f] [--dry-run] [--no-console]
+#   scripts/publish-direct.sh <app> <version> [--run <run-id> | <path-to.dmg> | <folder>] [--notes "text" | --notes-file f] [--dry-run] [--no-console]
 #   scripts/publish-direct.sh voltrus-tools <version> --feed-only [--dry-run]
 #
 # <app> is modbus-poll, bacnet-explorer, dnp3-explorer, enip-explorer (DMG beside the Mac App Store build), serial-monitor, ble-inspector, cnc-explorer, secsgem-explorer, can-explorer, logic-analyzer, mc-fins-explorer, ethercat-explorer, mqtt-explorer, nats-explorer, opcua-explorer, s7-explorer or voltrus-tools: they are not on GitHub Releases or the App Store; the console
@@ -9,8 +9,16 @@
 # The DMG is the `dmg` output of the Release workflow (scripts/build-macos.sh <app> dmg --notarize, built with
 # `--features license`). It comes from, in order:
 #   --run <id>      the workflow run's artifact (gh run download; needs `gh auth login`)
-#   <path>          a local .dmg
+#   <path>          a local .dmg, or a folder holding it (and, for Voltrus Tools, the Windows and Linux files)
 #   neither         build/<app>/dmg/*-<version>-universal.dmg from a local build
+#
+# Voltrus Tools also has Windows and Linux downloads (release.yml `windows` and `linux`). With --run they come from
+# the same run; with a folder, from anywhere under it (unzipped artifacts). Each file found is uploaded and recorded
+# beside the DMG: Voltrus-Tools-<v>-windows-x64-setup.exe as windows-x86_64 (/latest?platform=windows), the
+# -portable.zip as windows-x86_64-portable (?platform=windows-portable), the arm64 pair as windows-aarch64(-portable)
+# (?platform=windows-arm64, windows-arm64-portable), Voltrus-Tools-<v>-linux-x86_64.AppImage as linux-x86_64
+# (?platform=linux). The installers and the AppImage also get notify-only update rows (windows-x86_64-update,
+# windows-aarch64-update, linux-x86_64-update) for the app's update notice. --dry-run lists what was found.
 #
 # Runs locally with your own Cloudflare login (`npx wrangler login`, or CLOUDFLARE_API_TOKEN). Same R2 + D1 layout as
 # the legacy MacTools release.sh: the DMG lands in the app's R2 bucket under its file name, `releases` gets the
@@ -32,7 +40,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO="${REPO:-VoltrusID/voltrus-explorers}"
 ACCOUNT_ID="b7e6f8457bd39fa37a7eea5249799754"
-usage() { sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 1; }
+usage() { sed -n '2,38p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 1; }
 
 APP="${1:-}"; VERSION="${2:-}"
 [[ -n "$APP" && -n "$VERSION" ]] || usage
@@ -167,18 +175,25 @@ if (( FEED_ONLY )); then
 fi
 
 # ---- find the DMG (--feed-only: the published one, read from D1 below) -------------------------------------------
-KEY=""; SIZE=0
+KEY=""; SIZE=0; FILES_DIR=""
 if (( FEED_ONLY )); then
   :
 elif [[ -n "$RUN" ]]; then
-  step "downloading the artifact of run $RUN"
-  gh run download "$RUN" -R "$REPO" --pattern "$APP-macos-*" -D "$TMP/artifact"
-  DMGS=( $(find "$TMP/artifact" -name '*.dmg') )
-  [[ ${#DMGS[@]} -eq 1 ]] || { echo "expected one .dmg in run $RUN, found ${#DMGS[@]} (was the run started with dmg=true for $APP?)" >&2; exit 1; }
-  SRC="${DMGS[0]}"
+  step "downloading the artifacts of run $RUN"
+  patterns=( --pattern "$APP-macos-*" )
+  [[ "$APP" == voltrus-tools ]] && patterns+=( --pattern "$APP-windows-*" --pattern "$APP-linux-*" )
+  gh run download "$RUN" -R "$REPO" "${patterns[@]}" -D "$TMP/artifact"
+  FILES_DIR="$TMP/artifact"
+elif [[ -d "$SRC" ]]; then
+  FILES_DIR="$SRC"
 elif [[ -z "$SRC" ]]; then
   DMGS=( "$ROOT/build/$APP/dmg/"*"-$VERSION-universal.dmg" )
   [[ -f "${DMGS[0]}" ]] || { echo "no local build/$APP/dmg/*-$VERSION-universal.dmg; pass --run <id> or a path" >&2; exit 1; }
+  SRC="${DMGS[0]}"
+fi
+if [[ -n "$FILES_DIR" ]]; then
+  DMGS=(); while IFS= read -r f; do DMGS+=( "$f" ); done < <(find "$FILES_DIR" -name '*.dmg' -not -path '*/smoke/*')
+  [[ ${#DMGS[@]} -eq 1 ]] || { echo "expected one .dmg in ${RUN:+run }${RUN:-$FILES_DIR}, found ${#DMGS[@]} (was the run started with dmg=true for $APP?)" >&2; exit 1; }
   SRC="${DMGS[0]}"
 fi
 if (( ! FEED_ONLY )); then
@@ -187,6 +202,33 @@ if (( ! FEED_ONLY )); then
   check_key
   SIZE="$(size_of "$SRC")"
 fi
+
+# ---- Windows and Linux files (Voltrus Tools) ----------------------------------------------------------------------
+# Each entry: platform|file name|content type|notify-only update row (1) or not (0)|path
+EXTRA=()
+if [[ "$APP" == voltrus-tools && -n "$FILES_DIR" ]]; then
+  for spec in \
+    "windows-x86_64|Voltrus-Tools-$VERSION-windows-x64-setup.exe|application/vnd.microsoft.portable-executable|1" \
+    "windows-x86_64-portable|Voltrus-Tools-$VERSION-windows-x64-portable.zip|application/zip|0" \
+    "windows-aarch64|Voltrus-Tools-$VERSION-windows-arm64-setup.exe|application/vnd.microsoft.portable-executable|1" \
+    "windows-aarch64-portable|Voltrus-Tools-$VERSION-windows-arm64-portable.zip|application/zip|0" \
+    "linux-x86_64|Voltrus-Tools-$VERSION-linux-x86_64.AppImage|application/vnd.appimage|1"; do
+    IFS='|' read -r _ name _ _ <<< "$spec"
+    found=(); while IFS= read -r f; do found+=( "$f" ); done < <(find "$FILES_DIR" -name "$name" -not -path '*/smoke/*')
+    [[ ${#found[@]} -le 1 ]] || { echo "more than one $name under $FILES_DIR" >&2; exit 1; }
+    if [[ ${#found[@]} -eq 1 ]]; then EXTRA+=( "$spec|${found[0]}" ); fi
+  done
+  # Anything else that looks like a download is a naming mistake, not something to leave out quietly.
+  while IFS= read -r f; do
+    n="$(basename "$f")"
+    printf '%s\n' ${EXTRA[@]+"${EXTRA[@]}"} | grep -qF "|$n|" || { echo "unexpected file $n under $FILES_DIR (see the names in this script's header)" >&2; exit 1; }
+  done < <(find "$FILES_DIR" \( -name '*.exe' -o -name '*.zip' -o -name '*.AppImage' \) -not -path '*/smoke/*')
+fi
+for e in ${EXTRA[@]+"${EXTRA[@]}"}; do
+  IFS='|' read -r platform name _ _ path <<< "$e"
+  KEY="$name" check_key
+  echo "    $platform: $name ($(size_of "$path") bytes)"
+done
 
 # ---- update package (apps that update themselves) -------------------------------------------------------------
 UPD=""; UKEY=""; USIG=""; USIZE=0
@@ -291,6 +333,21 @@ INSERT INTO release_files (version, platform, filename, r2_key, size, signature)
 EOF
 fi
 
+for e in ${EXTRA[@]+"${EXTRA[@]}"}; do
+  IFS='|' read -r platform name _ notify path <<< "$e"
+  esize="$(size_of "$path")"
+  cat >> "$SQL" <<EOF
+DELETE FROM release_files WHERE version = $BUILD AND platform = '$platform';
+INSERT INTO release_files (version, platform, filename, r2_key, size) VALUES ($BUILD, '$platform', '$(esc "$name")', '$(esc "$name")', $esize);
+EOF
+  if [[ "$notify" == 1 ]]; then
+    cat >> "$SQL" <<EOF
+DELETE FROM release_files WHERE version = $BUILD AND platform = '$platform-update';
+INSERT INTO release_files (version, platform, filename, r2_key, size, signature) VALUES ($BUILD, '$platform-update', '$(esc "$name")', '$(esc "$name")', $esize, NULL);
+EOF
+  fi
+done
+
 if (( DRY && FEED_ONLY )); then
   echo "dry run: $PRODUCT $VERSION feed rows only (build $BUILD, $KEY)"
   echo "+ wrangler d1 execute $DB --remote --file publish.sql:"
@@ -301,6 +358,10 @@ if (( DRY )); then
   echo "dry run: $PRODUCT $VERSION, $SRC ($SIZE bytes)"
   echo "+ wrangler r2 object put $BUCKET/$KEY --file $SRC --content-type application/x-apple-diskimage --remote"
   [[ -z "$UPD" ]] || echo "+ wrangler r2 object put $BUCKET/$UKEY --file $UPD --content-type application/gzip --remote"
+  for e in ${EXTRA[@]+"${EXTRA[@]}"}; do
+    IFS='|' read -r _ name ctype _ path <<< "$e"
+    echo "+ wrangler r2 object put $BUCKET/$name --file $path --content-type $ctype --remote"
+  done
   echo "+ wrangler d1 execute $DB --remote --file publish.sql:"
   cat "$SQL"
   if (( CONSOLE )); then bun "$ROOT/scripts/release/console.ts" publish "$APP" "$VERSION" --dry-run; fi
@@ -311,6 +372,11 @@ if (( ! FEED_ONLY )); then
   step "uploading $KEY to R2 bucket $BUCKET"
   wr r2 object put "$BUCKET/$KEY" --file "$SRC" --content-type application/x-apple-diskimage --remote
 fi
+for e in ${EXTRA[@]+"${EXTRA[@]}"}; do
+  IFS='|' read -r _ name ctype _ path <<< "$e"
+  step "uploading $name to R2 bucket $BUCKET"
+  wr r2 object put "$BUCKET/$name" --file "$path" --content-type "$ctype" --remote
+done
 if [[ -n "$UPD" ]]; then
   step "uploading $UKEY to R2 bucket $BUCKET"
   wr r2 object put "$BUCKET/$UKEY" --file "$UPD" --content-type application/gzip --remote
@@ -361,6 +427,24 @@ assert "signature" not in f, "a notify-only answer has no signature"
 ' "$VERSION" "$BASE/latest" || { echo "!! /update/darwin/$arch does not announce $VERSION (is the worker deployed with notifyOnly?)" >&2; exit 1; }
   done
 fi
+for e in ${EXTRA[@]+"${EXTRA[@]}"}; do
+  IFS='|' read -r platform name _ notify _ <<< "$e"
+  LOCATION="$(curl -s -o /dev/null -w '%{redirect_url}' "$BASE/latest?platform=$platform")"
+  echo "    /latest?platform=$platform -> ${LOCATION:-(no redirect)}"
+  [[ "$LOCATION" == "$BASE/releases/$name" ]] || { echo "!! /latest?platform=$platform does not point at $name" >&2; exit 1; }
+  if [[ "$notify" == 1 ]]; then
+    target="${platform%%-*}"; arch="${platform#*-}"
+    FEED_JSON="$(curl -s "$BASE/update/$target/$arch/0.0.1")"
+    echo "    /update/$target/$arch/0.0.1 -> ${FEED_JSON:-(204, nothing)}"
+    echo "$FEED_JSON" | python3 -c '
+import json, sys
+f = json.load(sys.stdin)
+parse = lambda v: tuple(map(int, v.split(".")))
+assert parse(f.get("version", "0.0.0")) >= parse(sys.argv[1]), ("feed offers", f.get("version"), "expected at least", sys.argv[1])
+assert "signature" not in f, "a notify-only answer has no signature"
+' "$VERSION" || { echo "!! /update/$target/$arch does not announce $VERSION (is the worker deployed with the Windows and Linux feeds?)" >&2; exit 1; }
+  fi
+done
 if (( FEED_ONLY )); then
   echo "feed rows written: $PRODUCT $VERSION (build $BUILD, $KEY)"
   exit 0

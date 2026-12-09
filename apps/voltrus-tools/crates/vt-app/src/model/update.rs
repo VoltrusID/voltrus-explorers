@@ -1,8 +1,8 @@
 //! The update notice of the direct download: a quiet banner under the tab
 //! bar, "Voltrus Tools X.Y.Z is available · What's new · Download", when the
 //! download worker has a newer version (`vt_store::update_check`). Nothing
-//! is downloaded or installed by the app: "Download" opens the newest DMG in
-//! the browser.
+//! is downloaded or installed by the app: "Download" opens the newest DMG
+//! (installer on Windows, AppImage on Linux) in the browser.
 //!
 //! Not compiled into the Mac App Store build (`store`).
 
@@ -54,8 +54,8 @@ impl UpdateNotice {
         notice
     }
 
-    /// Whether this copy checks: the direct download on a Mac, with a data
-    /// folder. Settings shows the check box only then.
+    /// Whether this copy checks: the direct download (Mac, Windows, Linux),
+    /// with a data folder. Settings shows the check box only then.
     pub fn checks(&self) -> bool {
         #[cfg(test)]
         if self.force {
@@ -134,9 +134,9 @@ impl AppModel {
         cx.notify();
     }
 
-    /// "Download": the newest DMG, in the browser.
+    /// "Download": the newest DMG (installer, AppImage), in the browser.
     pub fn open_update_download(&self, cx: &mut Context<Self>) {
-        cx.open_url(update_check::DOWNLOAD_URL);
+        cx.open_url(&update_check::download_url());
     }
 
     /// "What's new": the offered version's release notes, in the browser.
