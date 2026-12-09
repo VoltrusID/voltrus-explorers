@@ -131,7 +131,7 @@ Write-Host "window: $($app.MainWindowTitle)"
 Save-Window $app.MainWindowHandle (Join-Path $evidence "app-$Arch.png")
 Start-Process 'voltrus-voltrus-tools://connect?check=nsis'
 Start-Sleep -Seconds 5
-$running = Get-AppProcesses
+$running = @(Get-AppProcesses)
 if ($running.Count -ne 1) { Fail "after a link: $($running.Count) voltrus-tools processes, expected the one running" }
 Write-Host 'a voltrus-voltrus-tools: link went to the running instance'
 Stop-Process -Id $app.Id -Force
