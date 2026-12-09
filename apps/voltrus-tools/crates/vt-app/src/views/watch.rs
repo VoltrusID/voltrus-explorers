@@ -9,10 +9,13 @@ use vt_app_core::watch::{STALE_CHOICES, WatchId};
 use vt_protocol::Protocol;
 use vt_ui::Icon;
 use vt_ui::chart::format_value;
-use vt_ui::components::{IconButton, Segment, pill, segmented, truncated, truncated_with_tooltip};
+use vt_ui::components::{
+    Button, IconButton, Segment, pill, segmented, truncated, truncated_with_tooltip,
+};
 use vt_ui::theme::*;
 
 use super::protocol_icon;
+use crate::model::report::{Format, Source};
 use crate::model::watch::now;
 use crate::model::{AppModel, Drag};
 
@@ -205,6 +208,28 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                 .child("Stale after"),
         )
         .child(segmented("watch-stale", choices, cx))
+        .child(
+            Button::new("watch-export-html", "Report")
+                .icon(Icon::Download)
+                .compact()
+                .disabled(rows.is_empty())
+                .tooltip(
+                    "Save the list with its values over time as an HTML report (prints to PDF)",
+                )
+                .on_click(cx.listener(|model, _, _, cx| {
+                    model.export_report(Source::WatchList, Format::Html, cx);
+                })),
+        )
+        .child(
+            Button::new("watch-export-csv", "CSV")
+                .icon(Icon::Download)
+                .compact()
+                .disabled(rows.is_empty())
+                .tooltip("Save every value with its time as CSV")
+                .on_click(cx.listener(|model, _, _, cx| {
+                    model.export_report(Source::WatchList, Format::Csv, cx);
+                })),
+        )
         .child(
             IconButton::new("watch-close", Icon::X)
                 .size(px(22.0))
