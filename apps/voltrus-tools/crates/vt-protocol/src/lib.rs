@@ -58,8 +58,8 @@ pub use message::{
     Command, Event, EventKind, LogEntry, LogLevel, PointText, SessionId, SessionState, Stats,
 };
 pub use modbus::{
-    Area, DataType, ModbusLink, ModbusMasterSpec, ModbusSlaveSpec, Parity, RegisterBlock,
-    SerialLink, WordOrder, decode_registers, encode_registers,
+    Area, DataType, ModbusLink, ModbusMasterSpec, ModbusSimPoint, ModbusSlaveSpec, Parity,
+    RegisterBlock, SerialLink, WordOrder, decode_registers, encode_registers,
 };
 pub use mqtt::{
     MqttBrokerSpec, MqttClientSpec, MqttQos, MqttSubscription, PathStep, SPARKPLUG_GROUP,

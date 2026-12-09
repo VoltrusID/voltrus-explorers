@@ -127,6 +127,10 @@ pub async fn run(cli: Cli, cx: &Context) -> Result<(), Failure> {
             cx.allow(Use::Mcp)?;
             crate::mcp::serve(args, cx).await
         }
+        Command::Demo(args) => {
+            cx.allow(Use::Demo)?;
+            crate::demo::run(args, cx).await
+        }
     }
 }
 

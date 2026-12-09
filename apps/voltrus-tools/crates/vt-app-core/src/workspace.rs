@@ -43,6 +43,10 @@ pub struct Connection {
     /// The vault could not be read at launch: its item is left alone.
     #[serde(skip)]
     pub vault_unread: bool,
+    /// Saved by "Try demo": free in every licence while it stays on this
+    /// computer (`demo::on_loopback`). Editing it clears this.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub demo: bool,
 }
 
 /// What a pane shows of its connection's session.
@@ -227,6 +231,7 @@ impl Workspace {
             needs_secret: false,
             vault_key: None,
             vault_unread: false,
+            demo: false,
         });
         id
     }
@@ -240,6 +245,7 @@ impl Workspace {
             Some(connection) => {
                 connection.name = name;
                 connection.spec = spec;
+                connection.demo = false;
                 true
             }
             None => false,

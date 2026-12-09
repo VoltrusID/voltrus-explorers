@@ -234,3 +234,45 @@ fn simulator_templates_are_listed() {
     let list: Value = serde_json::from_str(&stdout(&output)).unwrap();
     assert!(list.as_array().unwrap().iter().any(|t| t["id"] == "pm5560"));
 }
+
+/// `voltrus demo` runs in every licence (a fresh home has none in sold builds): its simulators
+/// start on 127.0.0.1, every watched point turns good (--until-live stops it then; a fresh home
+/// makes its OPC UA certificates first), and it stops with the watch list saved as a report.
+#[test]
+fn the_demo_shows_live_points_and_stops_cleanly() {
+    let home = tempfile::tempdir().unwrap();
+    let report = home.path().join("demo.csv");
+    let output = common::voltrus(
+        home.path(),
+        &[
+            "demo",
+            "--seconds",
+            "120",
+            "--until-live",
+            "--refresh",
+            "500",
+            "-o",
+            "ndjson",
+            "--report",
+            report.to_str().unwrap(),
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    // The OPC UA client library prints progress lines of its own.
+    let last: Value = stdout(&output)
+        .lines()
+        .rfind(|line| line.starts_with('{'))
+        .map(|line| serde_json::from_str(line).unwrap())
+        .expect("a watch list");
+    let rows = last["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 9, "{last}");
+    for row in rows {
+        assert_eq!(row["quality"], "Good", "{row}");
+        assert!(row["device"].as_str().unwrap().starts_with("Demo · "));
+    }
+    assert_eq!(rows[0]["point"], "Line 3 count");
+    assert_eq!(rows[0]["address"], "40001");
+    let csv = fs::read_to_string(&report).unwrap();
+    assert!(csv.starts_with("device,endpoint,protocol,point,address,"));
+    assert!(csv.contains("Demo · Line 3 PLC (Modbus),127.0.0.1:"));
+}

@@ -696,6 +696,38 @@ fn a_taken_port_is_a_clear_error() {
     assert!(engine.send(Command::Shutdown));
 }
 
+/// The server holds its port from the moment it starts, also while it makes its certificates
+/// (seconds for a new key): no other program, such as a second `voltrus demo` or the app's Try
+/// demo that picked the same free port, takes it meanwhile. Seen on macOS CI: the demo's server
+/// lost its port that way, and its client then read another demo's server until that one stopped.
+#[test]
+fn the_port_is_held_while_the_certificates_are_made() {
+    pki_root();
+    let (engine, receiver) = vt_engine::start().expect("the engine");
+    let mut events = Events::new(receiver);
+    let port = free_port();
+    let server = SessionId(1);
+    assert!(engine.send(Command::Open {
+        session: server,
+        spec: SessionSpec::OpcuaServer(OpcuaServerSpec {
+            port,
+            ..OpcuaServerSpec::default()
+        }),
+    }));
+    events.wait(server, |kind| match kind {
+        EventKind::Log(entry) if entry.message.contains("certificates") => Some(()),
+        _ => None,
+    });
+    let error = std::net::TcpListener::bind(("127.0.0.1", port))
+        .expect_err("the server's port is taken before its certificates are made");
+    assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
+    assert!(matches!(
+        state(&mut events, server),
+        SessionState::Listening { .. }
+    ));
+    assert!(engine.send(Command::Shutdown));
+}
+
 /// 2,500 tags on a server that takes at most 1,000 monitored items per subscription (async-opcua's
 /// default), once announcing that limit and once keeping it to itself: every tag is monitored in
 /// three subscriptions, without an error, a refusal or a direct read of the values.

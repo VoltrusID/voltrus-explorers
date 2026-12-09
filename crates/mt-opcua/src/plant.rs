@@ -282,7 +282,9 @@ fn in_use_or(error: std::io::Error, port: u16) -> anyhow::Error {
 }
 
 /// Listen on `address`: an unspecified address takes IPv4 and IPv6 clients (see [`crate::listen`]).
-fn bind(address: std::net::IpAddr, port: u16) -> Result<std::net::TcpListener> {
+/// Fails with "TCP port … is in use by another program" when the port is taken. Hand the listener
+/// to [`PlantServer::start_on`] to hold the port while slow work (certificates) runs first.
+pub fn bind(address: std::net::IpAddr, port: u16) -> Result<std::net::TcpListener> {
     crate::listen::listen(address, port).map_err(|e| in_use_or(e, port))
 }
 
@@ -302,6 +304,18 @@ impl PlantServer {
     /// panicking, when the port is taken or the PKI folder cannot be written.
     pub async fn start(config: PlantServerConfig, nodes: &[PlantNode], on_call: MethodHandler) -> Result<Self> {
         let listener = bind(config.bind, config.port)?;
+        Self::start_on(listener, config, nodes, on_call).await
+    }
+
+    /// [`start`](Self::start) on a listener already bound with [`bind`] to `config.bind`: the
+    /// port stays held from the bind on, so no other program takes it while this server's
+    /// certificates are made.
+    pub async fn start_on(
+        listener: std::net::TcpListener,
+        config: PlantServerConfig,
+        nodes: &[PlantNode],
+        on_call: MethodHandler,
+    ) -> Result<Self> {
         let port = listener.local_addr().map(|a| a.port()).unwrap_or(config.port);
         // The server's own certificate, made here without resolving the host name.
         crate::pki::ensure_own_certificate(

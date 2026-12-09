@@ -8,6 +8,10 @@
 //! Community may also *read* the free protocols' devices (Modbus, MQTT and
 //! OPC UA clients) and list saved connections from the command line, but not
 //! write, scan, simulate or run the MCP server.
+//!
+//! `voltrus demo` ([`Use::Demo`]) is free in every licence, as the app's
+//! "Try demo" is: it runs the demo's simulators on 127.0.0.1 and reads only
+//! them, so it shows Community what Tools does without touching a device.
 
 use vt_protocol::Protocol;
 use vt_store::{Feature, Licence};
@@ -30,6 +34,8 @@ pub enum Use {
     Simulate,
     /// Serve MCP to an AI agent.
     Mcp,
+    /// Run the demo: its own simulators on loopback, and clients of them.
+    Demo,
 }
 
 /// Why a command was refused, for the person at the terminal.
@@ -38,7 +44,7 @@ pub fn check(licence: Licence, wanted: Use) -> Result<(), String> {
 }
 
 pub fn check_with(licence: Licence, wanted: Use, taste: bool) -> Result<(), String> {
-    if licence.allows(Feature::Cli) {
+    if wanted == Use::Demo || licence.allows(Feature::Cli) {
         return Ok(());
     }
     if taste {
@@ -118,6 +124,13 @@ mod tests {
                 .unwrap_err()
                 .contains("trial has ended")
         );
+    }
+
+    #[test]
+    fn the_demo_is_free_everywhere() {
+        for licence in [Licence::NotStarted, Licence::Expired, Licence::Unrestricted] {
+            assert!(check_with(licence, Use::Demo, false).is_ok(), "{licence:?}");
+        }
     }
 
     #[test]

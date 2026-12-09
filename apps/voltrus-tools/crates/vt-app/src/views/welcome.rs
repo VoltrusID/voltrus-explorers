@@ -104,9 +104,20 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                 .items_center()
                                 .gap(SPACE_3)
                                 .child(
+                                    Button::new("welcome-try-demo", "Try demo")
+                                        .icon(Icon::Play)
+                                        .primary()
+                                        .tooltip(
+                                            "Modbus, OPC UA, MQTT and S7 simulators on this \
+                                             computer, their clients and a watch list",
+                                        )
+                                        .on_click(cx.listener(|model, _, _, cx| {
+                                            model.try_demo(None, cx);
+                                        })),
+                                )
+                                .child(
                                     Button::new("welcome-demo", "Start demo plant")
                                         .icon(Icon::Zap)
-                                        .primary()
                                         .on_click(cx.listener(|model, _, _, cx| {
                                             model.start_demo_plant(cx);
                                         })),

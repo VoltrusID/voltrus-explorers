@@ -277,6 +277,7 @@ pub fn modbus_slave(
         template: template.map(str::to_owned),
         registers,
         serial: None,
+        points: Vec::new(),
     })
 }
 

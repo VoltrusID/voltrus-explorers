@@ -205,6 +205,8 @@ pub struct Editor {
     pub bind: Entity<TextInput>,
     pub registers: Entity<TextInput>,
     pub template: Option<String>,
+    /// A point list's simulated values (the demo's Modbus simulator), kept.
+    pub sim_points: Vec<vt_protocol::ModbusSimPoint>,
     /// New simulators: also save a client connection that polls it.
     pub add_client: bool,
     /// The first Delete press arms it; the second deletes.
@@ -486,6 +488,7 @@ impl Editor {
             bind: input(slave.bind, "127.0.0.1", InputKind::Text, true, cx),
             registers: input(slave.registers, "200", unsigned, true, cx),
             template: slave.template,
+            sim_points: slave.points,
             add_client: id.is_none(),
             confirm_delete: false,
             locked: false,
@@ -718,6 +721,7 @@ impl Editor {
             unit_id: Self::text(&self.unit, cx),
             template: self.template.clone(),
             registers: Self::text(&self.registers, cx),
+            points: self.sim_points.clone(),
         }
     }
 

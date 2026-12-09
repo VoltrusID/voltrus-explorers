@@ -11,6 +11,7 @@
 pub mod args;
 pub mod audit;
 pub mod commands;
+pub mod demo;
 pub mod driver;
 pub mod gate;
 pub mod mcp;

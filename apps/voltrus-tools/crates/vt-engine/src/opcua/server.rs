@@ -5,6 +5,7 @@
 //! released; settings (setpoints, commands) take effect instead. The app sees every held point as
 //! `Locked`, and every client write and method call in the traffic view.
 
+use std::net::{IpAddr, Ipv4Addr, TcpListener};
 use std::time::Duration;
 
 use mt_opcua::{PlantServer, PlantServerConfig, PlantValues};
@@ -36,6 +37,29 @@ pub(crate) async fn run(
     super::init_pki();
     let shared = plant::Shared::new();
     let (effect_tx, mut effects) = mpsc::unbounded_channel::<Effect>();
+    // The form only saves IP addresses; anything else stays on this computer.
+    let bind = spec
+        .bind
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse()
+        .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+
+    // The port first, held while the certificates are made (seconds for a new key): a port free
+    // when the session was opened, as the demo picks them, is still this server's when it starts.
+    let listener = match claim(bind, spec.port, &mut control, out).await {
+        Ok(Some(listener)) => listener,
+        Ok(None) => {
+            out.state(SessionState::Closed { error: None });
+            return;
+        }
+        Err(error) => {
+            out.log(LogLevel::Error, error.clone());
+            out.state(SessionState::Closed { error: Some(error) });
+            return;
+        }
+    };
 
     // A certificate clients can sign in with, next to the server's own.
     let users = mt_opcua::pki::server_dir(spec.port).join("users");
@@ -60,34 +84,24 @@ pub(crate) async fn run(
         }
     };
     let config = PlantServerConfig {
-        // The form only saves IP addresses; anything else stays on this computer.
-        bind: spec
-            .bind
-            .trim()
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .parse()
-            .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)),
+        bind,
         port: spec.port,
         application_name: "Voltrus plant".into(),
         anonymous: spec.anonymous,
         user: (!spec.username.is_empty()).then(|| (spec.username.clone(), spec.password.clone())),
         user_certificate: user_certificate.clone(),
     };
-    let server = match start(
-        &config,
+    let server = match PlantServer::start_on(
+        listener,
+        config,
+        &plant::nodes(),
         plant::handler(shared.clone(), effect_tx),
-        &mut control,
-        out,
     )
     .await
     {
-        Ok(Some(server)) => server,
-        Ok(None) => {
-            out.state(SessionState::Closed { error: None });
-            return;
-        }
+        Ok(server) => server,
         Err(error) => {
+            let error = error.to_string();
             out.log(LogLevel::Error, error.clone());
             out.state(SessionState::Closed { error: Some(error) });
             return;
@@ -224,19 +238,18 @@ pub(crate) async fn run(
     out.state(SessionState::Closed { error: None });
 }
 
-/// Start the server on the spec's port, retrying for [`BIND_RETRY`] while a closing session may
-/// still hold it. `Ok(None)` when the app closed the session meanwhile.
-async fn start(
-    config: &PlantServerConfig,
-    handler: mt_opcua::MethodHandler,
+/// Take the spec's port, retrying for [`BIND_RETRY`] while a closing session may still hold it.
+/// `Ok(None)` when the app closed the session meanwhile.
+async fn claim(
+    bind: IpAddr,
+    port: u16,
     control: &mut mpsc::UnboundedReceiver<Control>,
     out: &Emitter,
-) -> Result<Option<PlantServer>, String> {
+) -> Result<Option<TcpListener>, String> {
     let deadline = Instant::now() + BIND_RETRY;
-    let nodes = plant::nodes();
     loop {
-        match PlantServer::start(config.clone(), &nodes, handler.clone()).await {
-            Ok(server) => return Ok(Some(server)),
+        match mt_opcua::plant::bind(bind, port) {
+            Ok(listener) => return Ok(Some(listener)),
             Err(error) => {
                 let error = error.to_string();
                 if !error.contains("in use") || Instant::now() >= deadline {

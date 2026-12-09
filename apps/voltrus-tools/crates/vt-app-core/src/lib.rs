@@ -3,6 +3,7 @@
 
 pub mod cloud;
 pub mod commissioning;
+pub mod demo;
 pub mod forms;
 pub mod handoff;
 mod layout;
