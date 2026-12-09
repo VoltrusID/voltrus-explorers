@@ -289,15 +289,16 @@ impl Demo {
 }
 
 /// The demo's sessions for `args`: the tour on free ports (none of
-/// `taken`), with the S7 pair from the engine's template.
-pub fn plan(args: &DemoArgs, taken: &[u16]) -> Result<Tour, Failure> {
+/// `taken`, each range searched from `offset`: see [`Ports::free_from`]),
+/// with the S7 pair from the engine's template.
+pub fn plan(args: &DemoArgs, taken: &[u16], offset: u16) -> Result<Tour, Failure> {
     let csv = match &args.points {
         Some(path) => Some(std::fs::read_to_string(path).map_err(|error| {
             Failure::usage(format!("Could not read {}: {error}", path.display()))
         })?),
         None => None,
     };
-    let ports = Ports::free(taken).map_err(Failure::device)?;
+    let ports = Ports::free_from(taken, offset).map_err(Failure::device)?;
     let s7 = if args.no_s7 {
         None
     } else {
@@ -336,8 +337,8 @@ struct Started {
 /// demo` picking at the same moment) gets the demo new ports.
 async fn start(args: &DemoArgs, driver: &mut Driver, until: Instant) -> Result<Started, Failure> {
     let mut taken: Vec<u16> = Vec::new();
-    for _ in 0..PLAN_TRIES {
-        let tour = plan(args, &taken)?;
+    for attempt in 0..PLAN_TRIES {
+        let tour = plan(args, &taken, repick_offset(attempt))?;
         let ids: Vec<SessionId> = tour.devices.iter().map(|_| driver.next_id()).collect();
         let simulators: Vec<usize> = (0..tour.devices.len())
             .filter(|index| tour.devices[*index].spec.role() == Role::Simulator)
@@ -349,6 +350,7 @@ async fn start(args: &DemoArgs, driver: &mut Driver, until: Instant) -> Result<S
             });
         }
         let mut waiting = simulators.clone();
+        let mut open = simulators.clone();
         let mut in_use = false;
         let mut said = Vec::new();
         let deadline = until.min(Instant::now() + LISTEN_WAIT);
@@ -365,6 +367,7 @@ async fn start(args: &DemoArgs, driver: &mut Driver, until: Instant) -> Result<S
                 }
                 EventKind::State(SessionState::Closed { error }) => {
                     waiting.retain(|waiting| *waiting != index);
+                    open.retain(|open| *open != index);
                     in_use |= error
                         .as_deref()
                         .is_some_and(|error| error.contains(" in use "));
@@ -374,7 +377,9 @@ async fn start(args: &DemoArgs, driver: &mut Driver, until: Instant) -> Result<S
             said.push(event);
         }
         if in_use {
-            for index in &simulators {
+            // Only the ones still open: closing a closed session waits out
+            // `Driver::close`'s timeout for a Closed it already said.
+            for index in &open {
                 driver.close(ids[*index]).await;
             }
             taken.extend(tour.devices.iter().filter_map(|device| port(&device.spec)));
@@ -393,6 +398,19 @@ async fn start(args: &DemoArgs, driver: &mut Driver, until: Instant) -> Result<S
     Err(Failure::device(
         "Other programs kept taking the demo's ports; try again".to_owned(),
     ))
+}
+
+/// Where the port search of `attempt` starts in each range: the usual ports
+/// first, then an offset of this process's own, so demos that lost the same
+/// race for the usual ports do not pick the same next ones too.
+fn repick_offset(attempt: usize) -> u16 {
+    if attempt == 0 {
+        return 0;
+    }
+    let seed = (u64::from(std::process::id()) << 8 | u64::try_from(attempt).unwrap_or(0))
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    // The ranges are under 128 ports; a multiplicative hash's top bits mix best.
+    u16::try_from(seed >> 57).unwrap_or(0)
 }
 
 /// The port a demo simulator listens on.

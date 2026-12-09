@@ -417,6 +417,50 @@ fn the_demo_runs_without_its_fault() {
     );
 }
 
+/// Three `voltrus demo` started at the same moment, each in a warm home, for a short run: all
+/// pick the same usual ports, two find some taken and pick again, and every row of each is Good
+/// well within the run. Before, the ones that lost picked the same next ports as each other and
+/// waited out a close timeout for every simulator that had already stopped, so a 9 s run ended
+/// before its clients opened (every row "Connecting…"; seen on Windows CI).
+#[test]
+fn demos_started_together_turn_every_row_good_in_a_short_run() {
+    let _demo = demo_lock();
+    let homes = [(); 3].map(|()| warm_home());
+    let busy = Busy::start();
+    let demos: Vec<std::process::Child> = homes
+        .iter()
+        .map(|home| {
+            std::process::Command::new(env!("CARGO_BIN_EXE_voltrus"))
+                .args(["demo", "--no-fault", "--seconds", "9", "-o", "ndjson"])
+                .env("HOME", home.path())
+                .env("XDG_DATA_HOME", home.path().join(".local/share"))
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .expect("run voltrus")
+        })
+        .collect();
+    let outputs: Vec<std::process::Output> = demos
+        .into_iter()
+        .map(|demo| demo.wait_with_output().expect("voltrus ran"))
+        .collect();
+    drop(busy);
+    for output in &outputs {
+        assert!(output.status.success(), "{}", stderr(output));
+        assert!(
+            !stderr(output).contains("voltrus: Demo · "),
+            "{}",
+            stderr(output)
+        );
+        let last = last_watch_list(output);
+        let rows = last["rows"].as_array().expect("rows");
+        assert_eq!(rows.len(), 9, "{last}");
+        for row in rows {
+            assert_eq!(row["quality"], "Good", "{row}");
+        }
+    }
+}
+
 /// Busy threads on every core until dropped, which stops and joins them.
 struct Busy {
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
