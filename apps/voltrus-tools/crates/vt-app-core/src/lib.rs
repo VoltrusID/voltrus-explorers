@@ -10,6 +10,7 @@ pub mod library;
 pub mod links;
 pub mod point_list;
 pub mod remote;
+pub mod report;
 pub mod search;
 pub mod secrets;
 pub mod store;

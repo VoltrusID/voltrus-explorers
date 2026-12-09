@@ -26,6 +26,7 @@ pub mod palette;
 pub mod publish;
 pub mod register_map;
 pub mod remote;
+pub mod report;
 pub mod review;
 pub mod s7;
 pub mod secsgem;
@@ -1582,6 +1583,7 @@ impl AppModel {
             Command::ToggleInspector => self.toggle_inspector(cx),
             Command::Watch(connection, point) => self.toggle_watch(connection, point, cx),
             Command::ToggleWatchList => self.toggle_watch_list(cx),
+            Command::Export(source, format) => self.export_report(source, format, cx),
             Command::View(view) => self.set_view(view, cx),
             Command::ChooseTheme => self.open_palette(Mode::Themes, window, cx),
             Command::About => self.open_licence_sheet(licence::Sheet::About, cx),

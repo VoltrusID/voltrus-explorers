@@ -1974,3 +1974,87 @@ fn the_watch_list_pins_points_from_any_session_and_flags_stale_ones(cx: &mut Tes
         assert!(model.watch.tracks.is_empty());
     });
 }
+
+/// The watch list and a session's capture export to CSV and to a self-contained HTML report
+/// with each point's device, address, values and times.
+#[gpui::test]
+fn the_watch_list_and_a_capture_export_to_csv_and_html(cx: &mut TestAppContext) {
+    use crate::model::report::{Format, Source};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (model, cx) = open(cx);
+    let (client, simulator) = model
+        .update(cx, |model, cx| model.start_demo_plant(cx))
+        .expect("the demo plant starts");
+    wait(cx, "the client reports values", |cx| {
+        model.read_with(cx, |model, _| {
+            model
+                .live
+                .get(&client)
+                .is_some_and(|live| live.state.is_live() && live.last_frame_ms > 0)
+        })
+    });
+    model.update(cx, |model, cx| {
+        model.watch_add(client, 0, cx);
+        model.watch_add(simulator, 1, cx);
+    });
+    // A few changes to report.
+    std::thread::sleep(Duration::from_millis(2_500));
+    cx.run_until_parked();
+    bounds(cx, "watch-export-html".into());
+    bounds(cx, "watch-export-csv".into());
+
+    let (name, address, device, endpoint) = model.read_with(cx, |model, _| {
+        let info = &model.live[&client].points[0];
+        let saved = model.workspace.connection(client).expect("saved");
+        (
+            info.name.clone(),
+            info.address.clone(),
+            saved.name.clone(),
+            saved.spec.endpoint(),
+        )
+    });
+    let export = |source, format, file: &str, cx: &mut VisualTestContext| {
+        let path = dir.path().join(file);
+        let written = model.update(cx, |model, cx| {
+            model.export_report_to(source, format, &path, cx)
+        });
+        assert!(written, "{file} written");
+        std::fs::read_to_string(&path).expect("read back")
+    };
+
+    let csv = export(Source::WatchList, Format::Csv, "watch.csv", cx);
+    let mut lines = csv.lines();
+    assert_eq!(
+        lines.next(),
+        Some("device,endpoint,protocol,point,address,unit,time_utc,time_local,value,text,quality")
+    );
+    let ours: Vec<&str> = lines
+        .filter(|line| line.contains(&format!(",{address},")))
+        .collect();
+    assert!(!ours.is_empty(), "{csv}");
+    assert!(ours[0].starts_with(&format!("{device},{endpoint},Modbus,{name},{address},")));
+    assert!(ours.iter().all(|line| line.ends_with(",good")), "{ours:?}");
+
+    let html = export(Source::WatchList, Format::Html, "watch.html", cx);
+    for forbidden in ["http://", "https://", "<link", "<script", "@import", "url("] {
+        assert!(!html.contains(forbidden), "{forbidden}");
+    }
+    for expected in [
+        device.as_str(),
+        address.as_str(),
+        name.as_str(),
+        "Watch list report",
+        "Good",
+    ] {
+        assert!(html.contains(expected), "{expected}");
+    }
+
+    let capture = export(Source::Capture(client), Format::Csv, "capture.csv", cx);
+    let points = model.read_with(cx, |model, _| model.live[&client].points.len());
+    let rows = capture.lines().count() - 1;
+    assert!(rows >= points, "{rows} rows for {points} points");
+    let report = export(Source::Capture(client), Format::Html, "capture.html", cx);
+    assert!(report.contains(&format!("{device} session capture")));
+    assert!(report.contains("<svg class=\"chart\""));
+}

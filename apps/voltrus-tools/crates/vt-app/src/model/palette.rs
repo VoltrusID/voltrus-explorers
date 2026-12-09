@@ -104,6 +104,8 @@ pub enum Command {
     Watch(ConnectionId, u32),
     /// Show or hide the watch list.
     ToggleWatchList,
+    /// Save the watch list or a session's capture as CSV or an HTML report.
+    Export(super::report::Source, super::report::Format),
 }
 
 /// What a command needs from the licence, for its Pro badge.
@@ -304,6 +306,7 @@ pub fn keywords(command: &Command) -> &'static str {
         Command::ReportProblem => "feedback bug support help",
         Command::OpenForum => "forum community help ask questions",
         Command::Quit => "exit close",
+        Command::Export(..) => "export save report csv html pdf print capture diagnostic",
         Command::Watch(..) | Command::ToggleWatchList => {
             "watch list pin monitor stale compare side by side"
         }
@@ -343,9 +346,8 @@ pub fn section(command: &Command) -> Section {
     use Command::*;
     match command {
         Open(_) | Toggle(_) | Edit(_) => Section::Connections,
-        Dnp3(..) | SerialMacro(..) | ReadS7Plc(_) | NatsRequest | NatsJetStream | Watch(..) => {
-            Section::Actions
-        }
+        Dnp3(..) | SerialMacro(..) | ReadS7Plc(_) | NatsRequest | NatsJetStream | Watch(..)
+        | Export(..) => Section::Actions,
         SplitRight | SplitDown | ClosePane | ToggleSidebar | ToggleInspector | ToggleWatchList
         | View(_) | ChooseTheme | About | ReportProblem | ShowPro | Quit | Settings | NewTab
         | OpenForum => Section::View,
@@ -761,6 +763,7 @@ fn commands(model: &AppModel) -> Vec<Entry> {
     entries.extend(super::can::palette_entries());
     entries.extend(super::cfx::palette_entries(model));
     entries.extend(super::watch::palette_entries(model));
+    entries.extend(super::report::palette_entries(model));
     entries
 }
 
