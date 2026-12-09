@@ -2169,6 +2169,89 @@ fn try_demo_runs_in_community_and_fills_the_watch_list(cx: &mut TestAppContext) 
     });
 }
 
+/// "Try demo" lists all 9 watch rows from the first frame, before any session is live: each
+/// named by its device and point, and saying "Connecting…" (not "—", "Waiting" or blank) until
+/// its first value. Before, a client's rows joined the list only once it listed its points.
+/// Then every row turns Good, in the demo's order, under the point's own name and address.
+#[gpui::test]
+fn try_demo_shows_every_row_connecting_from_the_first_frame(cx: &mut TestAppContext) {
+    use crate::views::watch::{Status, rows};
+    let _demo = demo_lock();
+
+    let (model, cx) = open(cx);
+    community(&model, cx);
+    // What "Try demo" does, checked before the app handles any session event.
+    let first = model.update(cx, |model, cx| {
+        model.try_demo(None, cx);
+        rows(model, crate::model::watch::now())
+    });
+    let names: Vec<(&str, &str)> = first
+        .iter()
+        .map(|row| (row.device.as_str(), row.name.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("Demo · Line 3 PLC (Modbus)", "Line 3 count"),
+            ("Demo · Line 3 PLC (Modbus)", "Line 3 speed"),
+            ("Demo · Line 3 PLC (Modbus)", "Motor current"),
+            ("Demo · Plant (OPC UA)", "Reactor › Temperature"),
+            ("Demo · Plant (OPC UA)", "Reactor › Pressure"),
+            ("Demo · Gateway (MQTT)", "line3/gateway/ac_power"),
+            ("Demo · Gateway (MQTT)", "line3/gateway/dc_power"),
+            ("Demo · Packaging line (S7)", "Good count"),
+            ("Demo · Packaging line (S7)", "Line speed"),
+        ],
+        "{first:#?}"
+    );
+    for row in &first {
+        assert_eq!(row.status, Status::Connecting, "{row:?}");
+        assert_eq!(row.status_text(), "Connecting…");
+        assert_eq!(row.value, "—", "{row:?}");
+    }
+
+    // Drawn: every row, each Connecting… or already Good.
+    cx.run_until_parked();
+    bounds(cx, "watch-row-8".into());
+    model.read_with(cx, |model, _| {
+        let rows = rows(model, crate::model::watch::now());
+        assert_eq!(rows.len(), 9);
+        for row in &rows {
+            assert!(
+                matches!(row.status, Status::Connecting | Status::Live),
+                "{row:?}"
+            );
+        }
+    });
+
+    wait(cx, "every row is live", |cx| {
+        model.read_with(cx, |model, _| {
+            let rows = rows(model, crate::model::watch::now());
+            assert_eq!(rows.len(), 9);
+            for row in &rows {
+                assert!(
+                    matches!(row.status, Status::Connecting | Status::Live),
+                    "only Connecting… until the first value: {row:?}"
+                );
+            }
+            rows.iter().all(|row| row.status == Status::Live)
+        })
+    });
+    model.read_with(cx, |model, _| {
+        assert!(model.watch.pending.is_empty());
+        let rows = rows(model, crate::model::watch::now());
+        let names: Vec<&str> = rows.iter().map(|row| row.name.as_str()).collect();
+        assert_eq!(
+            names,
+            first
+                .iter()
+                .map(|row| row.name.as_str())
+                .collect::<Vec<_>>()
+        );
+        assert!(rows.iter().all(|row| !row.address.is_empty()), "{rows:#?}");
+    });
+}
+
 /// A port nothing listens on yet, for a simulator to take.
 fn loopback_port() -> u16 {
     std::net::TcpListener::bind(("127.0.0.1", 0))

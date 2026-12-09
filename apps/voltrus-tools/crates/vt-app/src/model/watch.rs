@@ -24,12 +24,19 @@ pub struct WatchModel {
     /// When the app started watching: rows nothing arrived for since count
     /// from here.
     pub started_ms: u64,
-    /// Points to pin once their session lists them ("Try demo"): the
-    /// connection and the pick (`vt_app_core::demo::picks`).
-    pub pending: Vec<(ConnectionId, String)>,
-    /// The order "Try demo" lists its picks in: rows pinned from them keep
-    /// it, whichever session lists its points first.
-    pub demo_order: Vec<(ConnectionId, String)>,
+    /// "Try demo"'s rows pinned before their session listed its points:
+    /// each row says "Connecting…" under its pick's name from the start,
+    /// and takes the point's own name and address once the session lists it.
+    pub pending: Vec<Pending>,
+}
+
+/// A row pinned from a pick (`vt_app_core::demo::picks`) whose point its
+/// session hasn't listed yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pending {
+    pub connection: ConnectionId,
+    pub pick: String,
+    pub row: WatchId,
 }
 
 impl WatchModel {
@@ -107,50 +114,80 @@ impl AppModel {
                 .watch
                 .pending
                 .iter()
-                .any(|(pending, _)| *pending == connection)
+                .any(|pending| pending.connection == connection)
     }
 
-    /// Pin the points waiting for `connection`'s session to list them.
+    /// Pin `picks` of `connection` ("Try demo") as rows now, in their order,
+    /// under the picks' names: they say "Connecting…" until the session
+    /// lists the points and reads them.
+    pub(super) fn pin_picks(&mut self, connection: ConnectionId, picks: Vec<String>) {
+        let since = now();
+        for pick in picks {
+            let row = self
+                .workspace
+                .watch
+                .add(connection, vt_app_core::demo::pick_name(&pick), "");
+            // Rows count towards stale from now, not from when the app started.
+            self.watch
+                .tracks
+                .entry(row)
+                .or_insert_with(|| WatchTrack::new(since));
+            self.watch.pending.push(Pending {
+                connection,
+                pick,
+                row,
+            });
+        }
+    }
+
+    /// Give the rows pinned from picks their point's name and address once
+    /// `connection`'s session lists them.
     fn pin_pending(&mut self, connection: ConnectionId) -> bool {
         let Some(live) = self.live.get(&connection) else {
             return false;
         };
         let mut found = Vec::new();
-        self.watch.pending.retain(|(pending, pick)| {
-            if *pending != connection {
+        self.watch.pending.retain(|pending| {
+            if pending.connection != connection {
                 return true;
             }
             match live
                 .points
                 .iter()
-                .find(|point| vt_app_core::demo::picks(pick, &point.name))
+                .find(|point| vt_app_core::demo::picks(&pending.pick, &point.name))
             {
                 Some(point) => {
-                    found.push((point.name.clone(), point.address.clone(), point.id));
+                    found.push((
+                        pending.row,
+                        point.name.clone(),
+                        point.address.clone(),
+                        point.id,
+                    ));
                     false
                 }
                 None => true,
             }
         });
-        for (name, address, point) in &found {
-            let id = self
+        for (row, name, address, point) in &found {
+            if let Some(entry) = self
                 .workspace
                 .watch
-                .add(connection, name.clone(), address.clone());
-            self.watch.index.insert(id, *point);
-        }
-        if !found.is_empty() && !self.watch.demo_order.is_empty() {
-            let order = &self.watch.demo_order;
-            self.workspace.watch.entries.sort_by_key(|entry| {
-                order
-                    .iter()
-                    .position(|(pinned, pick)| {
-                        *pinned == entry.connection && vt_app_core::demo::picks(pick, &entry.name)
-                    })
-                    .unwrap_or(usize::MAX)
-            });
+                .entries
+                .iter_mut()
+                .find(|entry| entry.id == *row)
+            {
+                entry.name.clone_from(name);
+                entry.address.clone_from(address);
+                self.watch.index.insert(*row, *point);
+            }
         }
         !found.is_empty()
+    }
+
+    /// Whether row `id` waits for its session to list its point (a "Try
+    /// demo" pick).
+    pub fn watch_pending(&self, id: WatchId) -> bool {
+        self.watch.pending.iter().any(|pending| pending.row == id)
     }
 
     /// Feed an event of `connection`'s session to its rows.
@@ -315,6 +352,9 @@ impl AppModel {
         self.watch.tracks.retain(|id, _| kept.contains(id));
         self.watch.index.retain(|id, _| kept.contains(id));
         self.watch.stale.retain(|id| kept.contains(id));
+        self.watch
+            .pending
+            .retain(|pending| kept.contains(&pending.row));
     }
 
     pub fn unwatch(&mut self, id: WatchId, cx: &mut Context<Self>) {
@@ -322,6 +362,7 @@ impl AppModel {
             self.watch.tracks.remove(&id);
             self.watch.index.remove(&id);
             self.watch.stale.remove(&id);
+            self.watch.pending.retain(|pending| pending.row != id);
             self.save(cx);
             cx.notify();
         }

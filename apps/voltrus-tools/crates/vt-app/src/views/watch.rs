@@ -5,7 +5,7 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, ElementId, FontWeight, div, px};
 use vt_app_core::ConnectionId;
-use vt_app_core::watch::{STALE_CHOICES, WatchId};
+use vt_app_core::watch::{STALE_CHOICES, WatchId, WatchTrack};
 use vt_protocol::{Protocol, SessionState};
 use vt_ui::Icon;
 use vt_ui::chart::format_value;
@@ -15,6 +15,7 @@ use vt_ui::components::{
 use vt_ui::theme::*;
 
 use super::protocol_icon;
+use crate::model::live::Live;
 use crate::model::report::{Format, Source};
 use crate::model::watch::now;
 use crate::model::{AppModel, Drag};
@@ -105,17 +106,12 @@ pub fn rows(model: &AppModel, now_ms: u64) -> Vec<Row> {
                 },
                 _ => "—".to_owned(),
             };
-            let connecting = live.is_some_and(|live| {
-                matches!(
-                    live.state,
-                    SessionState::Connecting | SessionState::Reconnecting { .. }
-                )
-            });
+            let seen = track.is_some_and(WatchTrack::seen);
             let status = match (model.stale_since(entry, now_ms), track) {
+                _ if !seen && starting(model, entry.id, live) => Status::Connecting,
                 (Some(since), _) => Status::Stale(since),
                 (None, Some(track)) if track.seen() && !track.good => Status::Bad,
                 (None, Some(track)) if track.seen() => Status::Live,
-                (None, _) if connecting => Status::Connecting,
                 (None, _) => Status::Waiting,
             };
             let range = |value: Option<f64>| value.map_or_else(|| "—".to_owned(), format_value);
@@ -137,6 +133,22 @@ pub fn rows(model: &AppModel, now_ms: u64) -> Vec<Row> {
             }
         })
         .collect()
+}
+
+/// Whether a row nothing arrived for yet waits on its session starting:
+/// the session connects (or reconnects), hasn't read anything yet, or
+/// hasn't listed the row's point yet ("Try demo"'s rows, pinned before
+/// their sessions start). Such a row says "Connecting…" until its first
+/// value, not "Waiting" or "Stale since".
+fn starting(model: &AppModel, id: WatchId, live: Option<&Live>) -> bool {
+    let Some(live) = live else {
+        return false;
+    };
+    match live.state {
+        SessionState::Connecting | SessionState::Reconnecting { .. } => true,
+        SessionState::Closed { .. } => false,
+        _ => live.last_frame_ms == 0 || model.watch_pending(id),
+    }
 }
 
 /// The demo's scripted fault, said plainly so nobody takes the quiet

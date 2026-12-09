@@ -104,12 +104,9 @@ impl AppModel {
             {
                 saved.demo = true;
             }
-            self.watch
-                .pending
-                .extend(device.watch.into_iter().map(|pick| (id, pick)));
+            self.pin_picks(id, device.watch);
             ids.push(id);
         }
-        self.watch.demo_order = self.watch.pending.clone();
         let first = self.restart_demo(&ids, cx);
         if let Some(warning) = tour.warnings.first() {
             let more = tour.warnings.len() - 1;
