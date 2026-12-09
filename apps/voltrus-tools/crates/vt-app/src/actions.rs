@@ -51,6 +51,8 @@ actions!(
         RefreshDevice,
         ToggleAssistant,
         ImportDocument,
+        ToggleWatchList,
+        AddToWatchList,
     ]
 );
 
@@ -103,6 +105,8 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("escape", Dismiss, Some(PALETTE)),
         // ⌘L is the assistant everywhere; the serial send bar moved to ⇧⌘L.
         KeyBinding::new(&key("l"), ToggleAssistant, None),
+        KeyBinding::new(&key("j"), ToggleWatchList, None),
+        KeyBinding::new(&key("shift-j"), AddToWatchList, Some(POINT_KEYS)),
         KeyBinding::new(&key("shift-l"), FocusSend, Some(PANE_KEYS)),
         KeyBinding::new("up", SendHistoryPrevious, Some(SERIAL_SEND)),
         KeyBinding::new("down", SendHistoryNext, Some(SERIAL_SEND)),
@@ -187,6 +191,8 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Toggle Sidebar", ToggleSidebar),
                 MenuItem::action("Toggle Inspector", ToggleInspector),
                 MenuItem::action("Assistant", ToggleAssistant),
+                MenuItem::action("Watch List", ToggleWatchList),
+                MenuItem::action("Add to Watch List", AddToWatchList),
             ],
         },
         Menu {

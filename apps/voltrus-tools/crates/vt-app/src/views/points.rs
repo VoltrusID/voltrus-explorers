@@ -33,7 +33,9 @@ const VALUE: f32 = 120.0;
 const VALUE_NARROW: f32 = 88.0;
 const RAW: f32 = 112.0;
 const SPARK: f32 = 96.0;
+/// Watch and trend, 22 px each; simulators that hold values add a third.
 const ACTIONS: f32 = 52.0;
+const ACTIONS_HOLD: f32 = 76.0;
 
 /// Which optional columns fit the pane. They drop in order: raw words, the
 /// sparkline, the type, the row actions (the inspector has them too), then
@@ -50,10 +52,13 @@ struct Columns {
     address: Option<f32>,
     /// Width of the value column.
     value: f32,
+    /// Width of the row actions, if they show.
+    actions_width: f32,
 }
 
 impl Columns {
-    fn fitting(pane_width: f32, address: f32) -> Self {
+    fn fitting(pane_width: f32, address: f32, holds: bool) -> Self {
+        let actions_width = if holds { ACTIONS_HOLD } else { ACTIONS };
         let gap = f32::from(SPACE_5);
         let inner = pane_width - 2.0 * f32::from(SPACE_7);
         let mut value = VALUE;
@@ -72,7 +77,7 @@ impl Columns {
         };
         // Claimed in the reverse of the drop order.
         let show_address = take(&mut room, address);
-        let actions = show_address && take(&mut room, ACTIONS);
+        let actions = show_address && take(&mut room, actions_width);
         // The rest only once the name keeps a comfortable width.
         let mut spare = room - (NAME_COMFORT - NAME_MIN);
         let data_type = actions && take(&mut spare, TYPE);
@@ -91,6 +96,7 @@ impl Columns {
             name: (NAME_MIN + room - claimed).max(NAME_FLOOR),
             address: show_address.then_some(address),
             value,
+            actions_width,
         }
     }
 }
@@ -127,7 +133,7 @@ pub fn render(
         .unwrap_or(0);
     #[allow(clippy::cast_precision_loss)]
     let address = (longest as f32 * MONO_SMALL_CHAR).clamp(ADDRESS, ADDRESS_MAX);
-    let columns = Columns::fitting(pane_width, address);
+    let columns = Columns::fitting(pane_width, address, holds);
     let count = live.points.len();
     let bad = live
         .readings
@@ -204,7 +210,7 @@ pub fn render(
             this.child(heading(Some(SPARK), "LAST MINUTE"))
         })
         .when(columns.actions, |this| {
-            this.child(div().w(px(ACTIONS)).flex_none())
+            this.child(div().w(px(columns.actions_width)).flex_none())
         });
 
     let list = uniform_list(
@@ -217,6 +223,7 @@ pub fn render(
                     return Vec::new();
                 };
                 let trend = live.trend_points();
+                let watch = &model.workspace.watch;
                 range
                     .filter_map(|index| {
                         let point = u32::try_from(index).ok()?;
@@ -227,6 +234,7 @@ pub fn render(
                             holds,
                             columns,
                             trend: trend.iter().position(|candidate| *candidate == point),
+                            watched: watch.find(connection, &info.name, &info.address).is_some(),
                         };
                         Some(row(live, info, reading, row_state, &theme, cx))
                     })
@@ -255,6 +263,8 @@ struct RowState {
     columns: Columns,
     /// Index among the trended points, if this one is trended.
     trend: Option<usize>,
+    /// On the watch list.
+    watched: bool,
 }
 
 fn row(
@@ -271,6 +281,7 @@ fn row(
         holds,
         columns,
         trend,
+        watched,
     } = state;
     let selected = live.selected == Some(point);
     let trended = trend.is_some();
@@ -387,7 +398,7 @@ fn row(
         .when(columns.actions, |this| {
             this.child(
                 div()
-                    .w(px(ACTIONS))
+                    .w(px(columns.actions_width))
                     .flex_none()
                     .flex()
                     .justify_end()
@@ -412,6 +423,23 @@ fn row(
                             )),
                         )
                     })
+                    .child(
+                        IconButton::new(
+                            ElementId::NamedInteger("watch".into(), u64::from(point)),
+                            Icon::Eye,
+                        )
+                        .size(px(22.0))
+                        .color(if watched { theme.accent } else { theme.fg_dim })
+                        .tooltip(if watched {
+                            "Remove from the watch list"
+                        } else {
+                            "Add to the watch list"
+                        })
+                        .on_click(cx.listener(move |model, _, _, cx| {
+                            cx.stop_propagation();
+                            model.toggle_watch(connection, point, cx);
+                        })),
+                    )
                     .child(
                         IconButton::new(
                             ElementId::NamedInteger("trend".into(), u64::from(point)),
@@ -508,7 +536,7 @@ mod tests {
     #[test]
     fn a_narrow_pane_drops_the_address_before_the_name() {
         // A two-pane split beside the sidebar and the inspector.
-        let columns = Columns::fitting(238.0, ADDRESS);
+        let columns = Columns::fitting(238.0, ADDRESS, false);
         assert_eq!(columns.address, None);
         assert!(!columns.actions && !columns.data_type);
         assert!(columns.name >= 80.0, "name kept {}", columns.name);
@@ -518,7 +546,7 @@ mod tests {
 
     #[test]
     fn a_half_pane_keeps_address_name_and_value() {
-        let columns = Columns::fitting(388.0, ADDRESS);
+        let columns = Columns::fitting(388.0, ADDRESS, false);
         assert_eq!(columns.address, Some(ADDRESS));
         assert_eq!(columns.value, VALUE);
         assert!(columns.name >= NAME_MIN);
@@ -527,7 +555,7 @@ mod tests {
     #[test]
     fn the_type_waits_until_the_name_is_comfortable() {
         // An OPC UA table beside its browser: long addresses.
-        let columns = Columns::fitting(546.0, ADDRESS_MAX);
+        let columns = Columns::fitting(546.0, ADDRESS_MAX, false);
         assert!(columns.actions);
         assert!(!columns.data_type);
         assert!(columns.name >= NAME_COMFORT);
@@ -535,7 +563,7 @@ mod tests {
 
     #[test]
     fn a_wide_pane_shows_every_column() {
-        let columns = Columns::fitting(1400.0, ADDRESS);
+        let columns = Columns::fitting(1400.0, ADDRESS, false);
         assert!(columns.raw && columns.spark && columns.data_type && columns.actions);
         assert!(columns.name >= NAME_COMFORT);
     }
@@ -543,10 +571,13 @@ mod tests {
     #[test]
     fn the_columns_never_overflow_the_pane() {
         let gap = f32::from(SPACE_5);
-        for width in (200..1600).step_by(7) {
+        for (width, holds) in (200..1600)
+            .step_by(7)
+            .flat_map(|width| [(width, false), (width, true)])
+        {
             #[allow(clippy::cast_precision_loss)]
             let width = width as f32;
-            let c = Columns::fitting(width, ADDRESS_MAX);
+            let c = Columns::fitting(width, ADDRESS_MAX, holds);
             let used = c.address.map_or(0.0, |a| a + gap)
                 + c.name
                 + gap
@@ -555,7 +586,7 @@ mod tests {
                     (c.data_type, TYPE),
                     (c.spark, SPARK),
                     (c.raw, RAW),
-                    (c.actions, ACTIONS),
+                    (c.actions, c.actions_width),
                 ]
                 .iter()
                 .filter(|(shown, _)| *shown)

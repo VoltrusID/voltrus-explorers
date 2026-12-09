@@ -13,6 +13,7 @@ pub mod remote;
 pub mod search;
 pub mod secrets;
 pub mod store;
+pub mod watch;
 mod workspace;
 
 pub use layout::{Axis, Branch, Layout};

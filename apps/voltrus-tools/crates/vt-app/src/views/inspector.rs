@@ -136,6 +136,7 @@ fn point_detail(
         reading.quality == Quality::Good && (reading.value.is_finite() || text_value.is_some());
     let locked = live.locked.contains(&point);
     let trended = live.trend_points().contains(&point);
+    let watched = model.is_watched(connection, point);
     let summary = live
         .history(point)
         .and_then(|history| history.summary(now_ms() - 60_000.0));
@@ -563,6 +564,22 @@ fn point_detail(
                 .compact()
                 .on_click(
                     cx.listener(move |model, _, _, cx| model.toggle_trend(connection, point, cx)),
+                ),
+            )
+            .child(
+                Button::new(
+                    "inspector-watch",
+                    if watched { "Watching" } else { "Watch" },
+                )
+                .icon(Icon::Eye)
+                .compact()
+                .tooltip(if watched {
+                    "On the watch list: click to take it off"
+                } else {
+                    "Add to the watch list"
+                })
+                .on_click(
+                    cx.listener(move |model, _, _, cx| model.toggle_watch(connection, point, cx)),
                 ),
             )
             .when(holds && running, |this| {
