@@ -1600,8 +1600,11 @@ fn notices_text(
         ),
         ("linux", _, Some(appdir)) => format!(
             "Third-party notices and licences are inside the AppImage, in \
-             usr/share/doc/voltrus-tools (while the app runs: {}). Also at {ONLINE}",
-            appdir.join("usr/share/doc/voltrus-tools").display()
+             usr/share/doc/voltrus-tools (while the app runs: {}/usr/share/doc/voltrus-tools). \
+             Also at {ONLINE}",
+            // An AppImage path is a Linux path: join with '/' whatever the host (the unit test
+            // runs on Windows too, where `Path::join` would add a backslash).
+            appdir.display().to_string().trim_end_matches('/')
         ),
         _ => format!("Third-party notices and licences: {ONLINE}"),
     }
