@@ -111,6 +111,24 @@ pub enum AiWork {
     Pdf,
     /// A register list's header and a few rows, to map its columns.
     Columns,
+    /// The chat: the live values and log lines the assistant reads.
+    LiveData,
+}
+
+/// Tool calls whose results carry live device data (point values, log
+/// lines): they need the chat consent ([`AppModel::allow_live_data`]).
+pub fn sends_live_data(tool: &str) -> bool {
+    matches!(tool, "read_points" | "read_log" | "read_logs")
+}
+
+/// What a tool that reads live data answers without the chat consent.
+pub const LIVE_DATA_REFUSED: &str = "the user has not allowed the assistant to read live values \
+     or log lines (Settings › Privacy); answer without them";
+
+/// A turn's tool calls held until the chat consent card is answered.
+pub struct PendingChat {
+    pub calls: Vec<vt_assist::conversation::Call>,
+    pub service: std::sync::Arc<dyn vt_assist::chat::TurnService>,
 }
 
 /// Work for the assistant service waiting for the consent card.
@@ -237,6 +255,11 @@ pub struct Assistant {
     pub status: Option<vt_store::ai::AiStatus>,
     /// A dropped PDF or register list waiting for the consent card's answer.
     pub pending_ai: Option<PendingAi>,
+    /// Tool calls waiting for the chat consent card's answer.
+    pub pending_chat: Option<PendingChat>,
+    /// "Not now" on the chat consent card, this session: live reads are
+    /// refused without asking again until the app restarts.
+    pub chat_declined: bool,
     /// The file the assistant service is reading now.
     pub reading: Option<String>,
     /// Column mappings waiting for review.
@@ -1147,9 +1170,10 @@ impl AppModel {
         self.send_pdf(name.to_owned(), bytes.to_vec(), cx);
     }
 
-    /// Take the consent card away (the streaming answer keeps its place).
-    fn remove_consent_cards(&mut self) {
-        let consent = |entry: &Entry| matches!(entry, Entry::Consent { .. });
+    /// Take the file consent cards away, or (`chat`) the chat's one. The
+    /// streaming answer keeps its place.
+    fn remove_consent_cards(&mut self, chat: bool) {
+        let consent = |entry: &Entry| matches!(entry, Entry::Consent { what, .. } if (*what == AiWork::LiveData) == chat);
         if let Some(at) = self.assistant.streaming.as_mut() {
             *at -= self
                 .assistant
@@ -1169,7 +1193,7 @@ impl AppModel {
             PendingAi::Pdf { name, .. } => (name.clone(), AiWork::Pdf),
             PendingAi::Columns { name, .. } => (name.clone(), AiWork::Columns),
         };
-        self.remove_consent_cards();
+        self.remove_consent_cards(false);
         self.assistant.pending_ai = Some(work);
         self.assistant
             .transcript
@@ -1484,7 +1508,7 @@ impl AppModel {
 
     /// The consent card's "Agree and read".
     pub fn agree_and_read(&mut self, cx: &mut Context<Self>) {
-        self.remove_consent_cards();
+        self.remove_consent_cards(false);
         match self.assistant.pending_ai.take() {
             Some(PendingAi::Pdf { name, bytes }) => {
                 self.workspace.ai_consent = vt_store::ai::CONSENT_VERSION;
@@ -1504,7 +1528,7 @@ impl AppModel {
     /// The consent card's "Not now".
     pub fn decline_pdf(&mut self, cx: &mut Context<Self>) {
         self.assistant.pending_ai = None;
-        self.remove_consent_cards();
+        self.remove_consent_cards(false);
         self.assistant.transcript.push(Entry::Notice {
             text: "Nothing was sent. Drop the register table as a CSV or Excel file to map it on \
                    this computer."
@@ -1795,6 +1819,15 @@ impl AppModel {
         if text.is_empty() || self.assistant.thinking {
             return;
         }
+        if self.assistant.pending_chat.is_some() {
+            // The last turn waits for the card: answer it first.
+            self.assistant.transcript.push(Entry::Notice {
+                text: "Choose Allow or Not now above first.".into(),
+                tone: Tone::Info,
+            });
+            cx.notify();
+            return;
+        }
         input.update(cx, |input, cx| input.set_text("", cx));
         self.assistant.transcript.push(Entry::User(text.clone()));
         let Some(service) = self.turn_service() else {
@@ -1969,14 +2002,82 @@ impl AppModel {
                 });
             }
             Next::RunTools(calls) => {
-                for call in calls {
-                    let result = self.run_tool(&call, window, cx);
-                    self.assistant.conversation.result(&call.id, result);
+                if self.workspace.ai_chat_consent < vt_store::ai::CHAT_CONSENT_VERSION
+                    && !self.assistant.chat_declined
+                    && calls.iter().any(|call| sends_live_data(&call.name))
+                {
+                    // Nothing runs until the person answers the card.
+                    self.remove_consent_cards(true);
+                    self.assistant.pending_chat = Some(PendingChat { calls, service });
+                    self.assistant.transcript.push(Entry::Consent {
+                        file: String::new(),
+                        what: AiWork::LiveData,
+                    });
+                } else {
+                    self.run_tools(calls, service, window, cx);
                 }
-                self.run_turn(service, window, cx);
             }
         }
         self.assistant.scroll.scroll_to_bottom();
+        cx.notify();
+    }
+
+    /// A turn's tool calls, then the next turn with their results.
+    fn run_tools(
+        &mut self,
+        calls: Vec<vt_assist::conversation::Call>,
+        service: std::sync::Arc<dyn vt_assist::chat::TurnService>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for call in calls {
+            let result = self.run_tool(&call, window, cx);
+            self.assistant.conversation.result(&call.id, result);
+        }
+        self.run_turn(service, window, cx);
+    }
+
+    /// The chat consent card's "Allow": remembered on this computer (Settings
+    /// › Privacy takes it back), then the held tool calls run.
+    pub fn allow_live_data(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.remove_consent_cards(true);
+        self.workspace.ai_chat_consent = vt_store::ai::CHAT_CONSENT_VERSION;
+        self.assistant.chat_declined = false;
+        self.save_without_sync(cx);
+        if let Some(PendingChat { calls, service }) = self.assistant.pending_chat.take() {
+            self.run_tools(calls, service, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// The chat consent card's "Not now": the chat goes on, and reads of
+    /// live values and log lines are refused for the rest of the session.
+    pub fn decline_live_data(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.remove_consent_cards(true);
+        self.assistant.chat_declined = true;
+        self.assistant.transcript.push(Entry::Notice {
+            text: "The assistant won't read live values or log lines. Turn it on in Settings › \
+                   Privacy."
+                .into(),
+            tone: Tone::Info,
+        });
+        if let Some(PendingChat { calls, service }) = self.assistant.pending_chat.take() {
+            self.run_tools(calls, service, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Settings › Privacy's "Let the assistant read live values and log
+    /// lines".
+    pub fn set_chat_consent(&mut self, allowed: bool, cx: &mut Context<Self>) {
+        self.workspace.ai_chat_consent = if allowed {
+            vt_store::ai::CHAT_CONSENT_VERSION
+        } else {
+            0
+        };
+        // Off: the next read asks again; on: it doesn't.
+        self.assistant.chat_declined = false;
+        self.save_without_sync(cx);
         cx.notify();
     }
 
@@ -2053,6 +2154,15 @@ impl AppModel {
                     cx,
                 );
                 (format!("Disconnected {name}"), json!({ "ok": true }))
+            }
+            (tool, Some(_))
+                if sends_live_data(tool)
+                    && self.workspace.ai_chat_consent < vt_store::ai::CHAT_CONSENT_VERSION =>
+            {
+                (
+                    format!("Didn't read {name}: not allowed (Settings › Privacy)"),
+                    json!({ "ok": false, "error": LIVE_DATA_REFUSED }),
+                )
             }
             ("read_points", Some(id)) => {
                 match self.live.get(&id).filter(|live| live.session.is_some()) {

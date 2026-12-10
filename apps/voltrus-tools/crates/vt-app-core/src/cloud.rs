@@ -11,6 +11,14 @@
 //! Only tombstones delete a synced connection; one missing from the server's
 //! list stays, marked no longer shared ([`CloudLink::listed`]). Tabs, splits
 //! and the theme are per computer and never synced.
+//!
+//! A connection marked "Don't sync" ([`Connection::local_only`]) never
+//! uploads, and its server copy is deleted. Settings ▸ Sync turned off
+//! ([`Workspace::sync_off`]) stops uploads altogether; the person may also
+//! remove this computer's private copies from the account
+//! ([`Workspace::remove_from_account`]). Both delete through the normal sync
+//! delete, so other computers drop them too. Connections shared with a team
+//! are the team's: neither removes them.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -145,8 +153,26 @@ impl Connection {
         self.cloud.as_ref().is_none_or(|link| link.owner)
     }
 
+    /// Its server copy is this account's to delete: created by it,
+    /// editable and still listed.
+    fn deletable(&self) -> bool {
+        self.cloud
+            .as_ref()
+            .is_some_and(|link| link.owner && link.can_edit && link.listed)
+    }
+
+    /// "Don't sync" can be chosen for it: this account's own, private
+    /// connection. A team connection must be made private first, so one
+    /// person can't take it away from the team by accident.
+    pub fn may_keep_local(&self) -> bool {
+        self.mine() && self.team.is_none()
+    }
+
     /// Changed here since the last sync (new ones included).
     pub fn changed(&self) -> bool {
+        if self.local_only {
+            return false;
+        }
         match &self.cloud {
             None => true,
             Some(link) => link.can_edit && link.listed && link.synced != self.fingerprint(),
@@ -190,11 +216,76 @@ impl Workspace {
         }
     }
 
+    /// "Don't sync (keep on this computer)" for `connection` (`true`), or
+    /// sync it again. Keeping it local queues the delete of its server
+    /// copy, so other computers drop it, and forgets the link: it never
+    /// uploads again until synced again, then as a new copy. `false` when
+    /// it can't be kept local ([`Connection::may_keep_local`]).
+    pub fn keep_local(&mut self, connection: ConnectionId, local: bool) -> bool {
+        let Some(saved) = self.connection(connection) else {
+            return false;
+        };
+        if !local {
+            if let Some(saved) = self.connection_mut(connection) {
+                saved.local_only = false;
+            }
+            return true;
+        }
+        if !saved.may_keep_local() {
+            return false;
+        }
+        let doomed = saved
+            .deletable()
+            .then(|| saved.cloud.as_ref().map(|link| link.id.clone()))
+            .flatten();
+        if let Some(id) = doomed
+            && !self.cloud.deleted.contains(&id)
+        {
+            self.cloud.deleted.push(id);
+        }
+        if let Some(saved) = self.connection_mut(connection) {
+            saved.local_only = true;
+            saved.cloud = None;
+        }
+        true
+    }
+
+    /// The connections [`Workspace::remove_from_account`] would remove.
+    pub fn removable_from_account(&self) -> usize {
+        self.connections
+            .iter()
+            .filter(|connection| connection.team.is_none() && connection.deletable())
+            .count()
+    }
+
+    /// Sync was turned off and the person chose "Remove from account":
+    /// queue the delete of this computer's private synced copies (the
+    /// connections stay here) and forget their links, so turning sync on
+    /// again uploads them anew. Team connections stay with the team.
+    /// Returns how many were queued.
+    pub fn remove_from_account(&mut self) -> usize {
+        let mut removed = 0;
+        for connection in &mut self.connections {
+            if connection.team.is_some() || !connection.deletable() {
+                continue;
+            }
+            if let Some(link) = connection.cloud.take()
+                && !self.cloud.deleted.contains(&link.id)
+            {
+                self.cloud.deleted.push(link.id);
+            }
+            removed += 1;
+        }
+        removed
+    }
+
     /// What each connection sends this pass. Team copies the server no
-    /// longer lists stay out: they are read-only copies.
+    /// longer lists stay out: they are read-only copies. So do connections
+    /// marked "Don't sync".
     pub fn outgoing(&self) -> Vec<Outgoing> {
         self.connections
             .iter()
+            .filter(|connection| !connection.local_only)
             .filter(|connection| connection.cloud.as_ref().is_none_or(|link| link.listed))
             .map(|connection| {
                 let data = profile_data(&connection.spec);
@@ -813,6 +904,101 @@ mod tests {
         );
         let copy = workspace.connection(team_copy).unwrap();
         assert!(copy.read_only() && !copy.cloud.as_ref().unwrap().listed);
+    }
+
+    /// "PLC" synced and private, "Line" synced and shared with team t1,
+    /// "Theirs" a team member's connection this account can't edit.
+    fn synced_three() -> (Workspace, ConnectionId, ConnectionId, ConnectionId) {
+        let mut workspace = Workspace::default();
+        let plc = workspace.add_connection("PLC", master(500));
+        workspace.apply_saved(plc, &remote("p1", "PLC", &master(500), 1), 0, ME);
+        let line = workspace.add_connection("Line", master(600));
+        workspace.connections[1].team = Some("t1".into());
+        let mut shared = remote("p2", "Line", &master(600), 1);
+        shared.team_id = Some("t1".into());
+        workspace.apply_saved(line, &shared, 0, ME);
+        let mut others = remote("p3", "Theirs", &master(700), 1);
+        others.team_id = Some("t1".into());
+        others.owner_id = Some("u2".into());
+        others.can_edit = false;
+        let theirs = workspace.apply_remote(None, &others, ME).unwrap();
+        (workspace, plc, line, theirs)
+    }
+
+    #[test]
+    fn dont_sync_deletes_the_server_copy_and_never_uploads() {
+        let (mut workspace, plc, _, _) = synced_three();
+        assert!(workspace.keep_local(plc, true));
+        assert_eq!(workspace.cloud.deleted, vec!["p1".to_owned()]);
+        let saved = workspace.connection(plc).unwrap();
+        assert!(saved.local_only && saved.cloud.is_none());
+        // An edit doesn't make it upload.
+        workspace.update_connection(plc, "PLC".into(), master(900));
+        assert!(workspace.outgoing().iter().all(|out| out.connection != plc));
+        assert!(!workspace.connection(plc).unwrap().changed());
+        // Twice queues one delete.
+        assert!(workspace.keep_local(plc, true));
+        assert_eq!(workspace.cloud.deleted.len(), 1);
+        // Syncing it again uploads it as a new copy.
+        assert!(workspace.keep_local(plc, false));
+        let out = workspace.outgoing();
+        let out = out.iter().find(|out| out.connection == plc).unwrap();
+        assert!(out.dirty && out.link.is_none());
+    }
+
+    #[test]
+    fn a_never_synced_connection_kept_local_deletes_nothing() {
+        let mut workspace = Workspace::default();
+        let plc = workspace.add_connection("PLC", master(500));
+        assert!(workspace.keep_local(plc, true));
+        assert!(workspace.cloud.deleted.is_empty());
+        assert!(workspace.outgoing().is_empty() && !workspace.has_unsynced());
+    }
+
+    #[test]
+    fn team_connections_cant_be_kept_local() {
+        let (mut workspace, _, line, theirs) = synced_three();
+        assert!(!workspace.keep_local(line, true), "make it private first");
+        assert!(!workspace.keep_local(theirs, true), "not this account's");
+        assert!(workspace.cloud.deleted.is_empty());
+        assert!(!workspace.connection(line).unwrap().local_only);
+        // Made private, it can.
+        workspace.connections[1].team = None;
+        assert!(workspace.keep_local(line, true));
+        assert_eq!(workspace.cloud.deleted, vec!["p2".to_owned()]);
+    }
+
+    #[test]
+    fn remove_from_account_takes_only_private_copies() {
+        let (mut workspace, plc, line, theirs) = synced_three();
+        let never = workspace.add_connection("New", master(100));
+        assert_eq!(workspace.removable_from_account(), 1);
+        assert_eq!(workspace.remove_from_account(), 1);
+        assert_eq!(workspace.cloud.deleted, vec!["p1".to_owned()]);
+        // Everything stays on this computer.
+        assert_eq!(workspace.connections.len(), 4);
+        assert!(workspace.connection(plc).unwrap().cloud.is_none());
+        assert!(workspace.connection(line).unwrap().cloud.is_some());
+        assert!(workspace.connection(theirs).unwrap().cloud.is_some());
+        assert!(workspace.connection(never).unwrap().cloud.is_none());
+        assert_eq!(workspace.removable_from_account(), 0);
+    }
+
+    #[test]
+    fn local_only_and_sync_off_survive_a_save() {
+        let mut workspace = Workspace::default();
+        let plc = workspace.add_connection("PLC", master(500));
+        workspace.keep_local(plc, true);
+        workspace.sync_off = true;
+        workspace.ai_chat_consent = 1;
+        let text = serde_json::to_string(&workspace).unwrap();
+        let back: Workspace = serde_json::from_str(&text).unwrap();
+        assert!(back.connection(plc).unwrap().local_only);
+        assert!(back.sync_off);
+        assert_eq!(back.ai_chat_consent, 1);
+        // Older files have neither: sync stays on.
+        let old: Workspace = serde_json::from_str("{}").unwrap();
+        assert!(!old.sync_off && old.ai_chat_consent == 0);
     }
 
     #[test]

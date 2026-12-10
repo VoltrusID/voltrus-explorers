@@ -316,6 +316,30 @@ fn sync_status(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
             .into_any_element();
     }
     let sync = &model.sync;
+    if model.workspace.sync_off {
+        return div()
+            .id("sync-status")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(SPACE_3)
+            .mx(SPACE_4)
+            .mb(SPACE_3)
+            .px(SPACE_5)
+            .h(CONTROL_MD)
+            .text_size(FONT_CAPTION)
+            .text_color(theme.fg_dim)
+            .child(vt_ui::icon(Icon::RefreshCw, ICON_SM, theme.fg_dim))
+            .child(truncated_with_tooltip(
+                "sync-text",
+                if sync.running {
+                    "Removing from your account…"
+                } else {
+                    "Sync is off (Settings)"
+                },
+            ))
+            .into_any_element();
+    }
     let (text, color): (SharedString, _) = if sync.running {
         ("Syncing connections…".into(), theme.fg_dim)
     } else if let Some(error) = &sync.error {
@@ -377,6 +401,10 @@ fn row(model: &AppModel, connection: &Connection, cx: &mut Context<AppModel>) ->
             } else {
                 format!("{team} · {}", connection.spec.address()).into()
             }
+        }
+        // Kept off the account: say so while signed in, where it matters.
+        None if connection.local_only && model.licensing.user.is_some() => {
+            format!("This computer only · {}", connection.spec.address()).into()
         }
         None => connection.spec.address().into(),
     };

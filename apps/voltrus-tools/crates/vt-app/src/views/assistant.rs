@@ -399,72 +399,104 @@ fn entry(model: &AppModel, index: usize, entry: &Entry, cx: &mut Context<AppMode
         Entry::ColumnMap { id, file, done } => {
             column_map_card(model, index, *id, file, done.as_deref(), cx)
         }
-        Entry::Consent { file, what } => card(
-            ElementId::NamedInteger("assistant-card".into(), index as u64),
-            theme.accent,
-            &theme,
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(SPACE_4)
-                .child(vt_ui::icon(Icon::Sparkles, ICON_MD, theme.accent))
-                .child(div().font_weight(FontWeight::MEDIUM).child(match what {
-                    AiWork::Pdf => format!("Read “{file}” with AI?"),
-                    AiWork::Columns => format!("Map the columns of “{file}” with AI?"),
-                })),
-        )
-        .child(
-            div()
-                .text_size(FONT_SMALL)
-                .text_color(theme.fg_muted)
-                .child(match what {
-                    AiWork::Pdf => {
-                        "Reading a PDF sends the file through Voltrus to an AI model run \
+        Entry::Consent { file, what } => {
+            let live = *what == AiWork::LiveData;
+            card(
+                ElementId::NamedInteger("assistant-card".into(), index as u64),
+                theme.accent,
+                &theme,
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(SPACE_4)
+                    .child(vt_ui::icon(Icon::Sparkles, ICON_MD, theme.accent))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(match what {
+                        AiWork::Pdf => format!("Read “{file}” with AI?"),
+                        AiWork::Columns => format!("Map the columns of “{file}” with AI?"),
+                        AiWork::LiveData => "Let the assistant read live values?".to_owned(),
+                    })),
+            )
+            .child(
+                div()
+                    .text_size(FONT_SMALL)
+                    .text_color(theme.fg_muted)
+                    .child(match what {
+                        AiWork::Pdf => {
+                            "Reading a PDF sends the file through Voltrus to an AI model run \
                          by Cloudflare Workers AI. Voltrus doesn't keep the file: only its \
                          fingerprint, the rows found and the cost. Device files and CSV or Excel \
                          lists are read on this computer."
-                    }
-                    AiWork::Columns => {
-                        "Tools couldn't tell which column holds what. Mapping them \
+                        }
+                        AiWork::Columns => {
+                            "Tools couldn't tell which column holds what. Mapping them \
                          sends the header row and the first 5 rows through Voltrus to an AI \
                          model run by Cloudflare Workers AI; the rest of the file stays on this \
                          computer, and every row is read here. Voltrus keeps only the cost. The \
                          mapping is remembered here for lists with the same header."
-                    }
-                }),
-        )
-        .children(model.free_imports_line().map(|line| {
-            div()
-                .text_size(FONT_SMALL)
-                .text_color(theme.fg_muted)
-                .child(format!("This uses one AI import ({line})."))
-        }))
-        .child(
-            div()
-                .flex()
-                .gap(SPACE_4)
-                .child(
-                    Button::new(
-                        "assistant-consent-agree",
-                        match what {
-                            AiWork::Pdf => "Agree and read",
-                            AiWork::Columns => "Agree and map",
-                        },
-                    )
-                    .primary()
-                    .compact()
-                    .on_click(cx.listener(|model, _, _, cx| model.agree_and_read(cx))),
-                )
-                .child(
-                    Button::new("assistant-consent-decline", "Not now")
-                        .ghost()
+                        }
+                        AiWork::LiveData => {
+                            "To answer, the assistant wants to read your connections. What it \
+                         reads (point names, addresses, live values and units, and log lines) \
+                         goes with the chat through Voltrus to an AI model run by Cloudflare \
+                         Workers AI, with host names and IP addresses masked. Voltrus doesn't \
+                         keep the chat, only the cost. Change this any time in Settings › \
+                         Privacy."
+                        }
+                    }),
+            )
+            .children(
+                (*what != AiWork::LiveData)
+                    .then(|| model.free_imports_line())
+                    .flatten()
+                    .map(|line| {
+                        div()
+                            .text_size(FONT_SMALL)
+                            .text_color(theme.fg_muted)
+                            .child(format!("This uses one AI import ({line})."))
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(SPACE_4)
+                    .child(
+                        Button::new(
+                            "assistant-consent-agree",
+                            match what {
+                                AiWork::Pdf => "Agree and read",
+                                AiWork::Columns => "Agree and map",
+                                AiWork::LiveData => "Allow",
+                            },
+                        )
+                        .primary()
                         .compact()
-                        .on_click(cx.listener(|model, _, _, cx| model.decline_pdf(cx))),
-                ),
-        )
-        .into_any_element(),
+                        .on_click(cx.listener(
+                            move |model, _, window, cx| {
+                                if live {
+                                    model.allow_live_data(window, cx);
+                                } else {
+                                    model.agree_and_read(cx);
+                                }
+                            },
+                        )),
+                    )
+                    .child(
+                        Button::new("assistant-consent-decline", "Not now")
+                            .ghost()
+                            .compact()
+                            .on_click(cx.listener(move |model, _, window, cx| {
+                                if live {
+                                    model.decline_live_data(window, cx);
+                                } else {
+                                    model.decline_pdf(cx);
+                                }
+                            })),
+                    ),
+            )
+            .into_any_element()
+        }
         Entry::Pending { id, summary, done } => {
             let id = *id;
             card(

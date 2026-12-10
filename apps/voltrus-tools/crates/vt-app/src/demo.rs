@@ -117,6 +117,13 @@ pub enum Scenario {
     /// A lapsed subscription: sync and sharing off with "Renew to use",
     /// team connections kept read-only.
     SyncLapsed,
+    /// Settings ▸ Sync just turned off, asking about the account's copies.
+    SettingsSyncOff,
+    /// A synced connection's menu with "Don't sync (keep on this computer)",
+    /// beside one kept on this computer.
+    SyncDontSync,
+    /// The chat's first read of live values, waiting for the consent card.
+    AssistantChatConsent,
     /// Voltrus Remote: the sidebar's sites, one joined (a device behind it
     /// shows "via Remote"), and another site's card with its join steps.
     RemoteSites,
@@ -350,6 +357,9 @@ impl Scenario {
         "assistant-chat",
         "assistant-pdf-consent",
         "assistant-pdf-review",
+        "assistant-chat-consent",
+        "settings-sync-off",
+        "sync-dont-sync",
         "toast-long",
         "watch",
         "try-demo",
@@ -462,6 +472,9 @@ impl Scenario {
             "remote-sites" => Self::RemoteSites,
             "remote-lapsed" => Self::RemoteLapsed,
             "sync-lapsed" => Self::SyncLapsed,
+            "settings-sync-off" => Self::SettingsSyncOff,
+            "sync-dont-sync" => Self::SyncDontSync,
+            "assistant-chat-consent" => Self::AssistantChatConsent,
             "register-map" => Self::RegisterMap,
             "register-map-lapsed" => Self::RegisterMapLapsed,
             "library" => Self::Library,
@@ -643,7 +656,26 @@ pub fn apply(
         | Scenario::CfxTls
         | Scenario::CfxTlsEditor
         | Scenario::CfxCertEditor => cfx(model, scenario, window, cx),
-        Scenario::SyncTeam | Scenario::SyncLapsed => synced(model, scenario, cx),
+        Scenario::SyncTeam | Scenario::SyncLapsed | Scenario::SyncDontSync => {
+            synced(model, scenario, cx);
+        }
+        Scenario::SettingsSyncOff => {
+            synced(model, scenario, cx);
+            model.apply_licence(
+                Licence::Pro {
+                    expires_at: None,
+                    source: vt_store::ProSource::Console,
+                    grace: false,
+                },
+                cx,
+            );
+            // As the switch leaves it, without saving: demo runs keep the
+            // workspace in memory.
+            model.workspace.sync_off = true;
+            model.sync.ask_remove = true;
+            model.open_licence_sheet(Sheet::Settings, cx);
+        }
+        Scenario::AssistantChatConsent => assistant_chat_consent(model, window, cx),
         Scenario::RemoteSites | Scenario::RemoteLapsed => remote_sites(model, scenario, cx),
         Scenario::RegisterMap | Scenario::RegisterMapLapsed => {
             register_map(model, scenario, window, cx);
@@ -2211,7 +2243,19 @@ fn synced(model: &mut AppModel, scenario: Scenario, cx: &mut Context<AppModel>) 
         return;
     }
     model.sync.synced_at = Some(1);
-    // The menu of a connection this account made: share it with a team.
+    if scenario == Scenario::SettingsSyncOff {
+        return;
+    }
+    if scenario == Scenario::SyncDontSync {
+        // One already kept on this computer, and the menu of a private one.
+        let bench = model.workspace.add_connection(
+            "Test bench (laptop only)",
+            SessionSpec::ModbusMaster(ModbusMasterSpec::default()),
+        );
+        model.workspace.keep_local(bench, true);
+    }
+    // The menu of a connection this account made: share it with a team, or
+    // keep it on this computer.
     model.open_connection_menu(boiler, gpui::point(gpui::px(150.0), gpui::px(160.0)), cx);
 }
 
@@ -2526,6 +2570,44 @@ fn assistant_chat(model: &mut AppModel, window: &mut Window, cx: &mut Context<Ap
     if let Some(input) = input {
         input.update(cx, |input, cx| {
             input.set_text("Chart the inverter's power", cx)
+        });
+    }
+    model.submit_chat(window, cx);
+}
+
+/// The demo plant and a question whose answer reads its points: the chat
+/// waits for the consent card before anything is read.
+fn assistant_chat_consent(model: &mut AppModel, window: &mut Window, cx: &mut Context<AppModel>) {
+    let Some((client, _)) = model.start_demo_plant(cx) else {
+        return;
+    };
+    model.workspace.ui.inspector_open = false;
+    model.workspace.ai_chat_consent = 0;
+    let id = format!("conn-{}", client.0);
+    let event = |name: &str, data: serde_json::Value| format!("event: {name}\ndata: {data}\n\n");
+    let answers = vec![
+        [
+            event("start", serde_json::json!({})),
+            event(
+                "text",
+                serde_json::json!({ "delta": "Let me read the inverter's values." }),
+            ),
+            event(
+                "tool_call",
+                serde_json::json!({ "id": "t1", "name": "read_points", "arguments": { "id": id } }),
+            ),
+            event("done", serde_json::json!({ "stop_reason": "tool_use" })),
+        ]
+        .concat(),
+    ];
+    model.set_turn_service(std::sync::Arc::new(RecordedTurns(std::sync::Mutex::new(
+        answers,
+    ))));
+    model.open_assistant(window, cx);
+    let input = model.assistant.input.clone();
+    if let Some(input) = input {
+        input.update(cx, |input, cx| {
+            input.set_text("Why is the inverter's AC power low?", cx)
         });
     }
     model.submit_chat(window, cx);

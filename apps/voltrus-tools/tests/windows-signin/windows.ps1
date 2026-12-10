@@ -525,8 +525,10 @@ try {
   # 5. Restart: still Pro and signed in
   $ok5 = $ok3 -and (Step '5 still signed in after a restart' {
       Stop-App $script:app $script:hwnd
+      # The process list can still show the old process for a moment after it exited: give it up to 20 s.
+      for ($i = 0; $i -lt 20 -and @(App-Processes).Count; $i++) { Start-Sleep -Seconds 1 }
       $left = @(App-Processes)
-      if ($left.Count) { throw "$($left.Count) app processes still running after quitting" }
+      if ($left.Count) { throw "$($left.Count) app processes still running 20 s after quitting (pid $(($left | ForEach-Object Id) -join ', '))" }
       if (-not ((Session-Items) -contains 'tokens')) { throw 'the session tokens are gone after quitting' }
       $script:app = Start-App
       $script:hwnd = Wait-Window $script:app
