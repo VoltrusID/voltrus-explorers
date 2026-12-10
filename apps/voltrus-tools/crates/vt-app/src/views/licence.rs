@@ -1170,9 +1170,17 @@ fn about_text(model: &AppModel) -> (SharedString, SharedString, Vec<Part>) {
         "Voltrus Tools is free software: you can redistribute and modify it under the GNU \
          General Public License, version 3 or later."
             .into(),
-        "Third-party notices and licences are in Voltrus Tools.app › Contents › Resources › \
-         Licenses."
-            .into(),
+        notices_text(
+            std::env::consts::OS,
+            std::env::current_exe()
+                .ok()
+                .as_deref()
+                .and_then(std::path::Path::parent),
+            std::env::var_os("APPDIR")
+                .map(std::path::PathBuf::from)
+                .as_deref(),
+        )
+        .into(),
     ];
     // Store builds point nowhere else (App Review 3.1.1); the direct download
     // may.
@@ -1556,5 +1564,80 @@ mod tests {
             assert!(!copy.contains(banned), "{banned:?} in the licence views");
         }
         assert!(plan_terms().contains("permanent fallback"));
+    }
+}
+
+/// Where this copy's third-party notices and licences are: the bundle's Resources on the Mac,
+/// beside the exe on Windows (the installer and the portable zip ship NOTICE.md, LICENSE.txt and
+/// a licenses folder there), inside the AppImage on Linux (usr/share/doc/voltrus-tools, mounted
+/// at `$APPDIR` while the app runs). A copy with neither (a source build) points at the source.
+fn notices_text(
+    os: &str,
+    exe_dir: Option<&std::path::Path>,
+    appdir: Option<&std::path::Path>,
+) -> String {
+    const ONLINE: &str =
+        "github.com/VoltrusID/voltrus-explorers/blob/main/apps/voltrus-tools/NOTICE.md";
+    match (os, exe_dir, appdir) {
+        ("macos", _, _) => "Third-party notices and licences are in Voltrus Tools.app › Contents \
+             › Resources › Licenses."
+            .to_owned(),
+        // The installer and the portable zip put NOTICE.md beside the exe; the MSIX keeps it in
+        // a Licenses folder there.
+        ("windows", Some(dir), _)
+            if dir.join("NOTICE.md").exists() || !dir.join("Licenses").is_dir() =>
+        {
+            format!(
+                "Third-party notices and licences are in NOTICE.md and the licenses folder next to \
+             voltrus-tools.exe, in {}. Also at {ONLINE}",
+                dir.display()
+            )
+        }
+        ("windows", Some(dir), _) => format!(
+            "Third-party notices and licences are in the Licenses folder next to \
+             voltrus-tools.exe, in {}. Also at {ONLINE}",
+            dir.display()
+        ),
+        ("linux", _, Some(appdir)) => format!(
+            "Third-party notices and licences are inside the AppImage, in \
+             usr/share/doc/voltrus-tools (while the app runs: {}/usr/share/doc/voltrus-tools). \
+             Also at {ONLINE}",
+            // An AppImage path is a Linux path: join with '/' whatever the host (the unit test
+            // runs on Windows too, where `Path::join` would add a backslash).
+            appdir.display().to_string().trim_end_matches('/')
+        ),
+        _ => format!("Third-party notices and licences: {ONLINE}"),
+    }
+}
+
+#[cfg(test)]
+mod notices_tests {
+    use super::notices_text;
+    use std::path::Path;
+
+    #[test]
+    fn notices_are_where_each_platform_ships_them() {
+        assert!(notices_text("macos", None, None).contains("Voltrus Tools.app › Contents"));
+        let windows = notices_text("windows", Some(Path::new(r"C:\Tools\Voltrus Tools")), None);
+        assert!(windows.contains("next to voltrus-tools.exe"), "{windows}");
+        assert!(windows.contains(r"C:\Tools\Voltrus Tools"), "{windows}");
+        assert!(!windows.contains(".app"), "{windows}");
+        let appimage = notices_text(
+            "linux",
+            Some(Path::new("/tmp/.mount_x/usr/bin")),
+            Some(Path::new("/tmp/.mount_x")),
+        );
+        assert!(appimage.contains("inside the AppImage"), "{appimage}");
+        assert!(
+            appimage.contains("/tmp/.mount_x/usr/share/doc/voltrus-tools"),
+            "{appimage}"
+        );
+        // A source build on Linux: the notices online.
+        let source = notices_text("linux", Some(Path::new("/home/me/target/debug")), None);
+        assert!(
+            source.contains("github.com/VoltrusID/voltrus-explorers"),
+            "{source}"
+        );
+        assert!(!source.contains(".app"), "{source}");
     }
 }

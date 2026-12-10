@@ -164,6 +164,13 @@ pub enum Command {
         session: SessionId,
         spec: crate::ScanSpec,
     },
+    /// Export an OPC UA server's address-space inventory to a file (Browse and Read only, in a
+    /// session of its own); progress and the end come back as [`EventKind::OpcuaInventory`] under
+    /// `session`, which names the export. [`Command::Close`] under the same id stops it.
+    OpcuaInventory {
+        session: SessionId,
+        spec: crate::OpcuaInventorySpec,
+    },
 }
 
 /// Engine → app.
@@ -258,6 +265,8 @@ pub enum EventKind {
     Cfx(CfxEvent),
     /// Answers to [`Command::ScanNetwork`].
     Scan(crate::ScanEvent),
+    /// Answers to [`Command::OpcuaInventory`].
+    OpcuaInventory(crate::OpcuaInventoryEvent),
 }
 
 /// The text behind one point's latest value.

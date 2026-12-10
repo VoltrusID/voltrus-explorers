@@ -8,6 +8,15 @@ use serde::{Deserialize, Serialize};
 
 /// The ISO-on-TCP port every S7 CPU listens on.
 pub const S7_PORT: u16 = 102;
+/// A port any user may listen on, for S7 simulators where 102 needs administrator rights.
+pub const S7_UNPRIVILEGED_PORT: u16 = 10102;
+/// The port a new S7 simulator listens on: S7's own 102, except on Linux, where ports below 1024
+/// need root; there [`S7_UNPRIVILEGED_PORT`].
+pub const S7_SIM_PORT: u16 = if cfg!(target_os = "linux") {
+    S7_UNPRIVILEGED_PORT
+} else {
+    S7_PORT
+};
 /// The PDU size a client asks for unless told otherwise; the CPU answers
 /// with what it can do (S7-300: 240, S7-1500: 960).
 pub const S7_DEFAULT_PDU: u16 = 480;
@@ -448,7 +457,7 @@ impl Default for S7ServerSpec {
     fn default() -> Self {
         Self {
             bind: default_bind(),
-            port: S7_PORT,
+            port: S7_SIM_PORT,
             template: "motor".into(),
             pdu_size: S7_DEFAULT_PDU,
         }
@@ -505,6 +514,15 @@ mod tests {
     #[test]
     fn server_listens_on_loopback_unless_told_otherwise() {
         assert_eq!(S7ServerSpec::default().bind, "127.0.0.1");
+        // New simulators take a port this user may open: 102 needs root on Linux.
+        assert_eq!(
+            S7ServerSpec::default().port,
+            if cfg!(target_os = "linux") {
+                10102
+            } else {
+                102
+            }
+        );
         let old: S7ServerSpec =
             serde_json::from_str(r#"{"port":102,"template":"motor","pdu_size":480}"#).unwrap();
         assert_eq!(old.bind, "127.0.0.1");

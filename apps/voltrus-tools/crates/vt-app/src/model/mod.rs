@@ -22,6 +22,7 @@ pub mod licence;
 pub mod live;
 pub mod nats;
 pub mod opcua;
+pub mod opcua_inventory;
 pub mod palette;
 pub mod publish;
 pub mod register_map;
@@ -112,6 +113,17 @@ pub enum Overlay {
     },
     /// The network scan sheet; its state is [`AppModel::scan`].
     Scan,
+    /// The OPC UA inventory export sheet; its state is [`AppModel::inventory`].
+    InventoryExport,
+    /// An OPC UA inventory file open with no server.
+    InventoryOffline,
+    /// An OPC UA tree node's menu (right-click): copy its addresses, add it, export from it.
+    NodeMenu {
+        connection: ConnectionId,
+        parent: String,
+        node: String,
+        at: Point<Pixels>,
+    },
 }
 
 pub enum Drag {
@@ -256,6 +268,8 @@ pub struct AppModel {
     pub watch: watch::WatchModel,
     /// The network scan sheet's range, protocols and results.
     pub scan: scan::ScanState,
+    /// OPC UA inventory exports and the offline viewer.
+    pub inventory: opcua_inventory::InventoryModel,
     /// "Try demo"'s scripted fault: the MQTT gateway going quiet.
     pub demo_fault: tour::FaultModel,
     /// The direct download's update notice (not in the App Store build).
@@ -384,6 +398,7 @@ impl AppModel {
             assistant,
             watch: watch::WatchModel::new(),
             scan: scan::ScanState::default(),
+            inventory: opcua_inventory::InventoryModel::default(),
             demo_fault: tour::FaultModel::default(),
             #[cfg(not(feature = "store"))]
             update: update::UpdateNotice::new(),
@@ -431,6 +446,16 @@ impl AppModel {
                 kind: vt_protocol::EventKind::Scan(answer),
             } => {
                 if self.scan_event(session, answer) {
+                    cx.notify();
+                }
+                return;
+            }
+            // And OPC UA inventory exports.
+            Event {
+                session,
+                kind: vt_protocol::EventKind::OpcuaInventory(answer),
+            } => {
+                if self.inventory_event(session, answer) {
                     cx.notify();
                 }
                 return;
@@ -1631,6 +1656,7 @@ impl AppModel {
             Command::ChooseTheme => self.open_palette(Mode::Themes, window, cx),
             Command::About => self.open_licence_sheet(licence::Sheet::About, cx),
             Command::ShowPro => self.open_licence_sheet(licence::Sheet::Unlock, cx),
+            Command::EnterLicenceKey => self.enter_licence_key(cx),
             Command::Quit => cx.quit(),
             Command::Settings => self.open_licence_sheet(licence::Sheet::Settings, cx),
             Command::NewTab => self.new_tab(window, cx),
@@ -1639,6 +1665,13 @@ impl AppModel {
             Command::FindRegisterMap => self.open_assistant(window, cx),
             Command::RegisterLibrary => self.open_register_library(window, cx),
             Command::ScanNetwork => self.open_scan(window, cx),
+            Command::ExportOpcuaInventory(connection) => {
+                self.open_inventory_export(connection, "", window, cx);
+            }
+            Command::OpenOpcuaInventory => {
+                self.overlay = Overlay::None;
+                self.choose_inventory_file(cx);
+            }
             Command::ReportProblem => cx.open_url(&crate::feedback::mailto_here()),
             Command::OpenForum => cx.open_url(crate::actions::FORUM_URL),
             Command::Theme(name) => self.choose_theme(&name, window, cx),

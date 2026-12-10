@@ -52,9 +52,85 @@ pub enum Command {
     Licence,
     /// Serve the read tools to an AI agent over MCP (stdio, or HTTP on this computer).
     Mcp(McpArgs),
+    /// OPC UA tools: export a server's address-space inventory.
+    #[command(subcommand)]
+    Opcua(Opcua),
     /// Start the demo line on this computer (Modbus TCP, OPC UA, MQTT and S7 simulators on
     /// 127.0.0.1) and print its watch list until Ctrl-C. Free in every licence.
     Demo(DemoArgs),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Opcua {
+    /// Browse the whole address space from the Objects folder (Browse and Read only, never a
+    /// write or a subscription) and save one row per node: node id as ns= and nsu=, browse path,
+    /// names, node class, data type, reference type, access level and namespace URI. Free in
+    /// every licence. Example: voltrus opcua inventory opc.tcp://10.0.0.5:4840 -o plant.csv
+    #[command(
+        after_help = "Here -o is the file to write (elsewhere it is the output format). \
+                            --format csv|json picks the file's format; without it the file's \
+                            extension decides (.json is JSON, anything else CSV). \
+                            Docs: https://voltrus.id/tools/cli"
+    )]
+    Inventory(InventoryArgs),
+}
+
+#[derive(Debug, Args, Clone)]
+pub struct InventoryArgs {
+    #[command(flatten)]
+    pub server: OpcuaArgs,
+    /// The file to write (-o works too).
+    #[arg(long = "output", value_name = "FILE")]
+    pub output: std::path::PathBuf,
+    /// Levels below the root to walk.
+    #[arg(long, default_value_t = vt_engine::opcua::inventory::DEFAULT_MAX_DEPTH)]
+    pub max_depth: u32,
+    /// Nodes at most; the file says when the limit cut the walk short.
+    #[arg(long, default_value_t = vt_engine::opcua::inventory::DEFAULT_MAX_NODES)]
+    pub max_nodes: u32,
+    /// Start here instead of the Objects folder: a node id, an nsu= id or a browse path.
+    #[arg(long)]
+    pub root: Option<String>,
+    /// Print nothing while it walks.
+    #[arg(long, short = 'q')]
+    pub quiet: bool,
+}
+
+/// `-o FILE` after `voltrus opcua inventory` names the file to write, as the command's usage
+/// shows; everywhere else `-o` is the global output format. Rewrites the arguments so the parser
+/// sees `--output FILE` there.
+pub fn with_inventory_output(args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    let words: Vec<String> = args
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let Some(at) = words
+        .windows(2)
+        .position(|pair| pair[0] == "opcua" && pair[1] == "inventory")
+    else {
+        return args;
+    };
+    let mut out: Vec<std::ffi::OsString> = Vec::with_capacity(args.len());
+    let mut iter = args.into_iter().enumerate();
+    while let Some((index, arg)) = iter.next() {
+        if index <= at + 1 {
+            out.push(arg);
+            continue;
+        }
+        match arg.to_str() {
+            Some("--") => {
+                out.push(arg);
+                out.extend(iter.by_ref().map(|(_, rest)| rest));
+            }
+            Some("-o") => out.push("--output".into()),
+            Some(short) if short.starts_with("-o") && short.len() > 2 => {
+                let value = short[2..].trim_start_matches('=');
+                out.push(format!("--output={value}").into());
+            }
+            _ => out.push(arg),
+        }
+    }
+    out
 }
 
 #[derive(Debug, Args, Clone)]
@@ -420,6 +496,51 @@ mod tests {
     #[test]
     fn the_command_line_is_consistent() {
         Cli::command().debug_assert();
+    }
+
+    fn parse_inventory(line: &str) -> Result<Cli, clap::Error> {
+        let args = line
+            .split_whitespace()
+            .map(std::ffi::OsString::from)
+            .collect();
+        Cli::try_parse_from(with_inventory_output(args))
+    }
+
+    #[test]
+    fn inventory_takes_dash_o_as_its_file() {
+        let cli = parse_inventory(
+            "voltrus opcua inventory opc.tcp://10.0.0.5:4840 -o plant.csv --max-depth 4 --root /2:Plant",
+        )
+        .unwrap();
+        let Command::Opcua(Opcua::Inventory(args)) = cli.command else {
+            panic!("{:?}", cli.command)
+        };
+        assert_eq!(args.output, std::path::PathBuf::from("plant.csv"));
+        assert_eq!(args.max_depth, 4);
+        assert_eq!(args.max_nodes, 50_000);
+        assert_eq!(args.root.as_deref(), Some("/2:Plant"));
+        assert_eq!(args.server.endpoint, "opc.tcp://10.0.0.5:4840");
+        assert!(cli.format.is_none());
+
+        // --format still picks the file's format; -oFILE and --output work too.
+        let cli = parse_inventory(
+            "voltrus opcua inventory opc.tcp://h:4840 -oplant.data --format json --user op --policy Basic256Sha256 --mode SignAndEncrypt",
+        )
+        .unwrap();
+        assert_eq!(cli.format, Some(Format::Json));
+        let Command::Opcua(Opcua::Inventory(args)) = cli.command else {
+            panic!()
+        };
+        assert_eq!(args.output, std::path::PathBuf::from("plant.data"));
+        assert_eq!(args.server.user.as_deref(), Some("op"));
+        assert_eq!(args.server.policy, "Basic256Sha256");
+        assert!(
+            parse_inventory("voltrus opcua inventory opc.tcp://h:4840 --output a.json").is_ok()
+        );
+        // The file is required.
+        assert!(parse_inventory("voltrus opcua inventory opc.tcp://h:4840").is_err());
+        // Elsewhere -o is still the output format.
+        assert!(parse_inventory("voltrus -o json browse opcua opc.tcp://h:4840").is_ok());
     }
 
     #[test]

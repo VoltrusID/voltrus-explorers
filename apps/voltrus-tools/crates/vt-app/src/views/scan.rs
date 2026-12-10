@@ -441,7 +441,7 @@ fn results(model: &AppModel, theme: &Theme, cx: &mut Context<AppModel>) -> Optio
     )
 }
 
-fn notice(
+pub(crate) fn notice(
     id: &'static str,
     glyph: Icon,
     color: gpui::Hsla,

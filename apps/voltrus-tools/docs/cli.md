@@ -90,6 +90,33 @@ voltrus scan enip --target 10.0.0.20 --no-broadcast          # ListIdentity to o
 MQTT payloads are shown as the app's traffic view shows them (long payloads
 are shortened).
 
+OPC UA node arguments (`--node`, `read`, `browse`) take a node id as the
+server prints it (`ns=2;s=Line1.Temp`), an id by namespace URI
+(`nsu=urn:example:plant;s=Line1.Temp`) or a browse path from the Objects
+folder (`/2:Plant/2:Line1/2:Temp` or
+`/{urn:example:plant}Plant/{urn:example:plant}Line1/{urn:example:plant}Temp`).
+See [OPC UA inventory and addresses](opcua-inventory.md).
+
+### OPC UA inventory
+
+```sh
+voltrus opcua inventory opc.tcp://10.0.0.5:4840 -o plant.csv
+voltrus opcua inventory opc.tcp://10.0.0.5:4840 -o plant.json --max-depth 8 --max-nodes 20000
+voltrus opcua inventory opc.tcp://10.0.0.5:4840 -o line1.csv --root "/{urn:example:plant}Plant/{urn:example:plant}Line1"
+voltrus opcua inventory opc.tcp://10.0.0.5:4840 -o plant.csv --user operator \
+  --policy Basic256Sha256 --mode SignAndEncrypt          # password in VOLTRUS_PASSWORD
+```
+
+Walks the address space from the Objects folder (Browse, BrowseNext and
+batched Reads only: no writes, no subscriptions) and writes one row per node
+to the file. Here `-o` is the file; `--format csv|json` picks its format,
+otherwise the extension does (`.json` is JSON, anything else CSV). Progress
+goes to standard error (`-q` for none), a summary to standard output, and
+Ctrl-C stops without writing a file. **Free in every licence**: it is meant
+for a PC inside a plant network running the portable zip or the AppImage,
+which often cannot reach the internet to start the trial. The columns and
+the JSON are in [OPC UA inventory and addresses](opcua-inventory.md).
+
 ### Simulators
 
 ```sh
@@ -302,7 +329,7 @@ Voltrus account and a legacy licence key (`vt-store/src/local.rs`).
 | Licence | Command-line tool and MCP server |
 | --- | --- |
 | 14-day trial, Pro, Team seat, fallback licence, one-time unlock | Everything |
-| Community (trial not started or ended) | Only `voltrus licence`, `voltrus demo` and `--help`; the rest exits with code 3 and says how to upgrade |
+| Community (trial not started or ended) | Only `voltrus licence`, `voltrus demo`, `voltrus opcua inventory` and `--help`; the rest exits with code 3 and says how to upgrade |
 | Source build | Everything |
 
 Sign in and start the trial or subscribe in the app; `voltrus` follows at

@@ -76,8 +76,9 @@ pub use nats::{
     parse_headers, valid_subject, valid_subject_filter,
 };
 pub use s7::{
-    S7_DEFAULT_PDU, S7_MAX_PDU, S7_MIN_PDU, S7_PORT, S7Address, S7Area, S7Block, S7ClientSpec,
-    S7CpuInfo, S7DiagEntry, S7PlcReport, S7ServerSpec, S7TagSpec, S7Type, S7Width,
+    S7_DEFAULT_PDU, S7_MAX_PDU, S7_MIN_PDU, S7_PORT, S7_SIM_PORT, S7_UNPRIVILEGED_PORT, S7Address,
+    S7Area, S7Block, S7ClientSpec, S7CpuInfo, S7DiagEntry, S7PlcReport, S7ServerSpec, S7TagSpec,
+    S7Type, S7Width,
 };
 pub use scan::{
     RangeSize, SCAN_DEFAULT_RATE, SCAN_DEFAULT_TIMEOUT_MS, SCAN_MAX_HOSTS, SCAN_MAX_IN_FLIGHT,
@@ -97,9 +98,10 @@ pub use value::{Direction, PointInfo, Quality, Reading, TrafficFrame, ValueFrame
 mod opcua;
 pub use opcua::{
     OPCUA_PORT, OpcuaArgument, OpcuaAttribute, OpcuaAuth, OpcuaBrowseNode, OpcuaClientSpec,
-    OpcuaEndpoint, OpcuaEvent, OpcuaMethodInfo, OpcuaNode, OpcuaNodeClass, OpcuaRequest,
-    OpcuaScalar, OpcuaSecurityMode, OpcuaSecurityPolicy, OpcuaServerSpec, opcua_host_port,
-    opcua_writable_type, parse_opcua_value,
+    OpcuaEndpoint, OpcuaEvent, OpcuaInventoryEvent, OpcuaInventorySpec, OpcuaInventoryWritten,
+    OpcuaMethodInfo, OpcuaNode, OpcuaNodeAddresses, OpcuaNodeClass, OpcuaRequest, OpcuaScalar,
+    OpcuaSecurityMode, OpcuaSecurityPolicy, OpcuaServerSpec, opcua_host_port, opcua_writable_type,
+    parse_opcua_value,
 };
 
 use serde::{Deserialize, Serialize};

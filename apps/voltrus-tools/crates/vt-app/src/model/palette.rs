@@ -117,6 +117,12 @@ pub enum Command {
     Export(super::report::Source, super::report::Format),
     /// The network scan sheet.
     ScanNetwork,
+    /// Export the focused OPC UA client's address-space inventory.
+    ExportOpcuaInventory(ConnectionId),
+    /// Open an OPC UA inventory file in the offline viewer.
+    OpenOpcuaInventory,
+    /// Licence-key builds: the Pro sheet with the licence key field open and focused.
+    EnterLicenceKey,
 }
 
 /// What a command needs from the licence, for its Pro badge.
@@ -328,6 +334,11 @@ pub fn keywords(command: &Command) -> &'static str {
             "try demo tour sample simulator start getting started point list csv register page"
         }
         Command::Export(..) => "export save report csv html pdf print capture diagnostic",
+        Command::EnterLicenceKey => "licence license key activate serial unlock pro register code",
+        Command::ExportOpcuaInventory(_) | Command::OpenOpcuaInventory => {
+            "opc ua opcua inventory address space nodes export csv json browse path nsu namespace \
+             offline tag list"
+        }
         Command::DemoFault(_) | Command::RestoreGateway => {
             "demo scripted fault gateway mqtt stale quiet stop restore resume off on"
         }
@@ -370,11 +381,20 @@ pub fn section(command: &Command) -> Section {
     use Command::*;
     match command {
         Open(_) | Toggle(_) | Edit(_) => Section::Connections,
-        Dnp3(..) | SerialMacro(..) | ReadS7Plc(_) | NatsRequest | NatsJetStream | Watch(..)
-        | Export(..) | DemoFault(_) | RestoreGateway => Section::Actions,
+        Dnp3(..)
+        | SerialMacro(..)
+        | ReadS7Plc(_)
+        | NatsRequest
+        | NatsJetStream
+        | Watch(..)
+        | Export(..)
+        | DemoFault(_)
+        | RestoreGateway
+        | ExportOpcuaInventory(_)
+        | OpenOpcuaInventory => Section::Actions,
         SplitRight | SplitDown | ClosePane | ToggleSidebar | ToggleInspector | ToggleWatchList
-        | View(_) | ChooseTheme | About | ReportProblem | ShowPro | Quit | Settings | NewTab
-        | OpenForum => Section::View,
+        | View(_) | ChooseTheme | About | ReportProblem | ShowPro | EnterLicenceKey | Quit
+        | Settings | NewTab | OpenForum => Section::View,
         Theme(_) => Section::Themes,
         NewMaster | NewSlave | QuickStart | NewMqttClient | NewMqttBroker | MqttDemo
         | NewBacnetClient | NewBacnetDevice | BacnetDemo | NewOpcuaClient | NewOpcuaServer
@@ -744,6 +764,31 @@ fn commands(model: &AppModel) -> Vec<Entry> {
         icon: Icon::Plus,
         command: Command::NewTab,
     });
+    if let Some(connection) = model.focused_connection().filter(|&connection| {
+        model
+            .workspace
+            .connection(connection)
+            .is_some_and(|saved| matches!(saved.spec, vt_protocol::SessionSpec::OpcuaClient(_)))
+    }) {
+        entries.push(Entry {
+            title: "Export OPC UA inventory…".into(),
+            detail:
+                "Every node of this server to CSV or JSON: ns= and nsu= ids, browse paths, types"
+                    .into(),
+            icon: Icon::Download,
+            command: Command::ExportOpcuaInventory(connection),
+        });
+    }
+    entries.extend(licence_key_entry(
+        model.licensing.uses_keys(),
+        model.licensing.licence.paid(),
+    ));
+    entries.push(Entry {
+        title: "Open OPC UA inventory…".into(),
+        detail: "Browse an exported inventory file offline, with no server".into(),
+        icon: Icon::File,
+        command: Command::OpenOpcuaInventory,
+    });
     entries.push(Entry {
         title: "Scan the network…".into(),
         detail: "Find Modbus, S7, OPC UA, MQTT, EtherNet/IP and BACnet devices on a subnet".into(),
@@ -841,9 +886,29 @@ fn app_menu_entries() -> Vec<Entry> {
     entries
 }
 
+/// "Enter licence key…": in builds that take licence keys, until this copy is paid for.
+fn licence_key_entry(uses_keys: bool, paid: bool) -> Option<Entry> {
+    (uses_keys && !paid).then(|| Entry {
+        title: "Enter licence key…".into(),
+        detail: "Type or paste a Voltrus Tools licence key to activate Pro".into(),
+        icon: Icon::Lock,
+        command: Command::EnterLicenceKey,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_licence_key_command_is_there_until_the_copy_is_paid_for() {
+        let entry = licence_key_entry(true, false).expect("a key build, not paid");
+        assert_eq!(entry.command, Command::EnterLicenceKey);
+        assert_eq!(entry.title.as_ref(), "Enter licence key…");
+        assert!(keywords(&Command::EnterLicenceKey).contains("license"));
+        assert!(licence_key_entry(true, true).is_none());
+        assert!(licence_key_entry(false, false).is_none());
+    }
 
     #[test]
     fn the_app_menu_is_in_the_palette_where_there_is_no_menu_bar() {

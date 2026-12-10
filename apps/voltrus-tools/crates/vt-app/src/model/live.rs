@@ -310,7 +310,7 @@ impl Live {
             // The adapter picker's answer: the editor takes it, not a session.
             EventKind::CanAdapters(_) => {}
             // The network scan's answers: its sheet takes them.
-            EventKind::Scan(_) => {}
+            EventKind::Scan(_) | EventKind::OpcuaInventory(_) => {}
         }
     }
 

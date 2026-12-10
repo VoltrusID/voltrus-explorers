@@ -108,7 +108,7 @@ pub struct UaValue {
 
 /// A node id as typed (`ns=2;s=Pump.Speed`, `i=2258`), or `Objects` / `Root` / empty for the
 /// standard folders.
-fn node(text: &str) -> Result<NodeId, String> {
+pub(super) fn node(text: &str) -> Result<NodeId, String> {
     let text = text.trim();
     if text.is_empty() || text.eq_ignore_ascii_case("objects") {
         return Ok(ObjectId::ObjectsFolder.into());
@@ -126,7 +126,7 @@ pub fn canonical_node_id(text: &str) -> Result<String, String> {
     node(text).map(|id| id.to_string())
 }
 
-fn node_class_name(class: NodeClass) -> &'static str {
+pub(super) fn node_class_name(class: NodeClass) -> &'static str {
     match class {
         NodeClass::Object => "Object",
         NodeClass::Variable => "Variable",
@@ -229,7 +229,7 @@ pub fn variant_text(value: &Variant) -> (Option<f64>, String) {
     }
 }
 
-fn status_text(status: StatusCode) -> String {
+pub(super) fn status_text(status: StatusCode) -> String {
     format!("{status}")
 }
 

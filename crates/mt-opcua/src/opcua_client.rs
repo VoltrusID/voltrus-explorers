@@ -18,6 +18,9 @@ use crate::types::{
 };
 
 mod explore;
+mod inventory;
+
+pub use inventory::NodeAddresses;
 
 pub use explore::{
     ArgumentInfo, BrowseNode, UaQuality, UaValue, UserIdentity, VariableInfo, canonical_node_id, change_number,

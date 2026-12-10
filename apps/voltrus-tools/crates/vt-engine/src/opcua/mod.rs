@@ -4,6 +4,10 @@
 //! editor's endpoint picker.
 
 pub(crate) mod client;
+pub mod inventory;
+
+/// Node addresses by namespace URI and browse path (`nsu=`, `/2:Plant/2:Temp`).
+pub use mt_opcua::address;
 pub(crate) mod plant;
 pub(crate) mod server;
 

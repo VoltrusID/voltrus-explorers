@@ -21,7 +21,7 @@ use opcua::server::{ANONYMOUS_USER_TOKEN_ID, ServerBuilder, ServerHandle, Server
 use opcua::types::{
     Argument, AttributeId, DataEncoding, DataTypeId, DataValue, DateTime, EUInformation,
     ExtensionObject, LocalizedText, MessageSecurityMode, NodeId, NumericRange, ObjectId,
-    ObjectTypeId, Range, StatusCode, TimestampsToReturn, UAString, VariableTypeId, Variant,
+    ObjectTypeId, QualifiedName, Range, StatusCode, TimestampsToReturn, UAString, VariableTypeId, Variant,
 };
 use tokio::task::JoinHandle;
 
@@ -89,6 +89,12 @@ pub struct PlantServerConfig {
     pub user: Option<(String, String)>,
     /// A user certificate (DER) whose holder may sign in; `None` turns certificate sign-in off.
     pub user_certificate: Option<PathBuf>,
+    /// Namespaces registered before the plant's, so the plant's namespace gets a higher index
+    /// (as another server, or the same server set up differently, would number it). Empty for
+    /// the usual numbering (the plant at index 2).
+    /// Each is a namespace URI and the nodes it holds under the Objects folder (variables and
+    /// folders; methods are not answered there).
+    pub extra_namespaces: Vec<(String, Vec<PlantNode>)>,
 }
 
 /// Answers a method call: the method's key and its input arguments as JSON; the output arguments
@@ -177,11 +183,17 @@ impl Builder<'_> {
         NodeId::new(self.namespace, key)
     }
 
+    /// A browse name in the plant's namespace, as a real server names its own nodes (properties
+    /// such as EURange keep the standard's namespace 0 names).
+    fn name(&self, name: &str) -> QualifiedName {
+        QualifiedName::new(self.namespace, name)
+    }
+
     fn add(&mut self, node: &PlantNode, parent: &NodeId, organized: bool) {
         match node {
             PlantNode::Folder { key, name, children } | PlantNode::Object { key, name, children } => {
                 let id = self.id(key);
-                let builder = ObjectBuilder::new(&id, name.as_str(), name.as_str());
+                let builder = ObjectBuilder::new(&id, self.name(name), name.as_str());
                 let builder = if matches!(node, PlantNode::Folder { .. }) {
                     builder.is_folder()
                 } else {
@@ -203,7 +215,7 @@ impl Builder<'_> {
                 let id = self.id(&method.key);
                 let inputs: Vec<Argument> = method.inputs.iter().map(argument).collect();
                 let outputs: Vec<Argument> = method.outputs.iter().map(argument).collect();
-                let mut builder = MethodBuilder::new(&id, method.name.as_str(), method.name.as_str())
+                let mut builder = MethodBuilder::new(&id, self.name(&method.name), method.name.as_str())
                     .component_of(parent.clone())
                     .executable(true)
                     .user_executable(true);
@@ -229,7 +241,7 @@ impl Builder<'_> {
         let id = self.id(&variable.key);
         let initial = json_variant(&variable.data_type, &variable.initial).unwrap_or(Variant::Empty);
         let analog = variable.range.is_some();
-        let builder = VariableBuilder::new(&id, variable.name.as_str(), variable.name.as_str())
+        let builder = VariableBuilder::new(&id, self.name(&variable.name), variable.name.as_str())
             .data_type(data_type_id(&variable.data_type))
             .value(initial)
             .access_level(read_write(variable.writable))
@@ -362,6 +374,12 @@ impl PlantServer {
         for (id, policy, mode) in endpoints {
             builder = builder.add_endpoint(id, ("/", policy, mode, tokens.as_slice()));
         }
+        for (n, (uri, _)) in config.extra_namespaces.iter().enumerate() {
+            builder = builder.with_node_manager(InMemoryNodeManagerBuilder::new(SimpleNodeManagerBuilder::new(
+                NamespaceMetadata { namespace_uri: uri.clone(), ..Default::default() },
+                &format!("extra{n}"),
+            )));
+        }
         let (server, handle) = builder
             .with_node_manager(InMemoryNodeManagerBuilder::new(SimpleNodeManagerBuilder::new(
                 NamespaceMetadata { namespace_uri: PLANT_NAMESPACE.to_owned(), ..Default::default() },
@@ -371,12 +389,28 @@ impl PlantServer {
             .map_err(|e| anyhow!("Cannot build the server: {e}"))?;
         let node_manager: Arc<SimpleNodeManager> = handle
             .node_managers()
-            .get_of_type::<SimpleNodeManager>()
+            .get_by_name::<SimpleNodeManager>("plant")
             .ok_or_else(|| anyhow!("The server has no node manager"))?;
         let namespace = handle
             .get_namespace_index(PLANT_NAMESPACE)
             .ok_or_else(|| anyhow!("The server has no plant namespace"))?;
 
+        for (n, (uri, extra_nodes)) in config.extra_namespaces.iter().enumerate() {
+            let manager: Arc<SimpleNodeManager> = handle
+                .node_managers()
+                .get_by_name::<SimpleNodeManager>(&format!("extra{n}"))
+                .ok_or_else(|| anyhow!("The server has no node manager for {uri}"))?;
+            let index = handle
+                .get_namespace_index(uri)
+                .ok_or_else(|| anyhow!("The server has no namespace {uri}"))?;
+            let address_space = manager.address_space().clone();
+            let mut space = address_space.write();
+            let mut builder = Builder { space: &mut *space, namespace: index, methods: Vec::new() };
+            let objects: NodeId = ObjectId::ObjectsFolder.into();
+            for node in extra_nodes {
+                builder.add(node, &objects, true);
+            }
+        }
         let methods = {
             let address_space = node_manager.address_space().clone();
             let mut space = address_space.write();

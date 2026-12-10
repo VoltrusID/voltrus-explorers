@@ -129,6 +129,7 @@ fn session_of(command: &EngineCommand) -> Option<SessionId> {
         | EngineCommand::Cfx { session, .. }
         | EngineCommand::ListCanAdapters { session }
         | EngineCommand::ScanNetwork { session, .. }
+        | EngineCommand::OpcuaInventory { session, .. }
         | EngineCommand::Historian { session, .. } => Some(*session),
     }
 }
@@ -213,6 +214,8 @@ impl Gate {
                 }
             }
             EngineCommand::ScanNetwork { .. } => pro || refuse(Upsell::NetworkScan),
+            // An OPC UA inventory export browses and reads like the free OPC UA client does.
+            EngineCommand::OpcuaInventory { .. } => true,
             EngineCommand::Open { session, spec } => {
                 let (protocol, role) = (spec.protocol(), spec.role());
                 let demo =
@@ -988,6 +991,14 @@ impl AppModel {
             ) => self.subscribe(PRO_YEARLY, window, cx),
             _ => self.close_licence_sheet(window, cx),
         }
+    }
+
+    /// Licence-key builds: the Pro sheet with the key field open; the root view focuses the
+    /// field ([`AppModel::sync_licence_sheet`]), so the key is typed and Enter activates it.
+    pub fn enter_licence_key(&mut self, cx: &mut Context<Self>) {
+        self.overlay = super::Overlay::None;
+        self.licensing.show_key = true;
+        self.open_licence_sheet(Sheet::Unlock, cx);
     }
 
     /// Licence-key builds: show or hide the legacy licence key field.
@@ -2423,6 +2434,24 @@ mod tests {
             assert!(!gate.admit(&command), "{command:?} passed in Community");
             assert!(gate.take_refused().is_some());
         }
+    }
+
+    /// An OPC UA inventory export is part of the free OPC UA client: Community runs it.
+    #[test]
+    fn opcua_inventory_exports_are_free() {
+        let export = EngineCommand::OpcuaInventory {
+            session: SessionId(5),
+            spec: vt_protocol::OpcuaInventorySpec {
+                client: vt_protocol::OpcuaClientSpec::default(),
+                root: String::new(),
+                max_depth: 16,
+                max_nodes: 50_000,
+                path: "plant.csv".into(),
+            },
+        };
+        let community = Gate::new(Licence::Expired.pro_features());
+        assert!(community.admit(&export));
+        assert_eq!(community.take_refused(), None);
     }
 
     /// The network scan is Pro, even for the free clients' protocols: Community gets its own

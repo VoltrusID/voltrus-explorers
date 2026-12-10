@@ -14,7 +14,10 @@ use vt_protocol::{
 };
 use vt_store::Licence;
 
-use crate::args::{Browse, Cli, Command, Connections, Read, Repeat, Scan, Sim, Subscribe, Write};
+use crate::args::{
+    Browse, Cli, Command, Connections, InventoryArgs, Opcua, Read, Repeat, Scan, Sim, Subscribe,
+    Write,
+};
 use crate::audit::{Audit, Origin};
 use crate::driver::{Driver, Snapshot};
 use crate::gate::{self, Use};
@@ -80,6 +83,10 @@ impl Context {
 
 pub async fn run(cli: Cli, cx: &Context) -> Result<(), Failure> {
     match cli.command {
+        Command::Opcua(Opcua::Inventory(args)) => {
+            cx.allow(Use::Inventory)?;
+            inventory(args, cli.format).await
+        }
         Command::Read(read) => run_read(read, cx).await,
         Command::Browse(Browse::Opcua { server, node }) => {
             cx.allow(Use::Read(Protocol::Opcua))?;
@@ -132,6 +139,125 @@ pub async fn run(cli: Cli, cx: &Context) -> Result<(), Failure> {
             crate::demo::run(args, cx).await
         }
     }
+}
+
+/// `voltrus opcua inventory`: walk the server's address space and write the file. Progress goes
+/// to standard error (unless --quiet), the summary to standard output; Ctrl-C stops the walk and
+/// writes nothing.
+async fn inventory(args: InventoryArgs, format: Option<Format>) -> Result<(), Failure> {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use vt_engine::opcua::inventory::{self as inv, InventoryFormat, InventoryOptions};
+
+    let file_format = match format {
+        None => inv::format_of(&args.output),
+        Some(Format::Csv) => InventoryFormat::Csv,
+        Some(Format::Json) => InventoryFormat::Json,
+        Some(other) => {
+            return Err(Failure::usage(format!(
+                "An inventory is written as csv or json, not {other:?}"
+            )));
+        }
+    };
+    if args.max_depth == 0 || args.max_depth > inv::MAX_DEPTH_LIMIT {
+        return Err(Failure::usage(format!(
+            "--max-depth goes from 1 to {}",
+            inv::MAX_DEPTH_LIMIT
+        )));
+    }
+    if args.max_nodes == 0 || args.max_nodes > inv::MAX_NODES_LIMIT {
+        return Err(Failure::usage(format!(
+            "--max-nodes goes from 1 to {}",
+            inv::MAX_NODES_LIMIT
+        )));
+    }
+    if let Some(parent) = args
+        .output
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        && !parent.is_dir()
+    {
+        return Err(Failure::usage(format!(
+            "The folder {} does not exist",
+            parent.display()
+        )));
+    }
+    let spec = specs::opcua_client(&args.server, &[], 1000).map_err(Failure::usage)?;
+    let options = InventoryOptions {
+        root: args.root.clone().unwrap_or_default(),
+        max_depth: args.max_depth,
+        max_nodes: args.max_nodes,
+    };
+    let cancel = Arc::new(AtomicBool::new(false));
+    let quiet = args.quiet;
+    let interactive = io::IsTerminal::is_terminal(&io::stderr());
+    let mut progress = move |step: inv::InventoryProgress| {
+        if quiet {
+            return;
+        }
+        let line = format!(
+            "Browsing level {}: {} nodes found, {} to browse",
+            step.depth, step.nodes, step.queued
+        );
+        if interactive {
+            eprint!("\r\x1b[2K{line}");
+        } else {
+            eprintln!("{line}");
+        }
+    };
+    if !quiet {
+        eprintln!(
+            "Reading the address space of {} (Browse and Read only)…",
+            spec.endpoint
+        );
+    }
+    let walk = inv::export(&spec, &options, &mut progress, &cancel);
+    let stop = cancel.clone();
+    let walked = tokio::select! {
+        walked = walk => walked,
+        _ = tokio::signal::ctrl_c() => {
+            stop.store(true, Ordering::Relaxed);
+            Err("Cancelled".to_owned())
+        }
+    };
+    if !quiet && interactive {
+        eprintln!();
+    }
+    let inventory = match walked {
+        Ok(inventory) => inventory,
+        Err(error) if error == "Cancelled" => {
+            return Err(Failure::device("Cancelled; nothing was written"));
+        }
+        Err(error) => return Err(Failure::device(error)),
+    };
+    inv::write(&inventory, &args.output, file_format).map_err(|error| {
+        Failure::device(format!("Cannot write {}: {error}", args.output.display()))
+    })?;
+    let variables = inventory
+        .nodes
+        .iter()
+        .filter(|node| node.node_class == "Variable")
+        .count();
+    let mut out = stdout();
+    writeln!(
+        out,
+        "Wrote {} nodes ({variables} variables, {} namespaces) to {} as {}",
+        inventory.nodes.len(),
+        inventory.namespaces.len(),
+        args.output.display(),
+        match file_format {
+            InventoryFormat::Csv => "CSV",
+            InventoryFormat::Json => "JSON",
+        }
+    )?;
+    if inventory.truncated {
+        writeln!(
+            out,
+            "Stopped at --max-nodes {}: the server has more nodes than the file lists",
+            inventory.max_nodes
+        )?;
+    }
+    Ok(())
 }
 
 fn stdout() -> io::StdoutLock<'static> {
