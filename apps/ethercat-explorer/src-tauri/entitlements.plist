@@ -6,7 +6,5 @@
          open. That is also why EtherCAT Explorer is a direct download and not on the Mac App Store. -->
     <key>com.apple.security.network.client</key>
     <true/>
-    <key>com.apple.security.network.server</key>
-    <true/>
 </dict>
 </plist>
