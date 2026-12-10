@@ -189,6 +189,18 @@ function Session-Items { @([VtWin]::Credentials("$Service/*") | ForEach-Object {
 
 function App-Processes { @(Get-Process voltrus-tools -ErrorAction SilentlyContinue) }
 
+# Every voltrus-tools process: pid, start time, whether it is the one the test started, and its command line.
+function Describe-Processes([string]$label) {
+  $procs = @(App-Processes)
+  if (-not $procs.Count) { Note "$label`: no voltrus-tools process"; return }
+  foreach ($p in $procs) {
+    $cmd = (Get-CimInstance Win32_Process -Filter "ProcessId = $($p.Id)" -ErrorAction SilentlyContinue).CommandLine
+    $ours = if ($script:app -and $p.Id -eq $script:app.Id) { 'the test''s app' } else { 'other' }
+    $start = try { $p.StartTime.ToString('HH:mm:ss.fff') } catch { '?' }
+    Note "$label`: pid $($p.Id) ($ours), started $start, windows $($p.MainWindowHandle -ne [IntPtr]::Zero): $cmd"
+  }
+}
+
 function Start-App([string[]]$arguments = @()) {
   $p = if ($arguments.Count) { Start-Process -FilePath $Exe -ArgumentList $arguments -PassThru } else { Start-Process -FilePath $Exe -PassThru }
   $started.Add($p.Id)
@@ -366,11 +378,21 @@ function Wait-For([scriptblock]$cond, [int]$seconds, [string]$what) {
   throw "$what (waited $seconds s)"
 }
 
+# Quits the app and reports how long it took: from the quit command until its process exited, and until no
+# voltrus-tools process was left (polled every 100 ms, up to 20 s each).
 function Stop-App([System.Diagnostics.Process]$p, [IntPtr]$hwnd) {
+  Describe-Processes 'before quitting'
+  if ($p.HasExited) { Note "the test's app (pid $($p.Id)) had already exited (code $($p.ExitCode)) before the quit" }
   if ($hwnd -ne [IntPtr]::Zero -and -not $p.HasExited) {
     if (Use-Post $hwnd) { Palette $hwnd 'Quit Voltrus Tools' }
     else { Key $hwnd 'esc'; [System.Windows.Forms.SendKeys]::SendWait('^q') }
-    for ($i = 0; $i -lt 20 -and -not $p.HasExited; $i++) { Start-Sleep -Seconds 1; $p.Refresh() }
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    while (-not $p.HasExited -and $clock.ElapsedMilliseconds -lt 20000) { Start-Sleep -Milliseconds 100; $p.Refresh() }
+    if ($p.HasExited) { Note "exit timing: pid $($p.Id) exited $($clock.ElapsedMilliseconds) ms after the quit (code $($p.ExitCode))" }
+    while (@(App-Processes).Count -and $clock.ElapsedMilliseconds -lt 20000) { Start-Sleep -Milliseconds 100 }
+    $left = @(App-Processes).Count
+    Note "exit timing: $(if ($left) { "$left voltrus-tools process(es) still listed" } else { 'no voltrus-tools process listed' }) $($clock.ElapsedMilliseconds) ms after the quit"
+    if ($left) { Describe-Processes 'still running' }
   }
   if (-not $p.HasExited) { Note "quitting left pid $($p.Id) running: killing it"; Stop-Process -Id $p.Id -Force; Start-Sleep -Seconds 1 }
 }
@@ -488,6 +510,7 @@ try {
       if ($running.Count -ne 1) { throw "$($running.Count) app processes after the hand-over, expected 1" }
       Wait-For { (Session-Items) -contains 'tokens' } 45 'no session tokens in Credential Manager after the hand-over'
       Note "Credential Manager items: $((Session-Items) -join ', ')"
+      Describe-Processes 'after the sign-in callback'
       Start-Sleep -Seconds 4
       $lines = Open-ProSheet $script:hwnd '03-signed-in'
       if (-not (Has-Text $lines 'Signed in as')) { throw 'the Pro sheet does not say "Signed in as"' }
