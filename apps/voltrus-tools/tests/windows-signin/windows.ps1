@@ -338,7 +338,7 @@ try {
 
   # 2. First launch: Community
   $ok2 = $ok1 -and (Step '2 first launch is Community' {
-      $items = Session-Items
+      $items = @(Session-Items)
       if ($items.Count) { throw "a Voltrus session is already stored: $($items -join ', ')" }
       $script:app = Start-App
       $script:hwnd = Wait-Window $script:app
