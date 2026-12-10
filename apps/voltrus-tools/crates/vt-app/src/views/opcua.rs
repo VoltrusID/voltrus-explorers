@@ -301,6 +301,7 @@ fn browser(
     let add_row = div()
         .flex()
         .flex_none()
+        .w_full()
         .items_center()
         .gap(SPACE_2)
         .px(SPACE_4)
@@ -309,8 +310,8 @@ fn browser(
         .border_color(theme.border)
         .child(
             div()
-                .flex_1()
-                .min_w_0()
+                .flex_none()
+                .w(px((width - 64.0).max(120.0)))
                 .child(model.opcua.address_input.clone()),
         )
         .child(

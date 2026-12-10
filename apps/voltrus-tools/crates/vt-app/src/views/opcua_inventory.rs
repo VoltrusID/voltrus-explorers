@@ -384,6 +384,7 @@ pub fn render_offline(model: &AppModel, window: &Window, cx: &mut Context<AppMod
                                 index as u64,
                             ))
                             .flex()
+                            .w_full()
                             .items_center()
                             .gap(SPACE_3)
                             .h(px(TREE_ROW))
@@ -594,7 +595,7 @@ pub fn render_offline(model: &AppModel, window: &Window, cx: &mut Context<AppMod
         format!("{count} nodes · {variables} variables")
     } else {
         format!(
-            "{} · exported {} · {count} nodes · {variables} variables{}",
+            "{} · exported {} UTC · {count} nodes · {variables} variables{}",
             inventory.endpoint,
             inventory
                 .exported_at

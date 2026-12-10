@@ -42,6 +42,11 @@ pub enum Scenario {
     OpcuaPoints,
     OpcuaTrend,
     OpcuaMethod,
+    OpcuaInventoryExport,
+    OpcuaInventoryProgress,
+    OpcuaInventoryOffline,
+    OpcuaNodeMenu,
+    OpcuaAddByAddress,
     OpcuaEditor,
     Dnp3Points,
     Dnp3Trend,
@@ -232,6 +237,11 @@ impl Scenario {
         "opcua-points",
         "opcua-trend",
         "opcua-method",
+        "opcua-inventory-export",
+        "opcua-inventory-progress",
+        "opcua-inventory-offline",
+        "opcua-node-menu",
+        "opcua-add-by-address",
         "opcua-editor",
         "dnp3-points",
         "dnp3-trend",
@@ -362,6 +372,11 @@ impl Scenario {
             "opcua-points" => Self::OpcuaPoints,
             "opcua-trend" => Self::OpcuaTrend,
             "opcua-method" => Self::OpcuaMethod,
+            "opcua-inventory-export" => Self::OpcuaInventoryExport,
+            "opcua-inventory-progress" => Self::OpcuaInventoryProgress,
+            "opcua-inventory-offline" => Self::OpcuaInventoryOffline,
+            "opcua-node-menu" => Self::OpcuaNodeMenu,
+            "opcua-add-by-address" => Self::OpcuaAddByAddress,
             "opcua-editor" => Self::OpcuaEditor,
             "dnp3-points" => Self::Dnp3Points,
             "dnp3-trend" => Self::Dnp3Trend,
@@ -512,6 +527,11 @@ pub fn apply(
         Scenario::OpcuaPoints
         | Scenario::OpcuaTrend
         | Scenario::OpcuaMethod
+        | Scenario::OpcuaInventoryExport
+        | Scenario::OpcuaInventoryProgress
+        | Scenario::OpcuaInventoryOffline
+        | Scenario::OpcuaNodeMenu
+        | Scenario::OpcuaAddByAddress
         | Scenario::OpcuaEditor => opcua(model, scenario, window, cx),
         Scenario::Dnp3Points
         | Scenario::Dnp3Trend
@@ -1155,6 +1175,164 @@ fn opcua(
         Scenario::OpcuaTrend => {
             model.workspace.ui.inspector_open = false;
             model.set_view(PaneView::Trend, cx);
+        }
+        // The inventory export sheet: opened, then exporting to a temporary file.
+        Scenario::OpcuaInventoryExport => {
+            if let Some(pane) = pane_of(model, simulator) {
+                model.workspace.close_pane(pane);
+            }
+            if let Some(pane) = pane_of(model, client) {
+                model.focus_pane(pane, cx);
+            }
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+                let _ = this.update_in(cx, |model, window, cx| {
+                    model.open_inventory_export(client, "", window, cx);
+                });
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+                let path = std::env::temp_dir().join("voltrus-demo-inventory.csv");
+                let _ = this.update(cx, |model, cx| model.export_inventory_to(&path, cx));
+            })
+            .detach();
+        }
+        // The export sheet mid-walk, as a large server shows it (the demo plant is done in a
+        // blink): the progress is set, not walked.
+        Scenario::OpcuaInventoryProgress => {
+            if let Some(pane) = pane_of(model, simulator) {
+                model.workspace.close_pane(pane);
+            }
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+                let _ = this.update_in(cx, |model, window, cx| {
+                    model.open_inventory_export(client, "", window, cx);
+                    if let Some(export) = model.inventory.export.as_mut() {
+                        export.running = Some(vt_protocol::SessionId(u64::MAX));
+                        export.progress = (18_342, 6, 4_115);
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        // An exported inventory open offline: the reactor open, its temperature picked.
+        Scenario::OpcuaInventoryOffline => {
+            if let Some(pane) = pane_of(model, simulator) {
+                model.workspace.close_pane(pane);
+            }
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+                let _ = this.update_in(cx, |model, window, cx| {
+                    model.open_inventory_export(client, "", window, cx);
+                    model.set_inventory_format(
+                        vt_engine::opcua::inventory::InventoryFormat::Json,
+                        cx,
+                    );
+                    let path = std::env::temp_dir().join("Plant inventory.json");
+                    model.export_inventory_to(&path, cx);
+                });
+                for _ in 0..40 {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(250))
+                        .await;
+                    let written = this
+                        .update(cx, |model, _| {
+                            model
+                                .inventory
+                                .export
+                                .as_ref()
+                                .and_then(|export| export.outcome.clone())
+                        })
+                        .ok()
+                        .flatten();
+                    if let Some(Ok(written)) = written {
+                        let _ = this.update(cx, |model, cx| {
+                            model.open_inventory_file(std::path::Path::new(&written.path), cx);
+                            let find = |model: &AppModel, id: &str| {
+                                model.inventory.offline.as_ref().and_then(|offline| {
+                                    offline
+                                        .inventory
+                                        .nodes
+                                        .iter()
+                                        .position(|node| node.node_id == id)
+                                })
+                            };
+                            if let Some(node) = find(model, &plant("Plant.Reactor.Temperature")) {
+                                model.select_offline_node(node, cx);
+                            }
+                        });
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+        // The tree's node menu on the reactor's temperature.
+        Scenario::OpcuaNodeMenu => {
+            model.workspace.ui.inspector_open = false;
+            if let Some(pane) = pane_of(model, simulator) {
+                model.workspace.close_pane(pane);
+            }
+            if let Some(pane) = pane_of(model, client) {
+                model.focus_pane(pane, cx);
+            }
+            let (reactor, temperature) =
+                (plant("Plant.Reactor"), plant("Plant.Reactor.Temperature"));
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+                let _ = this.update(cx, |model, cx| {
+                    let expanded = model
+                        .opcua
+                        .browsers
+                        .get(&client)
+                        .is_some_and(|browser| browser.expanded.contains(&reactor));
+                    if !expanded {
+                        model.toggle_node(client, &reactor, cx);
+                    }
+                });
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let _ = this.update(cx, |model, cx| {
+                    model.open_node_menu(
+                        client,
+                        reactor,
+                        temperature,
+                        gpui::point(gpui::px(250.0), gpui::px(290.0)),
+                        cx,
+                    );
+                });
+            })
+            .detach();
+        }
+        // Variables added by nsu= id and by browse path, resolved by the server.
+        Scenario::OpcuaAddByAddress => {
+            if let Some(pane) = pane_of(model, simulator) {
+                model.workspace.close_pane(pane);
+            }
+            if let Some(pane) = pane_of(model, client) {
+                model.focus_pane(pane, cx);
+            }
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+                for address in [
+                    "nsu=urn:voltrus:plant;s=Plant.Boiler.DrumLevel",
+                    "/{urn:voltrus:plant}Plant/{urn:voltrus:plant}Boiler/{urn:voltrus:plant}FeedwaterFlow",
+                ] {
+                    let _ = this.update(cx, |model, cx| {
+                        model
+                            .opcua
+                            .address_input
+                            .update(cx, |input, cx| input.set_text(address, cx));
+                        model.add_by_address(client, cx);
+                    });
+                    cx.background_executor().timer(Duration::from_millis(800)).await;
+                }
+                // The next one typed, waiting in the field.
+                let _ = this.update(cx, |model, cx| {
+                    model.opcua.address_input.update(cx, |input, cx| {
+                        input.set_text("/{urn:voltrus:plant}Plant/{urn:voltrus:plant}Boiler/", cx);
+                    });
+                });
+            })
+            .detach();
         }
         // One client, the StartBatch method in the inspector, called once.
         Scenario::OpcuaMethod => {
