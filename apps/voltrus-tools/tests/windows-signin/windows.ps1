@@ -328,7 +328,7 @@ function Read-Window([IntPtr]$hwnd, [string]$name, [switch]$NoKeep) {
       $l
     })
   Set-Content -Path (Join-Path $Work "ocr-$name.txt") -Value ($lines | ForEach-Object { $_.text })
-  Note "OCR $name`: $((@($lines | ForEach-Object { $_.text }) -join ' | ').Substring(0, [Math]::Min(600, (@($lines | ForEach-Object { $_.text }) -join ' | ').Length)))"
+  Note "OCR $name`: $((@($lines | ForEach-Object { $_.text }) -join ' | ').Substring(0, [Math]::Min(1500, (@($lines | ForEach-Object { $_.text }) -join ' | ').Length)))"
   return $lines
 }
 
@@ -491,7 +491,8 @@ try {
       Start-Sleep -Seconds 4
       $lines = Open-ProSheet $script:hwnd '03-signed-in'
       if (-not (Has-Text $lines 'Signed in as')) { throw 'the Pro sheet does not say "Signed in as"' }
-      if ($Email -and -not (Has-Text $lines ([regex]::Escape(($Email -split '@')[0] -replace '\+.*', '')))) {
+      $user = (($Email -split '@')[0]) -replace '\+.*', ''
+      if ($Email -and -not (Has-Text $lines ([regex]::Escape($user)))) {
         throw "the Pro sheet does not name $Email"
       }
       Key $script:hwnd 'esc'
