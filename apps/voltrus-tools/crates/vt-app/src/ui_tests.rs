@@ -1344,6 +1344,8 @@ fn chat_runs_tools_through_the_gate(cx: &mut TestAppContext) {
     });
     cx.update(|window, cx| {
         model.update(cx, |model, cx| {
+            // Agreed before: no consent card (see chat_asks_before_reading_live_values).
+            model.workspace.ai_chat_consent = vt_store::ai::CHAT_CONSENT_VERSION;
             model.set_turn_service(script.clone());
             model.open_assistant(window, cx);
             let input = model.assistant.input.clone().expect("the message field");
@@ -1388,6 +1390,262 @@ fn chat_runs_tools_through_the_gate(cx: &mut TestAppContext) {
                 .iter()
                 .any(|entry| matches!(entry, Entry::Tool { ok: true, .. }))
         );
+    });
+}
+
+/// The first read of live values waits for the chat consent card. "Not now" refuses the read
+/// (the chat goes on and answers), "Allow" is remembered and lets the next read through, and
+/// Settings › Privacy takes it back.
+#[gpui::test]
+fn chat_asks_before_reading_live_values(cx: &mut TestAppContext) {
+    use serde_json::json;
+
+    use crate::model::assistant::{AiWork, Entry, LIVE_DATA_REFUSED};
+
+    let (model, cx) = open(cx);
+    let client = model
+        .update(cx, |model, cx| model.start_demo_plant(cx))
+        .map(|(client, _)| client)
+        .expect("the demo plant starts");
+    let id = format!("conn-{}", client.0);
+    let read = |call: &str| {
+        sse(&[
+            ("start", json!({})),
+            (
+                "tool_call",
+                json!({ "id": call, "name": "read_points", "arguments": { "id": id } }),
+            ),
+            ("done", json!({ "stop_reason": "tool_use" })),
+        ])
+    };
+    let answer = |text: &str| {
+        sse(&[
+            ("text", json!({ "delta": text })),
+            ("done", json!({ "stop_reason": "end_turn" })),
+        ])
+    };
+    let script = std::sync::Arc::new(Scripted {
+        answers: std::sync::Mutex::new(
+            [
+                read("t1"),
+                answer("No values, then."),
+                read("t2"),
+                answer("Read them."),
+            ]
+            .into_iter()
+            .collect(),
+        ),
+        requests: std::sync::Mutex::new(Vec::new()),
+    });
+    let ask = |cx: &mut VisualTestContext, text: &str| {
+        let text = text.to_owned();
+        let script = script.clone();
+        cx.update(|window, cx| {
+            model.update(cx, |model, cx| {
+                model.set_turn_service(script);
+                model.open_assistant(window, cx);
+                let input = model.assistant.input.clone().expect("the message field");
+                input.update(cx, |input, cx| input.set_text(&text, cx));
+                model.submit_chat(window, cx);
+            });
+        });
+    };
+    let card_shown = |cx: &mut VisualTestContext| {
+        model.read_with(cx, |model, _| {
+            !model.assistant.thinking
+                && model.assistant.transcript.iter().any(|entry| {
+                    matches!(
+                        entry,
+                        Entry::Consent {
+                            what: AiWork::LiveData,
+                            ..
+                        }
+                    )
+                })
+        })
+    };
+
+    ask(cx, "What is the inverter doing?");
+    wait(cx, "the consent card", card_shown);
+    // Nothing was read or sent back yet: one request so far.
+    assert_eq!(script.requests.lock().expect("lock").len(), 1);
+    model.read_with(cx, |model, _| {
+        assert!(model.assistant.pending_chat.is_some())
+    });
+
+    cx.update(|window, cx| model.update(cx, |model, cx| model.decline_live_data(window, cx)));
+    wait(cx, "the answer without values", |cx| {
+        model.read_with(cx, |model, _| {
+            !model.assistant.thinking
+                && model
+                    .assistant
+                    .transcript
+                    .iter()
+                    .any(|entry| matches!(entry, Entry::Reply(text) if text == "No values, then."))
+        })
+    });
+    let requests = script.requests.lock().expect("lock").clone();
+    let refused = &requests[1]["messages"].as_array().expect("messages")[2];
+    assert_eq!(refused["tool_call_id"], "t1");
+    assert_eq!(refused["content"]["ok"], false);
+    assert_eq!(refused["content"]["error"], LIVE_DATA_REFUSED);
+    model.read_with(cx, |model, _| {
+        assert_eq!(model.workspace.ai_chat_consent, 0, "Not now is not saved");
+        assert!(!card_shown_in(model));
+    });
+
+    // Settings › Privacy turns it on: the next read goes through without a card.
+    model.update(cx, |model, cx| model.set_chat_consent(true, cx));
+    ask(cx, "And now?");
+    wait(cx, "the answer with values", |cx| {
+        model.read_with(cx, |model, _| {
+            !model.assistant.thinking
+                && model
+                    .assistant
+                    .transcript
+                    .iter()
+                    .any(|entry| matches!(entry, Entry::Reply(text) if text == "Read them."))
+        })
+    });
+    let requests = script.requests.lock().expect("lock").clone();
+    let messages = requests[3]["messages"].as_array().expect("messages");
+    let result = messages.last().expect("the read's result");
+    assert_eq!(result["tool_call_id"], "t2");
+    assert_ne!(result["content"]["error"], LIVE_DATA_REFUSED);
+    model.read_with(cx, |model, _| assert!(!card_shown_in(model)));
+
+    // Taken back: asked again next time.
+    model.update(cx, |model, cx| model.set_chat_consent(false, cx));
+    model.read_with(cx, |model, _| {
+        assert_eq!(model.workspace.ai_chat_consent, 0);
+        assert!(!model.assistant.chat_declined);
+    });
+}
+
+fn card_shown_in(model: &AppModel) -> bool {
+    use crate::model::assistant::{AiWork, Entry};
+    model.assistant.transcript.iter().any(|entry| {
+        matches!(
+            entry,
+            Entry::Consent {
+                what: AiWork::LiveData,
+                ..
+            }
+        )
+    })
+}
+
+/// Settings ▸ Sync off: asks about the copies on the account only when there are some; "Remove
+/// from account" queues their delete and keeps the connections here; "Keep" changes nothing.
+#[gpui::test]
+fn sync_off_asks_about_the_copies_on_the_account(cx: &mut TestAppContext) {
+    use vt_app_core::cloud::CloudLink;
+    use vt_protocol::{ModbusMasterSpec, SessionSpec};
+
+    let (model, cx) = open(cx);
+    model.update(cx, |model, cx| {
+        let plc = model.workspace.add_connection(
+            "PLC",
+            SessionSpec::ModbusMaster(ModbusMasterSpec::default()),
+        );
+        // Nothing on the account yet: no question.
+        model.set_sync_enabled(false, cx);
+        assert!(model.workspace.sync_off && !model.sync.ask_remove);
+        model.set_sync_enabled(true, cx);
+        assert!(!model.workspace.sync_off);
+
+        if let Some(saved) = model.workspace.connections.iter_mut().find(|c| c.id == plc) {
+            saved.cloud = Some(CloudLink {
+                id: "p1".into(),
+                version: 1,
+                synced: 0,
+                owner: true,
+                can_edit: true,
+                listed: true,
+            });
+        }
+        model.set_sync_enabled(false, cx);
+        assert!(model.sync.ask_remove);
+        model.answer_sync_off(false, cx);
+        assert!(!model.sync.ask_remove && model.workspace.cloud.deleted.is_empty());
+
+        model.set_sync_enabled(true, cx);
+        model.set_sync_enabled(false, cx);
+        model.answer_sync_off(true, cx);
+        assert_eq!(model.workspace.cloud.deleted, vec!["p1".to_owned()]);
+        let saved = model.workspace.connection(plc).expect("still here");
+        assert!(saved.cloud.is_none());
+    });
+}
+
+/// "Allow" on the chat consent card runs the held read and is remembered.
+#[gpui::test]
+fn chat_consent_allow_runs_the_held_read(cx: &mut TestAppContext) {
+    use serde_json::json;
+
+    use crate::model::assistant::{Entry, LIVE_DATA_REFUSED};
+
+    let (model, cx) = open(cx);
+    let client = model
+        .update(cx, |model, cx| model.start_demo_plant(cx))
+        .map(|(client, _)| client)
+        .expect("the demo plant starts");
+    let id = format!("conn-{}", client.0);
+    let script = std::sync::Arc::new(Scripted {
+        answers: std::sync::Mutex::new(
+            [
+                sse(&[
+                    (
+                        "tool_call",
+                        json!({ "id": "t1", "name": "read_points", "arguments": { "id": id } }),
+                    ),
+                    ("done", json!({ "stop_reason": "tool_use" })),
+                ]),
+                sse(&[
+                    ("text", json!({ "delta": "Done." })),
+                    ("done", json!({ "stop_reason": "end_turn" })),
+                ]),
+            ]
+            .into_iter()
+            .collect(),
+        ),
+        requests: std::sync::Mutex::new(Vec::new()),
+    });
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| {
+            model.set_turn_service(script.clone());
+            model.open_assistant(window, cx);
+            let input = model.assistant.input.clone().expect("the message field");
+            input.update(cx, |input, cx| input.set_text("Read the inverter", cx));
+            model.submit_chat(window, cx);
+        });
+    });
+    wait(cx, "the consent card", |cx| {
+        model.read_with(cx, |model, _| {
+            !model.assistant.thinking && card_shown_in(model)
+        })
+    });
+    cx.update(|window, cx| model.update(cx, |model, cx| model.allow_live_data(window, cx)));
+    wait(cx, "the answer", |cx| {
+        model.read_with(cx, |model, _| {
+            !model.assistant.thinking
+                && model
+                    .assistant
+                    .transcript
+                    .iter()
+                    .any(|entry| matches!(entry, Entry::Reply(text) if text == "Done."))
+        })
+    });
+    let requests = script.requests.lock().expect("lock").clone();
+    let result = &requests[1]["messages"].as_array().expect("messages")[2];
+    assert_eq!(result["tool_call_id"], "t1");
+    assert_ne!(result["content"]["error"], LIVE_DATA_REFUSED);
+    model.read_with(cx, |model, _| {
+        assert_eq!(
+            model.workspace.ai_chat_consent,
+            vt_store::ai::CHAT_CONSENT_VERSION
+        );
+        assert!(!card_shown_in(model) && model.assistant.pending_chat.is_none());
     });
 }
 

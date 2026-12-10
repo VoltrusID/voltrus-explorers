@@ -47,6 +47,10 @@ pub struct Connection {
     /// computer (`demo::on_loopback`). Editing it clears this.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub demo: bool,
+    /// "Don't sync (keep on this computer)": never uploaded to the
+    /// account, whatever the sync switch says.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local_only: bool,
 }
 
 /// What a pane shows of its connection's session.
@@ -158,6 +162,10 @@ pub struct Workspace {
     /// Synced connections: the account, cursor and deletions to send.
     #[serde(skip_serializing_if = "is_default")]
     pub cloud: CloudState,
+    /// Settings ▸ Sync's "Sync saved connections to my Voltrus account",
+    /// turned off. Off by default, so subscribers keep syncing.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sync_off: bool,
     /// The AI assistant's consent note version the user agreed to (0:
     /// never asked).
     #[serde(skip_serializing_if = "is_zero")]
@@ -166,6 +174,11 @@ pub struct Workspace {
     /// to have its columns mapped, agreed to (0: never asked).
     #[serde(skip_serializing_if = "is_zero")]
     pub ai_columns_consent: u32,
+    /// The consent note for the assistant chat sending the live values and
+    /// log lines it reads, agreed to (0: never asked, or taken back in
+    /// Settings ▸ Privacy).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub ai_chat_consent: u32,
     /// Voltrus Remote sites this computer joined, with their networks.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub remote_joined: Vec<crate::remote::JoinedSite>,
@@ -236,6 +249,7 @@ impl Workspace {
             vault_key: None,
             vault_unread: false,
             demo: false,
+            local_only: false,
         });
         id
     }

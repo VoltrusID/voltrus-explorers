@@ -1,5 +1,5 @@
 //! A saved connection's context menu (right-click in the sidebar): its
-//! session, edit, sharing with a team and delete.
+//! session, edit, sharing with a team, "Don't sync" and delete.
 
 use gpui::prelude::*;
 use gpui::{
@@ -19,6 +19,8 @@ enum Action {
     Edit,
     Share(String),
     MakePrivate,
+    /// "Don't sync (keep on this computer)" (`true`) or sync it again.
+    KeepLocal(bool),
     Renew,
     ManageTeams,
     Delete,
@@ -110,6 +112,29 @@ pub fn render(model: &AppModel, window: &Window, cx: &mut Context<AppModel>) -> 
                 });
             }
         }
+    }
+    // Sold builds: keep one connection off the account. Not for a team's
+    // connections: made private first, so nobody takes one from the team.
+    if model.licensing.has_account() && saved.may_keep_local() && !locked {
+        sharing.push(if saved.local_only {
+            Item {
+                icon: Icon::RefreshCw,
+                label: "Sync to my account".into(),
+                note: Some("this computer only"),
+                action: Action::KeepLocal(false),
+                danger: false,
+            }
+        } else {
+            Item {
+                icon: Icon::Lock,
+                label: "Don't sync (keep on this computer)".into(),
+                note: None,
+                action: Action::KeepLocal(true),
+                danger: false,
+            }
+        });
+    }
+    if model.licensing.has_account() && model.licensing.user.is_some() {
         sharing.push(Item {
             icon: Icon::Building,
             label: "Manage teams…".into(),
@@ -185,6 +210,9 @@ pub fn render(model: &AppModel, window: &Window, cx: &mut Context<AppModel>) -> 
                     model.share_connection(connection, Some(team.clone()), window, cx);
                 }
                 Action::MakePrivate => model.share_connection(connection, None, window, cx),
+                Action::KeepLocal(local) => {
+                    model.keep_connection_local(connection, *local, window, cx);
+                }
                 Action::Renew => {
                     model.close_overlay(window, cx);
                     model.see_plans(cx);
@@ -231,7 +259,7 @@ pub fn render(model: &AppModel, window: &Window, cx: &mut Context<AppModel>) -> 
                         .id("connection-menu")
                         .flex()
                         .flex_col()
-                        .w(px(240.0))
+                        .w(px(264.0))
                         .max_h(fit.max_height)
                         .p(SPACE_3)
                         .rounded(RADIUS_LG)

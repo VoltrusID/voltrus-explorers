@@ -407,34 +407,64 @@ fn settings_body(model: &AppModel, cx: &mut Context<AppModel>) -> Vec<AnyElement
             .into_any_element(),
     );
 
-    if model.licensing.pings() {
-        let enabled = model.licensing.ping_enabled;
-        parts.push(
-            group("Privacy", cx)
-                .child(
-                    div()
-                        .id("usage-ping")
-                        .child(checkbox(
-                            "usage-ping-check",
-                            enabled,
-                            "Send anonymous daily usage ping",
-                            cx.listener(move |model, _, _, cx| {
-                                model.set_usage_ping(!enabled, cx);
-                            }),
-                            cx,
-                        ))
-                        .tooltip(|_, cx| {
-                            Tooltip::view(
-                                "Once a day: the app version, the system, the build, the plan \
-                                 and a random install id. Nothing about your connections, \
-                                 devices, data or account. Also off with VOLTRUS_NO_PING=1."
-                                    .into(),
-                                cx,
-                            )
+    if model.licensing.has_account() {
+        parts.push(sync_group(model, cx));
+    }
+
+    if model.licensing.pings() || model.licensing.has_account() {
+        let mut privacy = group("Privacy", cx);
+        if model.licensing.pings() {
+            let enabled = model.licensing.ping_enabled;
+            privacy = privacy.child(
+                div()
+                    .id("usage-ping")
+                    .child(checkbox(
+                        "usage-ping-check",
+                        enabled,
+                        "Send anonymous daily usage ping",
+                        cx.listener(move |model, _, _, cx| {
+                            model.set_usage_ping(!enabled, cx);
                         }),
-                )
-                .into_any_element(),
-        );
+                        cx,
+                    ))
+                    .tooltip(|_, cx| {
+                        Tooltip::view(
+                            "Once a day: the app version, the system, the build, the plan \
+                             and a random install id. Nothing about your connections, \
+                             devices, data or account. Also off with VOLTRUS_NO_PING=1."
+                                .into(),
+                            cx,
+                        )
+                    }),
+            );
+        }
+        if model.licensing.has_account() {
+            let allowed = model.workspace.ai_chat_consent >= vt_store::ai::CHAT_CONSENT_VERSION;
+            privacy = privacy.child(
+                div()
+                    .id("chat-consent")
+                    .child(checkbox(
+                        "chat-consent-check",
+                        allowed,
+                        "Let the assistant read live values and log lines",
+                        cx.listener(move |model, _, _, cx| {
+                            model.set_chat_consent(!allowed, cx);
+                        }),
+                        cx,
+                    ))
+                    .tooltip(|_, cx| {
+                        Tooltip::view(
+                            "AI Plus chat: the point values and log lines the assistant reads \
+                             for you go through Voltrus to Cloudflare Workers AI, with host \
+                             names and IP addresses masked. Off: the chat still answers, \
+                             but can't read them."
+                                .into(),
+                            cx,
+                        )
+                    }),
+            );
+        }
+        parts.push(privacy.into_any_element());
     }
 
     #[cfg(not(feature = "store"))]
@@ -457,8 +487,8 @@ fn settings_body(model: &AppModel, cx: &mut Context<AppModel>) -> Vec<AnyElement
                         .tooltip(|_, cx| {
                             Tooltip::view(
                                 "Once a day: asks dl-voltrus-tools.voltrus.id whether a newer \
-                                 version is out, sending only this version and the Mac's \
-                                 processor type. A newer one shows a banner with a download \
+                                 version is out, sending only this version, the system and \
+                                 the processor type. A newer one shows a banner with a download \
                                  link; nothing is installed for you."
                                     .into(),
                                 cx,
@@ -515,6 +545,100 @@ fn settings_body(model: &AppModel, cx: &mut Context<AppModel>) -> Vec<AnyElement
             .into_any_element(),
     );
     parts
+}
+
+/// Settings ▸ Sync (sold builds): the switch, what it syncs, and the
+/// question asked once it is turned off with private copies on the account.
+fn sync_group(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
+    use vt_ui::components::checkbox;
+
+    let theme = theme(cx).clone();
+    let on = !model.workspace.sync_off;
+    let caption = |text: &'static str| {
+        div()
+            .text_size(FONT_SMALL)
+            .text_color(theme.fg_muted)
+            .child(text)
+    };
+    let note = if model.licensing.user.is_none() {
+        "Sign in with a Pro subscription or Team seat to sync. Passwords, tokens and keys never \
+         leave this computer."
+    } else if on {
+        "Names and settings of your connections, never their passwords, tokens or keys. To keep \
+         one on this computer only, right-click it and choose Don't sync. Connections shared \
+         with a team keep syncing with the team."
+    } else {
+        "Nothing is uploaded. Connections shared with your team stay here as copies that don't \
+         sync."
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(SPACE_4)
+        .child(section_label("Sync", cx))
+        .child(div().id("sync-enabled").child(checkbox(
+            "sync-enabled-check",
+            on,
+            "Sync saved connections to my Voltrus account",
+            cx.listener(move |model, _, _, cx| model.set_sync_enabled(!on, cx)),
+            cx,
+        )))
+        .child(caption(note))
+        .when(model.sync.ask_remove, |this| {
+            let count = model.workspace.removable_from_account();
+            this.child(
+                div()
+                    .id("sync-off-question")
+                    .flex()
+                    .flex_col()
+                    .gap(SPACE_4)
+                    .p(SPACE_5)
+                    .rounded(RADIUS_MD)
+                    .border_1()
+                    .border_color(theme.border_strong)
+                    .bg(theme.elevated)
+                    .child(
+                        div()
+                            .text_size(FONT_BODY)
+                            .text_color(theme.fg)
+                            .child(if count == 1 {
+                                "1 connection from this computer is still on your Voltrus \
+                                 account. Remove it from the account too?"
+                                    .to_owned()
+                            } else {
+                                format!(
+                                    "{count} connections from this computer are still on your \
+                                     Voltrus account. Remove them from the account too?"
+                                )
+                            }),
+                    )
+                    .child(caption(
+                        "They stay on this computer either way. Removing deletes them from \
+                         your other computers too; connections shared with a team stay with \
+                         the team.",
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(SPACE_4)
+                            .child(
+                                Button::new("sync-off-keep", "Keep on account")
+                                    .compact()
+                                    .on_click(cx.listener(|model, _, _, cx| {
+                                        model.answer_sync_off(false, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("sync-off-remove", "Remove from account")
+                                    .compact()
+                                    .on_click(cx.listener(|model, _, _, cx| {
+                                        model.answer_sync_off(true, cx);
+                                    })),
+                            ),
+                    ),
+            )
+        })
+        .into_any_element()
 }
 
 /// Sold builds: the Voltrus account, with Sign in or Sign out.
