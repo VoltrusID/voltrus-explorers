@@ -294,23 +294,27 @@ pub fn server(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
         .child(
             row()
                 .child(
+                    // A fixed width: a long hint beside it must not squeeze it to nothing.
+                    div().w(px(180.0)).flex_none().child(field(
+                        "Listen on",
+                        fields.server_bind.clone(),
+                        cx,
+                    )),
+                )
+                .child(div().w(px(120.0)).flex_none().child(field(
+                    "TCP port",
+                    fields.server_port.clone(),
+                    cx,
+                )))
+                .child(div().w(px(120.0)).flex_none().child(field(
+                    "PDU size",
+                    fields.server_pdu.clone(),
+                    cx,
+                )))
+                .child(
                     div()
                         .flex_1()
-                        .child(field("Listen on", fields.server_bind.clone(), cx)),
-                )
-                .child(
-                    div()
-                        .w(px(120.0))
-                        .child(field("TCP port", fields.server_port.clone(), cx)),
-                )
-                .child(
-                    div()
-                        .w(px(120.0))
-                        .child(field("PDU size", fields.server_pdu.clone(), cx)),
-                )
-                .child(
-                    div()
-                        .flex_1()
+                        .min_w_0()
                         .pb(SPACE_3)
                         .text_size(FONT_SMALL)
                         .text_color(theme.fg_dim)

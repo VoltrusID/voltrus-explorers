@@ -152,16 +152,19 @@ pub fn mtconnect_agent(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElemen
         .child(
             row()
                 .child(
+                    // A fixed width: a long hint beside it must not squeeze it to nothing.
                     div()
-                        .flex_1()
+                        .w(px(180.0))
+                        .flex_none()
                         .child(field("Listen on", fields.agent_bind.clone(), cx)),
                 )
                 .child(
                     div()
                         .w(px(120.0))
+                        .flex_none()
                         .child(field("HTTP port", fields.agent_port.clone(), cx)),
                 )
-                .child(div().flex_1().pb(SPACE_3).child(hint(
+                .child(div().flex_1().min_w_0().pb(SPACE_3).child(hint(
                     "0.0.0.0 opens it to the network. Agents usually use 5000, which macOS's AirPlay Receiver holds.",
                     cx,
                 ))),

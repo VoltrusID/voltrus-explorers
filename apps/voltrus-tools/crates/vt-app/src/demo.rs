@@ -43,6 +43,10 @@ pub enum Scenario {
     OpcuaTrend,
     OpcuaMethod,
     OpcuaInventoryExport,
+    SimEditorS7,
+    SimEditorDnp3,
+    SimEditorMtconnect,
+    SimEditorFocas,
     OpcuaInventoryProgress,
     OpcuaInventoryOffline,
     OpcuaNodeMenu,
@@ -238,6 +242,10 @@ impl Scenario {
         "opcua-trend",
         "opcua-method",
         "opcua-inventory-export",
+        "sim-editor-s7",
+        "sim-editor-dnp3",
+        "sim-editor-mtconnect",
+        "sim-editor-fanuc",
         "opcua-inventory-progress",
         "opcua-inventory-offline",
         "opcua-node-menu",
@@ -373,6 +381,10 @@ impl Scenario {
             "opcua-trend" => Self::OpcuaTrend,
             "opcua-method" => Self::OpcuaMethod,
             "opcua-inventory-export" => Self::OpcuaInventoryExport,
+            "sim-editor-s7" => Self::SimEditorS7,
+            "sim-editor-dnp3" => Self::SimEditorDnp3,
+            "sim-editor-mtconnect" => Self::SimEditorMtconnect,
+            "sim-editor-fanuc" => Self::SimEditorFocas,
             "opcua-inventory-progress" => Self::OpcuaInventoryProgress,
             "opcua-inventory-offline" => Self::OpcuaInventoryOffline,
             "opcua-node-menu" => Self::OpcuaNodeMenu,
@@ -514,6 +526,13 @@ pub fn apply(
             }
         }
         Scenario::Editor => model.open_editor(EditorKind::Master, None, window, cx),
+        // A new simulator's dialog, for its address fields.
+        Scenario::SimEditorS7 => model.open_editor(EditorKind::S7Server, None, window, cx),
+        Scenario::SimEditorDnp3 => model.open_editor(EditorKind::Dnp3Outstation, None, window, cx),
+        Scenario::SimEditorMtconnect => {
+            model.open_editor(EditorKind::MtconnectAgent, None, window, cx);
+        }
+        Scenario::SimEditorFocas => model.open_editor(EditorKind::FocasSimulator, None, window, cx),
         Scenario::MqttEditor => model.open_editor(EditorKind::MqttClient, None, window, cx),
         Scenario::MqttPoints
         | Scenario::MqttTrend
