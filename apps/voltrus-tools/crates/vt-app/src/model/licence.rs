@@ -432,6 +432,12 @@ pub struct Licensing {
     pub ping_enabled: bool,
     /// The UTC day this session last started the ping for.
     ping_day: Option<i64>,
+    /// The first-launch usage-ping notice is up. The ping waits until it is
+    /// dismissed (or the next launch).
+    pub ping_notice: bool,
+    /// Tests: ping as a sold build does, with the state file in a temporary folder.
+    #[cfg(test)]
+    test_pings: bool,
     _key_events: Subscription,
 }
 
@@ -536,6 +542,9 @@ impl Licensing {
                 .is_none_or(|path| vt_store::ping::load(path).enabled),
             ping_path,
             ping_day: None,
+            ping_notice: false,
+            #[cfg(test)]
+            test_pings: false,
             _key_events: key_events,
         }
     }
@@ -588,6 +597,10 @@ impl Licensing {
     /// Whether this copy sends the daily usage ping (sold builds, not
     /// turned off by `VOLTRUS_NO_PING`): the About sheet shows its check box.
     pub fn pings(&self) -> bool {
+        #[cfg(test)]
+        if self.test_pings {
+            return self.ping_path.is_some();
+        }
         self.live()
             && self.ping_path.is_some()
             && vt_store::ping::available(std::env::var("VOLTRUS_NO_PING").ok().as_deref())
@@ -623,6 +636,18 @@ impl Licensing {
     /// screenshots): `cloud` on, or lapsed.
     /// Demo runs: a sold copy on Community, signed out, so the screenshots
     /// show the Pro badges.
+    /// Tests: the usage ping's state file, in a temporary folder.
+    #[cfg(test)]
+    #[cfg_attr(
+        any(feature = "store", feature = "license"),
+        allow(dead_code, reason = "the interaction tests run in source builds")
+    )]
+    pub(crate) fn test_ping_path(&mut self, path: PathBuf) {
+        self.ping_enabled = vt_store::ping::load(&path).enabled;
+        self.ping_path = Some(path);
+        self.test_pings = true;
+    }
+
     pub(crate) fn preview_community(&mut self) {
         self.preview = true;
         self.user = None;
@@ -635,6 +660,9 @@ impl Licensing {
         self.cloud = cloud;
     }
 }
+
+/// What the usage-ping notice links to.
+pub const PING_PRIVACY_URL: &str = "https://voltrus.id/voltrus-tools/privacy/";
 
 fn unix_now() -> i64 {
     SystemTime::now()
@@ -796,7 +824,7 @@ impl AppModel {
     /// The day's anonymous usage ping, in the background: at most once per
     /// UTC day, nothing when turned off, silent when offline.
     fn maybe_ping(&mut self) {
-        if !self.licensing.pings() || !self.licensing.ping_enabled {
+        if !self.licensing.pings() || !self.licensing.ping_enabled || self.licensing.ping_notice {
             return;
         }
         let Some(path) = self.licensing.ping_path.clone() else {
@@ -825,16 +853,63 @@ impl AppModel {
         let _ = path;
     }
 
-    /// The About sheet's "Send anonymous daily usage ping".
+    /// Settings ▸ Privacy's "Send anonymous daily usage ping".
     pub fn set_usage_ping(&mut self, enabled: bool, cx: &mut Context<Self>) {
         let Some(path) = self.licensing.ping_path.clone() else {
             return;
         };
         self.licensing.ping_enabled = vt_store::ping::set_enabled(&path, enabled).enabled;
+        self.licensing.ping_notice = false;
         if enabled {
             self.licensing.ping_day = None;
         }
         cx.notify();
+    }
+
+    /// At launch: the usage-ping notice, once per install, in every build
+    /// that pings, unless the ping is off (Settings or `VOLTRUS_NO_PING`).
+    /// It is recorded as shown at once, so it never comes back; the ping
+    /// itself waits until the notice is dismissed or the next launch. Not in
+    /// demo or preview launches.
+    pub fn start_ping_notice(&mut self, cx: &mut Context<Self>) {
+        if !self.licensing.pings() || !self.licensing.ping_enabled {
+            return;
+        }
+        let Some(path) = self.licensing.ping_path.clone() else {
+            return;
+        };
+        if !vt_store::ping::needs_notice(&vt_store::ping::load(&path)) {
+            return;
+        }
+        vt_store::ping::mark_notice_shown(&path);
+        self.licensing.ping_notice = true;
+        cx.notify();
+    }
+
+    /// The notice's "Got it" (or ✕): hidden; the next minute's check sends
+    /// the day's ping.
+    pub fn dismiss_ping_notice(&mut self, cx: &mut Context<Self>) {
+        if !self.licensing.ping_notice {
+            return;
+        }
+        self.licensing.ping_notice = false;
+        cx.notify();
+    }
+
+    /// The notice's "Turn off": the same as unticking Settings ▸ Privacy.
+    pub fn turn_off_ping_from_notice(&mut self, cx: &mut Context<Self>) {
+        if self.licensing.pings() {
+            self.set_usage_ping(false, cx);
+        } else {
+            // Demo and preview launches: nothing is saved.
+            self.licensing.ping_notice = false;
+            cx.notify();
+        }
+    }
+
+    /// The notice's "Privacy": the Voltrus Tools privacy policy.
+    pub fn open_ping_privacy(&self, cx: &mut Context<Self>) {
+        cx.open_url(PING_PRIVACY_URL);
     }
 
     /// Re-check the trial and Pro every minute, so running sessions stop

@@ -160,6 +160,12 @@ pub enum Scenario {
     Settings,
     /// The About sheet, with the app's mark.
     About,
+    /// The usage ping's first-launch notice over the welcome screen.
+    PingNotice,
+    /// The same at the smallest window, where the sentence wraps.
+    PingNoticeSmall,
+    /// The same in the light theme.
+    PingNoticeLight,
     /// Community: a new Modbus connection's editor suggesting the AI
     /// register map, with the Pro badge.
     AiCommunity,
@@ -325,6 +331,9 @@ impl Scenario {
         "new-connection-ai",
         "settings",
         "about",
+        "ping-notice",
+        "ping-notice-small",
+        "ping-notice-light",
         "ai-community",
         "ai-pro",
         "palette-ai",
@@ -351,7 +360,11 @@ impl Scenario {
     /// The window size the scenario is captured at, when not the usual
     /// 1440 × 900.
     pub fn window_size(self) -> Option<(f32, f32)> {
-        matches!(self, Self::NewSimulatorSmall | Self::ToastLong).then_some((960.0, 600.0))
+        matches!(
+            self,
+            Self::NewSimulatorSmall | Self::ToastLong | Self::PingNoticeSmall
+        )
+        .then_some((960.0, 600.0))
     }
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -465,6 +478,9 @@ impl Scenario {
             "new-connection-ai" => Self::NewConnectionAi,
             "settings" => Self::Settings,
             "about" => Self::About,
+            "ping-notice" => Self::PingNotice,
+            "ping-notice-small" => Self::PingNoticeSmall,
+            "ping-notice-light" => Self::PingNoticeLight,
             "ai-community" => Self::AiCommunity,
             "ai-pro" => Self::AiPro,
             "palette-ai" => Self::PaletteAi,
@@ -509,7 +525,10 @@ pub fn apply(
     cx: &mut Context<AppModel>,
 ) {
     // Screenshots must not depend on the machine's appearance setting.
-    model.workspace.ui.appearance = if matches!(scenario, Scenario::Light | Scenario::TabsLight) {
+    model.workspace.ui.appearance = if matches!(
+        scenario,
+        Scenario::Light | Scenario::TabsLight | Scenario::PingNoticeLight
+    ) {
         Appearance::Light
     } else {
         Appearance::Dark
@@ -671,6 +690,13 @@ pub fn apply(
             model.apply_licence(Licence::Expired, cx);
             model.close_licence_sheet(window, cx);
             model.open_new_menu(Role::Client, model.new_menu_anchor(), cx);
+        }
+        Scenario::PingNotice | Scenario::PingNoticeSmall | Scenario::PingNoticeLight => {
+            // A preview: "Turn off" and "Got it" only hide it, nothing is saved.
+            model.licensing.preview_community();
+            model.apply_licence(Licence::Expired, cx);
+            model.close_licence_sheet(window, cx);
+            model.licensing.ping_notice = true;
         }
         Scenario::Settings => {
             model.licensing.preview_cloud(preview_user(), true);

@@ -194,6 +194,11 @@ fn main() -> ExitCode {
                 if demo.is_none() && preview.is_none() {
                     model.start_update_check(cx);
                 }
+                // The usage ping's first-launch notice (every build that
+                // pings), never in demo or preview launches.
+                if demo.is_none() && preview.is_none() {
+                    model.start_ping_notice(cx);
+                }
                 model
             });
             // Closing the window ends the app: save and stop the sessions

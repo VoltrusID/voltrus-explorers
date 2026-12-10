@@ -12,13 +12,18 @@
 //!   key or the Voltrus account, and a new one is made after turning the
 //!   ping off and on again.
 //! - `plan`: community, trial, pro, team, fallback or unlocked (the old
-//!   one-time unlock); `pro` is 1 for every paid plan. `build`: app-store or
-//!   direct.
+//!   one-time unlock); `pro` is 1 for every paid plan. `build`: app-store,
+//!   ms-store or direct.
 //!
 //! Nothing about connections, devices, data or the account is sent. Any
 //! failure (offline, an air-gapped plant) is ignored without a word and the
-//! ping is tried again on a later day's check. Off: the About sheet's
-//! check box, or `VOLTRUS_NO_PING=1` in the environment.
+//! ping is tried again on a later day's check. Off: Settings ▸ Privacy, the
+//! first-launch notice's "Turn off", or `VOLTRUS_NO_PING=1` in the
+//! environment.
+//!
+//! No ping is sent before the first-launch notice has been shown
+//! (`notice_shown`): the app shows it once per install, and waits for it to
+//! be dismissed in that launch before the first ping.
 
 use std::path::Path;
 
@@ -43,6 +48,10 @@ pub struct PingState {
     /// "Send anonymous daily usage ping": on unless turned off.
     #[serde(default = "on")]
     pub enabled: bool,
+    /// The first-launch notice ("sends one anonymous usage ping a day") was
+    /// shown on this install. Nothing is sent before.
+    #[serde(default)]
+    pub notice_shown: bool,
 }
 
 fn on() -> bool {
@@ -55,6 +64,7 @@ impl Default for PingState {
             install_id: String::new(),
             last_day: None,
             enabled: true,
+            notice_shown: false,
         }
     }
 }
@@ -69,9 +79,25 @@ pub fn utc_day(unix_secs: i64) -> i64 {
     unix_secs.div_euclid(86_400)
 }
 
-/// Whether a ping is due on `today`.
+/// Whether a ping is due on `today`: on, the notice shown, not sent today.
 pub fn due(state: &PingState, today: i64) -> bool {
-    state.enabled && state.last_day != Some(today)
+    state.enabled && state.notice_shown && state.last_day != Some(today)
+}
+
+/// Whether the first-launch notice should show: the ping is on and the
+/// notice was never shown on this install.
+pub fn needs_notice(state: &PingState) -> bool {
+    state.enabled && !state.notice_shown
+}
+
+/// Remember that the notice was shown, so it never shows again.
+pub fn mark_notice_shown(path: &Path) -> PingState {
+    let mut state = load(path);
+    if !state.notice_shown {
+        state.notice_shown = true;
+        save(path, &state);
+    }
+    state
 }
 
 /// The plan as sent.
@@ -93,6 +119,8 @@ pub fn plan(licence: Licence) -> &'static str {
 pub fn build() -> &'static str {
     if crate::store_build() {
         "app-store"
+    } else if crate::ms_store_build() {
+        "ms-store"
     } else {
         "direct"
     }
@@ -138,10 +166,12 @@ pub fn save(path: &Path, state: &PingState) {
 }
 
 /// Turn the ping on or off. Off forgets the install id, so turning it on
-/// again starts a new one.
+/// again starts a new one. Either way the notice counts as shown: the
+/// setting was seen.
 pub fn set_enabled(path: &Path, enabled: bool) -> PingState {
     let mut state = load(path);
     state.enabled = enabled;
+    state.notice_shown = true;
     if !enabled {
         state.install_id.clear();
     }
@@ -276,10 +306,78 @@ mod tests {
         assert_eq!(plan(Licence::Fallback { cutoff: 0 }), "fallback");
     }
 
+    /// A state file whose notice was shown.
+    fn shown(dir: &tempfile::TempDir) -> std::path::PathBuf {
+        let path = dir.path().join(FILE);
+        mark_notice_shown(&path);
+        path
+    }
+
+    #[test]
+    fn nothing_is_sent_before_the_notice() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        assert!(needs_notice(&load(&path)));
+        let made = run(
+            &path,
+            DAY,
+            "1.1.2",
+            pro(),
+            || "id-1".into(),
+            |_| panic!("nothing is sent before the notice"),
+        );
+        assert!(!made);
+        assert!(load(&path).install_id.is_empty(), "no id made either");
+        mark_notice_shown(&path);
+        assert!(!needs_notice(&load(&path)), "shown once, never again");
+        assert!(run(&path, DAY, "1.1.2", pro(), || "id-1".into(), |_| true));
+    }
+
+    #[test]
+    fn turning_off_counts_as_seen_and_hides_the_notice() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        let state = set_enabled(&path, false);
+        assert!(!needs_notice(&state) && state.notice_shown);
+        // Back on from Settings: no notice, pings again.
+        let state = set_enabled(&path, true);
+        assert!(!needs_notice(&state));
+        assert!(run(&path, DAY, "1.1.2", pro(), || "id-9".into(), |_| true));
+    }
+
+    #[test]
+    fn an_old_state_file_still_gets_the_notice() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        std::fs::write(
+            &path,
+            r#"{"install_id":"id-0","last_day":19999,"enabled":true}"#,
+        )
+        .unwrap();
+        let state = load(&path);
+        assert!(needs_notice(&state), "1.4.8 and earlier never showed it");
+        assert!(!due(&state, DAY));
+        let off = r#"{"install_id":"","last_day":null,"enabled":false}"#;
+        std::fs::write(&path, off).unwrap();
+        assert!(!needs_notice(&load(&path)), "off already: no notice");
+    }
+
+    #[test]
+    fn the_build_is_named() {
+        let expected = if crate::store_build() {
+            "app-store"
+        } else if crate::ms_store_build() {
+            "ms-store"
+        } else {
+            "direct"
+        };
+        assert_eq!(build(), expected);
+    }
+
     #[test]
     fn at_most_once_a_day() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(FILE);
+        let path = shown(&dir);
         let sent = RefCell::new(Vec::new());
         let send = |url: &str| {
             sent.borrow_mut().push(url.to_owned());
@@ -299,7 +397,7 @@ mod tests {
     #[test]
     fn offline_fails_silently_and_tries_again() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(FILE);
+        let path = shown(&dir);
         assert!(run(&path, DAY, "1.1.2", pro(), || "id-1".into(), |_| false));
         assert_eq!(load(&path).last_day, None);
         let mut again = false;
@@ -322,7 +420,7 @@ mod tests {
     #[test]
     fn off_sends_nothing_and_forgets_the_id() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(FILE);
+        let path = shown(&dir);
         run(&path, DAY, "1.1.2", pro(), || "id-1".into(), |_| true);
         let state = set_enabled(&path, false);
         assert!(!state.enabled && state.install_id.is_empty());

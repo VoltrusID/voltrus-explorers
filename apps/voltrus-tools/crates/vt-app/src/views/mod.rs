@@ -31,6 +31,7 @@ mod opcua;
 mod opcua_inventory;
 mod palette;
 pub mod pane;
+mod ping_notice;
 mod points;
 mod publish;
 mod register_map;
@@ -102,6 +103,8 @@ impl Render for AppModel {
         // The direct download's update banner, under the tab bar.
         #[cfg(not(feature = "store"))]
         let content = content.children(update::render(self, cx));
+        // The usage ping's first-launch notice (every build that pings).
+        let content = content.children(ping_notice::render(self, cx));
         let content = content
             .child(
                 div()

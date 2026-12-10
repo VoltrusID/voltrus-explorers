@@ -2635,7 +2635,6 @@ fn the_demo_without_its_fault_keeps_every_row_live(cx: &mut TestAppContext) {
 }
 
 /// Whether `selector` is on screen after the window draws again.
-#[cfg(not(feature = "store"))]
 fn shown(cx: &mut VisualTestContext, selector: &'static str) -> bool {
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
@@ -2680,6 +2679,94 @@ fn the_update_banner_links_to_the_notes_and_the_download(cx: &mut TestAppContext
         None,
         "dismissed (gpui keeps old debug bounds, so the model says it)"
     );
+}
+
+/// The usage ping's first-launch notice: shown once per install under the tab bar in a build
+/// that pings, recorded at once so it never comes back, "Privacy" opens the policy, "Got it"
+/// hides it, and the ping waits for it.
+#[gpui::test]
+fn the_ping_notice_shows_once_and_links_to_the_policy(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(vt_store::ping::FILE);
+    let (model, cx) = open(cx);
+    model.update(cx, |model, cx| {
+        model.licensing.test_ping_path(path.clone());
+        model.start_ping_notice(cx);
+    });
+    let notice = bounds(cx, "ping-notice".into());
+    assert!(
+        notice.top() >= vt_ui::theme::TITLE_BAR_HEIGHT,
+        "under the tab bar"
+    );
+    assert!(shown(cx, "ping-notice-text"));
+    let state = vt_store::ping::load(&path);
+    assert!(state.notice_shown, "recorded as soon as it shows");
+    assert!(state.install_id.is_empty(), "nothing sent yet");
+
+    click(cx, "ping-notice-privacy".into());
+    assert_eq!(
+        cx.opened_url(),
+        Some(crate::model::licence::PING_PRIVACY_URL.to_owned())
+    );
+    assert!(shown(cx, "ping-notice"), "the link leaves it up");
+
+    click(cx, "ping-notice-ok".into());
+    assert!(!model.read_with(cx, |model, _| model.licensing.ping_notice));
+    assert!(
+        model.read_with(cx, |model, _| model.licensing.ping_enabled),
+        "still on"
+    );
+
+    // The next launch: not again.
+    model.update(cx, |model, cx| model.start_ping_notice(cx));
+    assert!(!model.read_with(cx, |model, _| model.licensing.ping_notice));
+}
+
+/// The notice's "Turn off" is Settings ▸ Privacy's check box: the ping is off and its id gone.
+#[gpui::test]
+fn the_ping_notice_turns_the_ping_off(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(vt_store::ping::FILE);
+    let (model, cx) = open(cx);
+    model.update(cx, |model, cx| {
+        model.licensing.test_ping_path(path.clone());
+        model.start_ping_notice(cx);
+    });
+    click(cx, "ping-notice-off".into());
+    let (enabled, notice) = model.read_with(cx, |model, _| {
+        (model.licensing.ping_enabled, model.licensing.ping_notice)
+    });
+    assert!(!enabled && !notice);
+    let state = vt_store::ping::load(&path);
+    assert!(!state.enabled && state.notice_shown && state.install_id.is_empty());
+}
+
+/// A source build never pings, so it never shows the notice.
+#[gpui::test]
+fn no_ping_notice_in_a_source_build(cx: &mut TestAppContext) {
+    let (model, cx) = open(cx);
+    model.update(cx, |model, cx| model.start_ping_notice(cx));
+    assert!(!model.read_with(cx, |model, _| model.licensing.ping_notice));
+    assert!(!shown(cx, "ping-notice"));
+}
+
+/// Turned off already (Settings, or an earlier version's check box): no notice.
+#[gpui::test]
+fn no_ping_notice_when_the_ping_is_off(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(vt_store::ping::FILE);
+    std::fs::write(
+        &path,
+        r#"{"install_id":"","last_day":null,"enabled":false}"#,
+    )
+    .unwrap();
+    let (model, cx) = open(cx);
+    model.update(cx, |model, cx| {
+        model.licensing.test_ping_path(path.clone());
+        model.start_ping_notice(cx);
+    });
+    assert!(!model.read_with(cx, |model, _| model.licensing.ping_notice));
+    assert!(!vt_store::ping::load(&path).notice_shown);
 }
 
 /// Settings' check box turns the check off, and the banner with it.
