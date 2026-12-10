@@ -1,0 +1,108 @@
+# Voltrus Tools Pro sign-in on Windows, end to end, against the live console with the App Review account
+# (appreview+tools@voltrus.id): install the latest published NSIS build, sign in through the browser flow, check
+# Pro (the S7 simulator), a restart and sign-out, then delete whatever the test synced to the account.
+# Script and steps: apps/voltrus-tools/tests/windows-signin/windows.ps1.
+#
+# Manual runs only, from main (`gh workflow run voltrus-tools-windows-signin.yml`). Never on pull requests: the
+# job reads the account's password from the `appreview-e2e` environment, which only main may deploy to.
+# It tests what dl-voltrus-tools.voltrus.id serves, so run it after scripts/publish-direct.sh, not after release.yml.
+# Artifacts are screenshots only; the app's account items and files are deleted before the upload.
+name: Voltrus Tools Windows sign-in
+
+on:
+  workflow_dispatch:
+    inputs:
+      arm64:
+        description: Also on Windows 11 ARM64
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# One run at a time: every run signs in to the same account.
+concurrency:
+  group: voltrus-tools-windows-signin
+  cancel-in-progress: false
+
+jobs:
+  signin:
+    name: sign-in (${{ matrix.arch }})
+    if: github.ref == 'refs/heads/main'
+    environment: appreview-e2e
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      # One after the other: both sign in to the same account and clean it up.
+      max-parallel: 1
+      matrix:
+        include: ${{ fromJSON(inputs.arm64 && '[{"arch":"x64","runner":"windows-latest"},{"arch":"arm64","runner":"windows-11-arm"}]' || '[{"arch":"x64","runner":"windows-latest"}]') }}
+    env:
+      APPREVIEW_EMAIL: ${{ vars.APPREVIEW_EMAIL }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: apps/voltrus-tools/tests/windows-signin
+
+      - name: Headless Chromium (Playwright)
+        run: |
+          $t = $env:RUNNER_TEMP
+          $env:PW = "$t\pw"; $env:WORK = "$t\work"; $env:SHOTS = "$t\shots"
+          "PW=$env:PW", "WORK=$env:WORK", "SHOTS=$env:SHOTS", "GRANT=$env:WORK\cleanup-grant.json" | Add-Content $env:GITHUB_ENV
+          New-Item -ItemType Directory -Force $env:PW, $env:WORK, $env:SHOTS | Out-Null
+          Copy-Item apps/voltrus-tools/tests/windows-signin/console.mjs $env:PW
+          Set-Content (Join-Path $env:PW 'package.json') '{"private": true, "type": "module"}'
+          npm install --prefix $env:PW --no-audit --no-fund playwright@1.65.2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Push-Location $env:PW
+          npx playwright install chromium --only-shell
+          $code = $LASTEXITCODE
+          Pop-Location
+          exit $code
+
+      # A grant of the test's own, to list the account's connections before the test and delete what it adds.
+      - name: Note the account's connections
+        env:
+          APPREVIEW_PASSWORD: ${{ secrets.APPREVIEW_PASSWORD }}
+        run: node "$env:PW\console.mjs" grant "$env:GRANT"
+
+      - name: Install, sign in, Pro, restart, sign out
+        env:
+          APPREVIEW_PASSWORD: ${{ secrets.APPREVIEW_PASSWORD }}
+        run: pwsh apps/voltrus-tools/tests/windows-signin/windows.ps1 -Evidence "$env:SHOTS" -Work "$env:WORK" -Arch ${{ matrix.arch }} -ConsoleScript "$env:PW\console.mjs"
+
+      - name: Delete what the test synced to the account
+        if: always()
+        env:
+          APPREVIEW_PASSWORD: ${{ secrets.APPREVIEW_PASSWORD }}
+        run: |
+          node "$env:PW\console.mjs" cleanup "$env:GRANT" "$env:WORK\cleanup.json"
+          $code = $LASTEXITCODE
+          if (Test-Path "$env:WORK\cleanup.json") {
+            $r = Get-Content "$env:WORK\cleanup.json" -Raw | ConvertFrom-Json
+            Add-Content $env:GITHUB_STEP_SUMMARY "Cleanup (${{ matrix.arch }}): deleted $(@($r.deleted).Count) synced connection(s) ($(@($r.deleted) -join ', ')); $(@($r.left).Count) left from the test; the account has $($r.after) (baseline $($r.baseline)).`n"
+          }
+          exit $code
+
+      # Nothing of the session may reach the artifact: the app's account items and files, the grant file.
+      - name: Scrub the session
+        if: always()
+        run: |
+          Remove-Item "$env:GRANT" -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $env:APPDATA 'Voltrus Tools\account') -Recurse -Force -ErrorAction SilentlyContinue
+          cmdkey /list | Select-String -Pattern 'target=(com\.joyodigitama\.voltrus-tools[^\s]*)' -AllMatches |
+            ForEach-Object { $_.Matches } | ForEach-Object { cmdkey "/delete:$($_.Groups[1].Value)" | Out-Null }
+          Get-ChildItem $env:SHOTS -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -ne '.png' } | Remove-Item -Force
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: voltrus-tools-windows-signin-${{ matrix.arch }}-${{ github.run_number }}
+          path: ${{ runner.temp }}/shots/*.png
+          if-no-files-found: ignore
+          retention-days: 14
