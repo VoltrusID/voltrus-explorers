@@ -307,8 +307,9 @@ Test purchases in TestFlight builds use the sandbox, so nothing is charged.
 - Age rating 4+. App Privacy (from 1.1.2, the anonymous daily usage ping, `vt-store/src/ping.rs`): data collected
   are **Device ID** (the random install id) and **Product Interaction** (app opened that day, with version, system,
   build and plan), both used for **Analytics** only, **not linked** to the user's identity and **not used for
-  tracking**. No crash reporting; StoreKit is Apple's. Users turn the ping off in About ("Send anonymous daily usage
-  ping"). Synced connections (Pro) are stored for the signed-in account and are its content, not analytics; they hold
+  tracking**. No crash reporting; StoreKit is Apple's. Users turn the ping off in Settings ▸ Privacy ("Send
+  anonymous daily usage ping") or with the first-launch notice's "Turn off" (1.4.9: shown once per install, and no
+  ping is sent before it). The ping sends `build=app-store`; the notice needs no label change. Synced connections (Pro) are stored for the signed-in account and are its content, not analytics; they hold
   no passwords.
 - Listing (en-US). Nothing may promise more than Community gives free: the Modbus, MQTT and OPC UA clients and a
   historian viewer (3 tags, the last 7 days; no CSV export, compare or tag sets) are free; simulators, the other
@@ -339,7 +340,7 @@ Test purchases in TestFlight builds use the sandbox, so nothing is charged.
     > licence, also if you stop paying (cloud services need an active subscription).
     >
     > Privacy: no tracking. Once a day the app sends an anonymous usage ping (version, system, plan and a random
-    > install id), which you can turn off in About. Signing in with a Voltrus account is needed only to subscribe and
+    > install id); the app tells you on first launch, and you can turn it off there or in Settings. Signing in with a Voltrus account is needed only to subscribe and
     > to sync connections; passwords never leave your Mac.
 
     Re-read it against the protocols that ship before submitting. Marketing, support and privacy URLs:
