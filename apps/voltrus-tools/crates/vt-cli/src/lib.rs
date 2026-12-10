@@ -34,7 +34,7 @@ use crate::output::Format;
 
 /// Parse the command line, read the licence, run the command.
 pub fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = Cli::parse_from(args::with_inventory_output(std::env::args_os().collect()));
     let data_dir = workspace::data_dir();
     // Before any runtime starts: the account and key clients block on their own.
     let local = match &data_dir {

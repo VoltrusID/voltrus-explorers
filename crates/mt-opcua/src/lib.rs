@@ -8,6 +8,8 @@ pub mod cert;
 pub mod pki;
 pub mod ingest;
 pub mod listen;
+pub mod address;
+pub mod inventory;
 
 pub use client::OpcUaClient;
 pub use server::{OpcUaServer, ServerNodeDef};
@@ -22,7 +24,7 @@ pub use opcua_client::{NotificationSink, OpcUaProtocolClient};
 pub mod plant;
 
 pub use opcua_client::{
-    ArgumentInfo, BrowseNode, UaQuality, UaValue, UserIdentity, VariableInfo, canonical_node_id, change_number,
+    ArgumentInfo, BrowseNode, NodeAddresses, UaQuality, UaValue, UserIdentity, VariableInfo, canonical_node_id, change_number,
     ua_value,
 };
 pub use plant::{

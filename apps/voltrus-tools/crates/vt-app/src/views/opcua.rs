@@ -25,6 +25,7 @@ use crate::model::opcua::{
     BROWSER, BrowseActivate, BrowseCollapse, BrowseDown, BrowseExpand, BrowseUp, Load,
     MAX_ARGUMENTS, Row, RowKind, TreeNode,
 };
+use crate::model::opcua_inventory::CopyWhat;
 
 /// Height of a tree row.
 const TREE_ROW: f32 = 24.0;
@@ -184,6 +185,16 @@ fn browser(
         .child(div().flex_1())
         .child(
             IconButton::new(
+                ElementId::NamedInteger("opcua-export-inventory".into(), pane.0),
+                Icon::Download,
+            )
+            .tooltip("Export the address-space inventory (CSV or JSON)…")
+            .on_click(cx.listener(move |model, _, window, cx| {
+                model.open_inventory_export(connection, "", window, cx);
+            })),
+        )
+        .child(
+            IconButton::new(
                 ElementId::NamedInteger("opcua-refresh".into(), pane.0),
                 Icon::RefreshCw,
             )
@@ -287,6 +298,31 @@ fn browser(
                 .child("add"),
         });
 
+    let add_row = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(SPACE_2)
+        .px(SPACE_4)
+        .py(SPACE_2)
+        .border_b_1()
+        .border_color(theme.border)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(model.opcua.address_input.clone()),
+        )
+        .child(
+            IconButton::new(
+                ElementId::NamedInteger("opcua-add-address".into(), pane.0),
+                Icon::Plus,
+            )
+            .disabled(!connected)
+            .tooltip("Add the variable at this address to the points  ⏎")
+            .on_click(cx.listener(move |model, _, _, cx| model.add_by_address(connection, cx))),
+        );
+
     let accent = theme.accent;
     div()
         .id(ElementId::NamedInteger("opcua-browser".into(), pane.0))
@@ -315,6 +351,7 @@ fn browser(
             model.browse_activate(window, cx);
         }))
         .child(header)
+        .when(focused, |this| this.child(add_row))
         .child(div().flex().flex_col().flex_1().min_h_0().child(body))
         .child(footer)
         .into_any_element()
@@ -371,6 +408,7 @@ fn tree_row(
     let variable = node.class == OpcuaNodeClass::Variable;
     let monitored = variable && model.is_monitored(connection, &row.node);
     let (parent, node_id) = (row.parent.clone(), row.node.clone());
+    let (menu_parent, menu_node) = (row.parent.clone(), row.node.clone());
     let toggle_id = row.node.clone();
     let (add_parent, add_node) = (row.parent.clone(), row.node.clone());
     let hover = theme.hover;
@@ -393,6 +431,20 @@ fn tree_row(
         .when(!is_selected, |this| {
             this.hover(move |style| style.bg(hover))
         })
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |model, event: &gpui::MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                window.focus(&model.opcua.focus);
+                model.open_node_menu(
+                    connection,
+                    menu_parent.clone(),
+                    menu_node.clone(),
+                    event.position,
+                    cx,
+                );
+            }),
+        )
         .on_click(
             cx.listener(move |model, event: &gpui::ClickEvent, window, cx| {
                 window.focus(&model.opcua.focus);
@@ -655,6 +707,67 @@ pub fn node_detail(
             })
             .into_any_element(),
     };
+    // The node's addresses: by namespace URI and by browse path survive a new namespace order.
+    let address_line =
+        |label: &'static str, value: Option<String>, what: CopyWhat, id: &'static str| {
+            let copy_node = node_id.clone();
+            div()
+                .flex()
+                .items_center()
+                .gap(SPACE_4)
+                .text_size(FONT_SMALL)
+                .child(
+                    div()
+                        .w(px(84.0))
+                        .flex_none()
+                        .text_color(theme.fg_muted)
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .font_family(MONO)
+                        .text_color(if value.is_some() {
+                            theme.fg
+                        } else {
+                            theme.fg_dim
+                        })
+                        .child(truncated(value.clone().unwrap_or_else(|| "…".into()))),
+                )
+                .child(
+                    IconButton::new(id, Icon::Copy)
+                        .size(px(20.0))
+                        .disabled(value.is_none())
+                        .tooltip(what.label())
+                        .on_click(cx.listener(move |model, _, _, cx| {
+                            model.copy_node(connection, &copy_node, what, cx);
+                        })),
+                )
+        };
+    let addresses = match browser.addresses.get(&node_id) {
+        Some(Load::Loaded(addresses)) => Some(addresses.clone()),
+        _ => None,
+    };
+    let nsu = addresses.as_ref().map(|found| found.node_id_nsu.clone());
+    let path = addresses
+        .as_ref()
+        .map(|found| found.browse_path_nsu.clone())
+        .filter(|path| !path.is_empty());
+    content = content.child(divider(cx)).child(
+        div()
+            .flex()
+            .flex_col()
+            .gap(SPACE_3)
+            .child(section_label("Addresses", cx))
+            .child(address_line("nsu=", nsu, CopyWhat::Nsu, "opcua-copy-nsu"))
+            .child(address_line(
+                "Browse path",
+                path,
+                CopyWhat::BrowsePath,
+                "opcua-copy-path",
+            )),
+    );
     content = content
         .child(divider(cx))
         .child(

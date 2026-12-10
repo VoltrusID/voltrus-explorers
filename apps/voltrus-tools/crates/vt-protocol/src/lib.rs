@@ -97,9 +97,10 @@ pub use value::{Direction, PointInfo, Quality, Reading, TrafficFrame, ValueFrame
 mod opcua;
 pub use opcua::{
     OPCUA_PORT, OpcuaArgument, OpcuaAttribute, OpcuaAuth, OpcuaBrowseNode, OpcuaClientSpec,
-    OpcuaEndpoint, OpcuaEvent, OpcuaMethodInfo, OpcuaNode, OpcuaNodeClass, OpcuaRequest,
-    OpcuaScalar, OpcuaSecurityMode, OpcuaSecurityPolicy, OpcuaServerSpec, opcua_host_port,
-    opcua_writable_type, parse_opcua_value,
+    OpcuaEndpoint, OpcuaEvent, OpcuaInventoryEvent, OpcuaInventorySpec, OpcuaInventoryWritten,
+    OpcuaMethodInfo, OpcuaNode, OpcuaNodeAddresses, OpcuaNodeClass, OpcuaRequest, OpcuaScalar,
+    OpcuaSecurityMode, OpcuaSecurityPolicy, OpcuaServerSpec, opcua_host_port, opcua_writable_type,
+    parse_opcua_value,
 };
 
 use serde::{Deserialize, Serialize};

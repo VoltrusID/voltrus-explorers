@@ -2707,3 +2707,69 @@ fn settings_turn_the_update_check_off(cx: &mut TestAppContext) {
     click(cx, "update-check-box".into());
     assert!(model.read_with(cx, |model, _| model.update.enabled));
 }
+
+/// An inventory file opens in the offline viewer with no server: its tree, a node's details, and
+/// the copy actions put the node's addresses on the clipboard.
+#[gpui::test]
+fn an_inventory_file_opens_offline_and_copies_addresses(cx: &mut TestAppContext) {
+    use crate::model::Overlay;
+    use crate::model::opcua_inventory::CopyWhat;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("plant.csv");
+    std::fs::write(
+        &path,
+        "node_id,node_id_nsu,browse_path,browse_path_nsu,browse_name,display_name,node_class,data_type,reference_type,access_level,access,namespace_uri,parent_node_id,depth\r\n\
+         ns=3;s=Plant,nsu=urn:voltrus:plant;s=Plant,/3:Plant,/{urn:voltrus:plant}Plant,3:Plant,Plant,Object,,Organizes,,,urn:voltrus:plant,i=85,1\r\n\
+         ns=3;s=Plant.Temp,nsu=urn:voltrus:plant;s=Plant.Temp,/3:Plant/3:Temp,/{urn:voltrus:plant}Plant/{urn:voltrus:plant}Temp,3:Temp,Temp,Variable,Double,HasComponent,3,CurrentRead|CurrentWrite,urn:voltrus:plant,ns=3;s=Plant,2\r\n",
+    )
+    .unwrap();
+    let (model, cx) = open(cx);
+    dismiss(&model, cx);
+    let opened = model.update(cx, |model, cx| model.open_inventory_file(&path, cx));
+    assert!(opened);
+    cx.run_until_parked();
+    assert!(model.read_with(cx, |model, _| matches!(
+        model.overlay,
+        Overlay::InventoryOffline
+    )));
+    bounds(cx, "inventory-offline".into());
+    let rows = model.read_with(cx, |model, _| {
+        model.inventory.offline.as_ref().unwrap().rows().len()
+    });
+    assert_eq!(rows, 1, "only the first level until it is opened");
+    model.update(cx, |model, cx| model.toggle_offline_node(0, cx));
+    let rows = model.read_with(cx, |model, _| {
+        model.inventory.offline.as_ref().unwrap().rows().len()
+    });
+    assert_eq!(rows, 2);
+
+    model.update(cx, |model, cx| {
+        model.select_offline_node(1, cx);
+        model.copy_offline(1, CopyWhat::Nsu, cx);
+    });
+    let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(
+        copied.as_deref(),
+        Some("nsu=urn:voltrus:plant;s=Plant.Temp")
+    );
+    model.update(cx, |model, cx| {
+        model.copy_offline(1, CopyWhat::BrowsePath, cx)
+    });
+    let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(
+        copied.as_deref(),
+        Some("/{urn:voltrus:plant}Plant/{urn:voltrus:plant}Temp")
+    );
+
+    // A file that is not an inventory says so and opens nothing.
+    let other = dir.path().join("other.csv");
+    std::fs::write(&other, "a,b\r\n1,2\r\n").unwrap();
+    model.update(cx, |model, _| model.inventory.offline = None);
+    let opened = model.update(cx, |model, cx| {
+        model.overlay = Overlay::None;
+        model.open_inventory_file(&other, cx)
+    });
+    assert!(!opened);
+    assert!(model.read_with(cx, |model, _| model.inventory.offline.is_none()));
+}

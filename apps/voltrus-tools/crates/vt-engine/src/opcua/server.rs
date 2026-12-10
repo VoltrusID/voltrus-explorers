@@ -90,6 +90,7 @@ pub(crate) async fn run(
         anonymous: spec.anonymous,
         user: (!spec.username.is_empty()).then(|| (spec.username.clone(), spec.password.clone())),
         user_certificate: user_certificate.clone(),
+        extra_namespaces: Vec::new(),
     };
     let server = match PlantServer::start_on(
         listener,

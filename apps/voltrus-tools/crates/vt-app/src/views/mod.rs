@@ -28,6 +28,7 @@ mod log;
 mod nats;
 mod new_menu;
 mod opcua;
+mod opcua_inventory;
 mod palette;
 pub mod pane;
 mod points;
@@ -299,6 +300,13 @@ impl Render for AppModel {
                 }
                 Overlay::RemoteSite { .. } => this.child(remote::render(self, window, cx)),
                 Overlay::Scan => this.child(scan::render(self, cx)),
+                Overlay::InventoryExport => this.child(opcua_inventory::render_export(self, cx)),
+                Overlay::InventoryOffline => {
+                    this.child(opcua_inventory::render_offline(self, window, cx))
+                }
+                Overlay::NodeMenu { .. } => {
+                    this.child(opcua_inventory::render_node_menu(self, window, cx))
+                }
             })
             .child(review::render(self, cx))
             .child(confirm::render(self, cx))

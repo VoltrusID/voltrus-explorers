@@ -14,8 +14,8 @@ use vt_app_core::forms::{OpcuaAuthKind, OpcuaClientForm, OpcuaServerForm};
 use vt_app_core::{Axis, ConnectionId, PaneView};
 use vt_protocol::{
     Command as EngineCommand, OPCUA_PORT, OpcuaAttribute, OpcuaBrowseNode, OpcuaClientSpec,
-    OpcuaEndpoint, OpcuaEvent, OpcuaMethodInfo, OpcuaNode, OpcuaNodeClass, OpcuaRequest,
-    OpcuaSecurityMode, OpcuaSecurityPolicy, OpcuaServerSpec, SessionId, SessionSpec,
+    OpcuaEndpoint, OpcuaEvent, OpcuaMethodInfo, OpcuaNode, OpcuaNodeAddresses, OpcuaNodeClass,
+    OpcuaRequest, OpcuaSecurityMode, OpcuaSecurityPolicy, OpcuaServerSpec, SessionId, SessionSpec,
 };
 use vt_ui::text_input::{InputEvent, InputKind, TextInput};
 
@@ -294,6 +294,8 @@ pub struct Browser {
     pub pending: Vec<OpcuaNode>,
     /// What the last add did, for the browser's footer.
     pub notice: Option<(bool, String)>,
+    /// Nodes' addresses by namespace URI and browse path, read for the copy actions.
+    pub addresses: HashMap<String, Load<OpcuaNodeAddresses>>,
     pub open: bool,
     pub scroll: UniformListScrollHandle,
 }
@@ -310,6 +312,7 @@ impl Default for Browser {
             method: None,
             pending: Vec::new(),
             notice: None,
+            addresses: HashMap::new(),
             open: true,
             scroll: UniformListScrollHandle::new(),
         }
@@ -413,6 +416,8 @@ impl Browser {
         self.attributes = None;
         self.method = None;
         self.pending.clear();
+        // Another server (or a restart) may number its namespaces differently.
+        self.addresses.clear();
     }
 }
 
@@ -425,6 +430,8 @@ pub struct OpcuaModel {
     pub write_input: Entity<TextInput>,
     /// The picked method's arguments.
     pub arguments: Vec<Entity<TextInput>>,
+    /// The browser's "add by address" field: a node id, `nsu=` id or browse path.
+    pub address_input: Entity<TextInput>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -434,7 +441,25 @@ impl OpcuaModel {
         let arguments: Vec<Entity<TextInput>> = (0..MAX_ARGUMENTS)
             .map(|_| cx.new(|cx| TextInput::new(cx).mono()))
             .collect();
+        let address_input = cx.new(|cx| {
+            TextInput::new(cx)
+                .placeholder("Add by ns=, nsu= or /browse/path")
+                .mono()
+        });
         let mut subscriptions = vec![cx.subscribe_in(
+            &address_input,
+            window,
+            |model, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Submitted => {
+                    if let Some(connection) = model.focused_connection() {
+                        model.add_by_address(connection, cx);
+                    }
+                }
+                InputEvent::Cancelled => window.focus(&model.opcua.focus),
+                InputEvent::Changed | InputEvent::Blurred => {}
+            },
+        )];
+        subscriptions.push(cx.subscribe_in(
             &write_input,
             window,
             |model, _, event: &InputEvent, window, cx| match event {
@@ -442,7 +467,7 @@ impl OpcuaModel {
                 InputEvent::Cancelled => window.focus(&model.focus),
                 InputEvent::Changed | InputEvent::Blurred => {}
             },
-        )];
+        ));
         for argument in &arguments {
             subscriptions.push(cx.subscribe_in(
                 argument,
@@ -459,6 +484,7 @@ impl OpcuaModel {
             focus: cx.focus_handle(),
             write_input,
             arguments,
+            address_input,
             _subscriptions: subscriptions,
         }
     }
@@ -600,6 +626,15 @@ impl AppModel {
                     method.result = Some(result);
                 }
             }
+            OpcuaEvent::Addresses { node_id, result } => {
+                browser.addresses.insert(
+                    node_id,
+                    match result {
+                        Ok(addresses) => Load::Loaded(addresses),
+                        Err(error) => Load::Failed(error),
+                    },
+                );
+            }
             OpcuaEvent::Endpoints(_) => {}
         }
     }
@@ -688,6 +723,18 @@ impl AppModel {
         browser.attributes = None;
         browser.method = None;
         if let Some(session) = session {
+            if !matches!(
+                browser.addresses.get(&node),
+                Some(Load::Loaded(_) | Load::Loading)
+            ) {
+                browser.addresses.insert(node.clone(), Load::Loading);
+                self.engine.send(EngineCommand::Opcua {
+                    session,
+                    request: OpcuaRequest::Addresses {
+                        node_id: node.clone(),
+                    },
+                });
+            }
             browser.attributes = Some((node.clone(), Load::Loading));
             self.engine.send(EngineCommand::Opcua {
                 session,

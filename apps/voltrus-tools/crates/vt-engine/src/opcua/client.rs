@@ -15,9 +15,9 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, MissedTickBehavior};
 use vt_protocol::{
     Direction, LogLevel, OpcuaArgument, OpcuaAttribute, OpcuaAuth, OpcuaBrowseNode,
-    OpcuaClientSpec, OpcuaEvent, OpcuaMethodInfo, OpcuaNode, OpcuaNodeClass, OpcuaRequest,
-    OpcuaScalar, PointInfo, PointText, Quality, Reading, SessionState, Stats, ValueFrame,
-    opcua_host_port, opcua_writable_type, parse_opcua_value,
+    OpcuaClientSpec, OpcuaEvent, OpcuaMethodInfo, OpcuaNode, OpcuaNodeAddresses, OpcuaNodeClass,
+    OpcuaRequest, OpcuaScalar, PointInfo, PointText, Quality, Reading, SessionState, Stats,
+    ValueFrame, opcua_host_port, opcua_writable_type, parse_opcua_value,
 };
 
 use super::{clock, traffic};
@@ -467,6 +467,10 @@ fn refuse(request: OpcuaRequest, reason: &str, out: &Emitter) {
             method_id,
             result: Err(reason),
         }),
+        OpcuaRequest::Addresses { node_id } => out.opcua(OpcuaEvent::Addresses {
+            node_id,
+            result: Err(reason),
+        }),
         OpcuaRequest::Endpoints { .. } => {}
     }
 }
@@ -490,9 +494,9 @@ fn latency(started: Instant) -> u32 {
     u32::try_from(started.elapsed().as_micros()).unwrap_or(u32::MAX)
 }
 
-/// Sign in and create the subscription the points are monitored in.
-async fn connect(spec: &OpcuaClientSpec, out: &Emitter, stats: &mut Stats) -> Result<Link, String> {
-    let identity = match &spec.auth {
+/// Who the spec signs in as.
+pub(super) fn identity(spec: &OpcuaClientSpec) -> UserIdentity {
+    match &spec.auth {
         OpcuaAuth::Anonymous => UserIdentity::Anonymous,
         OpcuaAuth::UserName { username, password } => UserIdentity::UserName {
             user: username.clone(),
@@ -505,15 +509,25 @@ async fn connect(spec: &OpcuaClientSpec, out: &Emitter, stats: &mut Stats) -> Re
             certificate: PathBuf::from(certificate),
             private_key: PathBuf::from(private_key),
         },
-    };
-    let config = OpcUaConfig {
+    }
+}
+
+/// The endpoint, security policy and mode the spec connects with.
+pub(super) fn config(spec: &OpcuaClientSpec) -> OpcUaConfig {
+    OpcUaConfig {
         endpoint_url: spec.endpoint.trim().to_owned(),
         security_policy: spec.policy.name().to_owned(),
         security_mode: spec.mode.key().to_owned(),
         username: None,
         password: None,
         poll_interval_ms: u64::from(spec.publishing_ms),
-    };
+    }
+}
+
+/// Sign in and create the subscription the points are monitored in.
+async fn connect(spec: &OpcuaClientSpec, out: &Emitter, stats: &mut Stats) -> Result<Link, String> {
+    let identity = identity(spec);
+    let config = config(spec);
     out.traffic(vec![traffic(
         Direction::Tx,
         "Connect",
@@ -591,7 +605,58 @@ async fn add(
     if nodes.is_empty() {
         return (Vec::new(), Vec::new());
     }
-    let ids: Vec<String> = nodes.iter().map(|node| node.node_id.clone()).collect();
+    let typed: Vec<String> = nodes
+        .iter()
+        .map(|node| node.node_id.trim().to_owned())
+        .collect();
+    // `nsu=` ids and browse paths become the server's node ids now, on every connect: the
+    // namespace order of this server (or of this start of it) decides the `ns=` index.
+    let resolved: Vec<Result<String, String>> = if typed
+        .iter()
+        .any(|text| mt_opcua::address::is_portable(text))
+    {
+        let portable = typed
+            .iter()
+            .filter(|text| mt_opcua::address::is_portable(text))
+            .count();
+        out.traffic(vec![traffic(
+            Direction::Tx,
+            "TranslateBrowsePathsToNodeIds",
+            format!(
+                "NamespaceArray and {portable} address{} by namespace URI or browse path",
+                if portable == 1 { "" } else { "es" }
+            ),
+        )]);
+        match link.client.resolve_addresses(&typed).await {
+            Ok(resolved) => resolved,
+            Err(error) => vec![Err(error); typed.len()],
+        }
+    } else {
+        typed.iter().cloned().map(Ok).collect()
+    };
+    for (text, result) in typed.iter().zip(&resolved) {
+        if let Ok(id) = result
+            && mt_opcua::address::is_portable(text)
+        {
+            out.log(LogLevel::Info, format!("{text} is {id} on this server"));
+        }
+    }
+    let mut results = Vec::new();
+    let mut asked: Vec<&OpcuaNode> = Vec::new();
+    let mut ids: Vec<String> = Vec::new();
+    for (node, result) in nodes.iter().zip(resolved) {
+        match result {
+            Ok(id) => {
+                asked.push(node);
+                ids.push(id);
+            }
+            Err(error) => results.push((node.node_id.clone(), Err(error))),
+        }
+    }
+    if ids.is_empty() {
+        report_refusals(&results, out);
+        return (Vec::new(), results);
+    }
     out.traffic(vec![traffic(
         Direction::Tx,
         "Read",
@@ -605,15 +670,16 @@ async fn add(
         Ok(described) => described,
         Err(error) => {
             out.log(LogLevel::Error, error.clone());
-            return (
-                Vec::new(),
-                ids.into_iter().map(|id| (id, Err(error.clone()))).collect(),
+            results.extend(
+                asked
+                    .iter()
+                    .map(|node| (node.node_id.clone(), Err(error.clone()))),
             );
+            return (Vec::new(), results);
         }
     };
-    let mut results = Vec::new();
     let mut fresh: Vec<(&OpcuaNode, mt_opcua::VariableInfo)> = Vec::new();
-    for (node, info) in nodes.iter().zip(described) {
+    for (node, info) in asked.into_iter().zip(described) {
         match info {
             Ok(info)
                 if link.by_node.contains_key(&info.node_id)
@@ -627,6 +693,7 @@ async fn add(
     }
     if fresh.is_empty() {
         report_refusals(&results, out);
+        in_order(&mut results, nodes);
         return (Vec::new(), results);
     }
     // A client handle of its own for every item; `by_handle` maps it to the item's point.
@@ -662,7 +729,13 @@ async fn add(
                         .find(|name| !name.is_empty())
                         .unwrap_or(info.node_id.as_str())
                         .to_owned(),
-                    address: info.node_id.clone(),
+                    // The address as the user gave it: an `nsu=` id or browse path stays one,
+                    // so the connection keeps it and finds the node again on another server.
+                    address: if mt_opcua::address::is_portable(&node.node_id) {
+                        node.node_id.trim().to_owned()
+                    } else {
+                        info.node_id.clone()
+                    },
                     data_type: if info.data_type.is_empty() {
                         "Unknown".to_owned()
                     } else {
@@ -710,7 +783,18 @@ async fn add(
         format!("{} monitored · {refused} refused{split}", added.len()),
     )]);
     report_refusals(&results, out);
+    in_order(&mut results, nodes);
     (added, results)
+}
+
+/// Put each node's outcome in the order the nodes were asked for.
+fn in_order(results: &mut [(String, Result<(), String>)], nodes: &[OpcuaNode]) {
+    results.sort_by_key(|(id, _)| {
+        nodes
+            .iter()
+            .position(|node| node.node_id == *id)
+            .unwrap_or(usize::MAX)
+    });
 }
 
 fn report_refusals(results: &[(String, Result<(), String>)], out: &Emitter) {
@@ -842,7 +926,24 @@ async fn handle(
         OpcuaRequest::Browse { node_id } => {
             out.traffic(vec![traffic(Direction::Tx, "Browse", node_id.clone())]);
             let started = Instant::now();
-            let result = link.client.browse_level(&node_id).await.map(|children| {
+            // `nsu=` ids and browse paths name the parent too.
+            let parent = if mt_opcua::address::is_portable(&node_id) {
+                match link
+                    .client
+                    .resolve_addresses(std::slice::from_ref(&node_id))
+                    .await
+                {
+                    Ok(mut resolved) => resolved.pop().unwrap_or_else(|| Err("No result".into())),
+                    Err(error) => Err(error),
+                }
+            } else {
+                Ok(node_id.clone())
+            };
+            let result = match parent {
+                Ok(parent) => link.client.browse_level(&parent).await,
+                Err(error) => Err(error),
+            };
+            let result = result.map(|children| {
                 children
                     .into_iter()
                     .map(|child| OpcuaBrowseNode {
@@ -972,6 +1073,20 @@ async fn handle(
                 }
             }
             out.opcua(OpcuaEvent::Called { method_id, result });
+            0
+        }
+        OpcuaRequest::Addresses { node_id } => {
+            let result =
+                link.client
+                    .node_addresses(&node_id)
+                    .await
+                    .map(|found| OpcuaNodeAddresses {
+                        node_id: found.node_id,
+                        node_id_nsu: found.node_id_nsu,
+                        browse_path: found.browse_path,
+                        browse_path_nsu: found.browse_path_nsu,
+                    });
+            out.opcua(OpcuaEvent::Addresses { node_id, result });
             0
         }
         // Discovery needs no session: the engine answers it.

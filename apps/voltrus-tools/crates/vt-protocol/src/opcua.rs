@@ -261,6 +261,59 @@ pub enum OpcuaRequest {
         method_id: String,
         arguments: Vec<String>,
     },
+    /// A node's addresses (its id by namespace URI, its browse path from the Objects folder), for
+    /// the copy actions: answered with [`OpcuaEvent::Addresses`].
+    Addresses { node_id: String },
+}
+
+/// A node's addresses in every form: see `docs/opcua-inventory.md`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpcuaNodeAddresses {
+    /// `ns=2;s=Plant.Temp`, as the server numbers it now.
+    pub node_id: String,
+    /// `nsu=urn:voltrus:plant;s=Plant.Temp`.
+    pub node_id_nsu: String,
+    /// `/2:Plant/2:Temp`; empty when the node is not under the Objects folder.
+    pub browse_path: String,
+    /// `/{urn:voltrus:plant}Plant/{urn:voltrus:plant}Temp`.
+    pub browse_path_nsu: String,
+}
+
+/// What an address-space inventory export covers and where it goes: see
+/// [`crate::Command::OpcuaInventory`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpcuaInventorySpec {
+    /// The server, as a client connection signs in to it (its nodes are not used).
+    pub client: OpcuaClientSpec,
+    /// Where to start: empty for the Objects folder, or a node id, `nsu=` id or browse path.
+    #[serde(default)]
+    pub root: String,
+    pub max_depth: u32,
+    pub max_nodes: u32,
+    /// The file to write; `.json` writes JSON, anything else CSV.
+    pub path: String,
+}
+
+/// How an inventory export goes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "inventory", rename_all = "snake_case")]
+pub enum OpcuaInventoryEvent {
+    /// Nodes found so far, the level being browsed and nodes waiting to be browsed.
+    Progress { nodes: u32, depth: u32, queued: u32 },
+    /// The export ended: the file written (its path, nodes, whether a limit cut it short), or why
+    /// not. Stopped by the app ([`crate::Command::Close`] under the export's id): `cancelled`,
+    /// and no file is written.
+    Done {
+        result: Result<OpcuaInventoryWritten, String>,
+        cancelled: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpcuaInventoryWritten {
+    pub path: String,
+    pub nodes: u32,
+    pub truncated: bool,
 }
 
 /// What a node is (its NodeClass).
@@ -380,6 +433,10 @@ pub enum OpcuaEvent {
     Called {
         method_id: String,
         result: Result<Vec<String>, String>,
+    },
+    Addresses {
+        node_id: String,
+        result: Result<OpcuaNodeAddresses, String>,
     },
 }
 

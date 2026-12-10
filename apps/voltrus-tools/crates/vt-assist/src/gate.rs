@@ -203,6 +203,9 @@ pub fn effect_of(command: &Command, simulator: &dyn Fn(SessionId) -> bool) -> Ef
             },
         ),
         Command::SerialLog { .. } => Effect::File,
+        // Signs in to the server (a connection there) and writes the inventory to a file: the
+        // file is the stricter of the two.
+        Command::OpcuaInventory { .. } => Effect::File,
         Command::ReadS7Plc { session } => on(session, Effect::Read),
         Command::Nats { session, request } => on(
             session,
@@ -263,7 +266,8 @@ pub fn effect_of(command: &Command, simulator: &dyn Fn(SessionId) -> bool) -> Ef
             OpcuaRequest::Browse { .. }
             | OpcuaRequest::Attributes { .. }
             | OpcuaRequest::Monitor { .. }
-            | OpcuaRequest::Method { .. } => on(session, Effect::Read),
+            | OpcuaRequest::Method { .. }
+            | OpcuaRequest::Addresses { .. } => on(session, Effect::Read),
             OpcuaRequest::Write { .. } | OpcuaRequest::Call { .. } => {
                 on(session, Effect::DeviceWrite)
             }
@@ -398,6 +402,7 @@ pub fn session_of(command: &Command) -> Option<SessionId> {
         | Command::Cfx { session, .. }
         | Command::ListCanAdapters { session }
         | Command::ScanNetwork { session, .. }
+        | Command::OpcuaInventory { session, .. }
         | Command::Historian { session, .. } => Some(*session),
     }
 }

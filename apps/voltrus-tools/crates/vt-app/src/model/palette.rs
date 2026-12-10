@@ -117,6 +117,10 @@ pub enum Command {
     Export(super::report::Source, super::report::Format),
     /// The network scan sheet.
     ScanNetwork,
+    /// Export the focused OPC UA client's address-space inventory.
+    ExportOpcuaInventory(ConnectionId),
+    /// Open an OPC UA inventory file in the offline viewer.
+    OpenOpcuaInventory,
 }
 
 /// What a command needs from the licence, for its Pro badge.
@@ -328,6 +332,10 @@ pub fn keywords(command: &Command) -> &'static str {
             "try demo tour sample simulator start getting started point list csv register page"
         }
         Command::Export(..) => "export save report csv html pdf print capture diagnostic",
+        Command::ExportOpcuaInventory(_) | Command::OpenOpcuaInventory => {
+            "opc ua opcua inventory address space nodes export csv json browse path nsu namespace \
+             offline tag list"
+        }
         Command::DemoFault(_) | Command::RestoreGateway => {
             "demo scripted fault gateway mqtt stale quiet stop restore resume off on"
         }
@@ -370,8 +378,17 @@ pub fn section(command: &Command) -> Section {
     use Command::*;
     match command {
         Open(_) | Toggle(_) | Edit(_) => Section::Connections,
-        Dnp3(..) | SerialMacro(..) | ReadS7Plc(_) | NatsRequest | NatsJetStream | Watch(..)
-        | Export(..) | DemoFault(_) | RestoreGateway => Section::Actions,
+        Dnp3(..)
+        | SerialMacro(..)
+        | ReadS7Plc(_)
+        | NatsRequest
+        | NatsJetStream
+        | Watch(..)
+        | Export(..)
+        | DemoFault(_)
+        | RestoreGateway
+        | ExportOpcuaInventory(_)
+        | OpenOpcuaInventory => Section::Actions,
         SplitRight | SplitDown | ClosePane | ToggleSidebar | ToggleInspector | ToggleWatchList
         | View(_) | ChooseTheme | About | ReportProblem | ShowPro | Quit | Settings | NewTab
         | OpenForum => Section::View,
@@ -743,6 +760,27 @@ fn commands(model: &AppModel) -> Vec<Entry> {
         detail: format!("Open a connection or start one · {}", vt_ui::shortcut("⌘T")).into(),
         icon: Icon::Plus,
         command: Command::NewTab,
+    });
+    if let Some(connection) = model.focused_connection().filter(|&connection| {
+        model
+            .workspace
+            .connection(connection)
+            .is_some_and(|saved| matches!(saved.spec, vt_protocol::SessionSpec::OpcuaClient(_)))
+    }) {
+        entries.push(Entry {
+            title: "Export OPC UA inventory…".into(),
+            detail:
+                "Every node of this server to CSV or JSON: ns= and nsu= ids, browse paths, types"
+                    .into(),
+            icon: Icon::Download,
+            command: Command::ExportOpcuaInventory(connection),
+        });
+    }
+    entries.push(Entry {
+        title: "Open OPC UA inventory…".into(),
+        detail: "Browse an exported inventory file offline, with no server".into(),
+        icon: Icon::File,
+        command: Command::OpenOpcuaInventory,
     });
     entries.push(Entry {
         title: "Scan the network…".into(),

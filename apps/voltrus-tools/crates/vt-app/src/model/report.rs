@@ -272,7 +272,7 @@ impl AppModel {
 }
 
 /// Where the save panel starts: Documents, else home.
-fn export_directory() -> PathBuf {
+pub(super) fn export_directory() -> PathBuf {
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from);

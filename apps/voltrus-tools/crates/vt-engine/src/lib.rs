@@ -35,6 +35,8 @@ pub use enip::cip_service_name;
 pub use serial::in_app as in_app_serial;
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -267,6 +269,8 @@ async fn run(commands: async_channel::Receiver<Command>, events: async_channel::
     let mut closing: Vec<Closing> = Vec::new();
     // Network scans, by the id the app gave each: Close under it stops one.
     let mut scans: HashMap<SessionId, JoinHandle<()>> = HashMap::new();
+    // OPC UA inventory exports, likewise: the task and its cancel flag.
+    let mut inventories: HashMap<SessionId, (JoinHandle<()>, Arc<AtomicBool>)> = HashMap::new();
     while let Ok(command) = commands.recv().await {
         match command {
             Command::Open { session, spec } => {
@@ -336,6 +340,41 @@ async fn run(commands: async_channel::Receiver<Command>, events: async_channel::
                         })
                         .await;
                 }
+            }
+            Command::Close { session } if inventories.contains_key(&session) => {
+                if let Some((task, cancel)) = inventories.remove(&session)
+                    && !task.is_finished()
+                {
+                    cancel.store(true, Ordering::Relaxed);
+                    task.abort();
+                    let _ = events
+                        .send(Event {
+                            session,
+                            kind: EventKind::OpcuaInventory(
+                                vt_protocol::OpcuaInventoryEvent::Done {
+                                    result: Err("Cancelled".into()),
+                                    cancelled: true,
+                                },
+                            ),
+                        })
+                        .await;
+                }
+            }
+            Command::OpcuaInventory { session, spec } => {
+                inventories.retain(|_, (task, _)| !task.is_finished());
+                if let Some((previous, cancel)) = inventories.remove(&session) {
+                    cancel.store(true, Ordering::Relaxed);
+                    previous.abort();
+                }
+                let out = Emitter::new(session, events.clone());
+                let cancel = Arc::new(AtomicBool::new(false));
+                inventories.insert(
+                    session,
+                    (
+                        tokio::spawn(opcua::inventory::run(spec, cancel.clone(), out)),
+                        cancel,
+                    ),
+                );
             }
             Command::ScanNetwork { session, spec } => {
                 scans.retain(|_, scan| !scan.is_finished());

@@ -659,3 +659,135 @@ fn two_demos_at_once_on_a_busy_computer_turn_every_row_good() {
         "each demo reads its own simulators: {endpoints:?}"
     );
 }
+
+/// The engine's OPC UA plant simulator on a free loopback port.
+fn opcua_simulator() -> (
+    vt_engine::EngineHandle,
+    async_channel::Receiver<vt_protocol::Event>,
+    u16,
+) {
+    use std::time::{Duration, Instant};
+    use vt_protocol::{EventKind, OpcuaServerSpec, SessionId, SessionState};
+    let (engine, events) = vt_engine::start().expect("engine");
+    let port = common::free_port();
+    let session = SessionId(1);
+    engine.send(vt_protocol::Command::Open {
+        session,
+        spec: SessionSpec::OpcuaServer(OpcuaServerSpec {
+            port,
+            ..OpcuaServerSpec::default()
+        }),
+    });
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while Instant::now() < deadline {
+        match events.try_recv() {
+            Ok(event) if event.session == session => match event.kind {
+                EventKind::State(SessionState::Listening { .. }) => return (engine, events, port),
+                EventKind::State(SessionState::Closed { error }) => {
+                    panic!("simulator stopped: {error:?}")
+                }
+                _ => {}
+            },
+            Ok(_) => {}
+            Err(_) => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
+    panic!("the OPC UA simulator didn't start");
+}
+
+/// `voltrus opcua inventory` is free in every licence (a sold build with no licence included):
+/// it writes CSV or JSON, says when a limit cut it short, and explains a bad root.
+#[test]
+fn opcua_inventory_writes_csv_and_json_in_any_licence() {
+    let (_engine, _events, port) = opcua_simulator();
+    let home = tempfile::tempdir().unwrap();
+    let endpoint = format!("opc.tcp://127.0.0.1:{port}");
+    let csv = home.path().join("plant.csv");
+    let output = common::voltrus(
+        home.path(),
+        &[
+            "opcua",
+            "inventory",
+            &endpoint,
+            "-o",
+            csv.to_str().unwrap(),
+            "-q",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("as CSV"), "{}", stdout(&output));
+    let text = fs::read_to_string(&csv).unwrap();
+    assert!(text.starts_with("node_id,node_id_nsu,browse_path,browse_path_nsu,"));
+    let temperature = text
+        .lines()
+        .find(|line| line.starts_with("ns=2;s=Plant.Reactor.Temperature,"))
+        .unwrap_or_else(|| panic!("no reactor temperature in\n{text}"));
+    assert!(
+        temperature.contains("nsu=urn:voltrus:plant;s=Plant.Reactor.Temperature"),
+        "{temperature}"
+    );
+    assert!(temperature.contains(",Variable,Double,"), "{temperature}");
+
+    // --format json overrides the extension; --max-nodes cuts it short and says so.
+    let json = home.path().join("plant.data");
+    let output = common::voltrus(
+        home.path(),
+        &[
+            "opcua",
+            "inventory",
+            &endpoint,
+            "--output",
+            json.to_str().unwrap(),
+            "--format",
+            "json",
+            "--max-nodes",
+            "5",
+            "-q",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains("--max-nodes 5"),
+        "{}",
+        stdout(&output)
+    );
+    let document: Value = serde_json::from_str(&fs::read_to_string(&json).unwrap()).unwrap();
+    assert_eq!(document["nodes"].as_array().unwrap().len(), 5);
+    assert_eq!(document["truncated"], true);
+    assert_eq!(document["namespaces"][2], "urn:voltrus:plant");
+    assert_eq!(document["endpoint"], endpoint);
+
+    // A root the server doesn't have: exit code 1 and why; no file.
+    let none = home.path().join("none.csv");
+    let output = common::voltrus(
+        home.path(),
+        &[
+            "opcua",
+            "inventory",
+            &endpoint,
+            "-o",
+            none.to_str().unwrap(),
+            "--root",
+            "nsu=urn:nope;s=X",
+            "-q",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(stderr(&output).contains("urn:nope"), "{}", stderr(&output));
+    assert!(!none.exists());
+
+    // Table or ndjson are not file formats.
+    let output = common::voltrus(
+        home.path(),
+        &[
+            "opcua",
+            "inventory",
+            &endpoint,
+            "-o",
+            "x.csv",
+            "--format",
+            "ndjson",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+}

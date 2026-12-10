@@ -12,6 +12,13 @@
 //! `voltrus demo` ([`Use::Demo`]) is free in every licence, as the app's
 //! "Try demo" is: it runs the demo's simulators on 127.0.0.1 and reads only
 //! them, so it shows Community what Tools does without touching a device.
+//!
+//! `voltrus opcua inventory` ([`Use::Inventory`]) is free in every licence
+//! too. It only browses and reads an OPC UA server, which Community's OPC UA
+//! client does in the app, and it is made for a PC inside a plant network
+//! that runs the portable zip or AppImage with nothing installed and often no
+//! internet: such a PC can't start the trial or sign in to Pro, so a Pro gate
+//! would stop the very job the command exists for.
 
 use vt_protocol::Protocol;
 use vt_store::{Feature, Licence};
@@ -36,6 +43,8 @@ pub enum Use {
     Mcp,
     /// Run the demo: its own simulators on loopback, and clients of them.
     Demo,
+    /// Export an OPC UA server's address-space inventory (browse and read only).
+    Inventory,
 }
 
 /// Why a command was refused, for the person at the terminal.
@@ -44,7 +53,7 @@ pub fn check(licence: Licence, wanted: Use) -> Result<(), String> {
 }
 
 pub fn check_with(licence: Licence, wanted: Use, taste: bool) -> Result<(), String> {
-    if wanted == Use::Demo || licence.allows(Feature::Cli) {
+    if matches!(wanted, Use::Demo | Use::Inventory) || licence.allows(Feature::Cli) {
         return Ok(());
     }
     if taste {
@@ -131,6 +140,19 @@ mod tests {
         for licence in [Licence::NotStarted, Licence::Expired, Licence::Unrestricted] {
             assert!(check_with(licence, Use::Demo, false).is_ok(), "{licence:?}");
         }
+    }
+
+    #[test]
+    fn the_opcua_inventory_is_free_everywhere() {
+        // A plant PC with the portable zip and no internet has never started the trial.
+        for licence in [Licence::NotStarted, Licence::Expired, Licence::Unrestricted] {
+            assert!(
+                check_with(licence, Use::Inventory, false).is_ok(),
+                "{licence:?}"
+            );
+        }
+        // Reading or browsing the same server is still Pro.
+        assert!(check_with(Licence::NotStarted, Use::Read(Protocol::Opcua), false).is_err());
     }
 
     #[test]
