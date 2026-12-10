@@ -1656,6 +1656,7 @@ impl AppModel {
             Command::ChooseTheme => self.open_palette(Mode::Themes, window, cx),
             Command::About => self.open_licence_sheet(licence::Sheet::About, cx),
             Command::ShowPro => self.open_licence_sheet(licence::Sheet::Unlock, cx),
+            Command::EnterLicenceKey => self.enter_licence_key(cx),
             Command::Quit => cx.quit(),
             Command::Settings => self.open_licence_sheet(licence::Sheet::Settings, cx),
             Command::NewTab => self.new_tab(window, cx),

@@ -277,15 +277,28 @@ fn bind_error(bind: IpAddr, port: u16, error: &std::io::Error) -> String {
         ErrorKind::AddrInUse => format!(
             "TCP port {port} is in use by another program. Stop it, or give the simulator another port"
         ),
-        ErrorKind::PermissionDenied => format!(
-            "{} does not let the app listen on TCP port {port}. Use a port above 1023, e.g. 1102",
-            vt_protocol::THIS_COMPUTER_TITLE
-        ),
+        ErrorKind::PermissionDenied => permission_denied(port, cfg!(target_os = "linux")),
         ErrorKind::AddrNotAvailable => format!("{bind} is not an address of this computer"),
         _ => format!(
             "Cannot listen on {}: {error}",
             std::net::SocketAddr::new(bind, port)
         ),
+    }
+}
+
+/// Why the system refused the port, and the port to use instead.
+fn permission_denied(port: u16, linux: bool) -> String {
+    let instead = vt_protocol::S7_UNPRIVILEGED_PORT;
+    if linux && port < 1024 {
+        format!(
+            "Port {port} needs administrator rights on Linux (every port below 1024 does). Give \
+             the simulator port {instead} and point the S7 client at {instead}"
+        )
+    } else {
+        format!(
+            "{} does not let the app listen on TCP port {port}. Use a port above 1023, e.g. {instead}",
+            vt_protocol::THIS_COMPUTER_TITLE
+        )
     }
 }
 
@@ -313,7 +326,27 @@ mod tests {
         let busy = std::io::Error::from(ErrorKind::AddrInUse);
         assert!(bind_error(any, 102, &busy).contains("in use"));
         let denied = std::io::Error::from(ErrorKind::PermissionDenied);
-        assert!(bind_error(any, 102, &denied).contains("above 1023"));
+        let said = bind_error(any, 102, &denied);
+        if cfg!(target_os = "linux") {
+            assert!(
+                said.contains("administrator rights on Linux") && said.contains("10102"),
+                "{said}"
+            );
+        } else {
+            assert!(
+                said.contains("above 1023") && said.contains("10102"),
+                "{said}"
+            );
+        }
+        // Both wordings, whatever this computer runs.
+        assert_eq!(
+            permission_denied(102, true),
+            "Port 102 needs administrator rights on Linux (every port below 1024 does). Give the \
+             simulator port 10102 and point the S7 client at 10102"
+        );
+        assert!(permission_denied(102, false).contains("e.g. 10102"));
+        // A port above 1023 refused on Linux is not about root.
+        assert!(permission_denied(2000, true).contains("above 1023"));
         let elsewhere = std::io::Error::from(ErrorKind::AddrNotAvailable);
         assert!(bind_error(IpAddr::from([10, 9, 9, 9]), 102, &elsewhere).contains("10.9.9.9"));
     }

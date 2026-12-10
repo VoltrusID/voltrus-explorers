@@ -993,6 +993,14 @@ impl AppModel {
         }
     }
 
+    /// Licence-key builds: the Pro sheet with the key field open; the root view focuses the
+    /// field ([`AppModel::sync_licence_sheet`]), so the key is typed and Enter activates it.
+    pub fn enter_licence_key(&mut self, cx: &mut Context<Self>) {
+        self.overlay = super::Overlay::None;
+        self.licensing.show_key = true;
+        self.open_licence_sheet(Sheet::Unlock, cx);
+    }
+
     /// Licence-key builds: show or hide the legacy licence key field.
     pub fn toggle_key_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let licensing = &mut self.licensing;

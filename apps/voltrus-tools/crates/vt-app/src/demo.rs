@@ -44,6 +44,7 @@ pub enum Scenario {
     OpcuaMethod,
     OpcuaInventoryExport,
     SimEditorS7,
+    EnterLicenceKey,
     SimEditorDnp3,
     SimEditorMtconnect,
     SimEditorFocas,
@@ -243,6 +244,7 @@ impl Scenario {
         "opcua-method",
         "opcua-inventory-export",
         "sim-editor-s7",
+        "enter-licence-key",
         "sim-editor-dnp3",
         "sim-editor-mtconnect",
         "sim-editor-fanuc",
@@ -382,6 +384,7 @@ impl Scenario {
             "opcua-method" => Self::OpcuaMethod,
             "opcua-inventory-export" => Self::OpcuaInventoryExport,
             "sim-editor-s7" => Self::SimEditorS7,
+            "enter-licence-key" => Self::EnterLicenceKey,
             "sim-editor-dnp3" => Self::SimEditorDnp3,
             "sim-editor-mtconnect" => Self::SimEditorMtconnect,
             "sim-editor-fanuc" => Self::SimEditorFocas,
@@ -528,6 +531,10 @@ pub fn apply(
         Scenario::Editor => model.open_editor(EditorKind::Master, None, window, cx),
         // A new simulator's dialog, for its address fields.
         Scenario::SimEditorS7 => model.open_editor(EditorKind::S7Server, None, window, cx),
+        // "Enter licence key…" from the command palette, as the keyboard runs it.
+        Scenario::EnterLicenceKey => {
+            model.run(crate::model::palette::Command::EnterLicenceKey, window, cx);
+        }
         Scenario::SimEditorDnp3 => model.open_editor(EditorKind::Dnp3Outstation, None, window, cx),
         Scenario::SimEditorMtconnect => {
             model.open_editor(EditorKind::MtconnectAgent, None, window, cx);
@@ -2533,11 +2540,7 @@ fn network_scan(model: &mut AppModel, window: &mut Window, cx: &mut Context<AppM
     use vt_protocol::{MqttBrokerSpec, OpcuaServerSpec, S7ServerSpec, SessionSpec};
 
     // S7's own port needs privileges on Linux; macOS and Windows give it.
-    let s7_port = if cfg!(target_os = "linux") {
-        1102
-    } else {
-        vt_protocol::S7_PORT
-    };
+    let s7_port = vt_protocol::S7_SIM_PORT;
     let simulators = [
         (
             "Line 3 PLC",

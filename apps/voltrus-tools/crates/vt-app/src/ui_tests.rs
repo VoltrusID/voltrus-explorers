@@ -2773,3 +2773,32 @@ fn an_inventory_file_opens_offline_and_copies_addresses(cx: &mut TestAppContext)
     assert!(!opened);
     assert!(model.read_with(cx, |model, _| model.inventory.offline.is_none()));
 }
+
+/// "Enter licence key…" from the command palette opens the Pro sheet with the key field showing;
+/// in licence-key builds the field takes the keyboard, so the key is typed without a click.
+#[gpui::test]
+fn enter_licence_key_opens_the_key_field_from_the_keyboard(cx: &mut TestAppContext) {
+    use crate::model::palette::Command;
+
+    let (model, cx) = open(cx);
+    dismiss(&model, cx);
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| {
+            model.run(Command::EnterLicenceKey, window, cx)
+        });
+    });
+    cx.run_until_parked();
+    let (sheet, shown) = model.read_with(cx, |model, _| {
+        (model.licensing.sheet, model.licensing.show_key)
+    });
+    assert_eq!(sheet, Some(Sheet::Unlock));
+    assert!(shown);
+    let paid = model.read_with(cx, |model, _| model.licensing.licence.paid());
+    if model.read_with(cx, |model, _| model.licensing.uses_keys()) && !paid {
+        let focused = cx.update(|window, cx| {
+            let input = model.read(cx).licensing.key_input.clone();
+            gpui::Focusable::focus_handle(input.read(cx), cx).is_focused(window)
+        });
+        assert!(focused, "the key field has the keyboard");
+    }
+}

@@ -121,6 +121,8 @@ pub enum Command {
     ExportOpcuaInventory(ConnectionId),
     /// Open an OPC UA inventory file in the offline viewer.
     OpenOpcuaInventory,
+    /// Licence-key builds: the Pro sheet with the licence key field open and focused.
+    EnterLicenceKey,
 }
 
 /// What a command needs from the licence, for its Pro badge.
@@ -332,6 +334,7 @@ pub fn keywords(command: &Command) -> &'static str {
             "try demo tour sample simulator start getting started point list csv register page"
         }
         Command::Export(..) => "export save report csv html pdf print capture diagnostic",
+        Command::EnterLicenceKey => "licence license key activate serial unlock pro register code",
         Command::ExportOpcuaInventory(_) | Command::OpenOpcuaInventory => {
             "opc ua opcua inventory address space nodes export csv json browse path nsu namespace \
              offline tag list"
@@ -390,8 +393,8 @@ pub fn section(command: &Command) -> Section {
         | ExportOpcuaInventory(_)
         | OpenOpcuaInventory => Section::Actions,
         SplitRight | SplitDown | ClosePane | ToggleSidebar | ToggleInspector | ToggleWatchList
-        | View(_) | ChooseTheme | About | ReportProblem | ShowPro | Quit | Settings | NewTab
-        | OpenForum => Section::View,
+        | View(_) | ChooseTheme | About | ReportProblem | ShowPro | EnterLicenceKey | Quit
+        | Settings | NewTab | OpenForum => Section::View,
         Theme(_) => Section::Themes,
         NewMaster | NewSlave | QuickStart | NewMqttClient | NewMqttBroker | MqttDemo
         | NewBacnetClient | NewBacnetDevice | BacnetDemo | NewOpcuaClient | NewOpcuaServer
@@ -776,6 +779,10 @@ fn commands(model: &AppModel) -> Vec<Entry> {
             command: Command::ExportOpcuaInventory(connection),
         });
     }
+    entries.extend(licence_key_entry(
+        model.licensing.uses_keys(),
+        model.licensing.licence.paid(),
+    ));
     entries.push(Entry {
         title: "Open OPC UA inventory…".into(),
         detail: "Browse an exported inventory file offline, with no server".into(),
@@ -879,9 +886,29 @@ fn app_menu_entries() -> Vec<Entry> {
     entries
 }
 
+/// "Enter licence key…": in builds that take licence keys, until this copy is paid for.
+fn licence_key_entry(uses_keys: bool, paid: bool) -> Option<Entry> {
+    (uses_keys && !paid).then(|| Entry {
+        title: "Enter licence key…".into(),
+        detail: "Type or paste a Voltrus Tools licence key to activate Pro".into(),
+        icon: Icon::Lock,
+        command: Command::EnterLicenceKey,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_licence_key_command_is_there_until_the_copy_is_paid_for() {
+        let entry = licence_key_entry(true, false).expect("a key build, not paid");
+        assert_eq!(entry.command, Command::EnterLicenceKey);
+        assert_eq!(entry.title.as_ref(), "Enter licence key…");
+        assert!(keywords(&Command::EnterLicenceKey).contains("license"));
+        assert!(licence_key_entry(true, true).is_none());
+        assert!(licence_key_entry(false, false).is_none());
+    }
 
     #[test]
     fn the_app_menu_is_in_the_palette_where_there_is_no_menu_bar() {

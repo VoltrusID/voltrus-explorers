@@ -318,7 +318,11 @@ pub fn server(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                         .pb(SPACE_3)
                         .text_size(FONT_SMALL)
                         .text_color(theme.fg_dim)
-                        .child("0.0.0.0 opens it to the network. S7 clients expect port 102."),
+                        .child(if cfg!(target_os = "linux") {
+                            "0.0.0.0 opens it to the network. Port 102 needs root on Linux: use 10102."
+                        } else {
+                            "0.0.0.0 opens it to the network. S7 clients expect port 102."
+                        }),
                 ),
         )
         .child(group("CPU", cx).children(cards))
