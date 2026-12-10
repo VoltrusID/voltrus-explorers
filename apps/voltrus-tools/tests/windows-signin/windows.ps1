@@ -62,6 +62,30 @@ public static class VtWin {
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, IntPtr pid);
     [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint from, uint to, bool attach);
+    [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr wparam, IntPtr lparam);
+    [StructLayout(LayoutKind.Sequential)] public struct Pt { public int X, Y; }
+    [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr hwnd, ref Pt point);
+
+    // A left click at a screen point, as the window's own mouse messages.
+    public static void PostClick(IntPtr hwnd, int x, int y) {
+        var p = new Pt { X = x, Y = y };
+        ScreenToClient(hwnd, ref p);
+        IntPtr l = (IntPtr)(((p.Y & 0xFFFF) << 16) | (p.X & 0xFFFF));
+        PostMessageW(hwnd, 0x0200, IntPtr.Zero, l);
+        System.Threading.Thread.Sleep(60);
+        PostMessageW(hwnd, 0x0201, (IntPtr)1, l);
+        System.Threading.Thread.Sleep(60);
+        PostMessageW(hwnd, 0x0202, IntPtr.Zero, l);
+    }
+    // A key without modifiers (Enter, Escape) as WM_KEYDOWN / WM_KEYUP.
+    public static void PostKey(IntPtr hwnd, int vk, int scan) {
+        PostMessageW(hwnd, 0x0100, (IntPtr)vk, (IntPtr)(1 | (scan << 16)));
+        System.Threading.Thread.Sleep(40);
+        PostMessageW(hwnd, 0x0101, (IntPtr)vk, (IntPtr)unchecked((int)(1 | (scan << 16) | 0xC0000000)));
+    }
+    public static void PostText(IntPtr hwnd, string text) {
+        foreach (char c in text) { PostMessageW(hwnd, 0x0102, (IntPtr)c, (IntPtr)1); System.Threading.Thread.Sleep(30); }
+    }
 
     // Brings `hwnd` to the front by sharing input with the thread that has the foreground.
     public static bool Front(IntPtr hwnd) {
@@ -191,38 +215,81 @@ function Focus([IntPtr]$hwnd) {
   for ($i = 0; $i -lt 4; $i++) {
     # A key press first lets this process move another window to the front.
     [VtWin]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero); [VtWin]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
-    if ([VtWin]::Front($hwnd)) { return }
+    if ([VtWin]::Front($hwnd)) { return $true }
     Start-Sleep -Milliseconds 300
-    if ([VtWin]::GetForegroundWindow() -eq $hwnd) { return }
+    if ([VtWin]::GetForegroundWindow() -eq $hwnd) { return $true }
   }
-  # Last resort: a click on the empty title-bar strip right of the tab strip's "+".
+  # A click on the empty title-bar strip right of the tab strip's "+".
   $rect = New-Object VtWin+Rect
   [void][VtWin]::GetWindowRect($hwnd, [ref]$rect)
   [void][VtWin]::SetCursorPos([int](($rect.Left + $rect.Right) / 2), $rect.Top + 18)
   [VtWin]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero); [VtWin]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
   Start-Sleep -Milliseconds 400
-  if ([VtWin]::GetForegroundWindow() -ne $hwnd) { Note 'could not bring the window to the front' }
+  return ([VtWin]::GetForegroundWindow() -eq $hwnd)
 }
 
-function Keys([IntPtr]$hwnd, [string]$keys) {
-  Focus $hwnd
-  [System.Windows.Forms.SendKeys]::SendWait($keys)
+# Real input (SendInput) needs the window in the foreground. Where the runner's desktop never gives it that
+# (seen on windows-11-arm), input goes to the window as its own messages instead: clicks, Enter, Escape and typed
+# characters, all gpui reads from the message; Ctrl shortcuts are replaced by clicks and palette entries.
+$script:post = $false
+function Use-Post([IntPtr]$hwnd) {
+  if (-not $script:post -and -not (Focus $hwnd)) {
+    $script:post = $true
+    Note "the window can't take the foreground on this runner (foreground: $([VtWin]::GetForegroundWindow())): input goes in as window messages"
+  }
+  return $script:post
+}
+
+function Key([IntPtr]$hwnd, [ValidateSet('esc', 'enter')][string]$name) {
+  if (Use-Post $hwnd) {
+    if ($name -eq 'esc') { [VtWin]::PostKey($hwnd, 0x1B, 0x01) } else { [VtWin]::PostKey($hwnd, 0x0D, 0x1C) }
+  } else {
+    [System.Windows.Forms.SendKeys]::SendWait($(if ($name -eq 'esc') { '{ESC}' } else { '{ENTER}' }))
+  }
   Start-Sleep -Milliseconds 400
 }
 
-# The palette: Ctrl+K, the entry's title, Enter.
+function Type-Text([IntPtr]$hwnd, [string]$text) {
+  if (Use-Post $hwnd) { [VtWin]::PostText($hwnd, $text) }
+  else { [System.Windows.Forms.SendKeys]::SendWait(($text -replace '([+^%~(){}\[\]])', '{$1}')) }
+  Start-Sleep -Milliseconds 400
+}
+
+function Click([IntPtr]$hwnd, $point) {
+  if (Use-Post $hwnd) {
+    [VtWin]::PostClick($hwnd, $point.X, $point.Y)
+    Start-Sleep -Milliseconds 500
+    return
+  }
+  [void][VtWin]::SetCursorPos($point.X, $point.Y)
+  Start-Sleep -Milliseconds 250
+  [VtWin]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 80
+  [VtWin]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 500
+  # Out of the way, so no tooltip covers the next screenshot.
+  [void][VtWin]::SetCursorPos(5, 1075)
+}
+
+# The palette: Ctrl+K (or a click on the sidebar's "Search and commands"), the entry's title, Enter.
 function Palette([IntPtr]$hwnd, [string]$title) {
-  Keys $hwnd '{ESC}'
-  Keys $hwnd '^k'
+  Key $hwnd 'esc'
+  if (Use-Post $hwnd) {
+    $lines = Read-Window $hwnd 'palette-open' -NoKeep
+    $box = Find-Label $lines 'Search and commands' -Loose
+    if (-not $box) { throw 'no "Search and commands" box to open the palette with' }
+    Click $hwnd $box
+  } else {
+    [System.Windows.Forms.SendKeys]::SendWait('^k')
+  }
+  Start-Sleep -Milliseconds 800
+  Type-Text $hwnd $title
   Start-Sleep -Milliseconds 600
-  $escaped = $title -replace '([+^%~(){}\[\]])', '{$1}'
-  Keys $hwnd $escaped
-  Start-Sleep -Milliseconds 600
-  Keys $hwnd '{ENTER}'
+  Key $hwnd 'enter'
   Start-Sleep -Seconds 2
 }
 
-function Shot([IntPtr]$hwnd, [string]$name) {
+function Shot([IntPtr]$hwnd, [string]$name, [switch]$NoKeep) {
   $rect = New-Object VtWin+Rect
   [void][VtWin]::GetWindowRect($hwnd, [ref]$rect)
   $w = [Math]::Max(1, $rect.Right - $rect.Left); $h = [Math]::Max(1, $rect.Bottom - $rect.Top)
@@ -232,7 +299,7 @@ function Shot([IntPtr]$hwnd, [string]$name) {
   # PW_RENDERFULLCONTENT: includes the DirectComposition content gpui draws.
   [void][VtWin]::PrintWindow($hwnd, $hdc, 2)
   $g.ReleaseHdc($hdc); $g.Dispose()
-  $path = Join-Path $Evidence "$name-$Arch.png"
+  $path = Join-Path $(if ($NoKeep) { $Work } else { $Evidence }) "$name-$Arch.png"
   $bitmap.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
   $bitmap.Dispose()
   Note "screenshot $name-$Arch.png (${w}x$h)"
@@ -241,8 +308,8 @@ function Shot([IntPtr]$hwnd, [string]$name) {
 
 $script:ocrMissing = $false
 # The window's text, read by Windows OCR from a 2x copy of a screenshot: lines with word boxes in screen pixels.
-function Read-Window([IntPtr]$hwnd, [string]$name) {
-  $shot = Shot $hwnd $name
+function Read-Window([IntPtr]$hwnd, [string]$name, [switch]$NoKeep) {
+  $shot = Shot $hwnd $name -NoKeep:$NoKeep
   if ($script:ocrMissing) { return @() }
   $src = [System.Drawing.Image]::FromFile($shot.Path)
   $big = New-Object System.Drawing.Bitmap ($src.Width * 2), ($src.Height * 2)
@@ -268,7 +335,7 @@ function Read-Window([IntPtr]$hwnd, [string]$name) {
 function Has-Text($lines, [string]$pattern) { [bool](@($lines | Where-Object { $_.text -match $pattern }).Count) }
 
 # The screen centre of the words `label` (exact, case-sensitive) standing alone: a button's label.
-function Find-Label($lines, [string]$label) {
+function Find-Label($lines, [string]$label, [switch]$Loose) {
   $want = $label -split ' '
   foreach ($l in $lines) {
     $ws = @($l.words)
@@ -280,24 +347,12 @@ function Find-Label($lines, [string]$label) {
       $before = if ($i -gt 0) { $ws[$i - 1] } else { $null }
       $after = if ($i + $want.Count -lt $ws.Count) { $ws[$i + $want.Count] } else { $null }
       # Part of a sentence ("… sign in here"): a neighbour word close by.
-      if ($before -and ($first.x - ($before.x + $before.w)) -lt 18) { continue }
-      if ($after -and ($after.x - ($last.x + $last.w)) -lt 18) { continue }
+      if (-not $Loose -and $before -and ($first.x - ($before.x + $before.w)) -lt 18) { continue }
+      if (-not $Loose -and $after -and ($after.x - ($last.x + $last.w)) -lt 18) { continue }
       return [pscustomobject]@{ X = [int](($first.x + $last.x + $last.w) / 2); Y = [int]($first.y + $first.h / 2) }
     }
   }
   return $null
-}
-
-function Click([IntPtr]$hwnd, $point) {
-  Focus $hwnd
-  [void][VtWin]::SetCursorPos($point.X, $point.Y)
-  Start-Sleep -Milliseconds 250
-  [VtWin]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
-  Start-Sleep -Milliseconds 80
-  [VtWin]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
-  Start-Sleep -Milliseconds 500
-  # Out of the way, so no tooltip covers the next screenshot.
-  [void][VtWin]::SetCursorPos(5, 1075)
 }
 
 function Open-ProSheet([IntPtr]$hwnd, [string]$name) {
@@ -313,11 +368,11 @@ function Wait-For([scriptblock]$cond, [int]$seconds, [string]$what) {
 
 function Stop-App([System.Diagnostics.Process]$p, [IntPtr]$hwnd) {
   if ($hwnd -ne [IntPtr]::Zero -and -not $p.HasExited) {
-    Keys $hwnd '{ESC}'
-    Keys $hwnd '^q'
+    if (Use-Post $hwnd) { Palette $hwnd 'Quit Voltrus Tools' }
+    else { Key $hwnd 'esc'; [System.Windows.Forms.SendKeys]::SendWait('^q') }
     for ($i = 0; $i -lt 20 -and -not $p.HasExited; $i++) { Start-Sleep -Seconds 1; $p.Refresh() }
   }
-  if (-not $p.HasExited) { Note "Ctrl+Q left pid $($p.Id) running: killing it"; Stop-Process -Id $p.Id -Force; Start-Sleep -Seconds 1 }
+  if (-not $p.HasExited) { Note "quitting left pid $($p.Id) running: killing it"; Stop-Process -Id $p.Id -Force; Start-Sleep -Seconds 1 }
 }
 
 # Catches the URL the app opens in "the browser": http(s) opens this stub instead of a browser, and any browser
@@ -439,7 +494,7 @@ try {
       if ($Email -and -not (Has-Text $lines ([regex]::Escape(($Email -split '@')[0] -replace '\+.*', '')))) {
         throw "the Pro sheet does not name $Email"
       }
-      Keys $script:hwnd '{ESC}'
+      Key $script:hwnd 'esc'
       $lines = Read-Window $script:hwnd '03-workspace-pro'
       if (Has-Text $lines 'Community') { throw 'the status bar still says Community' }
     }
@@ -500,7 +555,7 @@ try {
       $lines = Read-Window $script:hwnd '06-signed-out'
       if (Has-Text $lines 'Signed in as') { throw 'the Pro sheet still says Signed in' }
       if (-not (Find-Label $lines 'Sign in')) { throw 'no "Sign in" button after signing out' }
-      Keys $script:hwnd '{ESC}'
+      Key $script:hwnd 'esc'
       $lines = Read-Window $script:hwnd '06-community'
       if (-not (Has-Text $lines 'Community')) { throw 'the status bar does not say Community after signing out' }
     }
