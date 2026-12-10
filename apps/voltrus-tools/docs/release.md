@@ -224,7 +224,8 @@ from the provisioning profile:
 | `device.bluetooth` | the BLE inspector; `NSBluetoothAlwaysUsageDescription` is set by `build-mas.sh` |
 
 App Review's automated scan flagged `network.server` on 1.0.0 as "no matching functionality". Keep the explanation of
-the simulators' listeners (which demo, which port) at the top of the App Review Information notes.
+the simulators' listeners (which demo, which port) at the top of the App Review Information notes: the text is in
+[docs/app-review/network-server-notes.md](../../../docs/app-review/network-server-notes.md#voltrus-tools).
 
 App Review also rejects private API symbols found in the binary. gpui's `CGSSetWindowBackgroundBlurRadius` (macOS < 12 blur)
 is removed in the pinned fork commit; check a new gpui pin with

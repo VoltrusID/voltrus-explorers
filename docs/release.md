@@ -25,7 +25,9 @@ Voltrus Tools (the GPUI suite in `apps/voltrus-tools`) has its own Mac App Store
      -f appstore=true -f dmg=true -f ios=true -f upload=true -f github_release=true
    ```
 
-3. In App Store Connect, pick the uploaded build for the new version and submit it for review.
+3. In App Store Connect, pick the uploaded build for the new version, put the app's note from
+   [docs/app-review/network-server-notes.md](app-review/network-server-notes.md) at the top of App Review Information ›
+   Notes (Apple's automated check rejects `network.server` under 2.4.5 without it), and submit it for review.
 
 Build numbers (`CFBundleVersion`) are the Unix time of the build, the scheme the earlier App Store builds used, so they
 always increase.
@@ -103,8 +105,8 @@ The OPC UA client and the built-in server keep their certificates and keys under
 `server-<port>/`), set once at startup with `mt_opcua::pki::set_root`. In the App Store build the app data directory is
 inside the container, so the folder is writable and survives restarts (the old build used the temp directory, which
 the system clears). The built-in server needs `com.apple.security.network.server`; keep it and, if App Review's
-scanner asks, answer with the justification already in the review notes (the server binds a TCP listener only when
-the user starts server mode).
+scanner asks, answer with its note in [docs/app-review/network-server-notes.md](app-review/network-server-notes.md) (the server
+binds a TCP listener only when the user starts server mode).
 
 ## Pro (in-app purchase and licence key)
 

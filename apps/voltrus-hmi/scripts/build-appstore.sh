@@ -166,8 +166,6 @@ cat > "$BUILD_DIR/entitlements-appstore.plist" << PLIST
     <true/>
     <key>com.apple.security.network.client</key>
     <true/>
-    <key>com.apple.security.network.server</key>
-    <true/>
     <key>com.apple.security.files.user-selected.read-only</key>
     <true/>
 </dict>
