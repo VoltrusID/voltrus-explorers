@@ -22,6 +22,9 @@ store = ["vt-store/store"]
 # keys still work).
 # Exclusive with `store`.
 license = ["vt-store/license"]
+# Microsoft Store MSIX (scripts/build-msix-store.ps1): `license` without the
+# update check; the Store updates the app.
+msstore = ["license", "vt-store/msstore"]
 
 [dependencies]
 vt-protocol = { path = "../vt-protocol", features = ["historian"] }

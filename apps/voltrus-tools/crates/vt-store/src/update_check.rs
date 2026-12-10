@@ -79,9 +79,10 @@ impl Default for UpdateState {
     }
 }
 
-/// Whether this build checks at all: the direct download only.
+/// Whether this build checks at all: the direct download only, not the
+/// Microsoft Store's MSIX (`msstore`), which the Store keeps up to date.
 pub const fn available() -> bool {
-    cfg!(feature = "license")
+    cfg!(all(feature = "license", not(feature = "msstore")))
 }
 
 /// The feed's `<target>/<arch>` for this computer, or `None` where there is

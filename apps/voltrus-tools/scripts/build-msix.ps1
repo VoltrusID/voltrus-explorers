@@ -2,7 +2,11 @@
 # test-signed copy for sideloading. Needs the Windows 10/11 SDK (makeappx,
 # makepri, signtool), as on GitHub's windows-latest runners.
 #
-# Usage: scripts/build-msix.ps1 -Exe target/release/voltrus-tools.exe -Out dist-msix [-Cli target/release/voltrus.exe] [-TestSign]
+# Usage: scripts/build-msix.ps1 -Exe target/release/voltrus-tools.exe -Out dist-msix [-Cli target/release/voltrus.exe] [-Arch x64|arm64] [-Name "Voltrus Tools"] [-TestSign]
+#
+# -Arch is the exe's architecture, written to the manifest's
+# ProcessorArchitecture (x64 by default). -Name is the package's file name
+# without .msix. The Store bundle of both is scripts/build-msix-store.ps1.
 #
 # -Cli adds the voltrus command-line tool (crate vt-cli): the manifest's
 # app execution alias puts `voltrus` on every terminal's PATH once the
@@ -22,6 +26,8 @@ param(
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$Out,
     [string]$Cli,
+    [ValidateSet('x64', 'arm64')][string]$Arch = 'x64',
+    [string]$Name = 'Voltrus Tools',
     [switch]$TestSign
 )
 $ErrorActionPreference = 'Stop'
@@ -59,7 +65,7 @@ function Invoke-Tool([string]$tool) {
 
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
-$layout = Join-Path $Out 'layout'
+$layout = Join-Path $Out "layout-$Arch"
 if (Test-Path $layout) { Remove-Item -Recurse -Force $layout }
 New-Item -ItemType Directory $layout | Out-Null
 
@@ -78,22 +84,24 @@ $manifest = (Get-Content (Join-Path $windows 'AppxManifest.xml') -Raw).
     Replace('@IDENTITY_NAME@', [Security.SecurityElement]::Escape($identityName)).
     Replace('@PUBLISHER_DISPLAY_NAME@', [Security.SecurityElement]::Escape($publisherDisplay)).
     Replace('@PUBLISHER@', [Security.SecurityElement]::Escape($publisher)).
-    Replace('@VERSION@', $version)
+    Replace('@VERSION@', $version).
+    Replace('ProcessorArchitecture="x64"', "ProcessorArchitecture=`"$Arch`"")
 if (-not $Cli) {
     # No command-line tool in this package: drop its application and alias.
     $manifest = [regex]::Replace($manifest, '(?s)\s*<!-- CLI BEGIN -->.*?<!-- CLI END -->', '')
 }
+if ($manifest -notmatch "ProcessorArchitecture=`"$Arch`"") { throw "AppxManifest.xml: no ProcessorArchitecture to set to $Arch" }
 if ($manifest -match '@[A-Z_]+@') { throw "unfilled placeholder $($Matches[0]) in AppxManifest.xml" }
 [IO.File]::WriteAllText((Join-Path $layout 'AppxManifest.xml'), $manifest, [Text.UTF8Encoding]::new($false))
 
 # resources.pri: how Windows picks Square44x44Logo.targetsize-24.png and
 # the other scaled logos for the plain names in the manifest.
-$priconfig = Join-Path $Out 'priconfig.xml'
+$priconfig = Join-Path $Out "priconfig-$Arch.xml"
 Invoke-Tool makepri.exe createconfig /cf $priconfig /dq en-US /pv 10.0.0 /o
 Invoke-Tool makepri.exe new /pr $layout /cf $priconfig /mn (Join-Path $layout 'AppxManifest.xml') /of (Join-Path $layout 'resources.pri') /o
 
 # makeappx checks the manifest against the schema and the files it names.
-$package = Join-Path $Out 'Voltrus Tools.msix'
+$package = Join-Path $Out "$Name.msix"
 Invoke-Tool makeappx.exe pack /d $layout /p $package /o
 Write-Host "Packed $package ($([math]::Round((Get-Item $package).Length / 1MB, 1)) MB)"
 
@@ -110,7 +118,7 @@ if ($TestSign) {
     $pfx = Join-Path $Out 'test-signing.pfx'
     Export-PfxCertificate -Cert $cert -FilePath $pfx -Password $password | Out-Null
     Export-Certificate -Cert $cert -FilePath (Join-Path $sideload 'voltrus-tools-test.cer') | Out-Null
-    $signed = Join-Path $sideload 'Voltrus Tools.msix'
+    $signed = Join-Path $sideload "$Name.msix"
     Copy-Item $package $signed
     $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($password))
     Invoke-Tool signtool.exe sign /fd SHA256 /f $pfx /p $plain $signed

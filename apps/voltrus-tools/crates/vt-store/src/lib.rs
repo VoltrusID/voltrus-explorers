@@ -156,6 +156,12 @@ pub const fn store_build() -> bool {
     cfg!(feature = "store")
 }
 
+/// Whether this binary is the Microsoft Store's MSIX: a `license` build
+/// that never checks for updates (the Store installs them).
+pub const fn ms_store_build() -> bool {
+    cfg!(feature = "msstore")
+}
+
 /// Whether this binary is the direct download sold by licence key.
 pub const fn license_build() -> bool {
     cfg!(feature = "license")
@@ -1678,6 +1684,12 @@ mod tests {
     fn the_flavour_is_known_at_compile_time() {
         assert_eq!(sells(), store_build() || license_build());
         assert!(!(store_build() && license_build()));
+        assert!(!ms_store_build() || license_build());
+        #[cfg(not(feature = "store"))]
+        assert_eq!(
+            update_check::available(),
+            license_build() && !ms_store_build()
+        );
     }
 
     #[test]

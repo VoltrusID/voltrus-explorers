@@ -17,6 +17,8 @@ path = "src/main.rs"
 # keys): the same state the app reads. Without it (source builds) every
 # command works, as in the app.
 license = ["vt-store/license"]
+# The Microsoft Store MSIX's copy (see vt-app's `msstore`).
+msstore = ["license", "vt-store/msstore"]
 
 [dependencies]
 vt-protocol = { path = "../vt-protocol" }

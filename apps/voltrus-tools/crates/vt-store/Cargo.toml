@@ -21,6 +21,11 @@ store = ["connect", "dep:reqwest", "dep:uuid"]
 # activated against the download worker (src/license.rs). Exclusive with
 # `store`.
 license = ["dep:reqwest", "dep:tokio", "dep:uuid", "connect"]
+# Microsoft Store (MSIX) build: everything `license` has (trial, Pro from the
+# Voltrus account, licence keys; the Store's policy 10.8 lets non-game PC apps
+# sell through a third-party checkout), minus the update check: the Store
+# installs updates itself.
+msstore = ["license"]
 # On Windows both sold builds keep their secrets (the trial's marks, a licence
 # key, the sign-in) in Credential Manager (src/credentials.rs).
 # Sign in with Voltrus and read the account's Pro subscription (src/account.rs),
