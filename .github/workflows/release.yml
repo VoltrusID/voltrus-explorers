@@ -22,6 +22,12 @@
 #             apps/voltrus-tools/scripts/build-appimage.sh, started under Xvfb by scripts/smoke-linux.sh). All are uploaded as
 #             run artifacts and never put on GitHub: publish them with scripts/publish-direct.sh voltrus-tools <version>
 #             --run <id>. `ios` and `github_release` don't apply to it.
+#   msstore   Voltrus Tools only: the Microsoft Store upload, an unsigned .msixbundle of x64 and ARM64 MSIX packages
+#             (apps/voltrus-tools/scripts/build-msix-store.ps1; `msstore` feature: the licence-key build without the update
+#             check). The package identity comes from the repository variables MSIX_IDENTITY_NAME, MSIX_PUBLISHER and
+#             MSIX_PUBLISHER_DISPLAY_NAME (Partner Center -> the app -> Product identity); without them the bundle uses
+#             stand-ins and can only be sideloaded. A test-signed copy is installed, started and uninstalled on x64 and ARM64
+#             runners. Upload the artifact to Partner Center by hand; nothing is submitted from here.
 name: Release
 
 on:
@@ -57,6 +63,10 @@ on:
         default: false
       linux:
         description: Linux AppImage, x86_64 (Voltrus Tools only)
+        type: boolean
+        default: false
+      msstore:
+        description: Microsoft Store .msixbundle, x64 and ARM64, unsigned for Partner Center (Voltrus Tools only)
         type: boolean
         default: false
 
@@ -595,6 +605,119 @@ jobs:
           path: build/voltrus-tools-windows/${{ matrix.arch }}/smoke/
           if-no-files-found: ignore
           retention-days: 30
+
+  # Voltrus Tools for the Microsoft Store: one unsigned .msixbundle (x64 + ARM64) for Partner Center, which signs what it
+  # publishes. No secrets. The identity values are public (they are in every Store package's manifest).
+  voltrus-tools-msstore:
+    if: inputs.app == 'voltrus-tools' && inputs.msstore
+    runs-on: windows-latest
+    timeout-minutes: 150
+    env:
+      MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+      MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+      MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+    steps:
+      - name: Package identity
+        shell: bash
+        run: |
+          if [ -z "$MSIX_IDENTITY_NAME" ] || [ -z "$MSIX_PUBLISHER" ] || [ -z "$MSIX_PUBLISHER_DISPLAY_NAME" ]; then
+            echo "::warning::MSIX_IDENTITY_NAME, MSIX_PUBLISHER or MSIX_PUBLISHER_DISPLAY_NAME is not set (repository variables): the bundle uses stand-ins, sideloads, and Partner Center will refuse it."
+          else
+            echo "Identity $MSIX_IDENTITY_NAME, publisher $MSIX_PUBLISHER ($MSIX_PUBLISHER_DISPLAY_NAME)" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Toolchain
+        shell: bash
+        working-directory: apps/voltrus-tools
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/voltrus-tools/target
+          key: voltrus-tools-msstore-${{ hashFiles('apps/voltrus-tools/Cargo.lock') }}
+          restore-keys: voltrus-tools-msstore-
+
+      - name: Build the bundle
+        run: pwsh apps/voltrus-tools/scripts/build-msix-store.ps1 -TestSign
+
+      - name: Checksums
+        shell: bash
+        run: sha256sum build/voltrus-tools-msstore/*.msixbundle build/voltrus-tools-msstore/packages/*.msix | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: voltrus-tools-msstore-${{ github.run_number }}
+          path: |
+            build/voltrus-tools-msstore/*.msixbundle
+            build/voltrus-tools-msstore/packages/*.msix
+          if-no-files-found: error
+          retention-days: 30
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: voltrus-tools-msstore-sideload-${{ github.run_number }}
+          path: build/voltrus-tools-msstore/sideload
+          if-no-files-found: error
+          retention-days: 30
+
+  # Installs the test-signed bundle (Windows picks the package for the machine's architecture), starts the app through
+  # its sign-in link, runs the voltrus alias and uninstalls.
+  voltrus-tools-msstore-smoke:
+    needs: voltrus-tools-msstore
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+          - arch: arm64
+            runner: windows-11-arm
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: voltrus-tools-msstore-sideload-${{ github.run_number }}
+          path: sideload
+
+      - name: Install, start and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Import-Certificate -FilePath sideload/voltrus-tools-test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+          $bundle = Get-ChildItem sideload/*.msixbundle | Select-Object -First 1
+          Add-AppxPackage -Path $bundle.FullName
+          $name = if ($env:MSIX_IDENTITY_NAME) { $env:MSIX_IDENTITY_NAME } else { 'PartnerCenter.IdentityName.VoltrusTools' }
+          $package = Get-AppxPackage -Name $name
+          if (-not $package) { throw "package $name did not install" }
+          $want = if ('${{ matrix.arch }}' -eq 'arm64') { 'Arm64' } else { 'X64' }
+          if ("$($package.Architecture)" -ne $want) { throw "installed $($package.Architecture), expected $want" }
+          Write-Host "installed $($package.PackageFullName)"
+          Start-Process 'voltrus-voltrus-tools://connect?check=msstore'
+          $running = $null
+          for ($i = 0; $i -lt 60 -and -not $running; $i++) {
+            Start-Sleep -Milliseconds 500
+            $running = Get-Process voltrus-tools -ErrorAction SilentlyContinue | Select-Object -First 1
+          }
+          if (-not $running) { throw 'the sign-in link did not start the packaged app' }
+          if ($running.Path -notlike "$($package.InstallLocation)*") { throw "the running app is $($running.Path), not the package's" }
+          Start-Sleep -Seconds 5
+          if ($running.HasExited) { throw "the app exited with $($running.ExitCode)" }
+          Get-Process voltrus-tools | Stop-Process -Force
+          $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\voltrus.exe'
+          & $alias licence
+          if ($LASTEXITCODE -ne 0) { throw "voltrus licence exited with $LASTEXITCODE" }
+          Remove-AppxPackage -Package $package.PackageFullName
+          Write-Host 'msstore: installs, starts from its link, runs the alias, uninstalls'
+        env:
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
 
   # Voltrus Tools for Linux: the x86_64 AppImage (apps/voltrus-tools/scripts/build-appimage.sh), built on the oldest
   # Ubuntu it supports and started under Xvfb with Mesa's software Vulkan (scripts/smoke-linux.sh).

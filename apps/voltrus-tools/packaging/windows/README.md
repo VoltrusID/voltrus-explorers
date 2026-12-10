@@ -37,9 +37,33 @@ uses stand-ins, which sideload but can't be submitted.
 | `MSIX_PUBLISHER` | Package/Identity/Publisher (`CN=…`, a GUID) | `CN=PARTNER-CENTER-PUBLISHER-ID` |
 | `MSIX_PUBLISHER_DISPLAY_NAME` | Package/Properties/PublisherDisplayName | `PT Joyo Digitama Solusi` |
 
-None of them is secret. Once known, set them as repository variables and pass
-them to the MSIX step (`env: MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}`
-and so on), or replace the stand-ins in `scripts/build-msix.ps1`.
+None of them is secret. Once known, set them as repository variables (the
+release workflow's `msstore` job reads them):
+
+```
+gh variable set MSIX_IDENTITY_NAME -R VoltrusID/voltrus-explorers -b '<Package/Identity/Name>'
+gh variable set MSIX_PUBLISHER -R VoltrusID/voltrus-explorers -b 'CN=<GUID>'
+gh variable set MSIX_PUBLISHER_DISPLAY_NAME -R VoltrusID/voltrus-explorers -b '<PublisherDisplayName>'
+```
+
+## The Store build
+
+`scripts/build-msix-store.ps1` builds `voltrus-tools.exe` and `voltrus.exe`
+for x64 and ARM64 with the `msstore` feature (the direct download's licence
+without the update check: the Store installs updates) and bundles the two
+MSIX packages into `Voltrus-Tools-<version>.msixbundle`, unsigned, for
+Partner Center. In CI:
+
+```
+gh workflow run release.yml --ref main -f app=voltrus-tools -f appstore=false -f dmg=false -f msstore=true
+```
+
+The run's artifact `voltrus-tools-msstore-<run>` holds the bundle to upload;
+`voltrus-tools-msstore-sideload-<run>` a test-signed copy and its
+certificate. The smoke job installs that copy on x64 and ARM64 runners,
+starts it through `voltrus-voltrus-tools://`, runs the `voltrus` alias and
+uninstalls it. Without the three variables the bundle carries the stand-ins
+and Partner Center refuses it.
 
 The package version is the workspace version with a fourth part of 0
 (`1.1.0` → `1.1.0.0`); the Store requires that last part to be 0, and each
@@ -51,8 +75,8 @@ Before the first submission:
 
 1. Reserve the name **Voltrus Tools** in Partner Center and copy the three
    identity values above into the build.
-2. Build: push to a `tools-*` branch or run the workflow; download
-   `voltrus-tools-msix`.
+2. Build: run the release workflow with `msstore` (above); download
+   `voltrus-tools-msstore-<run>`.
 3. Check the package locally: trust `sideload/voltrus-tools-test.cer`
    (Local Machine → Trusted People), install `sideload/Voltrus Tools.msix`,
    start it from the Start menu, open `voltrus-voltrus-tools://connect` from
@@ -61,13 +85,16 @@ Before the first submission:
 4. Optional: run the Windows App Certification Kit (`appcertui.exe`, in the
    Windows SDK) on the installed package.
 5. Submission (Partner Center → the app → *Start your submission*):
-   - *Packages*: upload the unsigned `Voltrus Tools.msix`. Device family
-     Desktop only.
+   - *Packages*: upload the unsigned `Voltrus-Tools-<version>.msixbundle`.
+     Device family Desktop only.
    - *Properties*: category Developer tools (or Utilities & tools); the
      app connects to devices on the local network and the internet; privacy
      policy URL required.
-   - *Age ratings*: the IARC questionnaire (no user content, no purchases
-     in the app unless the Store sells it).
+   - *Age ratings*: the IARC questionnaire (answers in
+     `store/listing.md`).
+   - *Properties* / *Submission options*: the app sells Pro through a
+     third-party purchase API (the Voltrus account, Polar checkout in the
+     browser); say so where Partner Center asks (policy 10.8.2).
    - *Store listings*: description, at least one screenshot (1366×768 or
      larger; the CI screenshots are 1440×900), the 300×300 Store logo if
      asked (`Assets/StoreLogo.scale-400.png` is 200×200: render a bigger one

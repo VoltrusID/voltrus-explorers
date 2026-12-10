@@ -1,12 +1,13 @@
 # Releasing Voltrus Tools
 
-Voltrus Tools ships in three flavours from the same source:
+Voltrus Tools ships in four flavours from the same source:
 
 | Build | How | Licence |
 | --- | --- | --- |
 | Source, CI (`voltrus-tools.yml`), GitHub | `cargo build -p vt-app` | everything unlocked, nothing sold ([`Licence::Unrestricted`](../crates/vt-store/src/lib.rs)) |
 | Mac App Store | `cargo build -p vt-app --features store` ([`scripts/build-mas.sh`](../scripts/build-mas.sh)) | free download: [Community](#tiers) for good, a 14-day Pro trial, [Voltrus Tools Pro](#voltrus-tools-pro) as an auto-renewable subscription (old one-time unlocks are still honoured) |
 | Direct download (Mac DMG, Windows installer and zip, Linux AppImage) | `cargo build -p vt-app --features license` ([`scripts/build-dmg.sh`](../scripts/build-dmg.sh), [`build-windows.ps1`](../scripts/build-windows.ps1), [`build-appimage.sh`](../scripts/build-appimage.sh)) | free download: Community for good, a 14-day Pro trial, Voltrus Tools Pro from the Voltrus account; old licence keys keep working; see [Direct download](#direct-download-licence-key) |
+| Microsoft Store (MSIX bundle, x64 + ARM64) | `cargo build -p vt-app --features msstore` ([`scripts/build-msix-store.ps1`](../scripts/build-msix-store.ps1), release workflow input `msstore`) | the direct download's licence, without the update check (the Store installs updates); Pro is sold through the Voltrus account as on the direct download (Store policy 10.8.1 and 10.8.6 allow a third-party checkout for non-game PC apps). See [`packaging/windows/README.md`](../packaging/windows/README.md) |
 
 `store` and `license` are exclusive: enabling both is a compile error. App Review rejected the App Store build under
 guideline 4.3, so the direct download is the one on sale; the App Store sections below stay for the record and for a

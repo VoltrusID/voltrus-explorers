@@ -168,6 +168,11 @@ EV code-signing certificate, or Azure Trusted Signing).
 
 - The licence server's seat-limit message says "active on another Mac"; it
   comes from the server, so change it there.
-- Decide how Pro is sold in the Microsoft Store build: the licence build
-  sells through the Voltrus account (allowed for non-game apps), or Store
-  add-ons would need their own integration.
+- Pro in the Microsoft Store build is sold through the Voltrus account,
+  like the direct download (owner's decision, 2026-12-05; Store policies
+  10.8.1 and 10.8.6 allow a secure third-party checkout and recurring
+  billing for non-game PC apps). Partner Center asks whether the app uses
+  a third-party purchase API: answer yes.
+- The Store build (`msstore` feature) has no update check: the Store
+  installs updates, and a banner pointing at the installer would send Store
+  users to the direct download.
