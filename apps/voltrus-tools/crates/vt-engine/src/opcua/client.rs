@@ -56,6 +56,9 @@ struct Link {
     by_handle: Vec<Option<usize>>,
     points: Vec<Point>,
     by_node: HashMap<String, usize>,
+    /// The server's NamespaceArray at sign-in: `nsu=` ids and browse paths were resolved against
+    /// it, so a change means they must be resolved again.
+    namespaces: Vec<String>,
 }
 
 /// The latest data change of a point.
@@ -298,6 +301,32 @@ pub(crate) async fn run(
                             readings: vec![Reading::bad(); states.len()],
                         });
                         out.stats(stats);
+                        link.client.close().await;
+                        attempt = 1;
+                        if !retry(&mut control, attempt, &error, out).await {
+                            break 'session;
+                        }
+                        continue 'session;
+                    }
+                    // The stack can reconnect to a restarted server by itself, keeping the node
+                    // ids resolved before. A server that numbers its namespaces differently now
+                    // gets a new sign-in, which resolves `nsu=` ids and browse paths again.
+                    if wanted.iter().any(|node| mt_opcua::address::is_portable(&node.node_id))
+                        && let Ok(Ok(now)) =
+                            tokio::time::timeout(REQUEST_WAIT, link.client.namespace_uris()).await
+                        && !link.namespaces.is_empty()
+                        && now != link.namespaces
+                    {
+                        let error = format!(
+                            "{} numbers its namespaces differently now; signing in again to find the nodes",
+                            spec.endpoint
+                        );
+                        out.log(LogLevel::Warn, error.clone());
+                        out.values(ValueFrame {
+                            at_ms: now_ms(),
+                            latency_us: 0,
+                            readings: vec![Reading::bad(); states.len()],
+                        });
                         link.client.close().await;
                         attempt = 1;
                         if !retry(&mut control, attempt, &error, out).await {
@@ -558,14 +587,16 @@ async fn connect(spec: &OpcuaClientSpec, out: &Emitter, stats: &mut Stats) -> Re
             spec.auth.label().to_lowercase()
         ),
     );
-    if let Ok(namespaces) = client.read_namespaces().await {
+    let namespaces = client.namespace_uris().await.unwrap_or_default();
+    if !namespaces.is_empty() {
         out.log(
             LogLevel::Info,
             format!(
                 "Namespaces: {}",
                 namespaces
                     .iter()
-                    .map(|namespace| format!("{} {}", namespace.index, namespace.uri))
+                    .enumerate()
+                    .map(|(index, uri)| format!("{index} {uri}"))
                     .collect::<Vec<_>>()
                     .join(" · ")
             ),
@@ -585,6 +616,7 @@ async fn connect(spec: &OpcuaClientSpec, out: &Emitter, stats: &mut Stats) -> Re
         by_handle: Vec::new(),
         points: Vec::new(),
         by_node: HashMap::new(),
+        namespaces,
     })
 }
 

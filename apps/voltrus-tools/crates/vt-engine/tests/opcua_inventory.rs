@@ -332,6 +332,8 @@ fn nsu_ids_and_browse_paths_read_the_same_nodes_whatever_the_namespace_order() {
     runtime.block_on(server_a.stop());
     let server_a = start(&runtime, port_a, true, 30.25);
     assert_eq!(server_a.namespace_index(), 3);
+    // Either the session is lost, or the stack reconnects by itself and the client sees the new
+    // namespace order: both sign in again.
     events.wait(a, |kind| {
         matches!(kind, EventKind::State(SessionState::Reconnecting { .. })).then_some(())
     });
