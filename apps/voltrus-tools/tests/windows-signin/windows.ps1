@@ -58,6 +58,51 @@ public static class VtWin {
     [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
     [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, IntPtr pid);
+    [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint from, uint to, bool attach);
+
+    // Brings `hwnd` to the front by sharing input with the thread that has the foreground.
+    public static bool Front(IntPtr hwnd) {
+        IntPtr fg = GetForegroundWindow();
+        uint me = GetCurrentThreadId();
+        uint other = fg == IntPtr.Zero ? 0 : GetWindowThreadProcessId(fg, IntPtr.Zero);
+        uint target = GetWindowThreadProcessId(hwnd, IntPtr.Zero);
+        if (other != 0 && other != me) AttachThreadInput(me, other, true);
+        if (target != me) AttachThreadInput(me, target, true);
+        ShowWindow(hwnd, 9);
+        BringWindowToTop(hwnd);
+        SetForegroundWindow(hwnd);
+        if (other != 0 && other != me) AttachThreadInput(me, other, false);
+        if (target != me) AttachThreadInput(me, target, false);
+        return GetForegroundWindow() == hwnd;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct DevMode {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+        public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+        public int dmFields, dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;
+        public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+        public short dmLogPixels;
+        public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
+        public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettings(string device, int mode, ref DevMode dm);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettings(ref DevMode dm, int flags);
+
+    // Sets the primary display to width x height; returns ChangeDisplaySettings' answer (0: done).
+    public static int Resolution(int width, int height) {
+        var dm = new DevMode();
+        dm.dmSize = (short)Marshal.SizeOf(typeof(DevMode));
+        if (!EnumDisplaySettings(null, -1, ref dm)) return -100;
+        if (dm.dmPelsWidth == width && dm.dmPelsHeight == height) return 0;
+        dm.dmPelsWidth = width; dm.dmPelsHeight = height;
+        dm.dmFields = 0x80000 | 0x100000;
+        return ChangeDisplaySettings(ref dm, 0);
+    }
 
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern bool CredEnumerateW(string filter, int flags, out int count, out IntPtr creds);
@@ -83,7 +128,10 @@ public static class VtWin {
 }
 '@
 [void][VtWin]::SetProcessDPIAware()
-try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { Write-Host "display resolution unchanged: $_" }
+# The window and the Pro sheet need room: GitHub's ARM64 runners start at 1024x768.
+$res = [VtWin]::Resolution(1920, 1080)
+$screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+Write-Host "display: $($screen.Width)x$($screen.Height) (ChangeDisplaySettings $res)"
 
 $started = [System.Collections.Generic.List[int]]::new()
 $script:version = $null
@@ -140,15 +188,20 @@ function Wait-Window([System.Diagnostics.Process]$p) {
 }
 
 function Focus([IntPtr]$hwnd) {
-  for ($i = 0; $i -lt 5; $i++) {
+  for ($i = 0; $i -lt 4; $i++) {
     # A key press first lets this process move another window to the front.
     [VtWin]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero); [VtWin]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
-    [void][VtWin]::ShowWindow($hwnd, 9)
-    [void][VtWin]::SetForegroundWindow($hwnd)
+    if ([VtWin]::Front($hwnd)) { return }
     Start-Sleep -Milliseconds 300
     if ([VtWin]::GetForegroundWindow() -eq $hwnd) { return }
   }
-  Note 'could not bring the window to the front'
+  # Last resort: a click on the empty title-bar strip right of the tab strip's "+".
+  $rect = New-Object VtWin+Rect
+  [void][VtWin]::GetWindowRect($hwnd, [ref]$rect)
+  [void][VtWin]::SetCursorPos([int](($rect.Left + $rect.Right) / 2), $rect.Top + 18)
+  [VtWin]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero); [VtWin]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 400
+  if ([VtWin]::GetForegroundWindow() -ne $hwnd) { Note 'could not bring the window to the front' }
 }
 
 function Keys([IntPtr]$hwnd, [string]$keys) {
