@@ -80,7 +80,14 @@ jobs:
         if: always()
         env:
           APPREVIEW_PASSWORD: ${{ secrets.APPREVIEW_PASSWORD }}
-        run: node "$env:PW\console.mjs" cleanup "$env:GRANT" "$env:WORK\cleanup.json"
+        run: |
+          node "$env:PW\console.mjs" cleanup "$env:GRANT" "$env:WORK\cleanup.json"
+          $code = $LASTEXITCODE
+          if (Test-Path "$env:WORK\cleanup.json") {
+            $r = Get-Content "$env:WORK\cleanup.json" -Raw | ConvertFrom-Json
+            Add-Content $env:GITHUB_STEP_SUMMARY "Cleanup (${{ matrix.arch }}): deleted $(@($r.deleted).Count) synced connection(s) ($(@($r.deleted) -join ', ')); $(@($r.left).Count) left from the test; the account has $($r.after) (baseline $($r.baseline)).`n"
+          }
+          exit $code
 
       # Nothing of the session may reach the artifact: the app's account items and files, the grant file.
       - name: Scrub the session
