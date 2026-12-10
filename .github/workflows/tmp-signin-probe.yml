@@ -1,0 +1,41 @@
+# TEMPORARY (removed before merge): probes the Windows sign-in test's UI steps without credentials.
+name: tmp signin probe
+on:
+  push:
+    branches: [ci-windows-signin-e2e]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: windows-latest }
+          - { arch: arm64, runner: windows-11-arm }
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: apps/voltrus-tools/tests/windows-signin
+      - name: Playwright install check
+        run: |
+          $pw = "$env:RUNNER_TEMP\pw"; New-Item -ItemType Directory -Force $pw | Out-Null
+          Set-Content (Join-Path $pw 'package.json') '{"private": true, "type": "module"}'
+          npm install --prefix $pw --no-audit --no-fund playwright@1.65.2
+          Push-Location $pw; npx playwright install chromium --only-shell; Pop-Location
+          node -e "import('$($pw -replace '\\','/')/node_modules/playwright/index.mjs').then(async ({chromium}) => { const b = await chromium.launch(); console.log('chromium', b.version()); await b.close(); })"
+      - name: Probe
+        run: pwsh apps/voltrus-tools/tests/windows-signin/windows.ps1 -Evidence "$env:RUNNER_TEMP\shots" -Work "$env:RUNNER_TEMP\work" -Arch ${{ matrix.arch }} -Probe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: probe-${{ matrix.arch }}-${{ github.run_number }}
+          path: ${{ runner.temp }}/shots/*.png
+          if-no-files-found: ignore
+          retention-days: 3
