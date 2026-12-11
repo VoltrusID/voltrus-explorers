@@ -19,7 +19,7 @@ pub struct Config {
     pub devices: Vec<Device>,
     #[serde(default)]
     pub machines: Vec<Machine>,
-    /// Holds each camera's state (total, moved-detector reference) and its snapshot queue.
+    /// Holds the outbox and each camera's state (total, moved-detector reference) and snapshot queue.
     #[serde(default = "default_state_dir")]
     pub state_dir: std::path::PathBuf,
     /// Camera counters (built with `--features camera`; RTSP and video sources need `--features rtsp`).
@@ -71,8 +71,8 @@ fn default_topic_prefix() -> String {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OutboxConfig {
-    /// Events kept in memory while the server or broker cannot be reached. When full, the oldest are
-    /// dropped (counters are cumulative, so the next total still carries every part).
+    /// Events kept (on disk, in `<state_dir>/outbox`) while the server or broker cannot be reached. When
+    /// full, the oldest are dropped (counters are cumulative, so the next total still carries every part).
     #[serde(default = "default_outbox_max")]
     pub max_events: usize,
 }
