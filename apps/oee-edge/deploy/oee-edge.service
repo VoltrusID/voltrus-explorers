@@ -6,7 +6,7 @@
 #   sudo cp oee-edge.service /etc/systemd/system/ && sudo systemctl enable --now oee-edge
 #   journalctl -u oee-edge -f
 # The config holds the ingest key and camera tokens, so only root and the oee-edge group read it.
-# /var/lib/oee-edge is the service's only writable directory (camera totals, snapshots).
+# /var/lib/oee-edge is the service's only writable directory (outbox, camera totals, snapshots).
 [Unit]
 Description=Voltrus oee-edge (PLC signals and camera counts to OEE Line)
 After=network-online.target

@@ -1,102 +1,13 @@
 //! End to end: a Modbus TCP slave (mt-modbus) stands in for the PLC, a tiny HTTP server for OEE Line's
 //! ingest. The first delivery is answered 503, so the outbox must retry and keep the order.
 
+mod common;
+
+use common::{Received, fake_ingest, free_port, wait_for};
 use oee_edge::config::Config;
-use oee_edge::machine::Event;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-
-#[derive(Default)]
-struct Received {
-    keys: Vec<String>,
-    events: Vec<Event>,
-    requests: usize,
-}
-
-/// Answers the first request 503, the rest 200; records the key and the events it accepted.
-async fn fake_ingest(listener: TcpListener, seen: Arc<Mutex<Received>>) {
-    loop {
-        let (mut sock, _) = listener.accept().await.unwrap();
-        let seen = seen.clone();
-        tokio::spawn(async move {
-            let mut buf = Vec::new();
-            let mut chunk = [0u8; 4096];
-            let (head_end, length) = loop {
-                let n = sock.read(&mut chunk).await.unwrap();
-                if n == 0 {
-                    return;
-                }
-                buf.extend_from_slice(&chunk[..n]);
-                if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                    let head = String::from_utf8_lossy(&buf[..i]).to_lowercase();
-                    let len = head
-                        .lines()
-                        .find_map(|l| {
-                            l.strip_prefix("content-length:")
-                                .map(|v| v.trim().parse::<usize>().unwrap())
-                        })
-                        .unwrap_or(0);
-                    break (i + 4, len);
-                }
-            };
-            while buf.len() < head_end + length {
-                let n = sock.read(&mut chunk).await.unwrap();
-                buf.extend_from_slice(&chunk[..n]);
-            }
-            let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
-            let body: serde_json::Value =
-                serde_json::from_slice(&buf[head_end..head_end + length]).unwrap();
-            let status = {
-                let mut r = seen.lock().unwrap();
-                r.requests += 1;
-                if r.requests == 1 {
-                    "503 Service Unavailable"
-                } else {
-                    let key = head
-                        .lines()
-                        .find_map(|l| {
-                            l.to_lowercase()
-                                .starts_with("x-api-key:")
-                                .then(|| l[10..].trim().to_string())
-                        })
-                        .unwrap_or_default();
-                    r.keys.push(key);
-                    for e in body["events"].as_array().unwrap() {
-                        r.events.push(serde_json::from_value(e.clone()).unwrap());
-                    }
-                    "200 OK"
-                }
-            };
-            let reply = r#"{"accepted":1,"ignored":[]}"#;
-            let resp = format!(
-                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
-                reply.len()
-            );
-            sock.write_all(resp.as_bytes()).await.unwrap();
-        });
-    }
-}
-
-async fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .await
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
-async fn wait_for(seen: &Arc<Mutex<Received>>, pred: impl Fn(&Received) -> bool) {
-    for _ in 0..100 {
-        if pred(&seen.lock().unwrap()) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    panic!("timed out; got {:?}", seen.lock().unwrap().events);
-}
 
 #[tokio::test]
 async fn modbus_signals_reach_the_ingest_in_order() {
@@ -112,7 +23,7 @@ async fn modbus_signals_reach_the_ingest_in_order() {
     let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let http_port = http.local_addr().unwrap().port();
     let seen = Arc::new(Mutex::new(Received::default()));
-    tokio::spawn(fake_ingest(http, seen.clone()));
+    tokio::spawn(fake_ingest(http, seen.clone(), true));
 
     let cfg: Config = serde_yaml::from_str(&format!(
         r#"
@@ -132,6 +43,11 @@ machines:
     ))
     .unwrap();
     cfg.validate().unwrap();
+    let state = tempdir("modbus-http");
+    let cfg = Config {
+        state_dir: state.clone(),
+        ..cfg
+    };
     let (stop_tx, stop) = tokio::sync::watch::channel(false);
     let task = tokio::spawn(oee_edge::run::run(cfg, stop));
 
@@ -180,4 +96,15 @@ machines:
     let mut uids: Vec<&str> = e.iter().map(|x| x.uid.as_str()).collect();
     uids.dedup();
     assert_eq!(uids.len(), e.len());
+    // Everything delivered: nothing waits in the outbox for the next start.
+    drop(r);
+    let o = oee_edge::outbox::Outbox::open(&state.join("outbox"), 100).unwrap();
+    assert!(o.is_empty());
+    std::fs::remove_dir_all(&state).unwrap();
+}
+
+fn tempdir(name: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("oee-edge-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    d
 }

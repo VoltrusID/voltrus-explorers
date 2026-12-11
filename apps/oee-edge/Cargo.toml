@@ -1,6 +1,6 @@
 [package]
 name = "oee-edge"
-version = "0.1.1"
+version = "0.2.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -44,3 +44,4 @@ gstreamer-app = { version = "0.25", optional = true }
 gstreamer-video = { version = "0.25", optional = true }
 
 [dev-dependencies]
+mt-mqtt = { path = "../../crates/mt-mqtt" }

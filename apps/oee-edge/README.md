@@ -35,11 +35,21 @@ An event goes out when something changes, and as a heartbeat with every value ev
 ingest key (Setup, Connect a PLC). `output.kind: mqtt` publishes each event to
 `voltrus/oee/<machine>/event` (QoS 1) for a self-hosted OEE Line that subscribes (`MQTT_URL` there).
 
-**Outbox.** Events wait in memory, in order, while OEE Line or the broker cannot be reached, and are
-retried with backoff (0.5 s doubling to 30 s; 5 min after 401/402/403, so a wrong key does not hammer the
-server). The outbox holds `outbox.max_events` (default 50 000); when full the oldest go first. Nothing
-survives a restart. Neither loses parts: counters are totals, and the first reading after a start is a
-full report.
+**Outbox.** Events wait on disk, in order, in `<state_dir>/outbox/` while OEE Line or the broker cannot be
+reached, and are retried with backoff (0.5 s doubling to 30 s; 5 min after 401/402/403, so a wrong key does
+not hammer the server). They survive a restart, a crash or a power cut: new events are synced to disk as
+they arrive, and the position of the first undelivered event is replaced atomically after every delivery.
+A crash between a delivery and that update sends a few events again, which OEE Line ignores by their
+`uid`. `state_dir` defaults to `oee-edge-state` in the working directory (`/var/lib/oee-edge` with the
+systemd unit). The outbox holds `outbox.max_events` (default 50 000); when full the oldest go first, which loses
+no parts either (counters are totals, and every heartbeat repeats the machine's state). Files: one
+`<n>.jsonl` per 1 000 events (deleted once delivered) and `acked`. If the state directory cannot be written,
+`oee-edge` logs an error and keeps events in memory only.
+
+With `kind: mqtt`, an event counts as delivered only when the broker has acknowledged it (QoS 1 PUBACK).
+A batch not acknowledged within 15 s is sent again on a fresh connection.
+
+`oee-edge` stops cleanly on SIGTERM (`systemctl stop`, `docker stop`) and on Ctrl-C.
 
 ## Camera counter
 
@@ -190,9 +200,13 @@ As a service: `deploy/oee-edge.service` (systemd; the header says how to install
 
 ## Test
 
-`cargo test -p oee-edge`: unit tests for change detection, fault mapping, counters, the outbox and tag
-parsing, and an end-to-end test where an `mt-modbus` slave stands in for the PLC and a small HTTP server
-for OEE Line (its first answer is 503, so the retry and the order are checked).
+`cargo test -p oee-edge`: unit tests for change detection, fault mapping, counters, the outbox (restart,
+a line cut short by a crash, segment roll-over, a full outbox) and tag parsing; an end-to-end test where
+an `mt-modbus` slave stands in for the PLC and a small HTTP server for OEE Line (its first answer is 503,
+so the retry and the order are checked); a crash test that kills the real binary with SIGKILL while events
+wait for an unreachable ingest, starts it again and checks that every event arrives, in order; and an
+MQTT test against an embedded broker (a batch is not confirmed while the broker is down, and arrives once
+it is up).
 
 `cargo test -p oee-edge --features camera`: the camera counter on synthetic scenes (exact counts for
 crossings, wrong way, turn-back, lost tracks, merged parts, refused counts, lighting steps and ramps, a

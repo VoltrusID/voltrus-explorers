@@ -33,8 +33,26 @@ async fn main() -> anyhow::Result<()> {
         return oee_edge::run::check(cfg).await;
     }
     let (stop_tx, stop) = tokio::sync::watch::channel(false);
+    // Ctrl-C, or SIGTERM from systemd or `docker stop`: stop polling and keep what is not delivered yet.
     tokio::spawn(async move {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{SignalKind, signal};
+            match signal(SignalKind::terminate()) {
+                Ok(mut term) => {
+                    tokio::select! {
+                        _ = tokio::signal::ctrl_c() => {}
+                        _ = term.recv() => {}
+                    }
+                }
+                Err(_) => {
+                    let _ = tokio::signal::ctrl_c().await;
+                }
+            }
+        }
+        #[cfg(not(unix))]
         let _ = tokio::signal::ctrl_c().await;
+        tracing::info!("stopping");
         let _ = stop_tx.send(true);
     });
     oee_edge::run::run(cfg, stop).await

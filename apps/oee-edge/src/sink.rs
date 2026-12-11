@@ -1,13 +1,26 @@
 //! Delivery of events: OEE Line's HTTP ingest (`POST <url>/line/api/ingest`, up to 200 events per call,
 //! header `X-API-Key`) or an MQTT broker (`<prefix>/<machine>/event`, QoS 1, one event per message).
+//!
+//! An MQTT batch counts as delivered only when the broker has acknowledged every message in it (PUBACK).
+//! When it does not within [`MQTT_ACK_TIMEOUT`], the connection is replaced and the batch is sent again
+//! (OEE Line ignores repeats by `uid`), so an acknowledgement from the old connection can never confirm a
+//! later batch.
 
 use crate::config::Output;
 use crate::machine::Event;
-use rumqttc::{AsyncClient, MqttOptions, QoS};
+use rumqttc::{AsyncClient, Incoming, MqttOptions, QoS};
 use std::time::Duration;
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
 
 /// Events per HTTP request (the ingest's own maximum).
 pub const HTTP_BATCH: usize = 200;
+
+/// Messages per MQTT batch (the client's default in-flight window).
+pub const MQTT_BATCH: usize = 100;
+
+/// How long a published MQTT batch may wait for its acknowledgements.
+pub const MQTT_ACK_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Why a delivery failed, which decides how long to wait before the next attempt.
 #[derive(Debug)]
@@ -33,9 +46,55 @@ pub enum Sink {
         api_key: String,
     },
     Mqtt {
-        client: AsyncClient,
+        opts: Box<MqttOptions>,
+        conn: MqttConn,
         prefix: String,
+        ack_timeout: Duration,
     },
+}
+
+/// One MQTT connection: the client, its event loop task, and the PUBACKs it has received.
+pub struct MqttConn {
+    client: AsyncClient,
+    acks: watch::Receiver<u64>,
+    task: JoinHandle<()>,
+}
+
+impl MqttConn {
+    fn start(opts: &MqttOptions) -> Self {
+        let (client, mut eventloop) = AsyncClient::new(opts.clone(), 1000);
+        let (acks_tx, acks) = watch::channel(0u64);
+        // The event loop does the network work and reconnects by itself.
+        let task = tokio::spawn(async move {
+            let mut down = false;
+            loop {
+                match eventloop.poll().await {
+                    Ok(rumqttc::Event::Incoming(Incoming::PubAck(_))) => {
+                        acks_tx.send_modify(|n| *n += 1)
+                    }
+                    Ok(rumqttc::Event::Incoming(Incoming::ConnAck(_))) if down => {
+                        tracing::info!("mqtt: connected again");
+                        down = false;
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        if !down {
+                            tracing::warn!("mqtt: {e}");
+                            down = true;
+                        }
+                        tokio::time::sleep(Duration::from_secs(3)).await;
+                    }
+                }
+            }
+        });
+        Self { client, acks, task }
+    }
+}
+
+impl Drop for MqttConn {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
 }
 
 impl Sink {
@@ -83,21 +142,20 @@ impl Sink {
                 if let Some(u) = username {
                     opts.set_credentials(u, password.clone().unwrap_or_default());
                 }
-                let (client, mut eventloop) = AsyncClient::new(opts, 1000);
-                // The event loop does the network work and reconnects by itself.
-                tokio::spawn(async move {
-                    loop {
-                        if let Err(e) = eventloop.poll().await {
-                            tracing::warn!("mqtt: {e}");
-                            tokio::time::sleep(Duration::from_secs(3)).await;
-                        }
-                    }
-                });
                 Ok(Sink::Mqtt {
-                    client,
+                    conn: MqttConn::start(&opts),
+                    opts: Box::new(opts),
                     prefix: topic_prefix.trim_end_matches('/').to_string(),
+                    ack_timeout: MQTT_ACK_TIMEOUT,
                 })
             }
+        }
+    }
+
+    /// Changes how long an MQTT batch waits for its acknowledgements (tests).
+    pub fn set_mqtt_ack_timeout(&mut self, d: Duration) {
+        if let Sink::Mqtt { ack_timeout, .. } = self {
+            *ack_timeout = d;
         }
     }
 
@@ -105,12 +163,12 @@ impl Sink {
     pub fn batch(&self) -> usize {
         match self {
             Sink::Http { .. } => HTTP_BATCH,
-            Sink::Mqtt { .. } => 100,
+            Sink::Mqtt { .. } => MQTT_BATCH,
         }
     }
 
     /// Delivers `events` in order; on Ok all of them were accepted (or knowingly ignored by the server).
-    pub async fn send(&self, events: &[Event]) -> Result<(), SendError> {
+    pub async fn send(&mut self, events: &[Event]) -> Result<(), SendError> {
         match self {
             Sink::Http {
                 client,
@@ -118,8 +176,8 @@ impl Sink {
                 api_key,
             } => {
                 let res = client
-                    .post(endpoint)
-                    .header("X-API-Key", api_key)
+                    .post(endpoint.as_str())
+                    .header("X-API-Key", api_key.as_str())
                     .json(&serde_json::json!({ "events": events }))
                     .send()
                     .await
@@ -150,20 +208,47 @@ impl Sink {
                     _ => Err(SendError::Retry(msg)),
                 }
             }
-            Sink::Mqtt { client, prefix } => {
-                for e in events {
-                    let payload = serde_json::to_vec(e).expect("event serializes");
-                    client
-                        .publish(
-                            format!("{prefix}/{}/event", e.machine),
-                            QoS::AtLeastOnce,
-                            false,
-                            payload,
-                        )
+            Sink::Mqtt {
+                opts,
+                conn,
+                prefix,
+                ack_timeout,
+            } => {
+                let before = *conn.acks.borrow();
+                let want = before + events.len() as u64;
+                let publish_all = async {
+                    for e in events.iter() {
+                        let payload = serde_json::to_vec(e).expect("event serializes");
+                        conn.client
+                            .publish(
+                                format!("{prefix}/{}/event", e.machine),
+                                QoS::AtLeastOnce,
+                                false,
+                                payload,
+                            )
+                            .await
+                            .map_err(|err| format!("mqtt: {err}"))?;
+                    }
+                    let mut acks = conn.acks.clone();
+                    acks.wait_for(|n| *n >= want)
                         .await
-                        .map_err(|err| SendError::Retry(format!("mqtt: {err}")))?;
-                }
-                Ok(())
+                        .map_err(|_| "mqtt: connection task ended".to_string())?;
+                    Ok::<(), String>(())
+                };
+                let result = match tokio::time::timeout(*ack_timeout, publish_all).await {
+                    Ok(r) => r,
+                    Err(_) => Err(format!(
+                        "mqtt: the broker confirmed {} of {} message(s) within {:?}",
+                        *conn.acks.borrow() - before,
+                        events.len(),
+                        ack_timeout
+                    )),
+                };
+                result.map_err(|m| {
+                    // A fresh connection, so late acknowledgements of this batch cannot count for the next.
+                    *conn = MqttConn::start(opts);
+                    SendError::Retry(m)
+                })
             }
         }
     }

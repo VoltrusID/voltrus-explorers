@@ -116,13 +116,36 @@ async fn poll_device(mut job: DeviceJob, tx: mpsc::Sender<Event>, mut stop: watc
     }
 }
 
+/// The outbox in `<state_dir>/outbox`, or in memory when that cannot be opened (logged: events then do
+/// not survive a restart).
+pub fn open_outbox(state_dir: &std::path::Path, max: usize) -> Outbox {
+    let dir = state_dir.join("outbox");
+    match Outbox::open(&dir, max) {
+        Ok(o) => {
+            if !o.is_empty() {
+                tracing::info!(
+                    "outbox: {} event(s) from before the restart to deliver",
+                    o.len()
+                );
+            }
+            o
+        }
+        Err(e) => {
+            tracing::error!(
+                "cannot open the outbox in {}: {e}; events are kept in memory only and a restart loses them",
+                dir.display()
+            );
+            Outbox::memory(max)
+        }
+    }
+}
+
 async fn deliver(
-    sink: Sink,
+    mut sink: Sink,
+    mut outbox: Outbox,
     mut rx: mpsc::Receiver<Event>,
-    max: usize,
     mut stop: watch::Receiver<bool>,
 ) {
-    let mut outbox = Outbox::new(max);
     let mut wait = Duration::ZERO;
     let mut reported_drops = 0;
     loop {
@@ -130,6 +153,7 @@ async fn deliver(
         while let Ok(e) = rx.try_recv() {
             outbox.push(e);
         }
+        outbox.flush();
         if outbox.dropped() > reported_drops {
             tracing::warn!(
                 "outbox full: {} old event(s) dropped so far",
@@ -145,12 +169,22 @@ async fn deliver(
             };
             tokio::select! {
                 e = rx.recv() => match e {
-                    Some(e) => outbox.push(e),
+                    Some(e) => {
+                        outbox.push(e);
+                        outbox.flush();
+                    }
                     None if outbox.is_empty() => return,
                     None => {}
                 },
                 _ = tokio::time::sleep(sleep) => wait = Duration::ZERO,
-                _ = stop.changed() => return,
+                _ = stop.changed() => {
+                    // Whatever the pollers sent last is kept for the next start.
+                    while let Ok(e) = rx.try_recv() {
+                        outbox.push(e);
+                    }
+                    outbox.flush();
+                    return;
+                }
             }
             continue;
         }
@@ -194,6 +228,7 @@ pub async fn run(cfg: Config, stop: watch::Receiver<bool>) -> anyhow::Result<()>
     let boot = now_ms();
     let jobs = plan(&cfg, boot)?;
     let sink = Sink::new(&cfg.output)?;
+    let outbox = open_outbox(&cfg.state_dir, cfg.outbox.max_events);
     let (tx, rx) = mpsc::channel(1024);
     let mut tasks = Vec::new();
     for job in jobs {
@@ -226,7 +261,7 @@ pub async fn run(cfg: Config, stop: watch::Receiver<bool>) -> anyhow::Result<()>
         })
         .collect();
     drop(tx);
-    let sender = tokio::spawn(deliver(sink, rx, cfg.outbox.max_events, stop));
+    let sender = tokio::spawn(deliver(sink, outbox, rx, stop));
     for t in tasks {
         let _ = t.await;
     }

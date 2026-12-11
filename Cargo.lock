@@ -6130,7 +6130,7 @@ dependencies = [
 
 [[package]]
 name = "oee-edge"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -6140,6 +6140,7 @@ dependencies = [
  "jpeg-encoder",
  "mt-enip",
  "mt-modbus",
+ "mt-mqtt",
  "mt-opcua",
  "mt-protocol",
  "mt-s7",

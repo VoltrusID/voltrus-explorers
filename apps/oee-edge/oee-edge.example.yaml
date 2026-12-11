@@ -16,7 +16,7 @@ output:
 
 heartbeat_sec: 60            # full report of every machine at least this often
 outbox:
-  max_events: 50000          # kept in memory while OEE Line cannot be reached; oldest dropped first
+  max_events: 50000          # kept on disk (<state_dir>/outbox) while OEE Line cannot be reached; oldest dropped first
 
 devices:
   - name: moulding-plc
