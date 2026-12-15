@@ -58,6 +58,36 @@ pub enum Command {
     /// Start the demo line on this computer (Modbus TCP, OPC UA, MQTT and S7 simulators on
     /// 127.0.0.1) and print its watch list until Ctrl-C. Free in every licence.
     Demo(DemoArgs),
+    /// Electrical drawings: the PLC I/O list they give, and how it drifts from the PLC's tags.
+    #[command(subcommand)]
+    Drawings(Drawings),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Drawings {
+    /// The PLC I/O points of drawing exports: EPLAN PLC data or assignment list (CSV, text, SDF,
+    /// AutomationML), AutoCAD Electrical PLC I/O spreadsheet or report (CSV, XLSX, XLS) or
+    /// drawings (DWG, DXF; several sheets at once), QElectroTech projects (.qet), Siemens PLC tag
+    /// tables (XML, XLSX or CSV export). Free in every licence.
+    /// Example: voltrus drawings read Lab.qet --format csv
+    Read {
+        /// The files (several AutoCAD drawings are read together).
+        #[arg(required = true, value_name = "FILE")]
+        files: Vec<std::path::PathBuf>,
+    },
+    /// Compare drawing exports with the PLC's tags in a tag table file (a Siemens PLC tag table
+    /// as XML, XLSX or CSV export, or any list `read` takes): matched by address, then by name.
+    /// Exit code 4 when they differ. Example: voltrus drawings drift Lab.qet --plc PLCTags.xlsx
+    Drift {
+        #[arg(required = true, value_name = "FILE")]
+        files: Vec<std::path::PathBuf>,
+        /// The PLC's tag table.
+        #[arg(long, value_name = "FILE")]
+        plc: std::path::PathBuf,
+        /// Only the rows that differ.
+        #[arg(long)]
+        differences: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]

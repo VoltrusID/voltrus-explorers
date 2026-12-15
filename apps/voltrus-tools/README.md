@@ -348,6 +348,13 @@ standalone Tauri apps in this repository.
   client's and simulator's PDUs with their addresses and item results, the
   requests a simulator receives, and every connect, failure and external
   write. Both follow new entries until you scroll back or pause.
+- **Drawing I/O lists**: open the PLC I/O list of electrical drawings (EPLAN
+  PLC data and assignment lists, AutoCAD Electrical spreadsheets, reports and
+  DWG/DXF drawings, QElectroTech projects, AutomationML, Siemens PLC tag
+  tables) and see each point with its sheet and terminal. Pro compares it with
+  a connection's tags, live, or a PLC tag table: names and addresses that
+  drifted, points the PLC lacks, I/O tags no drawing shows. See
+  [docs/drawings.md](docs/drawings.md).
 - **Tabs and splits**: watch a device and its simulator side by side, or two
   views of one session. Layout and connections are restored on launch.
 - **Command palette** (⌘K) and 492 colour schemes with live preview. Search

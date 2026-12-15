@@ -1,0 +1,167 @@
+{
+  "format": "qet",
+  "points": [
+    {
+      "tag": "S1",
+      "description": "START push button, green",
+      "type": "DI",
+      "address": "I0.0",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "voltrus-lab.qet",
+        "format": "qet",
+        "page": "3 · PLC inputs · S7-1200 1211C",
+        "device": "S1 → -A1:I0.0"
+      }
+    },
+    {
+      "tag": "S2",
+      "description": "STOP push button, red",
+      "type": "DI",
+      "address": "I0.1",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "voltrus-lab.qet",
+        "format": "qet",
+        "page": "3 · PLC inputs · S7-1200 1211C",
+        "device": "S2 → -A1:I0.1"
+      }
+    },
+    {
+      "tag": "S3",
+      "description": "Selector AUTO / MAN",
+      "type": "DI",
+      "address": "I0.2",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "voltrus-lab.qet",
+        "format": "qet",
+        "page": "3 · PLC inputs · S7-1200 1211C",
+        "device": "S3 → -A1:I0.2"
+      }
+    },
+    {
+      "tag": "S0",
+      "description": "E-stop, contact 2 (status)",
+      "type": "DI",
+      "address": "I0.3",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "voltrus-lab.qet",
+        "format": "qet",
+        "page": "3 · PLC inputs · S7-1200 1211C",
+        "device": "S0 → -A1:I0.3"
+      }
+    },
+    {
+      "tag": "H1",
+      "description": "Pilot lamp green, RUN",
+      "type": "DO",
+      "address": "Q0.0",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "voltrus-lab.qet",
+        "format": "qet",
+        "page": "4 · PLC outputs + analog · S7-1200 1211C",
+        "device": "H1 → -A1:Q0.0"
+      }
+    },
+    {
+      "tag": "H2",
+      "description": "Pilot lamp yellow, WARN",
+      "type": "DO",
+      "address": "Q0.1",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "voltrus-lab.qet",
+        "format": "qet",
+        "page": "4 · PLC outputs + analog · S7-1200 1211C",
+        "device": "H2 → -A1:Q0.1"
+      }
+    },
+    {
+      "tag": "H3",
+      "description": "Pilot lamp red, FAULT",
+      "type": "DO",
+      "address": "Q0.2",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "voltrus-lab.qet",
+        "format": "qet",
+        "page": "4 · PLC outputs + analog · S7-1200 1211C",
+        "device": "H3 → -A1:Q0.2"
+      }
+    }
+  ],
+  "errors": [],
+  "warnings": [
+    {
+      "row": 0,
+      "message": "9 spare or unwired channel(s) left out"
+    }
+  ],
+  "spares": 9
+}

@@ -791,3 +791,59 @@ fn opcua_inventory_writes_csv_and_json_in_any_licence() {
     );
     assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
 }
+
+/// `voltrus drawings read` is free in every licence; `drift` exits 4 when the PLC differs.
+#[test]
+fn drawings_read_and_drift() {
+    let home = tempfile::tempdir().unwrap();
+    let lab = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../crates/mt-drawings/tests/fixtures/voltrus-lab.qet");
+    let output = common::voltrus(
+        home.path(),
+        &["drawings", "read", lab.to_str().unwrap(), "--format", "csv"],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.starts_with("tag,type,address,"), "{text}");
+    assert!(text.contains("S1,DI,I0.0,"), "{text}");
+
+    let plc = home.path().join("PLC tags.csv");
+    fs::write(
+        &plc,
+        "Name;Data Type;Logical Address;Comment\nS1;Bool;%I0.0;Start\nS2;Bool;%I0.1;Stop\n\
+         AUTO_MAN;Bool;%I0.2;Auto\nS0;Bool;%I0.4;E-stop\nH1;Bool;%Q0.0;Run\nH2;Bool;%Q0.1;Warn\n",
+    )
+    .unwrap();
+    let output = common::voltrus(
+        home.path(),
+        &[
+            "drawings",
+            "drift",
+            lab.to_str().unwrap(),
+            "--plc",
+            plc.to_str().unwrap(),
+            "--differences",
+            "--format",
+            "json",
+        ],
+    );
+    // Sold builds without a licence refuse it (exit 3); source builds compare (exit 4: drift).
+    match output.status.code() {
+        Some(3) => assert!(stderr(&output).contains("Pro"), "{}", stderr(&output)),
+        Some(4) => {
+            let rows: Value = serde_json::from_str(&stdout(&output)).unwrap();
+            let statuses: Vec<&str> = rows
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["status"].as_str().unwrap())
+                .collect();
+            assert_eq!(
+                statuses,
+                vec!["name-differs", "address-differs", "only-in-drawing"],
+                "{rows}"
+            );
+        }
+        other => panic!("exit {other:?}: {}", stderr(&output)),
+    }
+}

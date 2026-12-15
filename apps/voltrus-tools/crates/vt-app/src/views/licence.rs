@@ -1136,6 +1136,7 @@ fn upsell_text(model: &AppModel, upsell: Upsell) -> (SharedString, SharedString,
         Upsell::Historian(_) => HISTORIAN_BODY,
         Upsell::RegisterLibrary => REGISTER_LIBRARY_BODY,
         Upsell::NetworkScan => NETWORK_SCAN_BODY,
+        Upsell::DrawingDrift => DRAWING_DRIFT_BODY,
         _ => {
             "Community keeps the Modbus, MQTT and OPC UA clients and a historian viewer free. \
              Pro adds every simulator and protocol."
@@ -1148,6 +1149,11 @@ fn upsell_text(model: &AppModel, upsell: Upsell) -> (SharedString, SharedString,
 const NETWORK_SCAN_BODY: &str = "The network scan finds the Modbus, S7, OPC UA, MQTT, \
      EtherNet/IP and BACnet devices on a subnet you choose, with who made them, and opens a \
      connection to one in a click. Community keeps the Modbus, MQTT and OPC UA clients free.";
+
+/// What the drawing comparison's upsell says.
+const DRAWING_DRIFT_BODY: &str = "Compare the drawings' I/O list with the PLC: every point the \
+     PLC has under another name or at another address, the ones it lacks and its I/O tags no \
+     drawing shows, with live values. Opening a drawing, its point list and its CSV stay free.";
 
 /// What the historian upsell says Community keeps and Pro adds.
 const HISTORIAN_BODY: &str = "Community reads 3 tags at a time from the last 7 days of any \
@@ -1181,6 +1187,9 @@ fn upsell_title(upsell: Upsell) -> String {
             "Adding from the register library needs a Voltrus Tools Pro subscription".to_owned()
         }
         Upsell::NetworkScan => "The network scan is part of Voltrus Tools Pro".to_owned(),
+        Upsell::DrawingDrift => {
+            "Comparing drawings with the PLC is part of Voltrus Tools Pro".to_owned()
+        }
         Upsell::Pro => "This is part of Voltrus Tools Pro".to_owned(),
     }
 }

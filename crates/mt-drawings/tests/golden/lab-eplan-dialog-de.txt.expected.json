@@ -1,0 +1,184 @@
+{
+  "format": "eplan",
+  "points": [
+    {
+      "tag": "START_PB",
+      "description": "START push button, green",
+      "type": "DI",
+      "address": "E0.0",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "CAB1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-eplan-dialog-de.txt",
+        "format": "eplan",
+        "page": "",
+        "device": "=LAB+CAB1-S1"
+      }
+    },
+    {
+      "tag": "STOP_PB",
+      "description": "STOP push button, red",
+      "type": "DI",
+      "address": "E0.1",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "CAB1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-eplan-dialog-de.txt",
+        "format": "eplan",
+        "page": "",
+        "device": "=LAB+CAB1-S2"
+      }
+    },
+    {
+      "tag": "AUTO_MAN",
+      "description": "Selector, AUTO / MAN",
+      "type": "DI",
+      "address": "E0.2",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "CAB1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-eplan-dialog-de.txt",
+        "format": "eplan",
+        "page": "",
+        "device": "=LAB+CAB1-S3"
+      }
+    },
+    {
+      "tag": "ESTOP_STATUS",
+      "description": "E-stop, contact 2 (status)",
+      "type": "DI",
+      "address": "E0.3",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "CAB1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-eplan-dialog-de.txt",
+        "format": "eplan",
+        "page": "",
+        "device": "=LAB+CAB1-S0"
+      }
+    },
+    {
+      "tag": "POT_R1",
+      "description": "Potentiometer R1, 0-10 V",
+      "type": "AI",
+      "address": "EW64",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "CAB1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-eplan-dialog-de.txt",
+        "format": "eplan",
+        "page": "",
+        "device": "=LAB+CAB1-R1"
+      }
+    },
+    {
+      "tag": "LAMP_RUN",
+      "description": "Pilot lamp green, RUN",
+      "type": "DO",
+      "address": "A0.0",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "CAB1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-eplan-dialog-de.txt",
+        "format": "eplan",
+        "page": "",
+        "device": "=LAB+CAB1-H1"
+      }
+    },
+    {
+      "tag": "LAMP_WARN",
+      "description": "Pilot lamp yellow, WARN",
+      "type": "DO",
+      "address": "A0.1",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "CAB1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-eplan-dialog-de.txt",
+        "format": "eplan",
+        "page": "",
+        "device": "=LAB+CAB1-H2"
+      }
+    },
+    {
+      "tag": "LAMP_FAULT",
+      "description": "Pilot lamp red, FAULT",
+      "type": "DO",
+      "address": "A0.2",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "CAB1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-eplan-dialog-de.txt",
+        "format": "eplan",
+        "page": "",
+        "device": "=LAB+CAB1-H3"
+      }
+    }
+  ],
+  "errors": [],
+  "warnings": [],
+  "spares": 0
+}

@@ -30,6 +30,7 @@ for scenario in welcome points trend traffic simulator editor palette light \
   library library-preview library-applied library-community word-orders \
   historian-points historian-trend historian-compare historian-editor historian-upsell \
   new-simulator-small new-connection-ai settings about ai-community ai-pro palette-ai network-scan \
+  drawings-points drawings-compare drawings-community \
   assistant-review-dbc assistant-review-eds assistant-review-csv assistant-pending \
   assistant-confirm assistant-panel assistant-community assistant-sample assistant-welcome \
   assistant-pdf assistant-pdf-consent assistant-pdf-review assistant-chat toast-long; do

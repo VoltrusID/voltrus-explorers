@@ -28,7 +28,7 @@ const INDENT: f32 = 16.0;
 
 /// A modal sheet: badge, title and subtitle, a body that scrolls, a footer.
 #[allow(clippy::too_many_arguments)]
-fn sheet(
+pub(crate) fn sheet(
     id: &'static str,
     icon: Icon,
     title: SharedString,

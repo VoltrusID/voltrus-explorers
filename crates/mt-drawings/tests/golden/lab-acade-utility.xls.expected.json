@@ -1,0 +1,219 @@
+{
+  "format": "acade",
+  "points": [
+    {
+      "tag": "S1",
+      "description": "START PUSH BUTTON GREEN",
+      "type": "DI",
+      "address": "I:1/0",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "CAB1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-acade-utility.xls",
+        "format": "acade",
+        "page": "",
+        "device": "S1"
+      }
+    },
+    {
+      "tag": "S2",
+      "description": "STOP PUSH BUTTON RED",
+      "type": "DI",
+      "address": "I:1/1",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "CAB1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-acade-utility.xls",
+        "format": "acade",
+        "page": "",
+        "device": "S2"
+      }
+    },
+    {
+      "tag": "S3",
+      "description": "SELECTOR AUTO / MAN",
+      "type": "DI",
+      "address": "I:1/2",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "CAB1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-acade-utility.xls",
+        "format": "acade",
+        "page": "",
+        "device": "S3"
+      }
+    },
+    {
+      "tag": "S0",
+      "description": "E-STOP CONTACT 2 (STATUS)",
+      "type": "DI",
+      "address": "I:1/3",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "CAB1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-acade-utility.xls",
+        "format": "acade",
+        "page": "",
+        "device": "S0"
+      }
+    },
+    {
+      "tag": "I:1/5",
+      "description": "DOOR SWITCH",
+      "type": "DI",
+      "address": "I:1/5",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-acade-utility.xls",
+        "format": "acade",
+        "page": "",
+        "device": ""
+      }
+    },
+    {
+      "tag": "H1",
+      "description": "PILOT LAMP GREEN RUN",
+      "type": "DO",
+      "address": "O:2/0",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "CAB1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-acade-utility.xls",
+        "format": "acade",
+        "page": "",
+        "device": "H1"
+      }
+    },
+    {
+      "tag": "H2",
+      "description": "PILOT LAMP YELLOW WARN",
+      "type": "DO",
+      "address": "O:2/1",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "CAB1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-acade-utility.xls",
+        "format": "acade",
+        "page": "",
+        "device": "H2"
+      }
+    },
+    {
+      "tag": "O:2/2",
+      "description": "PILOT LAMP RED FAULT",
+      "type": "DO",
+      "address": "O:2/2",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "CAB1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-acade-utility.xls",
+        "format": "acade",
+        "page": "",
+        "device": "H2"
+      }
+    },
+    {
+      "tag": "R1",
+      "description": "POTENTIOMETER R1 0-10 V",
+      "type": "AI",
+      "address": "I:3.0",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "FIELD",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-acade-utility.xls",
+        "format": "acade",
+        "page": "",
+        "device": "R1"
+      }
+    }
+  ],
+  "errors": [],
+  "warnings": [
+    {
+      "row": 0,
+      "message": "1 spare or unwired channel(s) left out"
+    },
+    {
+      "row": 11,
+      "message": "H2 is wired to more than one point: O:2/2 takes its address as the tag"
+    },
+    {
+      "row": 0,
+      "message": "1 row(s) have no symbol or device tag: the PLC address is used as the tag"
+    }
+  ],
+  "spares": 1
+}

@@ -348,6 +348,10 @@ pub enum Feature {
     /// pickers it goes beyond Community's three clients, so it is Pro (the
     /// trial, the fallback licence and the old unlock included).
     NetworkScan,
+    /// Comparing a drawing's I/O list with a connection's tags or a PLC tag table (the drift
+    /// view and its CSV). Opening a drawing, its point list and its CSV are free; the drift is
+    /// a local Pro feature (the trial, the fallback licence and the old unlock included).
+    DrawingDrift,
 }
 
 impl Feature {
@@ -1786,6 +1790,21 @@ mod lease_tests {
 #[cfg(test)]
 mod tier_tests {
     use super::*;
+
+    #[test]
+    fn the_drawing_drift_is_a_local_pro_feature() {
+        assert!(!Licence::NotStarted.allows(Feature::DrawingDrift));
+        assert!(!Licence::Expired.allows(Feature::DrawingDrift));
+        assert!(Licence::Fallback { cutoff: 0 }.allows(Feature::DrawingDrift));
+        assert!(Licence::Unlocked.allows(Feature::DrawingDrift));
+        assert!(
+            Licence::Trial {
+                ends: 1,
+                days_left: 1
+            }
+            .allows(Feature::DrawingDrift)
+        );
+    }
 
     const T0: i64 = 1_790_000_000;
     /// This build was released at T0.

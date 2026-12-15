@@ -3147,3 +3147,122 @@ fn enter_licence_key_opens_the_key_field_from_the_keyboard(cx: &mut TestAppConte
         assert!(focused, "the key field has the keyboard");
     }
 }
+
+/// The drawing sheet: a QElectroTech drawing's points; compared with an S7 client's saved tags,
+/// the drift; "Add missing" adds the drawn point the PLC lacks; Community gets the upsell for the
+/// comparison but keeps the point list.
+#[gpui::test]
+fn the_drawing_sheet_lists_points_compares_and_adds(cx: &mut TestAppContext) {
+    use crate::model::Overlay;
+    use crate::model::drawings::Tab;
+    use vt_app_core::drawings::DriftKind;
+    use vt_protocol::{S7Address, S7ClientSpec, S7TagSpec, S7Type, SessionSpec};
+
+    let (model, cx) = open(cx);
+    let dir = tempfile::tempdir().expect("temp dir");
+    let lab = dir.path().join("voltrus-lab.qet");
+    std::fs::write(
+        &lab,
+        include_bytes!("../../../../../crates/mt-drawings/tests/fixtures/voltrus-lab.qet"),
+    )
+    .expect("written");
+    let opened = model.update(cx, |model, cx| {
+        model.open_drawing_files(vec![lab.clone()], cx)
+    });
+    assert!(opened);
+    cx.run_until_parked();
+    model.read_with(cx, |model, _| {
+        assert!(matches!(model.overlay, Overlay::Drawings));
+        let sheet = model.drawings.sheet.as_ref().expect("the sheet");
+        assert_eq!(sheet.result.points.len(), 7);
+        assert_eq!(sheet.title(), "voltrus-lab.qet");
+    });
+
+    let tag = |name: &str, address: &str| S7TagSpec {
+        name: name.into(),
+        address: address.parse::<S7Address>().expect("an address"),
+        data_type: S7Type::Bool,
+        unit: String::new(),
+    };
+    let plc = model.update(cx, |model, _| {
+        model.workspace.add_connection(
+            "Lab PLC",
+            SessionSpec::S7Client(S7ClientSpec {
+                tags: vec![
+                    tag("S1", "I0.0"),
+                    tag("S2", "I0.1"),
+                    tag("AUTO_MAN", "I0.2"),
+                    tag("S0", "I0.4"),
+                    tag("H1", "Q0.0"),
+                    tag("H2", "Q0.1"),
+                ],
+                ..S7ClientSpec::default()
+            }),
+        )
+    });
+    model.update(cx, |model, cx| model.compare_drawing_with(plc, cx));
+    cx.run_until_parked();
+    model.read_with(cx, |model, _| {
+        let sheet = model.drawings.sheet.as_ref().expect("the sheet");
+        assert_eq!(sheet.tab, Tab::Compare);
+        let compare = sheet.compare.as_ref().expect("compared");
+        assert!(compare.from_settings);
+        let kinds: Vec<DriftKind> = compare.drift.rows.iter().map(|r| r.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                DriftKind::Same,
+                DriftKind::Same,
+                DriftKind::NameDiffers,
+                DriftKind::AddressDiffers,
+                DriftKind::Same,
+                DriftKind::Same,
+                DriftKind::OnlyInDrawing,
+            ]
+        );
+        assert_eq!(
+            model.drawing_points_to_add(),
+            Some(("Lab PLC".to_owned(), 1))
+        );
+    });
+
+    // "Add 1 missing to Lab PLC": H3 joins the client's tags and the comparison is redone.
+    click(cx, "drawing-add".into());
+    model.read_with(cx, |model, _| {
+        let saved = model.workspace.connection(plc).expect("saved");
+        let SessionSpec::S7Client(spec) = &saved.spec else {
+            panic!("an S7 client")
+        };
+        assert!(
+            spec.tags
+                .iter()
+                .any(|t| t.name == "H3" && t.address.to_string() == "Q0.2")
+        );
+        let compare = model
+            .drawings
+            .sheet
+            .as_ref()
+            .and_then(|s| s.compare.as_ref());
+        assert_eq!(
+            compare.map(|c| c.drift.count(DriftKind::OnlyInDrawing)),
+            Some(0)
+        );
+    });
+
+    // Community: the list stays, comparing opens the upsell.
+    community(&model, cx);
+    model.update(cx, |model, cx| {
+        if let Some(sheet) = model.drawings.sheet.as_mut() {
+            sheet.compare = None;
+        }
+        model.open_drawings(cx);
+        model.compare_drawing_with(plc, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(sheet(&model, cx), Some(Sheet::Upsell(Upsell::DrawingDrift)));
+    model.read_with(cx, |model, _| {
+        let sheet = model.drawings.sheet.as_ref().expect("the sheet");
+        assert!(sheet.compare.is_none());
+        assert_eq!(sheet.result.points.len(), 7);
+    });
+}

@@ -1,0 +1,118 @@
+{
+  "format": "eplan",
+  "points": [
+    {
+      "tag": "S1",
+      "description": "Taster START grün",
+      "type": "DI",
+      "address": "E0.0",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "SCHRANK1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-eplan-de.csv",
+        "format": "eplan",
+        "page": "3",
+        "device": "=LAB+SCHRANK1-S1"
+      }
+    },
+    {
+      "tag": "S2",
+      "description": "Taster STOPP rot",
+      "type": "DI",
+      "address": "E0.1",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "SCHRANK1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-eplan-de.csv",
+        "format": "eplan",
+        "page": "3",
+        "device": "=LAB+SCHRANK1-S2"
+      }
+    },
+    {
+      "tag": "B1",
+      "description": "Füllstand Behälter 1 (0–100 %)",
+      "type": "AI",
+      "address": "EW64",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "SCHRANK1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-eplan-de.csv",
+        "format": "eplan",
+        "page": "4",
+        "device": "=LAB+SCHRANK1-B1"
+      }
+    },
+    {
+      "tag": "H1",
+      "description": "Meldeleuchte grün, Betrieb",
+      "type": "DO",
+      "address": "A0.0",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "SCHRANK1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-eplan-de.csv",
+        "format": "eplan",
+        "page": "4",
+        "device": "=LAB+SCHRANK1-H1"
+      }
+    },
+    {
+      "tag": "Y1",
+      "description": "Stellventil Y1",
+      "type": "AO",
+      "address": "AW80",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "SCHRANK1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-eplan-de.csv",
+        "format": "eplan",
+        "page": "4",
+        "device": "=LAB+SCHRANK1-Y1"
+      }
+    }
+  ],
+  "errors": [],
+  "warnings": [],
+  "spares": 0
+}

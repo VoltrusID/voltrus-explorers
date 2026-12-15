@@ -228,6 +228,12 @@ pub enum Scenario {
     /// The network scan of this computer: an S7 PLC, an OPC UA server and
     /// an MQTT broker (simulators) found, with address, protocol and identity.
     NetworkScan,
+    /// The hardware lab's QElectroTech drawing open: its PLC points.
+    DrawingsPoints,
+    /// The same drawing compared with an S7 client connected to a simulator.
+    DrawingsCompare,
+    /// The compare tab in Community: what Pro adds.
+    DrawingsCommunity,
 }
 
 impl Scenario {
@@ -364,6 +370,9 @@ impl Scenario {
         "watch",
         "try-demo",
         "network-scan",
+        "drawings-points",
+        "drawings-compare",
+        "drawings-community",
         "try-demo-fault",
     ];
 
@@ -512,6 +521,9 @@ impl Scenario {
             "assistant-pdf-review" => Self::AssistantPdfReview,
             "toast-long" => Self::ToastLong,
             "network-scan" => Self::NetworkScan,
+            "drawings-points" => Self::DrawingsPoints,
+            "drawings-compare" => Self::DrawingsCompare,
+            "drawings-community" => Self::DrawingsCommunity,
             _ => return None,
         })
     }
@@ -809,6 +821,9 @@ pub fn apply(
         }
         Scenario::ToastLong => toast_long(model, cx),
         Scenario::NetworkScan => network_scan(model, window, cx),
+        Scenario::DrawingsPoints | Scenario::DrawingsCompare | Scenario::DrawingsCommunity => {
+            drawings(model, scenario, window, cx);
+        }
         Scenario::AssistantPdfReview => {
             model.open_assistant(window, cx);
             let answer = include_str!("../../vt-assist/tests/golden/assist-extract-sample.json");
@@ -2680,4 +2695,115 @@ fn network_scan(model: &mut AppModel, window: &mut Window, cx: &mut Context<AppM
         let _ = this.update(cx, |model, cx| model.start_scan(cx));
     })
     .detach();
+}
+
+/// The hardware lab's drawing (QElectroTech): S1–S3 and the E-stop on I0.0–I0.3, lamps H1–H3
+/// on Q0.0–Q0.2.
+const LAB_DRAWING: &[u8] =
+    include_bytes!("../../../../../crates/mt-drawings/tests/fixtures/voltrus-lab.qet");
+
+/// The drawing sheet on the lab drawing; compared with a PLC whose tags have drifted: one input
+/// renamed, the E-stop moved to I0.4, lamp H3 never added, a spare lamp and a level input the
+/// drawing doesn't show, and a marker word that isn't I/O.
+fn drawings(
+    model: &mut AppModel,
+    scenario: Scenario,
+    window: &mut Window,
+    cx: &mut Context<AppModel>,
+) {
+    use vt_protocol::{S7Address, S7ClientSpec, S7TagSpec, S7Type, SessionSpec};
+
+    let path = std::env::temp_dir().join("voltrus-lab.qet");
+    if std::fs::write(&path, LAB_DRAWING).is_err() {
+        return;
+    }
+    model.workspace.ui.inspector_open = false;
+    let tag = |name: &str, address: &str, data_type: S7Type| {
+        address.parse::<S7Address>().ok().map(|address| S7TagSpec {
+            name: name.into(),
+            address,
+            data_type,
+            unit: String::new(),
+        })
+    };
+    let lab_tags: Vec<S7TagSpec> = [
+        tag("S1", "I0.0", S7Type::Bool),
+        tag("S2", "I0.1", S7Type::Bool),
+        tag("AUTO_MAN", "I0.2", S7Type::Bool),
+        tag("S0", "I0.4", S7Type::Bool),
+        tag("H1", "Q0.0", S7Type::Bool),
+        tag("H2", "Q0.1", S7Type::Bool),
+        tag("SPARE_LAMP", "Q0.5", S7Type::Bool),
+        tag("TANK_LEVEL", "IW64", S7Type::Int),
+        tag("CYCLES", "MW10", S7Type::Int),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let client = match scenario {
+        Scenario::DrawingsCompare => {
+            let Some((client, simulator)) = model.start_s7_demo(cx) else {
+                return;
+            };
+            if let Some(saved) = model.workspace.connection(client)
+                && let SessionSpec::S7Client(spec) = saved.spec.clone()
+            {
+                model.workspace.update_connection(
+                    client,
+                    "Lab PLC (S7-1200)".into(),
+                    SessionSpec::S7Client(S7ClientSpec {
+                        tags: lab_tags,
+                        ..spec
+                    }),
+                );
+                model.connect(client, cx);
+            }
+            if let Some(pane) = model
+                .workspace
+                .panes
+                .iter()
+                .find(|pane| pane.connection == simulator)
+                .map(|pane| pane.id)
+            {
+                model.workspace.close_pane(pane);
+            }
+            Some(client)
+        }
+        _ => {
+            let client = model.workspace.add_connection(
+                "Lab PLC (S7-1200)",
+                SessionSpec::S7Client(S7ClientSpec {
+                    host: "192.168.50.30".into(),
+                    tags: lab_tags,
+                    ..S7ClientSpec::default()
+                }),
+            );
+            model.workspace.open(client);
+            Some(client)
+        }
+    };
+    if scenario == Scenario::DrawingsCommunity {
+        model.licensing.preview_community();
+        model.apply_licence(Licence::Expired, cx);
+        model.close_licence_sheet(window, cx);
+    }
+    model.open_drawing_files(vec![path], cx);
+    match scenario {
+        Scenario::DrawingsCompare => {
+            // Compare once the client lists its points, for live values.
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+                let _ = this.update(cx, |model, cx| {
+                    if let Some(client) = client {
+                        model.compare_drawing_with(client, cx);
+                    }
+                });
+            })
+            .detach();
+        }
+        Scenario::DrawingsCommunity => {
+            model.set_drawing_tab(crate::model::drawings::Tab::Compare, cx);
+        }
+        _ => {}
+    }
 }

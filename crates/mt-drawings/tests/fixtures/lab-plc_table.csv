@@ -1,0 +1,13 @@
+Name;Data Type;Logical Address;Comment
+START_push_button_green;Bool;%I0.0;-A1 START push button, green
+STOP_push_button_red;Bool;%I0.1;-A1 STOP push button, red
+Selector_AUTO_MAN;Bool;%I0.2;-A1 Selector AUTO / MAN
+E_stop_contact_2_status;Bool;%I0.3;-A1 E-stop, contact 2 (status)
+spare;Bool;%I0.4;-A1 spare
+spare_2;Bool;%I0.5;-A1 spare
+Potentiometer_R1_AI0;Int;%IW64;-A1 Potentiometer R1 (AI0)
+spare_4_20_mA_via_500_ohm_signal_generator;Int;%IW66;-A1 spare (4-20 mA via 500 ohm, signal generator)
+Pilot_lamp_green_RUN;Bool;%Q0.0;-A1 Pilot lamp green, RUN
+Pilot_lamp_yellow_WARN;Bool;%Q0.1;-A1 Pilot lamp yellow, WARN
+Pilot_lamp_red_FAULT;Bool;%Q0.2;-A1 Pilot lamp red, FAULT
+spare_VFD_run_enable_Solid_tier;Bool;%Q0.3;-A1 spare (VFD run enable, Solid tier)

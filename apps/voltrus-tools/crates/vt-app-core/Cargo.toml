@@ -16,6 +16,8 @@ regex = "1"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+# Drawing I/O lists (EPLAN, AutoCAD Electrical, QElectroTech, AutomationML, tag tables) and drift.
+mt-drawings = { path = "../../../../crates/mt-drawings" }
 
 [features]
 # Historian connections (docs/historian.md): their password joins the vault. Off until phase 1 ships.

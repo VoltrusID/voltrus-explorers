@@ -1,0 +1,189 @@
+{
+  "format": "openecraft",
+  "points": [
+    {
+      "tag": "S1",
+      "description": "START push button, green",
+      "type": "DI",
+      "address": "I0.0",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "column",
+      "ref": {
+        "file": "plc_points.json",
+        "format": "openecraft",
+        "page": "5",
+        "device": "-S1"
+      }
+    },
+    {
+      "tag": "S2",
+      "description": "STOP push button, red",
+      "type": "DI",
+      "address": "I0.1",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "column",
+      "ref": {
+        "file": "plc_points.json",
+        "format": "openecraft",
+        "page": "5",
+        "device": "-S2"
+      }
+    },
+    {
+      "tag": "S3",
+      "description": "Selector AUTO / MAN",
+      "type": "DI",
+      "address": "I0.2",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "column",
+      "ref": {
+        "file": "plc_points.json",
+        "format": "openecraft",
+        "page": "5",
+        "device": "-S3"
+      }
+    },
+    {
+      "tag": "S0",
+      "description": "E-stop, contact 2 (status)",
+      "type": "DI",
+      "address": "I0.3",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "column",
+      "ref": {
+        "file": "plc_points.json",
+        "format": "openecraft",
+        "page": "5",
+        "device": "-S0"
+      }
+    },
+    {
+      "tag": "R1",
+      "description": "Potentiometer R1 (AI0)",
+      "type": "AI",
+      "address": "IW64",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "column",
+      "ref": {
+        "file": "plc_points.json",
+        "format": "openecraft",
+        "page": "5",
+        "device": "-R1"
+      }
+    },
+    {
+      "tag": "H1",
+      "description": "Pilot lamp green, RUN",
+      "type": "DO",
+      "address": "Q0.0",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "column",
+      "ref": {
+        "file": "plc_points.json",
+        "format": "openecraft",
+        "page": "5",
+        "device": "-H1"
+      }
+    },
+    {
+      "tag": "H2",
+      "description": "Pilot lamp yellow, WARN",
+      "type": "DO",
+      "address": "Q0.1",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "column",
+      "ref": {
+        "file": "plc_points.json",
+        "format": "openecraft",
+        "page": "5",
+        "device": "-H2"
+      }
+    },
+    {
+      "tag": "H3",
+      "description": "Pilot lamp red, FAULT",
+      "type": "DO",
+      "address": "Q0.2",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "column",
+      "ref": {
+        "file": "plc_points.json",
+        "format": "openecraft",
+        "page": "5",
+        "device": "-H3"
+      }
+    }
+  ],
+  "errors": [],
+  "warnings": [
+    {
+      "row": 0,
+      "message": "4 spare or unwired channel(s) left out"
+    }
+  ],
+  "spares": 4
+}

@@ -1,0 +1,215 @@
+{
+  "format": "acadedwg",
+  "points": [
+    {
+      "tag": "S1",
+      "description": "START push button green",
+      "type": "DI",
+      "address": "I:1/0",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "CAB1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-acade.dxf",
+        "format": "acadedwg",
+        "page": "5",
+        "device": "S1 → PLC501:00"
+      }
+    },
+    {
+      "tag": "S2",
+      "description": "STOP push button red",
+      "type": "DI",
+      "address": "I:1/1",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "CAB1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-acade.dxf",
+        "format": "acadedwg",
+        "page": "5",
+        "device": "S2 → PLC501:01"
+      }
+    },
+    {
+      "tag": "S3",
+      "description": "Selector AUTO / MAN",
+      "type": "DI",
+      "address": "I:1/2",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "CAB1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-acade.dxf",
+        "format": "acadedwg",
+        "page": "5",
+        "device": "S3 → PLC501:02"
+      }
+    },
+    {
+      "tag": "S0",
+      "description": "E-stop contact 2 (status)",
+      "type": "DI",
+      "address": "I:1/3",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "CAB1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-acade.dxf",
+        "format": "acadedwg",
+        "page": "5",
+        "device": "S0 → PLC501:03"
+      }
+    },
+    {
+      "tag": "I:1/4",
+      "description": "Door switch cabinet",
+      "type": "DI",
+      "address": "I:1/4",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "CAB1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-acade.dxf",
+        "format": "acadedwg",
+        "page": "5",
+        "device": "PLC501:04"
+      }
+    },
+    {
+      "tag": "H1",
+      "description": "Pilot lamp green RUN",
+      "type": "DO",
+      "address": "O:2/0",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "CAB1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-acade.dxf",
+        "format": "acadedwg",
+        "page": "5",
+        "device": "H1 → PLC502:00"
+      }
+    },
+    {
+      "tag": "H2",
+      "description": "Pilot lamp yellow WARN",
+      "type": "DO",
+      "address": "O:2/1",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "CAB1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-acade.dxf",
+        "format": "acadedwg",
+        "page": "5",
+        "device": "H2 → PLC502:01"
+      }
+    },
+    {
+      "tag": "H3",
+      "description": "Pilot lamp red FAULT",
+      "type": "DO",
+      "address": "O:2/2",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "CAB1",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-acade.dxf",
+        "format": "acadedwg",
+        "page": "5",
+        "device": "H3 → PLC502:02"
+      }
+    },
+    {
+      "tag": "B1",
+      "description": "Tank level 0-100 %",
+      "type": "AI",
+      "address": "I:3.0",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "FIELD",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-acade.dxf",
+        "format": "acadedwg",
+        "page": "5",
+        "device": "B1 → PLC503:IN0+"
+      }
+    }
+  ],
+  "errors": [],
+  "warnings": [
+    {
+      "row": 0,
+      "message": "2 spare or unwired channel(s) left out"
+    },
+    {
+      "row": 5,
+      "message": "No device found for I:1/4 (Door switch cabinet): the address is used as the tag"
+    }
+  ],
+  "spares": 2
+}

@@ -97,6 +97,8 @@ pub enum Upsell {
     RegisterLibrary,
     /// The network scan.
     NetworkScan,
+    /// Comparing a drawing's I/O list with a PLC.
+    DrawingDrift,
     /// Another Pro action.
     Pro,
 }

@@ -121,6 +121,10 @@ pub enum Command {
     ExportOpcuaInventory(ConnectionId),
     /// Open an OPC UA inventory file in the offline viewer.
     OpenOpcuaInventory,
+    /// Read a drawing's PLC I/O list (EPLAN, AutoCAD Electrical, QElectroTech ...).
+    OpenDrawings,
+    /// The drawing I/O list sheet again, on the last drawing.
+    ShowDrawings,
     /// Licence-key builds: the Pro sheet with the licence key field open and focused.
     EnterLicenceKey,
 }
@@ -335,6 +339,11 @@ pub fn keywords(command: &Command) -> &'static str {
         }
         Command::Export(..) => "export save report csv html pdf print capture diagnostic",
         Command::EnterLicenceKey => "licence license key activate serial unlock pro register code",
+        Command::OpenDrawings | Command::ShowDrawings => {
+            "drawing drawings electrical schematic eplan autocad electrical acade qelectrotech qet \
+             automationml aml dwg dxf sdf i/o list io assignment tag table plc tags siemens compare \
+             drift diff terminal sheet wiring"
+        }
         Command::ExportOpcuaInventory(_) | Command::OpenOpcuaInventory => {
             "opc ua opcua inventory address space nodes export csv json browse path nsu namespace \
              offline tag list"
@@ -391,7 +400,9 @@ pub fn section(command: &Command) -> Section {
         | DemoFault(_)
         | RestoreGateway
         | ExportOpcuaInventory(_)
-        | OpenOpcuaInventory => Section::Actions,
+        | OpenOpcuaInventory
+        | OpenDrawings
+        | ShowDrawings => Section::Actions,
         SplitRight | SplitDown | ClosePane | ToggleSidebar | ToggleInspector | ToggleWatchList
         | View(_) | ChooseTheme | About | ReportProblem | ShowPro | EnterLicenceKey | Quit
         | Settings | NewTab | OpenForum => Section::View,
@@ -783,6 +794,22 @@ fn commands(model: &AppModel) -> Vec<Entry> {
         model.licensing.uses_keys(),
         model.licensing.licence.paid(),
     ));
+    if model.drawings.sheet.is_some() {
+        entries.push(Entry {
+            title: "Show drawing I/O list".into(),
+            detail: "The drawing opened last, its points and how they compare with the PLC".into(),
+            icon: Icon::Table,
+            command: Command::ShowDrawings,
+        });
+    }
+    entries.push(Entry {
+        title: "Open drawing I/O list…".into(),
+        detail: "EPLAN, AutoCAD Electrical, QElectroTech, AutomationML or a PLC tag table: the \
+                 points, then how they compare with the PLC"
+            .into(),
+        icon: Icon::Table,
+        command: Command::OpenDrawings,
+    });
     entries.push(Entry {
         title: "Open OPC UA inventory…".into(),
         detail: "Browse an exported inventory file offline, with no server".into(),
