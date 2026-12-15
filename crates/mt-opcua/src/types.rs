@@ -39,7 +39,11 @@ pub struct OpcUaValue {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EndpointInfo {
+    /// The endpoint at the host and port the client asked (the one it can reach).
     pub url: String,
+    /// The endpoint URL as the server advertises it (often its own computer name).
+    #[serde(default)]
+    pub advertised_url: String,
     pub security_policy_uri: String,
     pub security_mode: String,
     pub transport_profile_uri: String,

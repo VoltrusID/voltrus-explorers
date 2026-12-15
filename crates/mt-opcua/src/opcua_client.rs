@@ -5,10 +5,10 @@ use anyhow::{Result, anyhow};
 use opcua::client::{Client, ClientBuilder, IdentityToken, Session};
 use opcua::types::{
     ApplicationDescription, AttributeId, BrowseDescription, BrowseDirection, BrowseResultMask,
-    DataValue, DateTime, EndpointDescription, ExtensionObject, MessageSecurityMode,
+    DataValue, DateTime, ExtensionObject, MessageSecurityMode,
     MonitoringMode, MonitoringParameters, MonitoredItemCreateRequest, NodeClass, NodeClassMask,
     NodeId, NumericRange, ObjectId, ReadValueId, ReferenceTypeId, StatusCode,
-    TimestampsToReturn, UserTokenPolicy, Variant, WriteValue, DataTypeId,
+    TimestampsToReturn, Variant, WriteValue, DataTypeId,
     DataChangeFilter, DataChangeTrigger, EUInformation, Range,
 };
 
@@ -17,8 +17,31 @@ use crate::types::{
     OpcUaConfig, OpcUaNode, OpcUaValue, ReferenceInfo, ServerInfo, SubscriptionConfig,
 };
 
+mod connect;
 mod explore;
 mod inventory;
+
+/// How long the secure channel, CreateSession and ActivateSession may take together.
+const CONNECT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How many folder/object levels below Objects [`OpcUaProtocolClient::browse_nodes`] looks into.
+const DISCOVER_DEPTH: usize = 6;
+
+/// The most variables [`OpcUaProtocolClient::browse_nodes`] lists.
+const DISCOVER_LIMIT: usize = 2000;
+
+/// This app's certificate as servers list it: its common name and SHA-1 thumbprint.
+fn own_certificate() -> Option<(String, String)> {
+    let der = std::fs::read(crate::pki::client_dir().join("own").join("cert.der")).ok()?;
+    let cert = opcua::crypto::X509::from_der(&der).ok()?;
+    let name = cert
+        .common_name()
+        .ok()
+        .map(|n| n.trim_start_matches("CN=").to_string())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "OPC UA Explorer Client".into());
+    Some((name, cert.thumbprint().as_hex_string().to_ascii_lowercase()))
+}
 
 pub use inventory::NodeAddresses;
 
@@ -361,6 +384,12 @@ impl OpcUaProtocolClient {
     }
 
     /// Connect with an explicit identity token (anonymous, user name or X.509).
+    ///
+    /// GetEndpoints runs at the address the user typed, and the session goes to the server
+    /// endpoint with the requested security at that same host and port: servers advertise the
+    /// computer name they know themselves by, which a client elsewhere often cannot resolve. A
+    /// failure comes back in plain words with the next step (trust the certificate, check the
+    /// password, ...), the OPC UA status name kept in the text.
     async fn connect_with_token(
         &mut self,
         config: OpcUaConfig,
@@ -368,13 +397,20 @@ impl OpcUaProtocolClient {
     ) -> Result<(), String> {
         let pki_dir = crate::pki::client_dir();
         Self::prepare_certificate().await?;
-        let endpoint_url = config.endpoint_url.clone();
         let policy_uri = policy_uri(&config.security_policy);
         let security_mode = parse_mode(&config.security_mode);
+        let login = match &identity_token {
+            IdentityToken::Anonymous => connect::Login::Anonymous,
+            IdentityToken::UserName(..) => connect::Login::UserName,
+            _ => connect::Login::Certificate,
+        };
 
+        let typed = connect::OpcUrl::parse(&config.endpoint_url)?;
         eprintln!(
-            "[OPCUA-CLIENT] Connecting to {endpoint_url} ({policy_uri} / {security_mode:?})"
+            "[OPCUA-CLIENT] Connecting to {} ({policy_uri} / {security_mode:?})",
+            typed.to_url()
         );
+        let reached = connect::reach(&typed).await?;
 
         let mut client = ClientBuilder::new()
             .application_name("OPC UA Explorer Client")
@@ -382,80 +418,78 @@ impl OpcUaProtocolClient {
             .pki_dir(pki_dir)
             .create_sample_keypair(true)
             .trust_server_certs(true)
+            // The server certificate is trusted on first use either way; checking its host names
+            // against the address would refuse every server reached by IP or through a VM, NAT
+            // or DNS alias (its certificate names the computer).
+            .verify_server_certs(false)
             .session_retry_limit(0)
             // Publish responses carry up to MAX_NOTIFICATIONS_PER_PUBLISH values.
             .max_array_length(crate::ingest::MAX_ARRAY_LENGTH)
             .client()
-            .map_err(|e| {
-                eprintln!("[OPCUA-CLIENT] Failed to create client: {e:?}");
-                format!("Failed to create client: {e:?}")
-            })?;
+            .map_err(|e| format!("Failed to create client: {e:?}"))?;
 
-        eprintln!("[OPCUA-CLIENT] Client created, resolving matching endpoint...");
-
-        // Carry the user-token policy explicitly. The bare-URL `From<&str>`
-        // shortcut omits `user_identity_tokens`, so the client cannot match its
-        // identity token at ActivateSession time and rejects with
-        // BadSecurityPolicyRejected. `connect_to_matching_endpoint` then fetches
-        // the server's actual endpoints and selects the one matching our
-        // requested security policy + mode.
-        let endpoint_desc = EndpointDescription::from((
-            endpoint_url.as_str(),
-            policy_uri,
-            security_mode,
-            UserTokenPolicy::anonymous(),
-        ));
+        let endpoints = client
+            .get_server_endpoints_from_url(reached.to_url().as_str())
+            .await
+            .map_err(|e| connect::discovery_failed(&reached, &e.to_string()))?;
+        let endpoint = connect::select_endpoint(&endpoints, &reached, policy_uri, security_mode)?;
+        connect::check_login(&endpoint, login)?;
+        eprintln!("[OPCUA-CLIENT] Using endpoint {}", endpoint.endpoint_url.as_ref());
 
         let (session, event_loop) = client
-            .connect_to_matching_endpoint(endpoint_desc, identity_token)
-            .await
-            .map_err(|e| {
-                eprintln!("[OPCUA-CLIENT] Failed to connect: {e}");
-                format!("Failed to connect: {e}")
-            })?;
-
-        eprintln!("[OPCUA-CLIENT] Session built, spawning event loop...");
+            .connect_to_endpoint_directly(endpoint.clone(), identity_token)
+            .map_err(|e| format!("Failed to connect: {e}"))?;
 
         // The session's I/O runs on threads of its own, so it never shares a worker with the
         // caller's tasks.
-        let _handle = match event_loop_runtime() {
+        let mut handle = match event_loop_runtime() {
             Some(runtime) => runtime.spawn(event_loop.run()),
             None => event_loop.spawn(),
         };
 
-        eprintln!("[OPCUA-CLIENT] Event loop spawned, waiting for connection (10s timeout)...");
-
-        match tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            session.wait_for_connection(),
-        )
-        .await
-        {
-            Ok(true) => {
-                eprintln!("[OPCUA-CLIENT] Connected successfully!");
+        let attempt = connect::Attempt {
+            address: &reached.host_port(),
+            secure: security_mode != MessageSecurityMode::None,
+            login,
+            certificate: own_certificate(),
+        };
+        // The event loop ends on the first refusal (no retries): its status is the reason, so the
+        // wait ends with it instead of running into the timeout.
+        let outcome = tokio::time::timeout(CONNECT_WAIT, async {
+            tokio::select! {
+                connected = session.wait_for_connection() => Ok(connected),
+                ended = &mut handle => Err(ended.unwrap_or(StatusCode::BadUnexpectedError)),
             }
-            Ok(false) => {
-                eprintln!("[OPCUA-CLIENT] wait_for_connection returned false");
-                // The event loop ends with the status that stopped it, e.g. a refused identity.
-                let reason = match tokio::time::timeout(std::time::Duration::from_secs(1), _handle).await {
-                    Ok(Ok(status)) if !status.is_good() => format!(" ({status})"),
-                    _ => String::new(),
+        })
+        .await;
+        match outcome {
+            Ok(Ok(true)) => eprintln!("[OPCUA-CLIENT] Connected"),
+            Ok(Ok(false)) => {
+                let status = match tokio::time::timeout(std::time::Duration::from_secs(1), &mut handle).await {
+                    Ok(Ok(status)) if !status.is_good() => status,
+                    _ => StatusCode::BadConnectionClosed,
                 };
-                return Err(format!("Connection failed — session reported not connected{reason}"));
+                handle.abort();
+                return Err(connect::explain(status, &attempt));
+            }
+            Ok(Err(status)) => {
+                eprintln!("[OPCUA-CLIENT] Connection refused: {status}");
+                return Err(connect::explain(status, &attempt));
             }
             Err(_) => {
-                _handle.abort();
-                eprintln!("[OPCUA-CLIENT] Connection timeout after 10s");
-                return Err(
-                    "Connection timeout after 10s — ensure server is reachable and the \
-                     security policy/mode matches an endpoint it offers"
-                        .to_string(),
-                );
+                handle.abort();
+                return Err(format!(
+                    "{} took the connection but did not open a session within {} s. The server may be \
+                     overloaded, or (on a secure connection) waiting for someone to trust this app's \
+                     certificate.",
+                    reached.host_port(),
+                    CONNECT_WAIT.as_secs()
+                ));
             }
         }
 
         self.session = Some(session);
-        self._event_loop = Some(_handle);
+        self._event_loop = Some(handle);
         self.config = Some(config);
 
         Ok(())
@@ -474,18 +508,23 @@ impl OpcUaProtocolClient {
         .await
     }
 
+    /// The server's endpoints. Each `url` is at the host and port in `url` (what the user can
+    /// reach) with the server's path; `advertised_url` is the URL as the server sent it.
     pub async fn get_endpoints(url: &str) -> Result<Vec<EndpointInfo>, String> {
         Self::prepare_certificate().await?;
+        let typed = connect::OpcUrl::parse(url)?;
+        let reached = connect::reach(&typed).await?;
         let client = Self::discovery_client()?;
         let endpoints = client
-            .get_server_endpoints_from_url(url)
+            .get_server_endpoints_from_url(reached.to_url().as_str())
             .await
-            .map_err(|e| format!("GetEndpoints failed: {e}"))?;
+            .map_err(|e| connect::discovery_failed(&reached, &e.to_string()))?;
 
         Ok(endpoints
             .iter()
             .map(|e| EndpointInfo {
-                url: e.endpoint_url.as_ref().to_string(),
+                url: typed.with_path_of(e.endpoint_url.as_ref()),
+                advertised_url: e.endpoint_url.as_ref().to_string(),
                 security_policy_uri: e.security_policy_uri.as_ref().to_string(),
                 security_mode: format!("{:?}", e.security_mode),
                 transport_profile_uri: e.transport_profile_uri.as_ref().to_string(),
@@ -499,8 +538,12 @@ impl OpcUaProtocolClient {
             .collect())
     }
 
+    /// The servers a discovery server (or a server itself) knows. Their discovery URLs carry the
+    /// host typed in `url` (the servers a discovery server lists run on its computer, which the
+    /// user reached by that host) with each server's own port and path.
     pub async fn find_servers(url: &str) -> Result<Vec<ServerInfo>, String> {
         Self::prepare_certificate().await?;
+        let typed = connect::OpcUrl::parse(url).ok();
         let client = Self::discovery_client()?;
         let servers = client
             .find_servers(url, None, None)
@@ -517,7 +560,14 @@ impl OpcUaProtocolClient {
                 discovery_urls: s
                     .discovery_urls
                     .as_ref()
-                    .map(|urls| urls.iter().map(|u| u.as_ref().to_string()).collect())
+                    .map(|urls| {
+                        urls.iter()
+                            .map(|u| match (&typed, connect::OpcUrl::parse(u.as_ref())) {
+                                (Some(typed), Ok(found)) => connect::OpcUrl { host: typed.host.clone(), ..found }.to_url(),
+                                _ => u.as_ref().to_string(),
+                            })
+                            .collect()
+                    })
                     .unwrap_or_default(),
             })
             .collect())
@@ -527,27 +577,56 @@ impl OpcUaProtocolClient {
         self.session.as_ref().ok_or_else(|| "Not connected".to_string())
     }
 
+    /// The variables under the Objects folder, also inside folders and objects (Prosys keeps its
+    /// signals under Simulation/, most servers under a device or channel object): breadth first, at
+    /// most [`DISCOVER_DEPTH`] levels and [`DISCOVER_LIMIT`] variables. Standard objects (ns=0,
+    /// such as Server) and a variable's own children (its properties) are left out. A nested
+    /// variable is named by its path, `Simulation/Counter`.
     pub async fn browse_nodes(&self) -> Result<Vec<OpcUaNode>, String> {
         let session = self.session()?;
-
-        let desc = BrowseDescription {
-            node_id: ObjectId::ObjectsFolder.into(),
-            browse_direction: BrowseDirection::Forward,
-            reference_type_id: ReferenceTypeId::HierarchicalReferences.into(),
-            include_subtypes: true,
-            node_class_mask: NodeClassMask::VARIABLE.bits(),
-            result_mask: BrowseResultMask::All as u32,
-        };
-
-        // Every variable, also past a server's per-node reference limit (BrowseNext).
-        let browse_results = self.browse_all(vec![desc]).await?;
-        let found: Vec<(NodeId, String)> = browse_results
-            .iter()
-            .filter_map(|result| result.references.as_ref())
-            .flatten()
-            .filter(|r| !r.node_id.node_id.is_null())
-            .map(|r| (r.node_id.node_id.clone(), r.browse_name.name.as_ref().to_string()))
-            .collect();
+        let mut found: Vec<(NodeId, String)> = Vec::new();
+        let mut seen = std::collections::HashSet::<NodeId>::new();
+        let mut frontier: Vec<(NodeId, String)> = vec![(ObjectId::ObjectsFolder.into(), String::new())];
+        for depth in 0..DISCOVER_DEPTH {
+            if frontier.is_empty() || found.len() >= DISCOVER_LIMIT {
+                break;
+            }
+            let descriptions = frontier
+                .iter()
+                .map(|(node_id, _)| BrowseDescription {
+                    node_id: node_id.clone(),
+                    browse_direction: BrowseDirection::Forward,
+                    reference_type_id: ReferenceTypeId::HierarchicalReferences.into(),
+                    include_subtypes: true,
+                    node_class_mask: (NodeClassMask::VARIABLE | NodeClassMask::OBJECT).bits(),
+                    result_mask: BrowseResultMask::All as u32,
+                })
+                .collect();
+            // Every reference, also past a server's per-node reference limit (BrowseNext). A
+            // failure below the top level keeps what was found so far.
+            let results = match self.browse_all(descriptions).await {
+                Ok(results) => results,
+                Err(e) if depth == 0 => return Err(e),
+                Err(_) => break,
+            };
+            let mut next = Vec::new();
+            for ((_, parent_path), result) in frontier.iter().zip(results.iter()) {
+                for r in result.references.iter().flatten() {
+                    let node_id = r.node_id.node_id.clone();
+                    if node_id.is_null() || !seen.insert(node_id.clone()) {
+                        continue;
+                    }
+                    let name = r.browse_name.name.as_ref().to_string();
+                    let path = if parent_path.is_empty() { name } else { format!("{parent_path}/{name}") };
+                    match r.node_class {
+                        NodeClass::Variable if found.len() < DISCOVER_LIMIT => found.push((node_id, path)),
+                        NodeClass::Object if node_id.namespace != 0 => next.push((node_id, path)),
+                        _ => {}
+                    }
+                }
+            }
+            frontier = next;
+        }
 
         // The data types in reads of at most NODES_PER_CALL nodes, not one read per node.
         let reads: Vec<ReadValueId> = found
@@ -594,64 +673,57 @@ impl OpcUaProtocolClient {
             result_mask: BrowseResultMask::All as u32,
         };
 
-        let browse_results = session
-            .browse(&[desc], 1000, None)
-            .await
-            .map_err(|e| format!("Browse failed: {e}"))?;
-
-        let mut out = Vec::new();
-        if let Some(result) = browse_results.first() {
-            if let Some(refs) = &result.references {
-                for r in refs {
-                    let nid = r.node_id.node_id.clone();
-                    if nid.is_null() {
-                        continue;
-                    }
-                    let is_variable = r.node_class == NodeClass::Variable;
-                    let data_type = if is_variable {
-                        match session
-                            .read(
-                                &[ReadValueId {
-                                    node_id: nid.clone(),
-                                    attribute_id: AttributeId::DataType as u32,
-                                    ..Default::default()
-                                }],
-                                TimestampsToReturn::Neither,
-                                0.0,
-                            )
-                            .await
-                        {
-                            Ok(results) => results
-                                .first()
-                                .and_then(|dv| dv.value.as_ref())
-                                .and_then(|v| match v {
-                                    Variant::NodeId(id) => Some(data_type_from_node_id(id)),
-                                    Variant::ExpandedNodeId(eid) => {
-                                        Some(data_type_from_node_id(&eid.node_id))
-                                    }
-                                    _ => None,
-                                })
-                                .unwrap_or("Unknown")
-                                .to_string(),
-                            Err(_) => "Unknown".to_string(),
-                        }
-                    } else {
-                        String::new()
-                    };
-
-                    out.push(BrowseChild {
-                        node_id: nid.to_string(),
-                        browse_name: r.browse_name.name.as_ref().to_string(),
-                        display_name: r.display_name.text.as_ref().to_string(),
-                        node_class: node_class_to_string(r.node_class).to_string(),
-                        data_type,
-                        is_variable,
-                    });
-                }
+        // Every child, also past the server's per-node limit (BrowseNext), and the variables'
+        // data types in a few batched reads instead of one read per child.
+        let browse_results = self.browse_all(vec![desc]).await?;
+        let refs: Vec<_> = browse_results
+            .into_iter()
+            .next()
+            .and_then(|result| result.references)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| !r.node_id.node_id.is_null())
+            .collect();
+        let variables: Vec<usize> = (0..refs.len()).filter(|&i| refs[i].node_class == NodeClass::Variable).collect();
+        let reads: Vec<ReadValueId> = variables
+            .iter()
+            .map(|&i| ReadValueId {
+                node_id: refs[i].node_id.node_id.clone(),
+                attribute_id: AttributeId::DataType as u32,
+                ..Default::default()
+            })
+            .collect();
+        let mut types = vec![String::new(); refs.len()];
+        if !reads.is_empty() {
+            let values = crate::ingest::read_chunked(session, &reads, TimestampsToReturn::Neither)
+                .await
+                .unwrap_or_default();
+            for (k, &i) in variables.iter().enumerate() {
+                let data_type = values
+                    .get(k)
+                    .and_then(|dv| dv.value.as_ref())
+                    .and_then(|v| match v {
+                        Variant::NodeId(id) => Some(data_type_from_node_id(id)),
+                        Variant::ExpandedNodeId(eid) => Some(data_type_from_node_id(&eid.node_id)),
+                        _ => None,
+                    })
+                    .unwrap_or("Unknown");
+                types[i] = data_type.to_string();
             }
         }
 
-        Ok(out)
+        Ok(refs
+            .iter()
+            .zip(types)
+            .map(|(r, data_type)| BrowseChild {
+                node_id: r.node_id.node_id.to_string(),
+                browse_name: r.browse_name.name.as_ref().to_string(),
+                display_name: r.display_name.text.as_ref().to_string(),
+                node_class: node_class_to_string(r.node_class).to_string(),
+                data_type,
+                is_variable: r.node_class == NodeClass::Variable,
+            })
+            .collect())
     }
 
     /// Forward + inverse references for any node.

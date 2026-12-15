@@ -256,6 +256,8 @@ function App() {
   const [showNamespaces, setShowNamespaces] = useState(false);
   const [connKey, setConnKey] = useState(0);
   const [discovered, setDiscovered] = useState<Record<string, string | number>>({});
+  // Why the last connect failed and what to do next, shown under the form (the log is easy to miss).
+  const [connectError, setConnectError] = useState<string | null>(null);
 
   const { requirePro, noteLimit, pro, status: proStatus } = useProStatus();
 
@@ -423,6 +425,7 @@ function App() {
     const session = { id, label };
 
     setClientLoading(true);
+    setConnectError(null);
     try {
       await invoke("connect", { session: id, config });
       const runtime: SessionRuntime = { subId: null };
@@ -439,7 +442,9 @@ function App() {
           browsed: nodes,
           values: nodes.map((n) => ({ node_id: n.node_id, name: n.name, data_type: n.data_type, value: null, timestamp: 0 })),
         }));
-        addLog("info", `Discovered ${nodes.length} nodes via Browse`);
+        addLog("info", nodes.length > 0
+          ? `Discovered ${nodes.length} variables via Browse`
+          : "The server's Objects folder holds no variables; open Browse to look through its address space");
         if (nodes.length > 0) {
           // One Read of every browsed node. Free tier ends here (use "Read values" to refresh); with Pro the
           // live subscription below keeps the table current. Data-change notifications only fire on change,
@@ -491,6 +496,7 @@ function App() {
       addLog("info", `Connected to ${config.endpoint_url}`);
     } catch (e) {
       addLog("error", `Connection failed: ${e}`);
+      setConnectError(String(e));
     } finally {
       setClientLoading(false);
     }
@@ -862,6 +868,11 @@ function App() {
                 onCancel={() => setClientLoading(false)}
                 loading={clientLoading}
               />
+              {connectError && (
+                <p className="vt-hint vt-hint--error" role="alert" style={{ whiteSpace: "pre-wrap", userSelect: "text" }}>
+                  {connectError}
+                </p>
+              )}
               {adding && (
                 <Button block variant="ghost" onClick={() => { setAdding(false); setClientLoading(false); }}>
                   Cancel
