@@ -1,9 +1,13 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { renamedNote } from "./discovery";
 import { Badge, Button, DataTable, Dialog, EmptyState, Field, ListGroup, ListRow, useIsPhone, type Column } from "@mactools/ui";
 
 export interface OpcEndpoint {
+  /** The endpoint at the host and port typed in the discovery URL (the one this Mac can reach). */
   url: string;
+  /** The endpoint URL as the server advertises it, often with its own computer name. */
+  advertised_url?: string;
   security_policy_uri: string;
   security_mode: string;
   transport_profile_uri: string;
@@ -129,6 +133,7 @@ export function DiscoveryPanel({
                 />
               ))}
             </ListGroup>
+            {renamedNote(endpoints) && <span className="vt-hint">{renamedNote(endpoints)}</span>}
             <span className="vt-hint">Tap an endpoint to use its address and security settings.</span>
           </>
         ) : (
@@ -192,6 +197,7 @@ export function DiscoveryPanel({
           onRowClick={(row) => pick((row as Record<string, unknown>)._raw as OpcEndpoint)}
         />
       </div>
+      {renamedNote(endpoints) && <span className="vt-hint">{renamedNote(endpoints)}</span>}
       <span className="vt-hint">Click a row to load its URL and security policy into the connection form.</span>
     </Dialog>
   );
