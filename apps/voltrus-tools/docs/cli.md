@@ -117,6 +117,25 @@ for a PC inside a plant network running the portable zip or the AppImage,
 which often cannot reach the internet to start the trial. The columns and
 the JSON are in [OPC UA inventory and addresses](opcua-inventory.md).
 
+### Drawings
+
+```sh
+voltrus drawings read Lab.qet                       # QElectroTech project
+voltrus drawings read PLC_data.aml --format csv     # EPLAN AutomationML AR APC
+voltrus drawings read DEMO01.DWG DEMO04.DWG         # AutoCAD Electrical sheets, read together
+voltrus drawings drift Lab.qet --plc "PLC tags.xlsx" --differences
+```
+
+`read` prints the PLC I/O points a drawing export gives (tag, type, address,
+description, sheet, device and terminal); warnings go to standard error. It
+reads EPLAN PLC data and assignment lists (CSV, text, SDF, AutomationML),
+AutoCAD Electrical PLC I/O spreadsheets and reports (CSV, XLSX, XLS) and
+drawings (DWG, DXF), QElectroTech projects and Siemens PLC tag tables (XML,
+XLSX or CSV export). **Free in every licence**, like the inventory. `drift`
+compares them with a PLC tag table file, matched by address then by name, and
+exits with code 4 when anything differs (Pro). See
+[Drawing I/O lists and PLC drift](drawings.md).
+
 ### Simulators
 
 ```sh
@@ -208,6 +227,7 @@ Every write is logged (see [Log](#log)).
 | 1 | The device, the network or the output failed (the reason is on stderr) |
 | 2 | Wrong arguments, or a write without `--yes` |
 | 3 | The licence doesn't include the command-line tool |
+| 4 | `voltrus drawings drift`: the drawing and the PLC differ |
 
 ## MCP server for AI agents
 
@@ -329,7 +349,7 @@ Voltrus account and a legacy licence key (`vt-store/src/local.rs`).
 | Licence | Command-line tool and MCP server |
 | --- | --- |
 | 14-day trial, Pro, Team seat, fallback licence, one-time unlock | Everything |
-| Community (trial not started or ended) | Only `voltrus licence`, `voltrus demo`, `voltrus opcua inventory` and `--help`; the rest exits with code 3 and says how to upgrade |
+| Community (trial not started or ended) | Only `voltrus licence`, `voltrus demo`, `voltrus opcua inventory`, `voltrus drawings read` and `--help`; the rest exits with code 3 and says how to upgrade |
 | Source build | Everything |
 
 Sign in and start the trial or subscribe in the app; `voltrus` follows at

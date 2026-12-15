@@ -19,6 +19,7 @@ mod confirm;
 mod connection_menu;
 mod device;
 mod dnp3;
+mod drawings;
 mod editor;
 mod historian;
 pub mod inspector;
@@ -28,7 +29,7 @@ mod log;
 mod nats;
 mod new_menu;
 mod opcua;
-mod opcua_inventory;
+pub(crate) mod opcua_inventory;
 mod palette;
 pub mod pane;
 mod ping_notice;
@@ -260,8 +261,18 @@ impl Render for AppModel {
             .when_some(cursor, |this, cursor| this.cursor(cursor))
             // A device file dropped anywhere becomes a proposal to review
             // (DBC, EDS, NodeSet, EDE, GSDML, CSV, Excel): read here, offline.
+            // Drawing exports (QElectroTech, AutomationML, SDF, DWG/DXF) open the drawing sheet.
             .on_drop(cx.listener(|model, paths: &ExternalPaths, window, cx| {
-                model.import_paths(paths.paths(), window, cx);
+                let paths = paths.paths();
+                if !paths.is_empty()
+                    && paths
+                        .iter()
+                        .all(|p| crate::model::drawings::is_drawing_file(p))
+                {
+                    model.open_drawing_files(paths.to_vec(), cx);
+                } else {
+                    model.import_paths(paths, window, cx);
+                }
             }))
             .child(
                 div()
@@ -310,6 +321,7 @@ impl Render for AppModel {
                 Overlay::NodeMenu { .. } => {
                     this.child(opcua_inventory::render_node_menu(self, window, cx))
                 }
+                Overlay::Drawings => this.child(drawings::render(self, cx)),
             })
             .child(review::render(self, cx))
             .child(confirm::render(self, cx))

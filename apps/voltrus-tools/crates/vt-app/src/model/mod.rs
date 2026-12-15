@@ -13,6 +13,7 @@ pub mod cfx;
 pub mod cloud;
 pub mod cnc;
 pub mod dnp3;
+pub mod drawings;
 pub mod editor;
 pub mod enip;
 pub mod handoff;
@@ -117,6 +118,8 @@ pub enum Overlay {
     InventoryExport,
     /// An OPC UA inventory file open with no server.
     InventoryOffline,
+    /// A drawing's I/O list and its comparison with a PLC; its state is [`AppModel::drawings`].
+    Drawings,
     /// An OPC UA tree node's menu (right-click): copy its addresses, add it, export from it.
     NodeMenu {
         connection: ConnectionId,
@@ -270,6 +273,8 @@ pub struct AppModel {
     pub scan: scan::ScanState,
     /// OPC UA inventory exports and the offline viewer.
     pub inventory: opcua_inventory::InventoryModel,
+    /// The drawing I/O list sheet.
+    pub drawings: drawings::DrawingsModel,
     /// "Try demo"'s scripted fault: the MQTT gateway going quiet.
     pub demo_fault: tour::FaultModel,
     /// The direct download's update notice (not in the App Store build).
@@ -399,6 +404,7 @@ impl AppModel {
             watch: watch::WatchModel::new(),
             scan: scan::ScanState::default(),
             inventory: opcua_inventory::InventoryModel::default(),
+            drawings: drawings::DrawingsModel::default(),
             demo_fault: tour::FaultModel::default(),
             #[cfg(not(feature = "store"))]
             update: update::UpdateNotice::new(),
@@ -1672,6 +1678,11 @@ impl AppModel {
                 self.overlay = Overlay::None;
                 self.choose_inventory_file(cx);
             }
+            Command::OpenDrawings => {
+                self.overlay = Overlay::None;
+                self.choose_drawing_files(cx);
+            }
+            Command::ShowDrawings => self.open_drawings(cx),
             Command::ReportProblem => cx.open_url(&crate::feedback::mailto_here()),
             Command::OpenForum => cx.open_url(crate::actions::FORUM_URL),
             Command::Theme(name) => self.choose_theme(&name, window, cx),

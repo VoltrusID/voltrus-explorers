@@ -1,0 +1,22 @@
+[package]
+name = "mt-drawings"
+description = "PLC I/O lists from electrical drawings (EPLAN, AutoCAD Electrical, QElectroTech, AutomationML, PLC tag tables) and drift against PLC tags"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+regex = "1"
+# Excel workbooks: the AutoCAD Electrical PLC I/O spreadsheet (.xls, .xlsx) and PLC tag tables (.xlsx).
+calamine = { version = "0.39", default-features = false }
+# AutoCAD .dwg (R13 to 2018 format) and binary DXF, pure Rust (MPL-2.0, a port of ACadSharp).
+acadrust = { version = "0.6.9", default-features = false, optional = true }
+
+[features]
+default = ["dwg"]
+dwg = ["dep:acadrust"]
+
+[dev-dependencies]
+serde_json = { workspace = true }

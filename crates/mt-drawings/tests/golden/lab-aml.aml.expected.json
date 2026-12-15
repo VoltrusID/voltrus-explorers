@@ -1,0 +1,189 @@
+{
+  "format": "aml",
+  "points": [
+    {
+      "tag": "START_push_button_green",
+      "description": "START push button, green",
+      "type": "DI",
+      "address": "%I0.0",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-aml.aml",
+        "format": "aml",
+        "page": "",
+        "device": "-A1"
+      }
+    },
+    {
+      "tag": "STOP_push_button_red",
+      "description": "STOP push button, red",
+      "type": "DI",
+      "address": "%I0.1",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-aml.aml",
+        "format": "aml",
+        "page": "",
+        "device": "-A1"
+      }
+    },
+    {
+      "tag": "Selector_AUTO_MAN",
+      "description": "Selector AUTO / MAN",
+      "type": "DI",
+      "address": "%I0.2",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-aml.aml",
+        "format": "aml",
+        "page": "",
+        "device": "-A1"
+      }
+    },
+    {
+      "tag": "E_stop_contact_2_status",
+      "description": "E-stop, contact 2 (status)",
+      "type": "DI",
+      "address": "%I0.3",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-aml.aml",
+        "format": "aml",
+        "page": "",
+        "device": "-A1"
+      }
+    },
+    {
+      "tag": "Potentiometer_R1_AI0",
+      "description": "Potentiometer R1 (AI0)",
+      "type": "AI",
+      "address": "IW64",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-aml.aml",
+        "format": "aml",
+        "page": "",
+        "device": "-A1"
+      }
+    },
+    {
+      "tag": "Pilot_lamp_green_RUN",
+      "description": "Pilot lamp green, RUN",
+      "type": "DO",
+      "address": "%Q0.0",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-aml.aml",
+        "format": "aml",
+        "page": "",
+        "device": "-A1"
+      }
+    },
+    {
+      "tag": "Pilot_lamp_yellow_WARN",
+      "description": "Pilot lamp yellow, WARN",
+      "type": "DO",
+      "address": "%Q0.1",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-aml.aml",
+        "format": "aml",
+        "page": "",
+        "device": "-A1"
+      }
+    },
+    {
+      "tag": "Pilot_lamp_red_FAULT",
+      "description": "Pilot lamp red, FAULT",
+      "type": "DO",
+      "address": "%Q0.2",
+      "rangeLo": null,
+      "rangeHi": null,
+      "unit": "",
+      "panel": "",
+      "expected": "",
+      "tolerance": null,
+      "protocol": "",
+      "endpoint": "",
+      "unitId": null,
+      "typeFrom": "address",
+      "ref": {
+        "file": "lab-aml.aml",
+        "format": "aml",
+        "page": "",
+        "device": "-A1"
+      }
+    }
+  ],
+  "errors": [],
+  "warnings": [
+    {
+      "row": 0,
+      "message": "4 spare or unwired channel(s) left out"
+    }
+  ],
+  "spares": 4
+}

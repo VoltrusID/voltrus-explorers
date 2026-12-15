@@ -1,0 +1,6 @@
+BMK (vollständig);Symbolische Adresse;SPS-Adresse;Funktionstext;Datentyp;Seite
+=LAB+SCHRANK1-S1;;E0.0;Taster START grün;BOOL;3
+=LAB+SCHRANK1-S2;;E0.1;Taster STOPP rot;BOOL;3
+=LAB+SCHRANK1-B1;;EW64;Füllstand Behälter 1 (0–100 %);INT;4
+=LAB+SCHRANK1-H1;;A0.0;Meldeleuchte grün, Betrieb;BOOL;4
+=LAB+SCHRANK1-Y1;;AW80;Stellventil Y1;INT;4

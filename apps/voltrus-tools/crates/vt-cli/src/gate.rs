@@ -45,6 +45,10 @@ pub enum Use {
     Demo,
     /// Export an OPC UA server's address-space inventory (browse and read only).
     Inventory,
+    /// Read a drawing's PLC I/O list from files (no device).
+    Drawings,
+    /// Compare a drawing's I/O list with a PLC tag table.
+    Drift,
 }
 
 /// Why a command was refused, for the person at the terminal.
@@ -53,7 +57,10 @@ pub fn check(licence: Licence, wanted: Use) -> Result<(), String> {
 }
 
 pub fn check_with(licence: Licence, wanted: Use, taste: bool) -> Result<(), String> {
-    if matches!(wanted, Use::Demo | Use::Inventory) || licence.allows(Feature::Cli) {
+    if matches!(wanted, Use::Demo | Use::Inventory | Use::Drawings)
+        || (licence.allows(Feature::Cli)
+            && (wanted != Use::Drift || licence.allows(Feature::DrawingDrift)))
+    {
         return Ok(());
     }
     if taste {

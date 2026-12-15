@@ -1,0 +1,10 @@
+Device tag (full);Symbolic address;PLC address;Function text;Data type;Channel designation;Page;PLC card name
+=LAB+CAB1-S1;START_PB;%I0.0;START push button, green;BOOL;DI a.0;=LAB+CAB1/3;-A1
+=LAB+CAB1-S2;STOP_PB;%I0.1;STOP push button, red;BOOL;DI a.1;=LAB+CAB1/3;-A1
+=LAB+CAB1-S3;AUTO_MAN;%I0.2;Selector AUTO / MAN;BOOL;DI a.2;=LAB+CAB1/3;-A1
+=LAB+CAB1-S0;ESTOP_STATUS;%I0.3;E-stop, contact 2 (status);BOOL;DI a.3;=LAB+CAB1/3;-A1
+;;%I0.4;Spare;BOOL;DI a.4;=LAB+CAB1/3;-A1
+=LAB+CAB1-R1;POT_R1;%IW64;Potentiometer R1 0-10 V;INT;AI 0;=LAB+CAB1/4;-A1
+=LAB+CAB1-H1;LAMP_RUN;%Q0.0;Pilot lamp green, RUN;BOOL;DQ a.0;=LAB+CAB1/4;-A1
+=LAB+CAB1-H2;LAMP_WARN;%Q0.1;Pilot lamp yellow, WARN;BOOL;DQ a.1;=LAB+CAB1/4;-A1
+=LAB+CAB1-H3;LAMP_FAULT;%Q0.2;Pilot lamp red, FAULT;BOOL;DQ a.2;=LAB+CAB1/4;-A1

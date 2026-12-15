@@ -15,8 +15,8 @@ use vt_protocol::{
 use vt_store::Licence;
 
 use crate::args::{
-    Browse, Cli, Command, Connections, InventoryArgs, Opcua, Read, Repeat, Scan, Sim, Subscribe,
-    Write,
+    Browse, Cli, Command, Connections, Drawings, InventoryArgs, Opcua, Read, Repeat, Scan, Sim,
+    Subscribe, Write,
 };
 use crate::audit::{Audit, Origin};
 use crate::driver::{Driver, Snapshot};
@@ -138,7 +138,227 @@ pub async fn run(cli: Cli, cx: &Context) -> Result<(), Failure> {
             cx.allow(Use::Demo)?;
             crate::demo::run(args, cx).await
         }
+        Command::Drawings(Drawings::Read { files }) => {
+            cx.allow(Use::Drawings)?;
+            drawings_read(&files, cx.format)
+        }
+        Command::Drawings(Drawings::Drift {
+            files,
+            plc,
+            differences,
+        }) => {
+            cx.allow(Use::Drift)?;
+            drawings_drift(&files, &plc, differences, cx.format)
+        }
     }
+}
+
+/// Reads drawing files the way the app's drawing sheet does.
+fn read_drawings(files: &[PathBuf]) -> Result<vt_app_core::drawings::DrawingResult, Failure> {
+    let mut loaded = Vec::new();
+    for path in files {
+        let bytes = std::fs::read(path)
+            .map_err(|error| Failure::usage(format!("Cannot read {}: {error}", path.display())))?;
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        loaded.push((name, bytes));
+    }
+    let refs: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let result = vt_app_core::drawings::reader::read_files(&refs);
+    for warning in &result.warnings {
+        eprintln!("{}", issue_text(warning));
+    }
+    if result.points.is_empty() {
+        let message = result
+            .errors
+            .iter()
+            .map(issue_text)
+            .collect::<Vec<_>>()
+            .join("\n");
+        return Err(Failure::device(message));
+    }
+    for error in &result.errors {
+        eprintln!("{}", issue_text(error));
+    }
+    Ok(result)
+}
+
+fn issue_text(issue: &vt_app_core::drawings::reader::Issue) -> String {
+    if issue.row == 0 {
+        issue.message.clone()
+    } else {
+        format!("Row {}: {}", issue.row, issue.message)
+    }
+}
+
+/// `voltrus drawings read`: one row per drawn PLC point.
+fn drawings_read(files: &[PathBuf], format: Format) -> Result<(), Failure> {
+    let result = read_drawings(files)?;
+    let mut out = stdout();
+    match format {
+        Format::Json => writeln!(out, "{}", pretty(&result.points))?,
+        Format::Ndjson => {
+            for point in &result.points {
+                writeln!(out, "{}", serde_json::to_string(point).unwrap_or_default())?;
+            }
+        }
+        Format::Csv => write!(
+            out,
+            "{}",
+            vt_app_core::drawings::reader::to_csv(&result.points).replace("\r\n", "\n")
+        )?,
+        Format::Table => {
+            let rows: Vec<[String; 6]> = result
+                .points
+                .iter()
+                .map(|p| {
+                    [
+                        p.tag.clone(),
+                        p.point_type.as_str().to_owned(),
+                        p.address.clone(),
+                        p.description.clone(),
+                        p.reference.page.clone(),
+                        p.reference.device.clone(),
+                    ]
+                })
+                .collect();
+            table(
+                &mut out,
+                &["TAG", "TYPE", "ADDRESS", "DESCRIPTION", "SHEET", "DEVICE"],
+                &rows,
+            )?;
+            writeln!(
+                out,
+                "{} points from {} ({}){}",
+                result.points.len(),
+                files
+                    .iter()
+                    .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                result.format.label(),
+                if result.spares > 0 {
+                    format!(", {} spare or unwired left out", result.spares)
+                } else {
+                    String::new()
+                }
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// `voltrus drawings drift`: the drawing against a PLC tag table; exit code 4 when they differ.
+fn drawings_drift(
+    files: &[PathBuf],
+    plc: &std::path::Path,
+    differences_only: bool,
+    format: Format,
+) -> Result<(), Failure> {
+    use vt_app_core::drawings::{PlcTag, PointType, drift, reader};
+    let drawing = read_drawings(files)?;
+    let table_file = read_drawings(&[plc.to_path_buf()])?;
+    let tags: Vec<PlcTag> = table_file
+        .points
+        .iter()
+        .map(|p| PlcTag {
+            name: p.tag.clone(),
+            address: p.address.clone(),
+            data_type: match p.point_type {
+                PointType::Di | PointType::Do => "Bool".to_owned(),
+                PointType::Ai | PointType::Ao => "Int".to_owned(),
+                PointType::Comm => String::new(),
+            },
+            description: p.description.clone(),
+        })
+        .collect();
+    let mut result = drift(&drawing.points, &tags);
+    if differences_only {
+        result.rows.retain(|r| r.kind.differs());
+    }
+    let mut out = stdout();
+    match format {
+        Format::Csv => write!(
+            out,
+            "{}",
+            reader::drift::to_csv(&result, &drawing.points, &tags).replace("\r\n", "\n")
+        )?,
+        Format::Json | Format::Ndjson => {
+            let rows: Vec<serde_json::Value> = result
+                .rows
+                .iter()
+                .map(|r| {
+                    let d = r.drawing.and_then(|i| drawing.points.get(i));
+                    let p = r.plc.and_then(|i| tags.get(i));
+                    json!({
+                        "status": r.kind,
+                        "drawing_tag": d.map(|d| d.tag.clone()),
+                        "drawing_address": d.map(|d| d.address.clone()),
+                        "plc_tag": p.map(|p| p.name.clone()),
+                        "plc_address": p.map(|p| p.address.clone()),
+                        "note": r.note,
+                        "page": d.map(|d| d.reference.page.clone()),
+                        "device": d.map(|d| d.reference.device.clone()),
+                    })
+                })
+                .collect();
+            if format == Format::Json {
+                writeln!(out, "{}", pretty(&rows))?;
+            } else {
+                for row in rows {
+                    writeln!(out, "{row}")?;
+                }
+            }
+        }
+        Format::Table => {
+            let rows: Vec<[String; 6]> = result
+                .rows
+                .iter()
+                .map(|r| {
+                    let d = r.drawing.and_then(|i| drawing.points.get(i));
+                    let p = r.plc.and_then(|i| tags.get(i));
+                    [
+                        r.kind.label().to_owned(),
+                        d.map(|d| d.tag.clone()).unwrap_or_default(),
+                        d.map(|d| d.address.clone()).unwrap_or_default(),
+                        p.map(|p| p.name.clone()).unwrap_or_default(),
+                        p.map(|p| p.address.clone()).unwrap_or_default(),
+                        r.note.clone(),
+                    ]
+                })
+                .collect();
+            table(
+                &mut out,
+                &[
+                    "STATUS",
+                    "DRAWING",
+                    "ADDRESS",
+                    "PLC TAG",
+                    "PLC ADDRESS",
+                    "NOTE",
+                ],
+                &rows,
+            )?;
+            writeln!(
+                out,
+                "{} of {} rows differ",
+                result.differences(),
+                result.rows.len()
+            )?;
+        }
+    }
+    if result.differences() > 0 {
+        return Err(Failure {
+            code: 4,
+            message: String::new(),
+        });
+    }
+    Ok(())
 }
 
 /// `voltrus opcua inventory`: walk the server's address space and write the file. Progress goes

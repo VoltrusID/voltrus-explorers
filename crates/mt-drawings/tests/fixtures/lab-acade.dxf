@@ -1,0 +1,4468 @@
+  0
+SECTION
+  2
+HEADER
+  9
+$ACADVER
+  1
+AC1015
+  9
+$DWGCODEPAGE
+  3
+ANSI_1252
+  0
+ENDSEC
+  0
+SECTION
+  2
+ENTITIES
+  0
+INSERT
+  5
+101
+100
+AcDbEntity
+  8
+SYMS
+100
+AcDbBlockReference
+ 66
+1
+  2
+WD_M
+ 10
+0
+ 20
+0
+ 30
+0.0
+  0
+ATTRIB
+  5
+102
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+0
+ 20
+0
+ 30
+0.0
+ 40
+2.5
+  1
+5
+100
+AcDbAttribute
+  2
+SHEET
+ 70
+0
+  0
+ATTRIB
+  5
+103
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+0
+ 20
+-4
+ 30
+0.0
+ 40
+2.5
+  1
+R
+100
+AcDbAttribute
+  2
+WIREMODE
+ 70
+0
+  0
+ATTRIB
+  5
+104
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+0
+ 20
+-8
+ 30
+0.0
+ 40
+2.5
+  1
+R
+100
+AcDbAttribute
+  2
+TAGMODE
+ 70
+0
+  0
+SEQEND
+  5
+105
+100
+AcDbEntity
+  8
+SYMS
+  0
+INSERT
+  5
+106
+100
+AcDbEntity
+  8
+SYMS
+100
+AcDbBlockReference
+ 66
+1
+  2
+WD_TITLE
+ 10
+0
+ 20
+0
+ 30
+0.0
+  0
+ATTRIB
+  5
+107
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+0
+ 20
+0
+ 30
+0.0
+ 40
+2.5
+  1
+5
+100
+AcDbAttribute
+  2
+SH#
+ 70
+0
+  0
+ATTRIB
+  5
+108
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+0
+ 20
+-4
+ 30
+0.0
+ 40
+2.5
+  1
+LAB-005
+100
+AcDbAttribute
+  2
+DWG#
+ 70
+0
+  0
+ATTRIB
+  5
+109
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+0
+ 20
+-8
+ 30
+0.0
+ 40
+2.5
+  1
+PLC I/O
+100
+AcDbAttribute
+  2
+TITLE#1
+ 70
+0
+  0
+SEQEND
+  5
+10A
+100
+AcDbEntity
+  8
+SYMS
+  0
+INSERT
+  5
+10B
+100
+AcDbEntity
+  8
+SYMS
+100
+AcDbBlockReference
+ 66
+1
+  2
+HPB11
+ 10
+200
+ 20
+300
+ 30
+0.0
+  0
+ATTRIB
+  5
+10C
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+300
+ 30
+0.0
+ 40
+2.5
+  1
+S1
+100
+AcDbAttribute
+  2
+TAG1
+ 70
+0
+  0
+ATTRIB
+  5
+10D
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+296
+ 30
+0.0
+ 40
+2.5
+  1
+START push button
+100
+AcDbAttribute
+  2
+DESC1
+ 70
+0
+  0
+ATTRIB
+  5
+10E
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+292
+ 30
+0.0
+ 40
+2.5
+  1
+green
+100
+AcDbAttribute
+  2
+DESC2
+ 70
+0
+  0
+ATTRIB
+  5
+10F
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+288
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+DESC3
+ 70
+0
+  0
+ATTRIB
+  5
+110
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+284
+ 30
+0.0
+ 40
+2.5
+  1
+CAB1
+100
+AcDbAttribute
+  2
+LOC
+ 70
+0
+  0
+ATTRIB
+  5
+111
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+280
+ 30
+0.0
+ 40
+2.5
+  1
+LAB
+100
+AcDbAttribute
+  2
+INST
+ 70
+0
+  0
+ATTRIB
+  5
+112
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+276
+ 30
+0.0
+ 40
+2.5
+  1
+AB
+100
+AcDbAttribute
+  2
+MFG
+ 70
+0
+  0
+ATTRIB
+  5
+113
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+272
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+CAT
+ 70
+0
+  0
+SEQEND
+  5
+114
+100
+AcDbEntity
+  8
+SYMS
+  0
+INSERT
+  5
+115
+100
+AcDbEntity
+  8
+SYMS
+100
+AcDbBlockReference
+ 66
+1
+  2
+HPB21
+ 10
+200
+ 20
+300
+ 30
+0.0
+  0
+ATTRIB
+  5
+116
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+300
+ 30
+0.0
+ 40
+2.5
+  1
+S2
+100
+AcDbAttribute
+  2
+TAG1
+ 70
+0
+  0
+ATTRIB
+  5
+117
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+296
+ 30
+0.0
+ 40
+2.5
+  1
+STOP push button
+100
+AcDbAttribute
+  2
+DESC1
+ 70
+0
+  0
+ATTRIB
+  5
+118
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+292
+ 30
+0.0
+ 40
+2.5
+  1
+red
+100
+AcDbAttribute
+  2
+DESC2
+ 70
+0
+  0
+ATTRIB
+  5
+119
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+288
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+DESC3
+ 70
+0
+  0
+ATTRIB
+  5
+11A
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+284
+ 30
+0.0
+ 40
+2.5
+  1
+CAB1
+100
+AcDbAttribute
+  2
+LOC
+ 70
+0
+  0
+ATTRIB
+  5
+11B
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+280
+ 30
+0.0
+ 40
+2.5
+  1
+LAB
+100
+AcDbAttribute
+  2
+INST
+ 70
+0
+  0
+ATTRIB
+  5
+11C
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+276
+ 30
+0.0
+ 40
+2.5
+  1
+AB
+100
+AcDbAttribute
+  2
+MFG
+ 70
+0
+  0
+ATTRIB
+  5
+11D
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+272
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+CAT
+ 70
+0
+  0
+SEQEND
+  5
+11E
+100
+AcDbEntity
+  8
+SYMS
+  0
+INSERT
+  5
+11F
+100
+AcDbEntity
+  8
+SYMS
+100
+AcDbBlockReference
+ 66
+1
+  2
+HSS11
+ 10
+200
+ 20
+300
+ 30
+0.0
+  0
+ATTRIB
+  5
+120
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+300
+ 30
+0.0
+ 40
+2.5
+  1
+S3
+100
+AcDbAttribute
+  2
+TAG1
+ 70
+0
+  0
+ATTRIB
+  5
+121
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+296
+ 30
+0.0
+ 40
+2.5
+  1
+Selector
+100
+AcDbAttribute
+  2
+DESC1
+ 70
+0
+  0
+ATTRIB
+  5
+122
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+292
+ 30
+0.0
+ 40
+2.5
+  1
+AUTO \U+002F MAN
+100
+AcDbAttribute
+  2
+DESC2
+ 70
+0
+  0
+ATTRIB
+  5
+123
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+288
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+DESC3
+ 70
+0
+  0
+ATTRIB
+  5
+124
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+284
+ 30
+0.0
+ 40
+2.5
+  1
+CAB1
+100
+AcDbAttribute
+  2
+LOC
+ 70
+0
+  0
+ATTRIB
+  5
+125
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+280
+ 30
+0.0
+ 40
+2.5
+  1
+LAB
+100
+AcDbAttribute
+  2
+INST
+ 70
+0
+  0
+ATTRIB
+  5
+126
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+276
+ 30
+0.0
+ 40
+2.5
+  1
+AB
+100
+AcDbAttribute
+  2
+MFG
+ 70
+0
+  0
+ATTRIB
+  5
+127
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+272
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+CAT
+ 70
+0
+  0
+SEQEND
+  5
+128
+100
+AcDbEntity
+  8
+SYMS
+  0
+INSERT
+  5
+129
+100
+AcDbEntity
+  8
+SYMS
+100
+AcDbBlockReference
+ 66
+1
+  2
+HPB21
+ 10
+200
+ 20
+300
+ 30
+0.0
+  0
+ATTRIB
+  5
+12A
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+300
+ 30
+0.0
+ 40
+2.5
+  1
+S0
+100
+AcDbAttribute
+  2
+TAG1
+ 70
+0
+  0
+ATTRIB
+  5
+12B
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+296
+ 30
+0.0
+ 40
+2.5
+  1
+E-stop
+100
+AcDbAttribute
+  2
+DESC1
+ 70
+0
+  0
+ATTRIB
+  5
+12C
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+292
+ 30
+0.0
+ 40
+2.5
+  1
+contact 2 (status)
+100
+AcDbAttribute
+  2
+DESC2
+ 70
+0
+  0
+ATTRIB
+  5
+12D
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+288
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+DESC3
+ 70
+0
+  0
+ATTRIB
+  5
+12E
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+284
+ 30
+0.0
+ 40
+2.5
+  1
+CAB1
+100
+AcDbAttribute
+  2
+LOC
+ 70
+0
+  0
+ATTRIB
+  5
+12F
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+280
+ 30
+0.0
+ 40
+2.5
+  1
+LAB
+100
+AcDbAttribute
+  2
+INST
+ 70
+0
+  0
+ATTRIB
+  5
+130
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+276
+ 30
+0.0
+ 40
+2.5
+  1
+AB
+100
+AcDbAttribute
+  2
+MFG
+ 70
+0
+  0
+ATTRIB
+  5
+131
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+272
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+CAT
+ 70
+0
+  0
+SEQEND
+  5
+132
+100
+AcDbEntity
+  8
+SYMS
+  0
+INSERT
+  5
+133
+100
+AcDbEntity
+  8
+SYMS
+100
+AcDbBlockReference
+ 66
+1
+  2
+HLT11
+ 10
+200
+ 20
+300
+ 30
+0.0
+  0
+ATTRIB
+  5
+134
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+300
+ 30
+0.0
+ 40
+2.5
+  1
+H1
+100
+AcDbAttribute
+  2
+TAG1
+ 70
+0
+  0
+ATTRIB
+  5
+135
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+296
+ 30
+0.0
+ 40
+2.5
+  1
+Pilot lamp green
+100
+AcDbAttribute
+  2
+DESC1
+ 70
+0
+  0
+ATTRIB
+  5
+136
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+292
+ 30
+0.0
+ 40
+2.5
+  1
+RUN
+100
+AcDbAttribute
+  2
+DESC2
+ 70
+0
+  0
+ATTRIB
+  5
+137
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+288
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+DESC3
+ 70
+0
+  0
+ATTRIB
+  5
+138
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+284
+ 30
+0.0
+ 40
+2.5
+  1
+CAB1
+100
+AcDbAttribute
+  2
+LOC
+ 70
+0
+  0
+ATTRIB
+  5
+139
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+280
+ 30
+0.0
+ 40
+2.5
+  1
+LAB
+100
+AcDbAttribute
+  2
+INST
+ 70
+0
+  0
+ATTRIB
+  5
+13A
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+276
+ 30
+0.0
+ 40
+2.5
+  1
+AB
+100
+AcDbAttribute
+  2
+MFG
+ 70
+0
+  0
+ATTRIB
+  5
+13B
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+272
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+CAT
+ 70
+0
+  0
+SEQEND
+  5
+13C
+100
+AcDbEntity
+  8
+SYMS
+  0
+INSERT
+  5
+13D
+100
+AcDbEntity
+  8
+SYMS
+100
+AcDbBlockReference
+ 66
+1
+  2
+HLT11
+ 10
+200
+ 20
+300
+ 30
+0.0
+  0
+ATTRIB
+  5
+13E
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+300
+ 30
+0.0
+ 40
+2.5
+  1
+H2
+100
+AcDbAttribute
+  2
+TAG1
+ 70
+0
+  0
+ATTRIB
+  5
+13F
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+296
+ 30
+0.0
+ 40
+2.5
+  1
+Pilot lamp yellow
+100
+AcDbAttribute
+  2
+DESC1
+ 70
+0
+  0
+ATTRIB
+  5
+140
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+292
+ 30
+0.0
+ 40
+2.5
+  1
+WARN
+100
+AcDbAttribute
+  2
+DESC2
+ 70
+0
+  0
+ATTRIB
+  5
+141
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+288
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+DESC3
+ 70
+0
+  0
+ATTRIB
+  5
+142
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+284
+ 30
+0.0
+ 40
+2.5
+  1
+CAB1
+100
+AcDbAttribute
+  2
+LOC
+ 70
+0
+  0
+ATTRIB
+  5
+143
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+280
+ 30
+0.0
+ 40
+2.5
+  1
+LAB
+100
+AcDbAttribute
+  2
+INST
+ 70
+0
+  0
+ATTRIB
+  5
+144
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+276
+ 30
+0.0
+ 40
+2.5
+  1
+AB
+100
+AcDbAttribute
+  2
+MFG
+ 70
+0
+  0
+ATTRIB
+  5
+145
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+272
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+CAT
+ 70
+0
+  0
+SEQEND
+  5
+146
+100
+AcDbEntity
+  8
+SYMS
+  0
+INSERT
+  5
+147
+100
+AcDbEntity
+  8
+SYMS
+100
+AcDbBlockReference
+ 66
+1
+  2
+HLT11
+ 10
+200
+ 20
+300
+ 30
+0.0
+  0
+ATTRIB
+  5
+148
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+300
+ 30
+0.0
+ 40
+2.5
+  1
+H3
+100
+AcDbAttribute
+  2
+TAG1
+ 70
+0
+  0
+ATTRIB
+  5
+149
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+296
+ 30
+0.0
+ 40
+2.5
+  1
+Pilot lamp red
+100
+AcDbAttribute
+  2
+DESC1
+ 70
+0
+  0
+ATTRIB
+  5
+14A
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+292
+ 30
+0.0
+ 40
+2.5
+  1
+FAULT
+100
+AcDbAttribute
+  2
+DESC2
+ 70
+0
+  0
+ATTRIB
+  5
+14B
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+288
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+DESC3
+ 70
+0
+  0
+ATTRIB
+  5
+14C
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+284
+ 30
+0.0
+ 40
+2.5
+  1
+CAB1
+100
+AcDbAttribute
+  2
+LOC
+ 70
+0
+  0
+ATTRIB
+  5
+14D
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+280
+ 30
+0.0
+ 40
+2.5
+  1
+LAB
+100
+AcDbAttribute
+  2
+INST
+ 70
+0
+  0
+ATTRIB
+  5
+14E
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+276
+ 30
+0.0
+ 40
+2.5
+  1
+AB
+100
+AcDbAttribute
+  2
+MFG
+ 70
+0
+  0
+ATTRIB
+  5
+14F
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+272
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+CAT
+ 70
+0
+  0
+SEQEND
+  5
+150
+100
+AcDbEntity
+  8
+SYMS
+  0
+INSERT
+  5
+151
+100
+AcDbEntity
+  8
+SYMS
+100
+AcDbBlockReference
+ 66
+1
+  2
+HLS11
+ 10
+200
+ 20
+300
+ 30
+0.0
+  0
+ATTRIB
+  5
+152
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+300
+ 30
+0.0
+ 40
+2.5
+  1
+B1
+100
+AcDbAttribute
+  2
+TAG1
+ 70
+0
+  0
+ATTRIB
+  5
+153
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+296
+ 30
+0.0
+ 40
+2.5
+  1
+Tank level
+100
+AcDbAttribute
+  2
+DESC1
+ 70
+0
+  0
+ATTRIB
+  5
+154
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+292
+ 30
+0.0
+ 40
+2.5
+  1
+0-100 %
+100
+AcDbAttribute
+  2
+DESC2
+ 70
+0
+  0
+ATTRIB
+  5
+155
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+288
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+DESC3
+ 70
+0
+  0
+ATTRIB
+  5
+156
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+284
+ 30
+0.0
+ 40
+2.5
+  1
+FIELD
+100
+AcDbAttribute
+  2
+LOC
+ 70
+0
+  0
+ATTRIB
+  5
+157
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+280
+ 30
+0.0
+ 40
+2.5
+  1
+LAB
+100
+AcDbAttribute
+  2
+INST
+ 70
+0
+  0
+ATTRIB
+  5
+158
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+276
+ 30
+0.0
+ 40
+2.5
+  1
+AB
+100
+AcDbAttribute
+  2
+MFG
+ 70
+0
+  0
+ATTRIB
+  5
+159
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+200
+ 20
+272
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+CAT
+ 70
+0
+  0
+SEQEND
+  5
+15A
+100
+AcDbEntity
+  8
+SYMS
+  0
+INSERT
+  5
+15B
+100
+AcDbEntity
+  8
+SYMS
+100
+AcDbBlockReference
+ 66
+1
+  2
+PLCIO_1769-IQ16
+ 10
+100
+ 20
+300
+ 30
+0.0
+  0
+ATTRIB
+  5
+15C
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+300
+ 30
+0.0
+ 40
+2.5
+  1
+PLC501
+100
+AcDbAttribute
+  2
+TAG
+ 70
+0
+  0
+ATTRIB
+  5
+15D
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+296
+ 30
+0.0
+ 40
+2.5
+  1
+24V DC INPUTS
+100
+AcDbAttribute
+  2
+DESC
+ 70
+0
+  0
+ATTRIB
+  5
+15E
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+292
+ 30
+0.0
+ 40
+2.5
+  1
+RACK 0
+100
+AcDbAttribute
+  2
+LINE1
+ 70
+0
+  0
+ATTRIB
+  5
+15F
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+288
+ 30
+0.0
+ 40
+2.5
+  1
+SLOT 1
+100
+AcDbAttribute
+  2
+LINE2
+ 70
+0
+  0
+ATTRIB
+  5
+160
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+284
+ 30
+0.0
+ 40
+2.5
+  1
+AB
+100
+AcDbAttribute
+  2
+MFG
+ 70
+0
+  0
+ATTRIB
+  5
+161
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+280
+ 30
+0.0
+ 40
+2.5
+  1
+1769-IQ16
+100
+AcDbAttribute
+  2
+CAT
+ 70
+0
+  0
+ATTRIB
+  5
+162
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+276
+ 30
+0.0
+ 40
+2.5
+  1
+CAB1
+100
+AcDbAttribute
+  2
+LOC
+ 70
+0
+  0
+ATTRIB
+  5
+163
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+272
+ 30
+0.0
+ 40
+2.5
+  1
+LAB
+100
+AcDbAttribute
+  2
+INST
+ 70
+0
+  0
+ATTRIB
+  5
+164
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+268
+ 30
+0.0
+ 40
+2.5
+  1
+I:1/0
+100
+AcDbAttribute
+  2
+TAGA01
+ 70
+0
+  0
+ATTRIB
+  5
+165
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+264
+ 30
+0.0
+ 40
+2.5
+  1
+00
+100
+AcDbAttribute
+  2
+TERM01
+ 70
+0
+  0
+ATTRIB
+  5
+166
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+260
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+X4TERM01
+ 70
+1
+  0
+ATTRIB
+  5
+167
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+256
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+TERMDESC01
+ 70
+0
+  0
+ATTRIB
+  5
+168
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+252
+ 30
+0.0
+ 40
+2.5
+  1
+START push button
+100
+AcDbAttribute
+  2
+DESCA01
+ 70
+0
+  0
+ATTRIB
+  5
+169
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+248
+ 30
+0.0
+ 40
+2.5
+  1
+green
+100
+AcDbAttribute
+  2
+DESCB01
+ 70
+0
+  0
+ATTRIB
+  5
+16A
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+244
+ 30
+0.0
+ 40
+2.5
+  1
+I:1/1
+100
+AcDbAttribute
+  2
+TAGA02
+ 70
+0
+  0
+ATTRIB
+  5
+16B
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+240
+ 30
+0.0
+ 40
+2.5
+  1
+01
+100
+AcDbAttribute
+  2
+TERM02
+ 70
+0
+  0
+ATTRIB
+  5
+16C
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+236
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+X4TERM02
+ 70
+1
+  0
+ATTRIB
+  5
+16D
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+232
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+TERMDESC02
+ 70
+0
+  0
+ATTRIB
+  5
+16E
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+228
+ 30
+0.0
+ 40
+2.5
+  1
+STOP push button
+100
+AcDbAttribute
+  2
+DESCA02
+ 70
+0
+  0
+ATTRIB
+  5
+16F
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+224
+ 30
+0.0
+ 40
+2.5
+  1
+red
+100
+AcDbAttribute
+  2
+DESCB02
+ 70
+0
+  0
+ATTRIB
+  5
+170
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+220
+ 30
+0.0
+ 40
+2.5
+  1
+I:1/2
+100
+AcDbAttribute
+  2
+TAGA03
+ 70
+0
+  0
+ATTRIB
+  5
+171
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+216
+ 30
+0.0
+ 40
+2.5
+  1
+02
+100
+AcDbAttribute
+  2
+TERM03
+ 70
+0
+  0
+ATTRIB
+  5
+172
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+212
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+X4TERM03
+ 70
+1
+  0
+ATTRIB
+  5
+173
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+208
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+TERMDESC03
+ 70
+0
+  0
+ATTRIB
+  5
+174
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+204
+ 30
+0.0
+ 40
+2.5
+  1
+S3
+100
+AcDbAttribute
+  2
+DESCA03
+ 70
+0
+  0
+ATTRIB
+  5
+175
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+200
+ 30
+0.0
+ 40
+2.5
+  1
+Selector AUTO \U+002F MAN
+100
+AcDbAttribute
+  2
+DESCB03
+ 70
+0
+  0
+ATTRIB
+  5
+176
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+196
+ 30
+0.0
+ 40
+2.5
+  1
+I:1/3
+100
+AcDbAttribute
+  2
+TAGA04
+ 70
+0
+  0
+ATTRIB
+  5
+177
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+192
+ 30
+0.0
+ 40
+2.5
+  1
+03
+100
+AcDbAttribute
+  2
+TERM04
+ 70
+0
+  0
+ATTRIB
+  5
+178
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+188
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+X4TERM04
+ 70
+1
+  0
+ATTRIB
+  5
+179
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+184
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+TERMDESC04
+ 70
+0
+  0
+ATTRIB
+  5
+17A
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+180
+ 30
+0.0
+ 40
+2.5
+  1
+E-stop
+100
+AcDbAttribute
+  2
+DESCA04
+ 70
+0
+  0
+ATTRIB
+  5
+17B
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+176
+ 30
+0.0
+ 40
+2.5
+  1
+contact 2 (status)
+100
+AcDbAttribute
+  2
+DESCB04
+ 70
+0
+  0
+ATTRIB
+  5
+17C
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+172
+ 30
+0.0
+ 40
+2.5
+  1
+I:1/4
+100
+AcDbAttribute
+  2
+TAGA05
+ 70
+0
+  0
+ATTRIB
+  5
+17D
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+168
+ 30
+0.0
+ 40
+2.5
+  1
+04
+100
+AcDbAttribute
+  2
+TERM05
+ 70
+0
+  0
+ATTRIB
+  5
+17E
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+164
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+X4TERM05
+ 70
+1
+  0
+ATTRIB
+  5
+17F
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+160
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+TERMDESC05
+ 70
+0
+  0
+ATTRIB
+  5
+180
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+156
+ 30
+0.0
+ 40
+2.5
+  1
+Door switch
+100
+AcDbAttribute
+  2
+DESCA05
+ 70
+0
+  0
+ATTRIB
+  5
+181
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+152
+ 30
+0.0
+ 40
+2.5
+  1
+cabinet
+100
+AcDbAttribute
+  2
+DESCB05
+ 70
+0
+  0
+ATTRIB
+  5
+182
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+148
+ 30
+0.0
+ 40
+2.5
+  1
+I:1/5
+100
+AcDbAttribute
+  2
+TAGA06
+ 70
+0
+  0
+ATTRIB
+  5
+183
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+144
+ 30
+0.0
+ 40
+2.5
+  1
+05
+100
+AcDbAttribute
+  2
+TERM06
+ 70
+0
+  0
+ATTRIB
+  5
+184
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+140
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+X4TERM06
+ 70
+1
+  0
+ATTRIB
+  5
+185
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+136
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+TERMDESC06
+ 70
+0
+  0
+ATTRIB
+  5
+186
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+132
+ 30
+0.0
+ 40
+2.5
+  1
+SPARE
+100
+AcDbAttribute
+  2
+DESCA06
+ 70
+0
+  0
+ATTRIB
+  5
+187
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+128
+ 30
+0.0
+ 40
+2.5
+  1
+I:1/6
+100
+AcDbAttribute
+  2
+TAGA07
+ 70
+0
+  0
+ATTRIB
+  5
+188
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+124
+ 30
+0.0
+ 40
+2.5
+  1
+06
+100
+AcDbAttribute
+  2
+TERM07
+ 70
+0
+  0
+ATTRIB
+  5
+189
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+120
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+X4TERM07
+ 70
+1
+  0
+ATTRIB
+  5
+18A
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+116
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+TERMDESC07
+ 70
+0
+  0
+SEQEND
+  5
+18B
+100
+AcDbEntity
+  8
+SYMS
+  0
+INSERT
+  5
+18C
+100
+AcDbEntity
+  8
+SYMS
+100
+AcDbBlockReference
+ 66
+1
+  2
+PLCIO_1769-OB16
+ 10
+100
+ 20
+150
+ 30
+0.0
+  0
+ATTRIB
+  5
+18D
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+150
+ 30
+0.0
+ 40
+2.5
+  1
+PLC502
+100
+AcDbAttribute
+  2
+TAG
+ 70
+0
+  0
+ATTRIB
+  5
+18E
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+146
+ 30
+0.0
+ 40
+2.5
+  1
+24V DC OUTPUTS
+100
+AcDbAttribute
+  2
+DESC
+ 70
+0
+  0
+ATTRIB
+  5
+18F
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+142
+ 30
+0.0
+ 40
+2.5
+  1
+RACK 0
+100
+AcDbAttribute
+  2
+LINE1
+ 70
+0
+  0
+ATTRIB
+  5
+190
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+138
+ 30
+0.0
+ 40
+2.5
+  1
+SLOT 2
+100
+AcDbAttribute
+  2
+LINE2
+ 70
+0
+  0
+ATTRIB
+  5
+191
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+134
+ 30
+0.0
+ 40
+2.5
+  1
+AB
+100
+AcDbAttribute
+  2
+MFG
+ 70
+0
+  0
+ATTRIB
+  5
+192
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+130
+ 30
+0.0
+ 40
+2.5
+  1
+1769-OB16
+100
+AcDbAttribute
+  2
+CAT
+ 70
+0
+  0
+ATTRIB
+  5
+193
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+126
+ 30
+0.0
+ 40
+2.5
+  1
+CAB1
+100
+AcDbAttribute
+  2
+LOC
+ 70
+0
+  0
+ATTRIB
+  5
+194
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+122
+ 30
+0.0
+ 40
+2.5
+  1
+LAB
+100
+AcDbAttribute
+  2
+INST
+ 70
+0
+  0
+ATTRIB
+  5
+195
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+118
+ 30
+0.0
+ 40
+2.5
+  1
+O:2/0
+100
+AcDbAttribute
+  2
+TAGA01
+ 70
+0
+  0
+ATTRIB
+  5
+196
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+114
+ 30
+0.0
+ 40
+2.5
+  1
+00
+100
+AcDbAttribute
+  2
+TERM01
+ 70
+0
+  0
+ATTRIB
+  5
+197
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+110
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+X4TERM01
+ 70
+1
+  0
+ATTRIB
+  5
+198
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+106
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+TERMDESC01
+ 70
+0
+  0
+ATTRIB
+  5
+199
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+102
+ 30
+0.0
+ 40
+2.5
+  1
+Pilot lamp green
+100
+AcDbAttribute
+  2
+DESCA01
+ 70
+0
+  0
+ATTRIB
+  5
+19A
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+98
+ 30
+0.0
+ 40
+2.5
+  1
+RUN
+100
+AcDbAttribute
+  2
+DESCB01
+ 70
+0
+  0
+ATTRIB
+  5
+19B
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+94
+ 30
+0.0
+ 40
+2.5
+  1
+O:2/1
+100
+AcDbAttribute
+  2
+TAGA02
+ 70
+0
+  0
+ATTRIB
+  5
+19C
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+90
+ 30
+0.0
+ 40
+2.5
+  1
+01
+100
+AcDbAttribute
+  2
+TERM02
+ 70
+0
+  0
+ATTRIB
+  5
+19D
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+86
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+X4TERM02
+ 70
+1
+  0
+ATTRIB
+  5
+19E
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+82
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+TERMDESC02
+ 70
+0
+  0
+ATTRIB
+  5
+19F
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+78
+ 30
+0.0
+ 40
+2.5
+  1
+Pilot lamp yellow
+100
+AcDbAttribute
+  2
+DESCA02
+ 70
+0
+  0
+ATTRIB
+  5
+1A0
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+74
+ 30
+0.0
+ 40
+2.5
+  1
+WARN
+100
+AcDbAttribute
+  2
+DESCB02
+ 70
+0
+  0
+ATTRIB
+  5
+1A1
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+70
+ 30
+0.0
+ 40
+2.5
+  1
+O:2/2
+100
+AcDbAttribute
+  2
+TAGA03
+ 70
+0
+  0
+ATTRIB
+  5
+1A2
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+66
+ 30
+0.0
+ 40
+2.5
+  1
+02
+100
+AcDbAttribute
+  2
+TERM03
+ 70
+0
+  0
+ATTRIB
+  5
+1A3
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+62
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+X4TERM03
+ 70
+1
+  0
+ATTRIB
+  5
+1A4
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+58
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+TERMDESC03
+ 70
+0
+  0
+ATTRIB
+  5
+1A5
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+54
+ 30
+0.0
+ 40
+2.5
+  1
+Pilot lamp red
+100
+AcDbAttribute
+  2
+DESCA03
+ 70
+0
+  0
+ATTRIB
+  5
+1A6
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+50
+ 30
+0.0
+ 40
+2.5
+  1
+FAULT
+100
+AcDbAttribute
+  2
+DESCB03
+ 70
+0
+  0
+SEQEND
+  5
+1A7
+100
+AcDbEntity
+  8
+SYMS
+  0
+INSERT
+  5
+1A8
+100
+AcDbEntity
+  8
+SYMS
+100
+AcDbBlockReference
+ 66
+1
+  2
+PLCIO_1769-IF4
+ 10
+100
+ 20
+50
+ 30
+0.0
+  0
+ATTRIB
+  5
+1A9
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+50
+ 30
+0.0
+ 40
+2.5
+  1
+PLC503
+100
+AcDbAttribute
+  2
+TAG
+ 70
+0
+  0
+ATTRIB
+  5
+1AA
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+46
+ 30
+0.0
+ 40
+2.5
+  1
+ANALOG INPUTS
+100
+AcDbAttribute
+  2
+DESC
+ 70
+0
+  0
+ATTRIB
+  5
+1AB
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+42
+ 30
+0.0
+ 40
+2.5
+  1
+RACK 0
+100
+AcDbAttribute
+  2
+LINE1
+ 70
+0
+  0
+ATTRIB
+  5
+1AC
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+38
+ 30
+0.0
+ 40
+2.5
+  1
+SLOT 3
+100
+AcDbAttribute
+  2
+LINE2
+ 70
+0
+  0
+ATTRIB
+  5
+1AD
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+34
+ 30
+0.0
+ 40
+2.5
+  1
+AB
+100
+AcDbAttribute
+  2
+MFG
+ 70
+0
+  0
+ATTRIB
+  5
+1AE
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+30
+ 30
+0.0
+ 40
+2.5
+  1
+1769-IF4
+100
+AcDbAttribute
+  2
+CAT
+ 70
+0
+  0
+ATTRIB
+  5
+1AF
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+26
+ 30
+0.0
+ 40
+2.5
+  1
+CAB1
+100
+AcDbAttribute
+  2
+LOC
+ 70
+0
+  0
+ATTRIB
+  5
+1B0
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+22
+ 30
+0.0
+ 40
+2.5
+  1
+LAB
+100
+AcDbAttribute
+  2
+INST
+ 70
+0
+  0
+ATTRIB
+  5
+1B1
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+18
+ 30
+0.0
+ 40
+2.5
+  1
+I:3.0
+100
+AcDbAttribute
+  2
+TAGA01
+ 70
+0
+  0
+ATTRIB
+  5
+1B2
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+14
+ 30
+0.0
+ 40
+2.5
+  1
+IN0+
+100
+AcDbAttribute
+  2
+TERM01
+ 70
+0
+  0
+ATTRIB
+  5
+1B3
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+10
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+X4TERM01
+ 70
+1
+  0
+ATTRIB
+  5
+1B4
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+6
+ 30
+0.0
+ 40
+2.5
+  1
+
+100
+AcDbAttribute
+  2
+TERMDESC01
+ 70
+0
+  0
+ATTRIB
+  5
+1B5
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+2
+ 30
+0.0
+ 40
+2.5
+  1
+Tank level
+100
+AcDbAttribute
+  2
+DESCA01
+ 70
+0
+  0
+ATTRIB
+  5
+1B6
+100
+AcDbEntity
+  8
+DESC
+100
+AcDbText
+ 10
+100
+ 20
+-2
+ 30
+0.0
+ 40
+2.5
+  1
+0-100 %
+100
+AcDbAttribute
+  2
+DESCB01
+ 70
+0
+  0
+SEQEND
+  5
+1B7
+100
+AcDbEntity
+  8
+SYMS
+  0
+ENDSEC
+  0
+EOF

@@ -1,0 +1,256 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CAEXFile FileName="Voltrus hardware lab.aml" SchemaVersion="2.15" xsi:noNamespaceSchemaLocation="CAEX_ClassModel_V2.15.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <AdditionalInformation AutomationMLVersion="2.0" />
+  <AdditionalInformation DocumentVersions="Recommendations">
+    <Document DocumentIdentifier="AR_APC" Version="1.2.0" />
+  </AdditionalInformation>
+  <AdditionalInformation>
+    <WriterHeader>
+      <WriterName>OpenECraft</WriterName>
+      <WriterID>OpenECraft</WriterID>
+      <WriterVendor>OpenECraft</WriterVendor>
+      <WriterVersion>0.1.5</WriterVersion>
+      <WriterProjectTitle>Voltrus hardware lab</WriterProjectTitle>
+    </WriterHeader>
+  </AdditionalInformation>
+  <InstanceHierarchy Name="Voltrus hardware lab">
+    <InternalElement ID="ba078c19-1a74-fa6d-85b5-56ac24a4ae08" Name="PLC1">
+      <Attribute Name="StationKind" AttributeDataType="xs:string">
+        <Value>controller</Value>
+      </Attribute>
+      <Attribute Name="AddressScheme" AttributeDataType="xs:string">
+        <Value>siemens</Value>
+      </Attribute>
+      <InternalElement ID="0ef6fabe-abb7-f17a-556c-f004a8036b85" Name="Rack_0">
+        <Attribute Name="PositionNumber" AttributeDataType="xs:int">
+          <Value>0</Value>
+        </Attribute>
+        <InternalElement ID="3bd8ce18-8839-8770-6ae6-c535215b9a23" Name="Generic PLC CPU with PROFINET interface">
+          <Attribute Name="PositionNumber" AttributeDataType="xs:int">
+            <Value>1</Value>
+          </Attribute>
+          <Attribute Name="TypeIdentifier" AttributeDataType="xs:string">
+            <Value>OrderNumber:GEN.CPU-PN</Value>
+          </Attribute>
+          <InternalElement ID="053d9a9c-7e77-576d-43e5-14ca7627f530" Name="PROFINET interface">
+            <Attribute Name="NetworkAddress" AttributeDataType="xs:string">
+              <Value>192.168.0.1</Value>
+            </Attribute>
+            <ExternalInterface ID="f0ab38e3-ef53-f8b2-4602-ce287b482ecd" Name="Node" RefBaseClassPath="AutomationProjectConfigurationInterfaceClassLib/LogicalEndPoint" />
+            <ExternalInterface ID="b6148ba9-ff2c-9314-e2d6-7544f7c252cb" Name="X1 P1" RefBaseClassPath="AutomationProjectConfigurationInterfaceClassLib/CommunicationPortInterface" />
+            <ExternalInterface ID="b6148ea9-ff2c-982d-e2d6-7644f7c2547e" Name="X1 P2" RefBaseClassPath="AutomationProjectConfigurationInterfaceClassLib/CommunicationPortInterface" />
+            <RoleRequirements RefBaseRoleClassPath="AutomationProjectConfigurationRoleClassLib/DeviceItem" />
+          </InternalElement>
+          <RoleRequirements RefBaseRoleClassPath="AutomationProjectConfigurationRoleClassLib/DeviceItem" />
+        </InternalElement>
+        <InternalElement ID="3e74ebff-5bf2-5f53-f295-d63b85b1e05e" Name="-A1">
+          <Attribute Name="PositionNumber" AttributeDataType="xs:int">
+            <Value>2</Value>
+          </Attribute>
+          <Attribute Name="DeviceTag" AttributeDataType="xs:string">
+            <Value>-A1</Value>
+          </Attribute>
+          <Attribute Name="Address">
+            <Attribute Name="1">
+              <Attribute Name="StartAddress" AttributeDataType="xs:int">
+                <Value>0</Value>
+              </Attribute>
+              <Attribute Name="Length" AttributeDataType="xs:int">
+                <Value>8</Value>
+              </Attribute>
+              <Attribute Name="IoType" AttributeDataType="xs:string">
+                <Value>Input</Value>
+              </Attribute>
+            </Attribute>
+            <Attribute Name="2">
+              <Attribute Name="StartAddress" AttributeDataType="xs:int">
+                <Value>0</Value>
+              </Attribute>
+              <Attribute Name="Length" AttributeDataType="xs:int">
+                <Value>8</Value>
+              </Attribute>
+              <Attribute Name="IoType" AttributeDataType="xs:string">
+                <Value>Output</Value>
+              </Attribute>
+            </Attribute>
+          </Attribute>
+          <RoleRequirements RefBaseRoleClassPath="AutomationProjectConfigurationRoleClassLib/DeviceItem" />
+        </InternalElement>
+        <RoleRequirements RefBaseRoleClassPath="AutomationProjectConfigurationRoleClassLib/DeviceItem" />
+      </InternalElement>
+      <InternalElement ID="41ccf937-5741-5b1f-360e-ee57c64f9da0" Name="PLC tags">
+        <InternalElement ID="34151b51-0938-367b-485c-7fd819eac25a" Name="START_push_button_green">
+          <Attribute Name="DataType" AttributeDataType="xs:string">
+            <Value>Bool</Value>
+          </Attribute>
+          <Attribute Name="LogicalAddress" AttributeDataType="xs:string">
+            <Value>%I0.0</Value>
+          </Attribute>
+          <Attribute Name="Comment" AttributeDataType="xs:string">
+            <Value>-A1 START push button, green</Value>
+          </Attribute>
+          <RoleRequirements RefBaseRoleClassPath="AutomationProjectConfigurationRoleClassLib/Tag" />
+        </InternalElement>
+        <InternalElement ID="1e59c9db-84d8-3c41-b059-7e428c792b36" Name="STOP_push_button_red">
+          <Attribute Name="DataType" AttributeDataType="xs:string">
+            <Value>Bool</Value>
+          </Attribute>
+          <Attribute Name="LogicalAddress" AttributeDataType="xs:string">
+            <Value>%I0.1</Value>
+          </Attribute>
+          <Attribute Name="Comment" AttributeDataType="xs:string">
+            <Value>-A1 STOP push button, red</Value>
+          </Attribute>
+          <RoleRequirements RefBaseRoleClassPath="AutomationProjectConfigurationRoleClassLib/Tag" />
+        </InternalElement>
+        <InternalElement ID="35878603-3df6-896b-0866-6b61809b6d72" Name="Selector_AUTO_MAN">
+          <Attribute Name="DataType" AttributeDataType="xs:string">
+            <Value>Bool</Value>
+          </Attribute>
+          <Attribute Name="LogicalAddress" AttributeDataType="xs:string">
+            <Value>%I0.2</Value>
+          </Attribute>
+          <Attribute Name="Comment" AttributeDataType="xs:string">
+            <Value>-A1 Selector AUTO / MAN</Value>
+          </Attribute>
+          <RoleRequirements RefBaseRoleClassPath="AutomationProjectConfigurationRoleClassLib/Tag" />
+        </InternalElement>
+        <InternalElement ID="9f592ab5-c2cc-b1dc-6394-f43ff535346d" Name="E_stop_contact_2_status">
+          <Attribute Name="DataType" AttributeDataType="xs:string">
+            <Value>Bool</Value>
+          </Attribute>
+          <Attribute Name="LogicalAddress" AttributeDataType="xs:string">
+            <Value>%I0.3</Value>
+          </Attribute>
+          <Attribute Name="Comment" AttributeDataType="xs:string">
+            <Value>-A1 E-stop, contact 2 (status)</Value>
+          </Attribute>
+          <RoleRequirements RefBaseRoleClassPath="AutomationProjectConfigurationRoleClassLib/Tag" />
+        </InternalElement>
+        <InternalElement ID="c1a0256b-5877-674a-e7ff-1dfc4427f317" Name="spare">
+          <Attribute Name="DataType" AttributeDataType="xs:string">
+            <Value>Bool</Value>
+          </Attribute>
+          <Attribute Name="LogicalAddress" AttributeDataType="xs:string">
+            <Value>%I0.4</Value>
+          </Attribute>
+          <Attribute Name="Comment" AttributeDataType="xs:string">
+            <Value>-A1 spare</Value>
+          </Attribute>
+          <RoleRequirements RefBaseRoleClassPath="AutomationProjectConfigurationRoleClassLib/Tag" />
+        </InternalElement>
+        <InternalElement ID="16fc2a91-d9b1-02c7-6031-c8263daeed1e" Name="spare_2">
+          <Attribute Name="DataType" AttributeDataType="xs:string">
+            <Value>Bool</Value>
+          </Attribute>
+          <Attribute Name="LogicalAddress" AttributeDataType="xs:string">
+            <Value>%I0.5</Value>
+          </Attribute>
+          <Attribute Name="Comment" AttributeDataType="xs:string">
+            <Value>-A1 spare</Value>
+          </Attribute>
+          <RoleRequirements RefBaseRoleClassPath="AutomationProjectConfigurationRoleClassLib/Tag" />
+        </InternalElement>
+        <InternalElement ID="3d9fa430-1c26-47c5-f8c3-390423a71a36" Name="Potentiometer_R1_AI0">
+          <Attribute Name="DataType" AttributeDataType="xs:string">
+            <Value>Int</Value>
+          </Attribute>
+          <Attribute Name="LocalChannel" AttributeDataType="xs:string">
+            <Value>IW64</Value>
+          </Attribute>
+          <Attribute Name="Comment" AttributeDataType="xs:string">
+            <Value>-A1 Potentiometer R1 (AI0)</Value>
+          </Attribute>
+          <RoleRequirements RefBaseRoleClassPath="AutomationProjectConfigurationRoleClassLib/Tag" />
+        </InternalElement>
+        <InternalElement ID="614e4cde-a331-1f4c-9a50-b437a443bd6b" Name="spare_4_20_mA_via_500_ohm_signal_generator">
+          <Attribute Name="DataType" AttributeDataType="xs:string">
+            <Value>Int</Value>
+          </Attribute>
+          <Attribute Name="LocalChannel" AttributeDataType="xs:string">
+            <Value>IW66</Value>
+          </Attribute>
+          <Attribute Name="Comment" AttributeDataType="xs:string">
+            <Value>-A1 spare (4-20 mA via 500 ohm, signal generator)</Value>
+          </Attribute>
+          <RoleRequirements RefBaseRoleClassPath="AutomationProjectConfigurationRoleClassLib/Tag" />
+        </InternalElement>
+        <InternalElement ID="b5c58d42-a3ea-d07c-25fd-6a70fd246613" Name="Pilot_lamp_green_RUN">
+          <Attribute Name="DataType" AttributeDataType="xs:string">
+            <Value>Bool</Value>
+          </Attribute>
+          <Attribute Name="LogicalAddress" AttributeDataType="xs:string">
+            <Value>%Q0.0</Value>
+          </Attribute>
+          <Attribute Name="Comment" AttributeDataType="xs:string">
+            <Value>-A1 Pilot lamp green, RUN</Value>
+          </Attribute>
+          <RoleRequirements RefBaseRoleClassPath="AutomationProjectConfigurationRoleClassLib/Tag" />
+        </InternalElement>
+        <InternalElement ID="d31a3f66-71f0-c598-82d2-7a961a7045cb" Name="Pilot_lamp_yellow_WARN">
+          <Attribute Name="DataType" AttributeDataType="xs:string">
+            <Value>Bool</Value>
+          </Attribute>
+          <Attribute Name="LogicalAddress" AttributeDataType="xs:string">
+            <Value>%Q0.1</Value>
+          </Attribute>
+          <Attribute Name="Comment" AttributeDataType="xs:string">
+            <Value>-A1 Pilot lamp yellow, WARN</Value>
+          </Attribute>
+          <RoleRequirements RefBaseRoleClassPath="AutomationProjectConfigurationRoleClassLib/Tag" />
+        </InternalElement>
+        <InternalElement ID="7578abbc-02bf-14ed-66ef-15e173a87852" Name="Pilot_lamp_red_FAULT">
+          <Attribute Name="DataType" AttributeDataType="xs:string">
+            <Value>Bool</Value>
+          </Attribute>
+          <Attribute Name="LogicalAddress" AttributeDataType="xs:string">
+            <Value>%Q0.2</Value>
+          </Attribute>
+          <Attribute Name="Comment" AttributeDataType="xs:string">
+            <Value>-A1 Pilot lamp red, FAULT</Value>
+          </Attribute>
+          <RoleRequirements RefBaseRoleClassPath="AutomationProjectConfigurationRoleClassLib/Tag" />
+        </InternalElement>
+        <InternalElement ID="b14fcd0a-91be-dce0-568f-8f0aaf6642cd" Name="spare_VFD_run_enable_Solid_tier">
+          <Attribute Name="DataType" AttributeDataType="xs:string">
+            <Value>Bool</Value>
+          </Attribute>
+          <Attribute Name="LogicalAddress" AttributeDataType="xs:string">
+            <Value>%Q0.3</Value>
+          </Attribute>
+          <Attribute Name="Comment" AttributeDataType="xs:string">
+            <Value>-A1 spare (VFD run enable, Solid tier)</Value>
+          </Attribute>
+          <RoleRequirements RefBaseRoleClassPath="AutomationProjectConfigurationRoleClassLib/Tag" />
+        </InternalElement>
+        <RoleRequirements RefBaseRoleClassPath="AutomationProjectConfigurationRoleClassLib/TagTable" />
+      </InternalElement>
+      <RoleRequirements RefBaseRoleClassPath="AutomationProjectConfigurationRoleClassLib/Device" />
+    </InternalElement>
+    <InternalElement ID="142647ef-7923-6839-a93d-b76b6e7aa4d0" Name="BUS_1">
+      <Attribute Name="Type" AttributeDataType="xs:string">
+        <Value>Ethernet</Value>
+      </Attribute>
+      <Attribute Name="BusSystem" AttributeDataType="xs:string">
+        <Value>profinet</Value>
+      </Attribute>
+      <Attribute Name="SubnetAddress" AttributeDataType="xs:string">
+        <Value>192.168.0.0</Value>
+      </Attribute>
+      <ExternalInterface ID="110aa051-b446-c07e-6fc5-4629e3de94d5" Name="Node" RefBaseClassPath="AutomationProjectConfigurationInterfaceClassLib/LogicalEndPoint" />
+      <InternalLink Name="PLC1 - BUS_1" RefPartnerSideA="053d9a9c-7e77-576d-43e5-14ca7627f530:Node" RefPartnerSideB="142647ef-7923-6839-a93d-b76b6e7aa4d0:Node" />
+      <RoleRequirements RefBaseRoleClassPath="AutomationProjectConfigurationRoleClassLib/Subnet" />
+    </InternalElement>
+  </InstanceHierarchy>
+  <InterfaceClassLib Name="AutomationProjectConfigurationInterfaceClassLib">
+    <InterfaceClass Name="LogicalEndPoint" />
+    <InterfaceClass Name="CommunicationPortInterface" />
+  </InterfaceClassLib>
+  <RoleClassLib Name="AutomationProjectConfigurationRoleClassLib">
+    <RoleClass Name="Device" />
+    <RoleClass Name="DeviceItem" />
+    <RoleClass Name="Subnet" />
+    <RoleClass Name="TagTable" />
+    <RoleClass Name="Tag" />
+  </RoleClassLib>
+</CAEXFile>
