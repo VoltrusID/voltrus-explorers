@@ -155,6 +155,12 @@ fn trust_rejected(port: u16) {
     let pki = server_pki(port);
     let trusted = pki.join("trusted");
     std::fs::create_dir_all(&trusted).unwrap();
+    // The server may write the rejected certificate a moment after it answers the client.
+    let rejected = pki.join("rejected");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::fs::read_dir(&rejected).map_or(true, |mut d| d.next().is_none()) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
     for entry in std::fs::read_dir(pki.join("rejected")).unwrap().flatten() {
         std::fs::rename(entry.path(), trusted.join(entry.file_name())).unwrap();
     }
