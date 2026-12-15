@@ -16,3 +16,7 @@ async-opcua = { version = "0.18", features = ["client", "server", "generated-add
 gethostname = "0.5"
 # A dual-stack listener: [::] that also takes IPv4 clients on Windows (already in the tree).
 socket2 = "0.6"
+
+[dev-dependencies]
+# The probe example prints the stack's log when RUST_LOG is set.
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
