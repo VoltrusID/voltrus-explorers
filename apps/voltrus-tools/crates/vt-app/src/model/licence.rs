@@ -2521,7 +2521,7 @@ mod tests {
     /// StoreKit's current entitlements); a sign-out keeps it.
     /// The Keychain, in memory, for tests that save and reload the cache.
     #[derive(Default)]
-    struct MemoryMarks(std::cell::Cell<Option<vt_store::Marks>>);
+    struct MemoryMarks(Cell<Option<vt_store::Marks>>);
 
     impl vt_store::MarkStore for MemoryMarks {
         fn read(&self) -> Option<vt_store::Marks> {
