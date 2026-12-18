@@ -55,8 +55,8 @@ impl AppModel {
     }
 
     /// Buy AI Plus: through the App Store in store builds (signed in first:
-    /// the purchase is bound to the account), the console's checkout
-    /// elsewhere.
+    /// AI Plus runs on Voltrus servers for the account, so unlike Pro it is
+    /// account-based), the console's checkout elsewhere.
     pub fn buy_ai_plus(
         &mut self,
         product: &'static str,
@@ -89,12 +89,7 @@ impl AppModel {
             cx.notify();
             return;
         }
-        if self.licensing.user.is_none() {
-            self.licensing.pending_purchase = Some(product);
-            self.sign_in(window, cx);
-            return;
-        }
-        self.purchase_subscription(product, cx);
+        self.buy_in_store(product, window, cx);
     }
 
     /// After a verified App Store purchase of AI Plus: link the signed

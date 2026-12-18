@@ -641,6 +641,25 @@ fn sync_group(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         .into_any_element()
 }
 
+/// Store builds, signed out: what the account row says. Pro needs no
+/// account in the App Store build (App Review 5.1.1(v)).
+pub const ACCOUNT_OPTIONAL: &str =
+    "No account needed. Sign in any time to sync your connections across computers.";
+
+/// The account row's "Sign in".
+fn sign_in_button(busy: Option<Busy>, cx: &mut Context<AppModel>) -> Button {
+    Button::new(
+        "licence-sign-in",
+        if busy == Some(Busy::SignIn) {
+            "Signing in…"
+        } else {
+            "Sign in"
+        },
+    )
+    .disabled(busy.is_some())
+    .on_click(cx.listener(|model, _, window, cx| model.sign_in(window, cx)))
+}
+
 /// Sold builds: the Voltrus account, with Sign in or Sign out.
 fn account_row(model: &AppModel, cx: &mut Context<AppModel>) -> Option<AnyElement> {
     let licensing = &model.licensing;
@@ -671,19 +690,13 @@ fn account_row(model: &AppModel, cx: &mut Context<AppModel>) -> Option<AnyElemen
             .disabled(busy.is_some())
             .on_click(cx.listener(|model, _, _, cx| model.sign_out(cx))),
         ),
-        None => (
+        // The direct download buys Pro on voltrus.id for an account; the
+        // App Store sells it without one (App Review 5.1.1(v)).
+        None if vt_store::license_build() => (
             "Pro and Team come with your Voltrus account.".to_owned(),
-            Button::new(
-                "licence-sign-in",
-                if busy == Some(Busy::SignIn) {
-                    "Signing in…"
-                } else {
-                    "Sign in"
-                },
-            )
-            .disabled(busy.is_some())
-            .on_click(cx.listener(|model, _, window, cx| model.sign_in(window, cx))),
+            sign_in_button(busy, cx),
         ),
+        None => (ACCOUNT_OPTIONAL.to_owned(), sign_in_button(busy, cx)),
     };
     let check = (licensing.user.is_some() && !licensing.licence.paid()).then(|| {
         Button::new(
@@ -792,14 +805,24 @@ enum Part {
 }
 
 /// How the plans work, under them.
-fn plan_terms() -> String {
-    format!(
+/// Pro's terms under the plans; `app_store`: the App Store build's.
+fn plan_terms(app_store: bool) -> String {
+    let terms = format!(
         "Monthly or yearly, with a {TRIAL_DAYS}-day free trial. When the trial or a subscription \
          ends, the app stays on Community. Once 12 months are paid, the version you have stays \
          yours as a permanent fallback licence. Cloud services (sync, team sharing, AI register \
          mapping) need an active subscription."
-    )
+    );
+    if !app_store {
+        return terms;
+    }
+    // The App Store build: buying Pro needs no Voltrus account.
+    format!("{terms} {PRO_WITHOUT_ACCOUNT}")
 }
+
+/// Store builds: under Pro's plans.
+pub const PRO_WITHOUT_ACCOUNT: &str = "Buying Pro needs no Voltrus account. Sign in any time to \
+     sync your connections across computers, share them with a team or use the AI assistant.";
 
 impl Part {
     fn render(self, model: &AppModel, theme: &Theme, cx: &mut Context<AppModel>) -> AnyElement {
@@ -929,7 +952,9 @@ impl Part {
                         ))
                     })
                     .when(!known, |this| this.child(see_plans_line(model, cx)))
-                    .child(caption(plan_terms().into()))
+                    .child(caption(
+                        plan_terms(model.licensing.sells() && !vt_store::license_build()).into(),
+                    ))
                     .into_any_element()
             }
             Part::Price => {
@@ -1696,7 +1721,25 @@ mod tests {
         ] {
             assert!(!copy.contains(banned), "{banned:?} in the licence views");
         }
-        assert!(plan_terms().contains("permanent fallback"));
+        assert!(plan_terms(false).contains("permanent fallback"));
+        assert!(!plan_terms(false).contains("account"));
+    }
+
+    /// App Review 5.1.1(v): the App Store build's Pro copy never says an
+    /// account is needed to buy it.
+    #[test]
+    fn the_app_store_pro_copy_says_no_account_is_needed() {
+        let terms = plan_terms(true);
+        assert!(terms.contains("permanent fallback"));
+        assert!(
+            terms.contains("Buying Pro needs no Voltrus account"),
+            "{terms}"
+        );
+        assert!(ACCOUNT_OPTIONAL.starts_with("No account needed."));
+        for copy in [terms.as_str(), ACCOUNT_OPTIONAL] {
+            assert!(!copy.contains("come with your Voltrus account"), "{copy}");
+            assert!(!copy.contains("sign in first"), "{copy}");
+        }
     }
 }
 
