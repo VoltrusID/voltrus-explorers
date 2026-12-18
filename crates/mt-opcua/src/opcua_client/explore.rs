@@ -225,7 +225,15 @@ pub fn variant_text(value: &Variant) -> (Option<f64>, String) {
             let items: Vec<String> = array.values.iter().map(|item| variant_text(item).1).collect();
             (None, format!("[{}]", items.join(", ")))
         }
-        other => (None, format!("{other:?}")),
+        // Structures, Guids, expanded ids, XML, data values: as the JSON the Explorer shows.
+        other => (
+            None,
+            match crate::value_json::variant_to_json(other) {
+                serde_json::Value::Null => String::new(),
+                serde_json::Value::String(text) => text,
+                json => json.to_string(),
+            },
+        ),
     }
 }
 
@@ -294,6 +302,15 @@ fn integer<T: TryFrom<i64> + TryFrom<u64>>(value: &serde_json::Value, name: &str
     }
     if let Some(n) = value.as_u64() {
         return T::try_from(n).map_err(|_| fits());
+    }
+    // Int64 / UInt64 values past 2^53 are shown, and come back, as decimal text.
+    if let Some(text) = value.as_str() {
+        if let Ok(n) = text.trim().parse::<i64>() {
+            return T::try_from(n).map_err(|_| fits());
+        }
+        if let Ok(n) = text.trim().parse::<u64>() {
+            return T::try_from(n).map_err(|_| fits());
+        }
     }
     Err(format!("A {name} takes a whole number"))
 }
@@ -811,5 +828,19 @@ mod tests {
         assert!(json_variant("UInt32", &serde_json::json!(1.5)).is_err());
         assert_eq!(json_variant("Boolean", &serde_json::json!(true)).unwrap(), Variant::Boolean(true));
         assert!(json_variant("Guid", &serde_json::json!("x")).is_err());
+        // Int64 values past 2^53 come back as the decimal text they were shown as.
+        assert_eq!(
+            json_variant("Int64", &serde_json::json!("9007199254740993")).unwrap(),
+            Variant::Int64(9_007_199_254_740_993)
+        );
+        assert!(json_variant("Int16", &serde_json::json!("70000")).is_err());
+    }
+
+    #[test]
+    fn values_without_a_number_read_as_their_json_text() {
+        let guid = opcua::types::Guid::from_str("72962b91-fa75-4ae6-8d28-b404dc7daf63").unwrap();
+        assert_eq!(variant_text(&Variant::Guid(Box::new(guid))).1, "72962b91-fa75-4ae6-8d28-b404dc7daf63");
+        let range = opcua::types::ExtensionObject::from_message(opcua::types::Range { low: -1.0, high: 1.0 });
+        assert_eq!(variant_text(&Variant::ExtensionObject(range)).1, r#"{"High":1,"Low":-1}"#);
     }
 }

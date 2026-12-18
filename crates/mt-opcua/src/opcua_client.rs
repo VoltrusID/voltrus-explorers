@@ -113,25 +113,7 @@ fn parse_root_node_id(s: &str) -> Result<NodeId> {
     parse_node_id(trimmed)
 }
 
-fn variant_to_json(v: &Variant) -> serde_json::Value {
-    match v {
-        Variant::Boolean(b) => serde_json::Value::Bool(*b),
-        Variant::Double(d) => serde_json::json!(*d),
-        Variant::Float(f) => serde_json::json!(*f),
-        Variant::Int32(i) => serde_json::json!(*i),
-        Variant::UInt32(u) => serde_json::json!(*u),
-        Variant::String(s) => serde_json::json!(s.as_ref()),
-        Variant::Int64(i) => serde_json::json!(*i),
-        Variant::UInt64(u) => serde_json::json!(*u),
-        Variant::Int16(i) => serde_json::json!(*i),
-        Variant::UInt16(u) => serde_json::json!(*u),
-        Variant::SByte(b) => serde_json::json!(*b),
-        Variant::Byte(b) => serde_json::json!(*b),
-        Variant::DateTime(dt) => serde_json::json!(dt.checked_ticks()),
-        Variant::Empty => serde_json::Value::Null,
-        _ => serde_json::Value::Null,
-    }
-}
+use crate::value_json::variant_to_json;
 
 /// Format an attribute property value (EURange / EngineeringUnits / Hi-Lo limits etc.)
 /// into a friendly JSON representation. Range and EUInformation arrive as
@@ -170,20 +152,24 @@ fn format_property_value(name: &str, value: Option<&Variant>) -> serde_json::Val
 }
 
 fn json_to_variant(value: &serde_json::Value, data_type: &str) -> Result<Variant> {
+    use crate::value_json::{json_f64, json_i64, json_u64};
+    let float = || json_f64(value).ok_or_else(|| anyhow!("expected number"));
+    let int = || json_i64(value).ok_or_else(|| anyhow!("expected integer"));
+    let uint = || json_u64(value).ok_or_else(|| anyhow!("expected unsigned integer"));
     match data_type {
         "Boolean" => Ok(Variant::Boolean(value.as_bool().ok_or_else(|| anyhow!("expected bool"))?)),
-        "Double" => Ok(Variant::Double(value.as_f64().ok_or_else(|| anyhow!("expected number"))?)),
-        "Float" => Ok(Variant::Float(value.as_f64().ok_or_else(|| anyhow!("expected number"))? as f32)),
-        "Int32" => Ok(Variant::Int32(value.as_i64().ok_or_else(|| anyhow!("expected integer"))? as i32)),
-        "UInt32" => Ok(Variant::UInt32(value.as_u64().ok_or_else(|| anyhow!("expected unsigned integer"))? as u32)),
-        "Int16" => Ok(Variant::Int16(value.as_i64().ok_or_else(|| anyhow!("expected integer"))? as i16)),
-        "UInt16" => Ok(Variant::UInt16(value.as_u64().ok_or_else(|| anyhow!("expected unsigned integer"))? as u16)),
-        "Int64" => Ok(Variant::Int64(value.as_i64().ok_or_else(|| anyhow!("expected integer"))?)),
-        "UInt64" => Ok(Variant::UInt64(value.as_u64().ok_or_else(|| anyhow!("expected unsigned integer"))?)),
+        "Double" => Ok(Variant::Double(float()?)),
+        "Float" => Ok(Variant::Float(float()? as f32)),
+        "Int32" => Ok(Variant::Int32(int()? as i32)),
+        "UInt32" => Ok(Variant::UInt32(uint()? as u32)),
+        "Int16" => Ok(Variant::Int16(int()? as i16)),
+        "UInt16" => Ok(Variant::UInt16(uint()? as u16)),
+        "Int64" => Ok(Variant::Int64(int()?)),
+        "UInt64" => Ok(Variant::UInt64(uint()?)),
         "String" => Ok(Variant::String(opcua::types::UAString::from(
             value.as_str().ok_or_else(|| anyhow!("expected string"))?,
         ))),
-        _ => Ok(Variant::Double(value.as_f64().ok_or_else(|| anyhow!("expected number"))?)),
+        _ => Ok(Variant::Double(float()?)),
     }
 }
 
@@ -202,6 +188,22 @@ fn data_type_from_node_id(node_id: &NodeId) -> &'static str {
         Ok(DataTypeId::SByte) => "SByte",
         Ok(DataTypeId::Byte) => "Byte",
         Ok(DataTypeId::DateTime) => "DateTime",
+        Ok(DataTypeId::Guid) => "Guid",
+        Ok(DataTypeId::ByteString) => "ByteString",
+        Ok(DataTypeId::XmlElement) => "XmlElement",
+        Ok(DataTypeId::NodeId) => "NodeId",
+        Ok(DataTypeId::ExpandedNodeId) => "ExpandedNodeId",
+        Ok(DataTypeId::StatusCode) => "StatusCode",
+        Ok(DataTypeId::QualifiedName) => "QualifiedName",
+        Ok(DataTypeId::LocalizedText) => "LocalizedText",
+        Ok(DataTypeId::Structure) => "Structure",
+        Ok(DataTypeId::DataValue) => "DataValue",
+        Ok(DataTypeId::DiagnosticInfo) => "DiagnosticInfo",
+        Ok(DataTypeId::Number) => "Number",
+        Ok(DataTypeId::Integer) => "Integer",
+        Ok(DataTypeId::UInteger) => "UInteger",
+        Ok(DataTypeId::Enumeration) => "Enumeration",
+        Ok(DataTypeId::BaseDataType) => "BaseDataType",
         _ => "Unknown",
     }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fmtValue, quality } from "../phone/format";
+import { cellText, fmtValue, numeric, quality } from "../phone/format";
 import { normalizePolicy } from "../phone/policies";
 
 describe("fmtValue", () => {
@@ -19,6 +19,36 @@ describe("fmtValue", () => {
   });
   it("shows objects as JSON", () => {
     expect(fmtValue({ low: 0, high: 10 })).toBe('{"low":0,"high":10}');
+  });
+});
+
+describe("cellText", () => {
+  it("shows arrays, matrices and structures as JSON", () => {
+    expect(cellText([1.5, "NaN"])).toBe('[1.5,"NaN"]');
+    expect(cellText([[1, 2], [3, 4]])).toBe("[[1,2],[3,4]]");
+    expect(cellText({ High: 100 })).toBe('{"High":100}');
+  });
+  it("shows scalars as they are and no value as a dash", () => {
+    expect(cellText("2026-12-18T09:30:15.250Z")).toBe("2026-12-18T09:30:15.250Z");
+    expect(cellText(false)).toBe("false");
+    expect(cellText(0)).toBe("0");
+    expect(cellText(null)).toBe("-");
+  });
+});
+
+describe("numeric", () => {
+  it("plots numbers, booleans and Int64 text", () => {
+    expect(numeric(21.5)).toBe(21.5);
+    expect(numeric(true)).toBe(1);
+    expect(numeric("9007199254740993")).toBe(9007199254740992);
+  });
+  it("does not plot arrays, structures, dates, NaN or nothing", () => {
+    expect(numeric([5])).toBeNaN();
+    expect(numeric({ High: 1 })).toBeNaN();
+    expect(numeric("2026-12-18T09:30:15.250Z")).toBeNaN();
+    expect(numeric("NaN")).toBeNaN();
+    expect(numeric("")).toBeNaN();
+    expect(numeric(null)).toBeNaN();
   });
 });
 

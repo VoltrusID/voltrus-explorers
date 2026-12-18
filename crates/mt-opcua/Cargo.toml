@@ -11,7 +11,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = { workspace = true }
 thiserror = { workspace = true }
-async-opcua = { version = "0.18", features = ["client", "server", "generated-address-space"] }
+async-opcua = { version = "0.18", features = ["client", "server", "generated-address-space", "json"] }
+# `json`: decoded structures (ExtensionObject) are shown as their fields, through OPC UA's JSON encoding.
 # The host name for certificates, without a name lookup (already in async-opcua's tree).
 gethostname = "0.5"
 # A dual-stack listener: [::] that also takes IPv4 clients on Windows (already in the tree).

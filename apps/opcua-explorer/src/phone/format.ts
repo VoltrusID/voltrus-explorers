@@ -10,6 +10,25 @@ export function fmtValue(v: unknown, dataType?: string): string {
   return String(v);
 }
 
+/** A value as table text: `-` for none, JSON for arrays and structures. */
+export function cellText(v: unknown): string {
+  if (v === null || v === undefined) return "-";
+  return typeof v === "object" ? JSON.stringify(v) : String(v);
+}
+
+const NUMBER_TEXT = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+
+/**
+ * A value as a number for trends and sparklines: numbers, booleans (1 / 0) and numbers sent as text (Int64 past
+ * 2^53); NaN for everything else, so arrays, structures, dates and "NaN" never plot.
+ */
+export function numeric(v: unknown): number {
+  if (typeof v === "number") return v;
+  if (typeof v === "boolean") return v ? 1 : 0;
+  if (typeof v === "string" && NUMBER_TEXT.test(v.trim())) return Number(v);
+  return NaN;
+}
+
 export function hasValue(v: unknown): boolean {
   return v !== null && v !== undefined && v !== "";
 }

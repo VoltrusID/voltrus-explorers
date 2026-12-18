@@ -122,24 +122,7 @@ fn data_type_id(data_type: &str) -> NodeId {
     }
 }
 
-fn variant_to_json(v: &Variant) -> serde_json::Value {
-    match v {
-        Variant::Boolean(b) => serde_json::Value::Bool(*b),
-        Variant::Double(d) => serde_json::json!(*d),
-        Variant::Float(f) => serde_json::json!(*f),
-        Variant::Int32(i) => serde_json::json!(*i),
-        Variant::UInt32(u) => serde_json::json!(*u),
-        Variant::String(s) => serde_json::json!(s.as_ref()),
-        Variant::Int64(i) => serde_json::json!(*i),
-        Variant::UInt64(u) => serde_json::json!(*u),
-        Variant::Int16(i) => serde_json::json!(*i),
-        Variant::UInt16(u) => serde_json::json!(*u),
-        Variant::SByte(b) => serde_json::json!(*b),
-        Variant::Byte(b) => serde_json::json!(*b),
-        Variant::Empty => serde_json::Value::Null,
-        _ => serde_json::Value::Null,
-    }
-}
+use crate::value_json::variant_to_json;
 
 pub struct OpcUaServer {
     handle: Option<ServerHandle>,
