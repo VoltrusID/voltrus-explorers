@@ -10,7 +10,7 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use opcua::types::{EndpointDescription, MessageSecurityMode, StatusCode, UserTokenType};
+use opcua::types::{ApplicationDescription, EndpointDescription, MessageSecurityMode, StatusCode, UserTokenType};
 
 /// The port an `opc.tcp://` URL without one means.
 const DEFAULT_PORT: u16 = 4840;
@@ -157,6 +157,25 @@ pub(crate) fn policy_name(uri: &str) -> &str {
         None if uri.is_empty() => "None",
         None => uri,
     }
+}
+
+/// Whether GetEndpoints answered with discovery endpoints only: none takes any login. Prosys OPC
+/// UA Simulation Server does this at a URL without its path (one None endpoint at the root), and
+/// CreateSession there fails with BadServiceUnsupported.
+pub(crate) fn discovery_only(endpoints: &[EndpointDescription]) -> bool {
+    !endpoints.is_empty() && endpoints.iter().all(|e| e.user_identity_tokens.as_ref().map_or(true, |t| t.is_empty()))
+}
+
+/// The path of the server FindServers lists with a discovery URL that has one, a URL on `port`
+/// first: where the server's own endpoints are.
+pub(crate) fn server_path(servers: &[ApplicationDescription], port: u16) -> Option<String> {
+    let urls: Vec<OpcUrl> = servers
+        .iter()
+        .flat_map(|s| s.discovery_urls.iter().flatten())
+        .filter_map(|u| OpcUrl::parse(u.as_ref()).ok())
+        .filter(|u| !u.path.is_empty())
+        .collect();
+    urls.iter().find(|u| u.port == port).or(urls.first()).map(|u| u.path.clone())
 }
 
 /// The server endpoint with `policy_uri` and `mode`, at the address in `typed`. One whose path
@@ -408,6 +427,25 @@ mod tests {
         let typed = OpcUrl::parse("opc.tcp://h:53530/opcua/simulationserver").unwrap();
         let chosen = select_endpoint(&endpoints, &typed, NONE, MessageSecurityMode::None).unwrap();
         assert_eq!(chosen.endpoint_url.as_ref(), "opc.tcp://h:53530/OPCUA/SimulationServer");
+    }
+
+    #[test]
+    fn a_root_url_on_prosys_finds_the_server_path() {
+        // What the real Prosys Simulation Server 2026.2.4 answers at opc.tcp://host:53530.
+        let root = vec![endpoint("opc.tcp://127.0.0.1:53530", NONE, MessageSecurityMode::None, &[])];
+        assert!(discovery_only(&root));
+        assert!(!discovery_only(&prosys()));
+        assert!(!discovery_only(&[]));
+        let servers = vec![ApplicationDescription {
+            discovery_urls: Some(vec![
+                "opc.tcp://other:4840/elsewhere".into(),
+                "opc.tcp://127.0.0.1:53530/OPCUA/SimulationServer".into(),
+            ]),
+            ..Default::default()
+        }];
+        assert_eq!(server_path(&servers, 53530).as_deref(), Some("/OPCUA/SimulationServer"));
+        assert_eq!(server_path(&servers, 1).as_deref(), Some("/elsewhere"));
+        assert_eq!(server_path(&[], 53530), None);
     }
 
     #[test]
