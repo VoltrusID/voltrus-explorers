@@ -105,6 +105,10 @@ Voltrus console; its contract is `voltrus-console/docs/connect-api.md` (§1 sign
   by its original transaction when the user signs in later. AI Plus is account-based (it runs on Voltrus servers for
   the account), so buying it still signs in first, and the AI Plus sheet says why. The unlock item is no longer
   offered but still honoured.
+  Known gap (accepted by the owner, 2026-12-18): the permanent fallback licence after 12 paid months comes from the
+  account, so a buyer who subscribes signed out and never signs in does not get it. Signing in at any time (or
+  Restore Purchases while signed in) links the subscription and its paid months. The app copy makes no fallback
+  promise to signed-out buyers.
 - **Restore Purchases**, signed in: `AppStore.sync()`, then each current subscription's signed transaction (it names
   the original transaction) is posted for the signed-in account, then `/me` is asked, and the sheet says what came of
   it ("Restored: Voltrus Tools Pro is active on b@…"). Per connect-api §5 the console re-attaches a subscription
