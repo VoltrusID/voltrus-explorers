@@ -182,3 +182,140 @@ async fn discovery_attributes_and_live_subscription() {
     client.disconnect().unwrap();
     server.stop().unwrap();
 }
+
+/// Values and lost / restored connection reports.
+#[derive(Default)]
+struct Watch {
+    values: Mutex<Vec<NotificationValue>>,
+    links: Mutex<Vec<bool>>,
+}
+
+impl NotificationSink for Watch {
+    fn notify(&self, value: NotificationValue) {
+        self.values.lock().unwrap().push(value);
+    }
+
+    fn link_state(&self, connected: bool, _detail: &str) {
+        self.links.lock().unwrap().push(connected);
+    }
+}
+
+async fn wait_until(what: &str, secs: u64, mut done: impl FnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
+    while !done() {
+        assert!(tokio::time::Instant::now() < deadline, "timed out waiting for {what}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// OPC UA Explorer keeps its session across a server restart: the loss is reported, the client
+/// reconnects by itself, and the subscription delivers again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_session_comes_back_after_a_server_restart() {
+    init_pki();
+    let port = free_port();
+    let mut server = OpcUaServer::new();
+    let url = server.start(port, ServerNodeDef::default_nodes()).await.expect("server start");
+
+    let watch = Arc::new(Watch::default());
+    let mut client = OpcUaProtocolClient::new();
+    client.set_auto_reconnect(true);
+    client.set_notification_sink(watch.clone());
+    client.connect(config(&url, "None", "None")).await.expect("connect");
+    let sub = client
+        .create_subscription(SubscriptionConfig {
+            publishing_interval_ms: 100,
+            lifetime_count: 60,
+            max_keep_alive_count: 10,
+            max_notifications_per_publish: 0,
+            priority: 0,
+            publishing_enabled: true,
+        })
+        .await
+        .expect("create subscription");
+    client
+        .create_monitored_items(
+            sub,
+            vec![MonitoredItemDef {
+                node_id: "ns=2;s=Reactor.Temperature".into(),
+                attribute_id: 13,
+                sampling_interval_ms: 100.0,
+                queue_size: 10,
+                discard_oldest: true,
+                monitoring_mode: "Reporting".into(),
+                trigger: "StatusValue".into(),
+                deadband_type: 0,
+                deadband_value: 0.0,
+            }],
+        )
+        .await
+        .expect("create monitored items");
+    wait_until("the first value", 5, || !watch.values.lock().unwrap().is_empty()).await;
+
+    server.stop().unwrap();
+    wait_until("the lost connection", 15, || watch.links.lock().unwrap().contains(&false)).await;
+    // Down for a while: the client keeps trying.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+
+    let mut server = OpcUaServer::new();
+    server.start(port, ServerNodeDef::default_nodes()).await.expect("server restart");
+    wait_until("the restored connection", 30, || watch.links.lock().unwrap().ends_with(&[true])).await;
+
+    let fresh = |v: &NotificationValue| v.node_id == "ns=2;s=Reactor.Temperature" && v.value == serde_json::json!(77.0);
+    // The server takes a moment to recreate the subscription; write until a change arrives.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    while !watch.values.lock().unwrap().iter().any(fresh) {
+        assert!(tokio::time::Instant::now() < deadline, "no value after the restart");
+        server.write_node("ns=2;s=Reactor.Temperature", serde_json::json!(77.0), "Double").unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    assert!(client.read_tags(&[OpcUaNode {
+        node_id: "ns=2;s=Reactor.Temperature".into(),
+        name: String::new(),
+        data_type: "Double".into(),
+    }])
+    .await
+    .is_ok());
+    client.disconnect().unwrap();
+    server.stop().unwrap();
+}
+
+/// Writes take the text the Explorer's editor sends, and a variable of a type the client does not
+/// know takes a value of the type it holds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn writes_take_typed_text_and_unknown_types() {
+    let (mut server, url) = started_server().await;
+    let mut client = OpcUaProtocolClient::new();
+    client.connect(config(&url, "None", "None")).await.expect("connect");
+    let write = |data_type: &str, value: serde_json::Value| {
+        let tag = OpcUaNode {
+            node_id: "ns=2;s=Reactor.Temperature".into(),
+            name: String::new(),
+            data_type: data_type.into(),
+        };
+        let value = OpcUaValue { node_id: tag.node_id.clone(), name: String::new(), value, timestamp: 0 };
+        (tag, value)
+    };
+    let read = async |client: &OpcUaProtocolClient| {
+        client
+            .read_tags(&[write("Double", serde_json::Value::Null).0])
+            .await
+            .expect("read")[0]
+            .value
+            .clone()
+    };
+
+    let (tag, value) = write("Double", serde_json::json!(" 12.25 "));
+    client.write_tag(&tag, &value).await.expect("text write");
+    assert_eq!(read(&client).await, serde_json::json!(12.25));
+
+    let (tag, value) = write("Unknown", serde_json::json!("7.5"));
+    client.write_tag(&tag, &value).await.expect("write of an unknown type");
+    assert_eq!(read(&client).await, serde_json::json!(7.5));
+
+    let (tag, value) = write("Double", serde_json::json!("abc"));
+    assert!(client.write_tag(&tag, &value).await.is_err());
+
+    client.disconnect().unwrap();
+    server.stop().unwrap();
+}

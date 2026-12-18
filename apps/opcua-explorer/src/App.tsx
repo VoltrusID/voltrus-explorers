@@ -99,6 +99,8 @@ interface ClientSession {
   endpoint: string;
   browsed: OpcUaNode[];
   values: ClientValue[];
+  /** The connection was lost and the session is reconnecting (values are stale until it is back). */
+  linkDown?: boolean;
 }
 
 interface SessionRuntime {
@@ -240,6 +242,7 @@ function App() {
   const [simValues, setSimValues] = useState<number[]>([]);
 
   const [editingNode, setEditingNode] = useState<{ id: string; value: string; dataType: string; server: boolean } | null>(null);
+  const [writeError, setWriteError] = useState<string | null>(null);
   const [showInfo, setShowInfo] = useState(false);
 
   // Trend state
@@ -347,10 +350,12 @@ function App() {
       const session = sessionsRef.current.find((s) => s.id === id);
       if (!session || batch.length === 0) return; // notifications for a session that is gone
       const latest = new Map<string, NotificationValue>();
+      // Names by node id once per batch: a lookup per value would cost rows × values on every publish.
+      const names = new Map<string, string>();
+      for (const row of session.values) names.set(row.node_id, row.name);
       for (const n of batch) {
         const ts = n.server_ts || n.source_ts || 0;
-        const known = session.values.find((row) => row.node_id === n.node_id);
-        valueLog.record(session.id, session.label, n.node_id, known?.name ?? n.node_id, n.value, ts || Date.now());
+        valueLog.record(session.id, session.label, n.node_id, names.get(n.node_id) ?? n.node_id, n.value, ts || Date.now());
         latest.set(n.node_id, n);
       }
       updateSession(session.id, (s) => {
@@ -367,8 +372,23 @@ function App() {
         return { ...s, values: rows };
       });
     }).then((fn) => { if (active) unlistenMainRef.current = fn; });
-    return () => { active = false; unlistenMainRef.current?.(); unlistenMainRef.current = null; };
-  }, [valueLog, updateSession]);
+    // A lost connection: the session reconnects by itself (with its subscription); until then its values are stale.
+    let unlistenLink: (() => void) | null = null;
+    listen<{ session: string; connected: boolean; detail: string }>("opcua://link", (e) => {
+      if (!active) return;
+      const { session: id, connected, detail } = e.payload;
+      const session = sessionsRef.current.find((s) => s.id === id);
+      if (!session) return;
+      if (connected) {
+        addLog("info", `${session.label}: connection is back`);
+        updateSession(id, (s) => ({ ...s, linkDown: false }));
+      } else {
+        addLog("error", `${session.label}: connection lost (${detail}), reconnecting`);
+        updateSession(id, (s) => ({ ...s, linkDown: true, values: s.values.map((v) => ({ ...v, status: "BadNoCommunication" })) }));
+      }
+    }).then((fn) => { if (active) unlistenLink = fn; else fn(); });
+    return () => { active = false; unlistenMainRef.current?.(); unlistenMainRef.current = null; unlistenLink?.(); };
+  }, [valueLog, updateSession, addLog]);
 
   // ── Handlers ──
 
@@ -561,7 +581,10 @@ function App() {
   // Writing a value is Pro.
   const openNodeEditor = useCallback((id: string, value: unknown, dataType: string, server: boolean) => {
     if (!requirePro("Writing values")) return;
-    setEditingNode({ id, value: value === null || value === undefined || typeof value === "object" ? "" : String(value), dataType: dataType || "Double", server });
+    setWriteError(null);
+    // Arrays and structures are prefilled as their JSON text (an array is written back as [1, 2, 3]).
+    const text = value === null || value === undefined || value === "-" ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
+    setEditingNode({ id, value: text, dataType: dataType || "Double", server });
   }, [requirePro]);
   const openEditor = useCallback((row: Record<string, unknown>) => {
     openNodeEditor(String(row.nodeId), row.value ?? "", String(row.dataType ?? "Double"), mode === "server");
@@ -717,9 +740,9 @@ function App() {
               aria-selected={s.id === activeId}
               className="vt-tab"
               onClick={() => { setActiveId(s.id); setAdding(false); }}
-              title={s.endpoint}
+              title={s.linkDown ? `${s.endpoint}: connection lost, reconnecting` : s.endpoint}
             >
-              <span className="vt-dot vt-dot--success" aria-hidden="true" />
+              <span className={`vt-dot ${s.linkDown ? "vt-dot--warn" : "vt-dot--success"}`} aria-hidden="true" />
               {s.label}
             </button>
             <IconButton size="sm" label={`Disconnect ${s.label}`} onClick={() => closeSession(s.id)}>
@@ -1295,7 +1318,7 @@ function App() {
         <ValueEditor
           address={editingNode.id}
           currentValue={editingNode.value !== "—" ? editingNode.value : undefined}
-          currentDataType={editingNode.dataType === "Boolean" ? "bool" : "float64"}
+          currentDataType={editingNode.dataType === "Boolean" && !editingNode.value.trim().startsWith("[") ? "bool" : "float64"}
           onSubmit={async (value, dataType) => {
             const parsed = dataType === "bool" ? value === "true" || value === "1" : parseFloat(value);
             // Int64 / UInt64 go as text, so values past 2^53 keep every digit.
@@ -1305,13 +1328,22 @@ function App() {
               await invoke("server_write_node", { nodeId: editingNode.id, value: val }).catch((e) => addLog("error", String(e)));
               addLog("tx", `Write ${val} to ${editingNode.id} (server)`);
             } else {
+              // The text as typed: the app turns it into the variable's own type (Byte, DateTime, a String of digits,
+              // an array like [1, 2, 3], Infinity), which a number parsed here would lose.
+              const typed = dataType === "bool" ? parsed : value;
               try {
-                await invoke("write_tag", { session: activeId, tag: { node_id: editingNode.id, name: "", data_type: editingNode.dataType }, value: { node_id: editingNode.id, name: "", value: val, timestamp: Date.now() } });
-              } catch (e) { addLog("error", String(e)); }
-              addLog("tx", `Write ${val} to ${editingNode.id} (${scopeLabel})`);
+                await invoke("write_tag", { session: activeId, tag: { node_id: editingNode.id, name: "", data_type: editingNode.dataType }, value: { node_id: editingNode.id, name: "", value: typed, timestamp: Date.now() } });
+                addLog("tx", `Write ${typed} to ${editingNode.id} (${scopeLabel})`);
+              } catch (e) {
+                // The dialog stays open with the reason, so the value can be corrected and written again.
+                addLog("error", String(e));
+                setWriteError(String(e));
+                return;
+              }
             }
             setEditingNode(null);
           }}
+          error={writeError}
           onCancel={() => setEditingNode(null)}
         />
       )}

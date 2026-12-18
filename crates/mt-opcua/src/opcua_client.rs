@@ -79,6 +79,68 @@ pub trait NotificationSink: Send + Sync {
             self.notify(value);
         }
     }
+
+    /// The connection of a client that reconnects by itself (see
+    /// [`OpcUaProtocolClient::set_auto_reconnect`]) was lost (`connected` false, with the reason) or
+    /// is back (true). Values received before a loss are stale until it is back.
+    fn link_state(&self, _connected: bool, _detail: &str) {}
+}
+
+/// Where the session's event loop reports a lost or restored connection.
+type LinkSink = Arc<std::sync::RwLock<Option<Arc<dyn NotificationSink>>>>;
+
+/// Run a session's event loop. Without `reconnect` it ends when the connection is lost (the stack
+/// is built not to retry). With it, the stack reconnects, with its subscriptions, as long as the
+/// client lives, but the first connection still ends the loop on its first refusal: a wrong
+/// password or an untrusted certificate is an answer, not something to retry.
+async fn drive_session<T>(
+    event_loop: opcua::client::SessionEventLoop<T>,
+    session: Arc<Session>,
+    reconnect: bool,
+    link: LinkSink,
+) -> StatusCode
+where
+    T: opcua::client::transport::Connector + Send + Sync + 'static,
+{
+    use futures_util::TryStreamExt;
+    use opcua::client::SessionPollResult;
+    if !reconnect {
+        return event_loop.run().await;
+    }
+    let tell = |connected: bool, detail: String| {
+        if let Some(sink) = link.read().ok().and_then(|sink| sink.clone()) {
+            sink.link_state(connected, &detail);
+        }
+    };
+    let stream = event_loop.enter();
+    tokio::pin!(stream);
+    let mut connected_once = false;
+    let mut lost = false;
+    loop {
+        match stream.try_next().await {
+            Ok(None) => return StatusCode::Good,
+            Err(status) => return status,
+            Ok(Some(SessionPollResult::Reconnected(_))) => {
+                if lost {
+                    eprintln!("[OPCUA-CLIENT] Reconnected");
+                    // The stack moves or recreates the subscriptions while it reconnects, before its
+                    // new publish loop starts, and that loop then waits for a subscription to be made
+                    // before it publishes: without this nudge no value would arrive again.
+                    session.trigger_publish_now();
+                    tell(true, String::new());
+                }
+                connected_once = true;
+                lost = false;
+            }
+            Ok(Some(SessionPollResult::ReconnectFailed(status))) if !connected_once => return status,
+            Ok(Some(SessionPollResult::ConnectionLost(status))) => {
+                eprintln!("[OPCUA-CLIENT] Connection lost ({status}), reconnecting");
+                lost = true;
+                tell(false, status.to_string());
+            }
+            Ok(Some(_)) => {}
+        }
+    }
 }
 
 fn parse_node_id(s: &str) -> Result<NodeId> {
@@ -148,28 +210,6 @@ fn format_property_value(name: &str, value: Option<&Variant>) -> serde_json::Val
             arr.values.iter().map(|x| format_property_value(name, Some(x))).collect::<Vec<_>>()
         ),
         _ => variant_to_json(v),
-    }
-}
-
-fn json_to_variant(value: &serde_json::Value, data_type: &str) -> Result<Variant> {
-    use crate::value_json::{json_f64, json_i64, json_u64};
-    let float = || json_f64(value).ok_or_else(|| anyhow!("expected number"));
-    let int = || json_i64(value).ok_or_else(|| anyhow!("expected integer"));
-    let uint = || json_u64(value).ok_or_else(|| anyhow!("expected unsigned integer"));
-    match data_type {
-        "Boolean" => Ok(Variant::Boolean(value.as_bool().ok_or_else(|| anyhow!("expected bool"))?)),
-        "Double" => Ok(Variant::Double(float()?)),
-        "Float" => Ok(Variant::Float(float()? as f32)),
-        "Int32" => Ok(Variant::Int32(int()? as i32)),
-        "UInt32" => Ok(Variant::UInt32(uint()? as u32)),
-        "Int16" => Ok(Variant::Int16(int()? as i16)),
-        "UInt16" => Ok(Variant::UInt16(uint()? as u16)),
-        "Int64" => Ok(Variant::Int64(int()?)),
-        "UInt64" => Ok(Variant::UInt64(uint()?)),
-        "String" => Ok(Variant::String(opcua::types::UAString::from(
-            value.as_str().ok_or_else(|| anyhow!("expected string"))?,
-        ))),
-        _ => Ok(Variant::Double(float()?)),
     }
 }
 
@@ -333,6 +373,10 @@ pub struct OpcUaProtocolClient {
     /// Node id of each monitored item this client created, by client handle - 1 (handles are
     /// unique across the client's subscriptions, so one table serves them all).
     item_nodes: Arc<std::sync::RwLock<Vec<Arc<str>>>>,
+    /// Reconnect after a lost connection instead of ending the session (OPC UA Explorer).
+    auto_reconnect: bool,
+    /// The sink, also for the event loop's lost / restored connection reports.
+    link_sink: LinkSink,
 }
 
 /// A client dropped mid-connect or after a failed step stops its event loop, so the server's
@@ -354,10 +398,24 @@ impl OpcUaProtocolClient {
             notification_sink: None,
             subscriptions: Vec::new(),
             item_nodes: Arc::default(),
+            auto_reconnect: false,
+            link_sink: Arc::default(),
         }
     }
 
+    /// Reconnect by itself, keeping its subscriptions, when the connection to the server is lost
+    /// (a restarted server, a dropped network), and report it through
+    /// [`NotificationSink::link_state`]. Set before [`connect`](Self::connect). Off by default: the
+    /// session then ends on a lost connection and the caller decides (Voltrus Tools reconnects and
+    /// resolves its nodes again).
+    pub fn set_auto_reconnect(&mut self, on: bool) {
+        self.auto_reconnect = on;
+    }
+
     pub fn set_notification_sink(&mut self, sink: Arc<dyn NotificationSink>) {
+        if let Ok(mut slot) = self.link_sink.write() {
+            *slot = Some(sink.clone());
+        }
         self.notification_sink = Some(sink);
     }
 
@@ -424,7 +482,11 @@ impl OpcUaProtocolClient {
             // against the address would refuse every server reached by IP or through a VM, NAT
             // or DNS alias (its certificate names the computer).
             .verify_server_certs(false)
-            .session_retry_limit(0)
+            // Retries only once connected (drive_session ends the first connect on a refusal).
+            .session_retry_limit(if self.auto_reconnect { -1 } else { 0 })
+            .session_retry_max(std::time::Duration::from_secs(10))
+            // A server that stops answering without closing the connection counts as lost.
+            .max_failed_keep_alive_count(if self.auto_reconnect { 3 } else { 0 })
             // Publish responses carry up to MAX_NOTIFICATIONS_PER_PUBLISH values.
             .max_array_length(crate::ingest::MAX_ARRAY_LENGTH)
             .max_message_size(crate::ingest::MAX_MESSAGE_SIZE)
@@ -443,9 +505,10 @@ impl OpcUaProtocolClient {
 
         // The session's I/O runs on threads of its own, so it never shares a worker with the
         // caller's tasks.
+        let driven = drive_session(event_loop, session.clone(), self.auto_reconnect, self.link_sink.clone());
         let mut handle = match event_loop_runtime() {
-            Some(runtime) => runtime.spawn(event_loop.run()),
-            None => event_loop.spawn(),
+            Some(runtime) => runtime.spawn(driven),
+            None => tokio::spawn(driven),
         };
 
         let attempt = connect::Attempt {
@@ -1036,17 +1099,83 @@ impl OpcUaProtocolClient {
         let node_id = parse_node_id(&tag.node_id)
             .map_err(|e| format!("Invalid node ID: {e}"))?;
 
-        let variant = json_to_variant(&value.value, &tag.data_type)
+        // A variable of an abstract type (BaseDataType, Number), of an enumeration or of a type
+        // this client does not know takes a value of the type it holds now.
+        let declared = tag.data_type.as_str();
+        let current;
+        let data_type = if matches!(
+            declared,
+            "" | "Unknown" | "BaseDataType" | "Number" | "Integer" | "UInteger" | "Enumeration" | "Structure"
+        ) {
+            let read = session
+                .read(
+                    &[ReadValueId {
+                        node_id: node_id.clone(),
+                        attribute_id: AttributeId::Value as u32,
+                        ..Default::default()
+                    }],
+                    TimestampsToReturn::Neither,
+                    0.0,
+                )
+                .await
+                .map_err(|e| format!("Read failed: {e}"))?;
+            current = read
+                .first()
+                .and_then(|dv| dv.value.as_ref())
+                .and_then(explore::variant_type_name);
+            match (current, declared) {
+                (Some(held), _) => held,
+                // An enumeration without a value yet still takes its Int32.
+                (None, "Enumeration") => "Int32",
+                (None, _) => {
+                    return Err(format!(
+                        "The variable's data type ({}) does not say what to write, and it holds no value to go by",
+                        if declared.is_empty() { "Unknown" } else { declared }
+                    ));
+                }
+            }
+        } else {
+            declared
+        };
+        // `[...]` typed for a text variable is text, unless the variable holds a list now.
+        let list = match (&value.value, data_type) {
+            (serde_json::Value::String(text), "String" | "LocalizedText" | "XmlElement")
+                if text.trim_start().starts_with('[') =>
+            {
+                match serde_json::from_str::<serde_json::Value>(text.trim()) {
+                    Ok(list @ serde_json::Value::Array(_)) => {
+                        let read = session
+                            .read(
+                                &[ReadValueId {
+                                    node_id: node_id.clone(),
+                                    attribute_id: AttributeId::Value as u32,
+                                    ..Default::default()
+                                }],
+                                TimestampsToReturn::Neither,
+                                0.0,
+                            )
+                            .await
+                            .map_err(|e| format!("Read failed: {e}"))?;
+                        let holds_list =
+                            matches!(read.first().and_then(|dv| dv.value.as_ref()), Some(Variant::Array(_)));
+                        holds_list.then_some(list)
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let variant = json_variant(data_type, list.as_ref().unwrap_or(&value.value))
             .map_err(|e| format!("Value conversion failed: {e}"))?;
 
+        // The value alone: a server may refuse a write that also sets the status or a timestamp
+        // (BadWriteNotSupported, OPC UA Part 4 5.10.4), and Voltrus Tools writes it the same way.
         let write_value = WriteValue {
             node_id,
             attribute_id: AttributeId::Value as u32,
             index_range: NumericRange::None,
             value: DataValue {
                 value: Some(variant),
-                status: Some(StatusCode::Good),
-                source_timestamp: Some(DateTime::now()),
                 ..Default::default()
             },
         };

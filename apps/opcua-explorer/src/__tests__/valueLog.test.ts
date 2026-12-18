@@ -67,6 +67,18 @@ describe("ValueLog", () => {
     expect(log.all().map((s) => s.value)).toEqual([2, 3, 4]);
   });
 
+  it("stays at the cap through many samples", () => {
+    const log = new ValueLog(1000);
+    for (let i = 0; i < 25_000; i++) {
+      log.record("s", "A", "n", "N", i, i);
+      expect(log.size).toBeLessThanOrEqual(1000);
+    }
+    const kept = log.all();
+    expect(kept).toHaveLength(1000);
+    expect(kept[0].value).toBe(24_000);
+    expect(kept[999].value).toBe(24_999);
+  });
+
   it("exports samples as CSV in order", () => {
     const log = new ValueLog();
     log.record("s", "A", "n", "N", "x,y", 1700000000000);

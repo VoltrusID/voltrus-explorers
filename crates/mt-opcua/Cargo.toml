@@ -17,6 +17,8 @@ async-opcua = { version = "0.18", features = ["client", "server", "generated-add
 gethostname = "0.5"
 # A dual-stack listener: [::] that also takes IPv4 clients on Windows (already in the tree).
 socket2 = "0.6"
+# Polls the session event loop to see lost and restored connections (already in the tree).
+futures-util = "0.3"
 
 [dev-dependencies]
 # The probe example prints the stack's log when RUST_LOG is set.

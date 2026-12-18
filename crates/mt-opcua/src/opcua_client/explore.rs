@@ -315,12 +315,117 @@ fn integer<T: TryFrom<i64> + TryFrom<u64>>(value: &serde_json::Value, name: &str
     Err(format!("A {name} takes a whole number"))
 }
 
-/// A JSON value as the variant of a data type: what writes and method arguments send.
+/// A JSON value as the variant of a data type: what writes and method arguments send. Numbers and
+/// booleans may also come as the text typed for them (`"42"`, `"NaN"`, `"true"`), and a JSON array, or
+/// text holding one (`"[1, 2, 3]"`), becomes an array of the type.
 pub fn json_variant(data_type: &str, value: &serde_json::Value) -> Result<Variant, String> {
-    let number = || value.as_f64().ok_or_else(|| format!("A {data_type} takes a number"));
+    let parsed;
+    let items = match value {
+        serde_json::Value::Array(items) => Some(items),
+        // Text is text for the text types; for the others, `[...]` typed in an editor is an array.
+        serde_json::Value::String(text) if !is_text_type(data_type) && text.trim_start().starts_with('[') => {
+            parsed = serde_json::from_str::<Vec<serde_json::Value>>(text.trim())
+                .map_err(|_| format!("“{}” is not a list like [1, 2, 3]", text.trim()))?;
+            Some(&parsed)
+        }
+        _ => None,
+    };
+    let Some(items) = items else {
+        return scalar_variant(data_type, value);
+    };
+    let element = scalar_type(data_type).ok_or_else(|| format!("Writing arrays of {data_type} is not supported"))?;
+    let values = items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            if item.is_array() {
+                return Err("Writing arrays of more than one dimension is not supported".to_string());
+            }
+            scalar_variant(data_type, item).map_err(|e| format!("Item {}: {e}", i + 1))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    opcua::types::Array::new(element, values)
+        .map(|array| Variant::Array(Box::new(array)))
+        .map_err(|e| format!("Not an array of {data_type}: {e:?}"))
+}
+
+fn is_text_type(data_type: &str) -> bool {
+    matches!(data_type, "String" | "LocalizedText" | "XmlElement")
+}
+
+/// The variant type of the data types [`json_variant`] writes.
+fn scalar_type(data_type: &str) -> Option<opcua::types::VariantScalarTypeId> {
+    use opcua::types::VariantScalarTypeId as T;
+    Some(match data_type {
+        "Boolean" => T::Boolean,
+        "SByte" => T::SByte,
+        "Byte" => T::Byte,
+        "Int16" => T::Int16,
+        "UInt16" => T::UInt16,
+        "Int32" | "Enumeration" => T::Int32,
+        "UInt32" => T::UInt32,
+        "Int64" | "Integer" => T::Int64,
+        "UInt64" | "UInteger" => T::UInt64,
+        "Float" => T::Float,
+        "Double" | "Number" => T::Double,
+        "String" => T::String,
+        "LocalizedText" => T::LocalizedText,
+        "DateTime" => T::DateTime,
+        "Guid" => T::Guid,
+        "ByteString" => T::ByteString,
+        "NodeId" => T::NodeId,
+        "QualifiedName" => T::QualifiedName,
+        "XmlElement" => T::XmlElement,
+        _ => return None,
+    })
+}
+
+/// The name [`json_variant`] takes for the type of a value read from the server: how a variable
+/// whose declared data type is abstract or the server's own (an enumeration) is written.
+pub fn variant_type_name(value: &Variant) -> Option<&'static str> {
+    use opcua::types::VariantScalarTypeId as T;
+    Some(match value.scalar_type_id()? {
+        T::Boolean => "Boolean",
+        T::SByte => "SByte",
+        T::Byte => "Byte",
+        T::Int16 => "Int16",
+        T::UInt16 => "UInt16",
+        T::Int32 => "Int32",
+        T::UInt32 => "UInt32",
+        T::Int64 => "Int64",
+        T::UInt64 => "UInt64",
+        T::Float => "Float",
+        T::Double => "Double",
+        T::String => "String",
+        T::LocalizedText => "LocalizedText",
+        T::DateTime => "DateTime",
+        T::Guid => "Guid",
+        T::ByteString => "ByteString",
+        T::NodeId => "NodeId",
+        T::QualifiedName => "QualifiedName",
+        T::XmlElement => "XmlElement",
+        _ => return None,
+    })
+}
+
+fn scalar_variant(data_type: &str, value: &serde_json::Value) -> Result<Variant, String> {
+    let number = || crate::value_json::json_f64(value).ok_or_else(|| format!("A {data_type} takes a number"));
+    let text = || -> Result<String, String> {
+        match value {
+            serde_json::Value::String(text) => Ok(text.clone()),
+            serde_json::Value::Number(n) => Ok(n.to_string()),
+            serde_json::Value::Bool(b) => Ok(b.to_string()),
+            _ => Err(format!("A {data_type} takes text")),
+        }
+    };
     Ok(match data_type {
         "Boolean" => Variant::Boolean(match value {
             serde_json::Value::Bool(b) => *b,
+            serde_json::Value::String(text) => match text.trim().to_ascii_lowercase().as_str() {
+                "true" | "1" | "on" => true,
+                "false" | "0" | "off" => false,
+                _ => return Err(format!("“{}” is not a Boolean: true or false", text.trim())),
+            },
             other => other.as_f64().map(|n| n != 0.0).ok_or("A Boolean takes true or false")?,
         }),
         "SByte" => Variant::SByte(integer(value, data_type)?),
@@ -331,21 +436,48 @@ pub fn json_variant(data_type: &str, value: &serde_json::Value) -> Result<Varian
         "UInt32" => Variant::UInt32(integer(value, data_type)?),
         "Int64" | "Integer" => Variant::Int64(integer(value, data_type)?),
         "UInt64" | "UInteger" => Variant::UInt64(integer(value, data_type)?),
-        "Float" => Variant::Float(number()? as f32),
+        "Float" => {
+            let n = number()?;
+            if n.is_finite() && n.abs() > f64::from(f32::MAX) {
+                return Err(format!("{n} is too large for a Float"));
+            }
+            Variant::Float(n as f32)
+        }
         "Double" | "Number" => Variant::Double(number()?),
-        "String" => Variant::String(UAString::from(
-            value.as_str().ok_or_else(|| format!("A {data_type} takes text"))?,
-        )),
-        "LocalizedText" => Variant::LocalizedText(Box::new(LocalizedText::new(
-            "",
-            value.as_str().ok_or_else(|| format!("A {data_type} takes text"))?,
-        ))),
+        "String" => Variant::String(UAString::from(text()?)),
+        "LocalizedText" => Variant::LocalizedText(Box::new(LocalizedText::new("", &text()?))),
         "DateTime" => {
-            let text = value.as_str().ok_or("A DateTime takes an RFC 3339 time")?;
+            let text = value.as_str().ok_or("A DateTime takes an RFC 3339 time")?.trim();
             Variant::DateTime(Box::new(
-                DateTime::parse_from_rfc3339(text)
-                    .map_err(|_| format!("“{text}” is not an RFC 3339 time"))?,
+                DateTime::parse_from_rfc3339(text).map_err(|_| format!("“{text}” is not an RFC 3339 time"))?,
             ))
+        }
+        "Guid" => {
+            let text = value.as_str().ok_or("A Guid takes text like 72962b91-fa75-4ae6-8d28-b404dc7daf63")?.trim();
+            Variant::Guid(Box::new(
+                crate::value_json::parse_guid(text).ok_or_else(|| format!("“{text}” is not a Guid"))?,
+            ))
+        }
+        "ByteString" => {
+            let text = value.as_str().ok_or("A ByteString takes base64 text")?;
+            Variant::ByteString(
+                opcua::types::ByteString::from_base64_ignore_whitespace(text.to_string())
+                    .ok_or_else(|| format!("“{}” is not base64", text.trim()))?,
+            )
+        }
+        "XmlElement" => Variant::XmlElement(opcua::types::XmlElement::from(text()?)),
+        // `ns:name`, as it is shown; a name without a namespace index is in namespace 0.
+        "QualifiedName" => {
+            let text = text()?;
+            let (ns, name) = match text.split_once(':') {
+                Some((ns, name)) if ns.trim().parse::<u16>().is_ok() => (ns.trim().parse().unwrap_or(0), name),
+                _ => (0, text.as_str()),
+            };
+            Variant::QualifiedName(Box::new(opcua::types::QualifiedName::new(ns, name)))
+        }
+        "NodeId" => {
+            let text = value.as_str().ok_or("A NodeId takes text like ns=2;s=Tank.Level")?.trim();
+            Variant::NodeId(Box::new(NodeId::from_str(text).map_err(|_| format!("“{text}” is not a node id"))?))
         }
         other => return Err(format!("Writing {other} values is not supported")),
     })
@@ -837,8 +969,76 @@ mod tests {
     }
 
     #[test]
+    fn typed_text_becomes_the_declared_type() {
+        use serde_json::json;
+        assert_eq!(json_variant("Byte", &json!("200")).unwrap(), Variant::Byte(200));
+        assert_eq!(json_variant("SByte", &json!(" -8 ")).unwrap(), Variant::SByte(-8));
+        assert!(json_variant("Int32", &json!("3000000000")).is_err(), "out of range, not wrapped");
+        assert_eq!(json_variant("Double", &json!("1e3")).unwrap(), Variant::Double(1000.0));
+        assert!(matches!(json_variant("Double", &json!("NaN")).unwrap(), Variant::Double(n) if n.is_nan()));
+        assert_eq!(json_variant("Float", &json!("-Infinity")).unwrap(), Variant::Float(f32::NEG_INFINITY));
+        assert!(json_variant("Float", &json!("1e39")).is_err());
+        assert_eq!(json_variant("Boolean", &json!("true")).unwrap(), Variant::Boolean(true));
+        // Digits are text in a String; brackets too.
+        assert_eq!(json_variant("String", &json!("0042")).unwrap(), Variant::String("0042".into()));
+        assert_eq!(json_variant("String", &json!(42)).unwrap(), Variant::String("42".into()));
+        assert_eq!(json_variant("String", &json!("[1, 2]")).unwrap(), Variant::String("[1, 2]".into()));
+        assert!(matches!(
+            json_variant("DateTime", &json!("2026-12-18T08:30:00Z")).unwrap(),
+            Variant::DateTime(_)
+        ));
+        assert!(json_variant("DateTime", &json!("2026")).is_err());
+        assert_eq!(
+            json_variant("QualifiedName", &json!("2:Pump")).unwrap(),
+            Variant::QualifiedName(Box::new(opcua::types::QualifiedName::new(2, "Pump")))
+        );
+        assert_eq!(
+            json_variant("QualifiedName", &json!("Default Binary")).unwrap(),
+            Variant::QualifiedName(Box::new(opcua::types::QualifiedName::new(0, "Default Binary")))
+        );
+        assert!(matches!(
+            json_variant("Guid", &json!("72962b91-fa75-4ae6-8d28-b404dc7daf63")).unwrap(),
+            Variant::Guid(_)
+        ));
+        assert_eq!(
+            json_variant("ByteString", &json!("AQID")).unwrap(),
+            Variant::ByteString(opcua::types::ByteString::from(vec![1u8, 2, 3]))
+        );
+    }
+
+    #[test]
+    fn arrays_are_written_as_arrays_of_the_type() {
+        use opcua::types::VariantScalarTypeId;
+        use serde_json::json;
+        let Variant::Array(array) = json_variant("Int16", &json!("[1, -2, 3]")).unwrap() else {
+            panic!("not an array");
+        };
+        assert_eq!(array.value_type, VariantScalarTypeId::Int16);
+        assert_eq!(array.values, vec![Variant::Int16(1), Variant::Int16(-2), Variant::Int16(3)]);
+        let Variant::Array(array) = json_variant("String", &json!(["a", "b"])).unwrap() else {
+            panic!("not an array");
+        };
+        assert_eq!(array.value_type, VariantScalarTypeId::String);
+        let Variant::Array(empty) = json_variant("Double", &json!([])).unwrap() else {
+            panic!("not an array");
+        };
+        assert!(empty.values.is_empty());
+        let error = json_variant("Byte", &json!([1, 300])).unwrap_err();
+        assert!(error.starts_with("Item 2"), "{error}");
+        assert!(json_variant("Double", &json!([[1.0, 2.0], [3.0, 4.0]])).is_err());
+        assert!(json_variant("Int32", &json!("[1, 2")).is_err());
+    }
+
+    #[test]
+    fn a_value_names_the_type_it_is_written_as() {
+        assert_eq!(variant_type_name(&Variant::Int32(4)), Some("Int32"));
+        assert_eq!(variant_type_name(&Variant::from(vec![1.5f32, 2.5])), Some("Float"));
+        assert_eq!(variant_type_name(&Variant::Empty), None);
+    }
+
+    #[test]
     fn values_without_a_number_read_as_their_json_text() {
-        let guid = opcua::types::Guid::from_str("72962b91-fa75-4ae6-8d28-b404dc7daf63").unwrap();
+        let guid = crate::value_json::parse_guid("72962b91-fa75-4ae6-8d28-b404dc7daf63").unwrap();
         assert_eq!(variant_text(&Variant::Guid(Box::new(guid))).1, "72962b91-fa75-4ae6-8d28-b404dc7daf63");
         let range = opcua::types::ExtensionObject::from_message(opcua::types::Range { low: -1.0, high: 1.0 });
         assert_eq!(variant_text(&Variant::ExtensionObject(range)).1, r#"{"High":1,"Low":-1}"#);
