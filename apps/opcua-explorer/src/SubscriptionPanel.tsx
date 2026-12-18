@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { X } from "lucide-react";
 import { Badge, Button, DataTable, Dialog, Field, IconButton, ListGroup, Section, SheetSelect, StatusDot, useIsPhone, type Column } from "@mactools/ui";
-import { fmtValue, quality } from "./phone/format";
+import { fmtValue, numeric, quality } from "./phone/format";
 import { Sparkline } from "./Sparkline";
 
 /** How a subscription was split over server subscriptions, for the log ("" when it is one). */
@@ -81,7 +81,7 @@ export function SubscriptionPanel({
       setHistory((prev) => {
         let next: Record<string, number[]> | null = null;
         for (const n of batch) {
-          const num = typeof n.value === "number" ? n.value : Number(n.value);
+          const num = numeric(n.value);
           if (Number.isNaN(num)) continue;
           next ??= { ...prev };
           const cur = next[n.node_id] ?? [];

@@ -10,6 +10,7 @@ pub mod ingest;
 pub mod listen;
 pub mod address;
 pub mod inventory;
+pub mod value_json;
 
 pub use client::OpcUaClient;
 pub use server::{OpcUaServer, ServerNodeDef};
@@ -21,6 +22,7 @@ pub use types::{
     SessionNotification, SessionNotifications, SubscriptionConfig,
 };
 pub use opcua_client::{NotificationSink, OpcUaProtocolClient};
+pub use value_json::{data_value_json, variant_to_json};
 pub mod plant;
 
 pub use opcua_client::{

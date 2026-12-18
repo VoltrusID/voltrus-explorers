@@ -48,6 +48,7 @@ import { PhoneConnect, DEFAULT_CONN, type ConnForm } from "./phone/PhoneConnect"
 import { normalizePolicy } from "./phone/policies";
 import { PhoneBrowse, type BrowseNodeRef } from "./phone/PhoneBrowse";
 import { WatchList, type WatchItem } from "./phone/WatchList";
+import { cellText, numeric } from "./phone/format";
 import { ValueLog, samplesToCsv, valuesToCsv } from "./valueLog";
 
 interface OpcUaConfig {
@@ -584,7 +585,7 @@ function App() {
           nodeId: n.node_id ?? "",
           browseName: n.name ?? "",
           dataType: n.data_type ?? "",
-          value: n.value !== null && n.value !== undefined ? String(n.value) : "-",
+          value: cellText(n.value),
           _nodeId: n.node_id ?? "",
         }))
     : mode === "client" && clientValues.length > 0
@@ -592,7 +593,7 @@ function App() {
           nodeId: v.node_id || activeNodes[i]?.node_id || "",
           browseName: v.name || activeNodes[i]?.name || "",
           dataType: v.data_type || activeNodes[i]?.data_type || "",
-          value: v.value !== null && v.value !== undefined ? String(v.value) : "-",
+          value: cellText(v.value),
           _nodeId: v.node_id || activeNodes[i]?.node_id || "",
         }))
       : activeNodes.map((n) => ({
@@ -612,7 +613,7 @@ function App() {
   const trendRows = [
     ...serverNodes.map((n) => ({ key: `server|${n.node_id}`, raw: n.value })),
     ...sessions.flatMap((s) => s.values.map((v) => ({ key: `${s.id}|${v.node_id}`, raw: v.value }))),
-  ].map((r) => ({ key: r.key, v: r.raw === null || r.raw === undefined || r.raw === "" ? NaN : Number(r.raw) }));
+  ].map((r) => ({ key: r.key, v: numeric(r.raw) }));
   const trendRowsRef = useRef(trendRows);
   trendRowsRef.current = trendRows;
   const valueSig = trendRows.map((r) => r.key + ":" + r.v).join("|");
@@ -968,7 +969,7 @@ function App() {
 
   const trendItem = (it: WatchItem) => {
     const name = it.name || it.nodeId;
-    toggleTrend(it.key, it.key.startsWith("server|") || sessions.length < 2 ? name : `${activeSession?.label ?? ""}: ${name}`, Number.isNaN(Number(it.value)) ? undefined : Number(it.value));
+    toggleTrend(it.key, it.key.startsWith("server|") || sessions.length < 2 ? name : `${activeSession?.label ?? ""}: ${name}`, Number.isNaN(numeric(it.value)) ? undefined : numeric(it.value));
   };
 
   // Watch a node from the browser: one more monitored item on the session's live subscription (or its polling fallback).
@@ -998,8 +999,8 @@ function App() {
       if (!requirePro("Live trends")) return;
       await watchNode(n);
     }
-    const num = Number(n.value);
-    toggleTrend(key, sessions.length > 1 ? `${scopeLabel}: ${n.name}` : n.name, n.value === null || n.value === undefined || Number.isNaN(num) ? undefined : num);
+    const num = numeric(n.value);
+    toggleTrend(key, sessions.length > 1 ? `${scopeLabel}: ${n.name}` : n.name, Number.isNaN(num) ? undefined : num);
   };
 
   const needsSession = (icon: React.ReactNode, what: string) => (
@@ -1297,7 +1298,9 @@ function App() {
           currentDataType={editingNode.dataType === "Boolean" ? "bool" : "float64"}
           onSubmit={async (value, dataType) => {
             const parsed = dataType === "bool" ? value === "true" || value === "1" : parseFloat(value);
-            const val = dataType === "bool" ? parsed : isNaN(parsed as number) ? value : parsed;
+            // Int64 / UInt64 go as text, so values past 2^53 keep every digit.
+            const wide = /^U?Int64$/.test(editingNode.dataType) && /^[+-]?\d+$/.test(value.trim());
+            const val = dataType === "bool" ? parsed : wide ? value.trim() : isNaN(parsed as number) ? value : parsed;
             if (editingNode.server) {
               await invoke("server_write_node", { nodeId: editingNode.id, value: val }).catch((e) => addLog("error", String(e)));
               addLog("tx", `Write ${val} to ${editingNode.id} (server)`);
