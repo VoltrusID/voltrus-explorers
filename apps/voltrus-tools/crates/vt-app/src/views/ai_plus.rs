@@ -29,6 +29,11 @@ pub const RENEWS: &str = "AI Plus is one seat for your Voltrus account, beside a
                           apple.com/legal/internet-services/itunes/dev/stdeula · Privacy: \
                           voltrus.id/voltrus-tools/privacy";
 
+/// Signed out, under the plans: why AI Plus, unlike Pro, needs an account
+/// (App Review 5.1.1(v) allows sign-in for account-based features).
+pub const ACCOUNT_NEEDED: &str = "AI Plus runs on Voltrus servers for your account, so it needs \
+                                  a free Voltrus account. You sign in before buying.";
+
 /// The direct download's line under the plans.
 pub const CONSOLE: &str = "AI Plus is bought per seat in the Voltrus console (card or QRIS) and \
                            comes with your Voltrus account.";
@@ -101,6 +106,7 @@ pub fn body(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
             })
     };
     let known = monthly.is_some() || yearly.is_some();
+    let signed_out = model.licensing.user.is_none();
     let free = match model.free_imports_line() {
         Some(line) => format!("Without it: {line}, and dropping CSV, Excel and device files."),
         None => "Without it: 3 free AI imports per account, and dropping CSV, Excel and device \
@@ -163,6 +169,15 @@ pub fn body(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                                 .text_size(FONT_SMALL)
                                 .text_color(theme.fg_muted)
                                 .child("Prices appear when the App Store answers."),
+                        )
+                    })
+                    .when(store && signed_out, |this| {
+                        this.child(
+                            div()
+                                .debug_selector(|| "ai-plus-account-needed".to_owned())
+                                .text_size(FONT_SMALL)
+                                .text_color(theme.fg_muted)
+                                .child(ACCOUNT_NEEDED),
                         )
                     }),
             )

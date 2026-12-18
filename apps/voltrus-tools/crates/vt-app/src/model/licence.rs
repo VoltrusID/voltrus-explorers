@@ -422,7 +422,8 @@ pub struct Licensing {
     /// The signed-in Voltrus account, as last confirmed; `None` when signed
     /// out.
     pub user: Option<AccountState>,
-    /// Store builds: the subscription to buy once the sign-in it needs ends.
+    /// Store builds: the AI Plus subscription to buy once the sign-in it
+    /// needs ends (Pro needs none).
     pub(super) pending_purchase: Option<&'static str>,
     /// When the account was last asked, for the daily check.
     last_sync: Option<Instant>,
@@ -720,6 +721,39 @@ pub fn deliver_urls(urls: Vec<String>) {
 extern "C" fn store_updated() {
     if let Some(updates) = UPDATES.get() {
         let _ = updates.try_send(());
+    }
+}
+
+/// The toast after buying Pro without a Voltrus account.
+pub(crate) const PRO_WELCOME_SIGNED_OUT: &str = "Welcome to Voltrus Tools Pro. Thank you! No \
+     account needed. Sign in any time to sync your connections across computers.";
+
+/// What choosing a plan does in a store build.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PurchaseStep {
+    /// Buy through StoreKit now, with the account's `appAccountToken` when
+    /// signed in. Pro never needs an account (App Review 5.1.1(v)).
+    Buy(Option<String>),
+    /// AI Plus, signed out: it runs on Voltrus servers for an account, so
+    /// the purchase waits for a sign-in.
+    SignIn,
+    /// AI Plus, signed in, but `/me` hasn't given the account token yet.
+    NoToken,
+}
+
+/// What buying `product` takes for `user` (`None`: signed out).
+pub(crate) fn purchase_step(product: &str, user: Option<&AccountState>) -> PurchaseStep {
+    let token = user.and_then(|user| user.app_account_token.clone());
+    if !vt_store::AI_PLUS.contains(&product) {
+        // Signed in without a token yet, Pro is bought unbound: the
+        // transaction is posted to the account afterwards and linked by its
+        // original transaction.
+        return PurchaseStep::Buy(token);
+    }
+    match (user, token) {
+        (None, _) => PurchaseStep::SignIn,
+        (Some(_), None) => PurchaseStep::NoToken,
+        (Some(_), Some(token)) => PurchaseStep::Buy(Some(token)),
     }
 }
 
@@ -1092,9 +1126,10 @@ impl AppModel {
 
     // ── Voltrus Tools Pro ───────────────────────────────────────────────
 
-    /// Subscribe to Pro. Store builds buy `product` through the App Store,
-    /// signed in first (the purchase is bound to the account); licence-key
-    /// builds open the pricing page.
+    /// Subscribe to Pro. Store builds buy `product` through the App Store
+    /// straight away, signed in or not (App Review 5.1.1(v): Pro isn't
+    /// account-based, so registering stays optional); licence-key builds
+    /// open the pricing page.
     pub fn subscribe(
         &mut self,
         product: &'static str,
@@ -1113,7 +1148,18 @@ impl AppModel {
             self.open_subscribe_page(cx);
             return;
         }
-        if self.licensing.user.is_none() {
+        self.buy_in_store(product, window, cx);
+    }
+
+    /// Store builds: buy `product`, after a sign-in only when it is
+    /// account-based (AI Plus, [`purchase_step`]).
+    pub(super) fn buy_in_store(
+        &mut self,
+        product: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if purchase_step(product, self.licensing.user.as_ref()) == PurchaseStep::SignIn {
             self.licensing.pending_purchase = Some(product);
             self.sign_in(window, cx);
             return;
@@ -1121,27 +1167,27 @@ impl AppModel {
         self.purchase_subscription(product, cx);
     }
 
-    /// Store builds, signed in: buy `product` with the account's
-    /// `appAccountToken`. StoreKit's verified purchase unlocks at once; the
-    /// signed transaction then goes to the account.
+    /// Store builds: buy `product`. Signed in, the purchase carries the
+    /// account's `appAccountToken`; signed out, Pro is bought without one.
+    /// StoreKit's verified purchase unlocks Pro at once on this Mac
+    /// (`store_pro`); signed in, the signed transaction then goes to the
+    /// account (signed out, it goes at the next sign-in).
     pub(super) fn purchase_subscription(&mut self, product: &'static str, cx: &mut Context<Self>) {
         let ai_plus = vt_store::AI_PLUS.contains(&product);
-        let token = self
-            .licensing
-            .user
-            .as_ref()
-            .and_then(|user| user.app_account_token.clone());
-        let Some(token) = token else {
-            // `/me` hasn't answered since the sign-in.
-            self.licensing.notice = Some((
-                "Voltrus could not be reached to prepare the purchase. Check your internet \
-                 connection and try again."
-                    .into(),
-                true,
-            ));
-            self.sync_account(Vec::new(), cx);
-            cx.notify();
-            return;
+        let token = match purchase_step(product, self.licensing.user.as_ref()) {
+            PurchaseStep::Buy(token) => token,
+            PurchaseStep::SignIn | PurchaseStep::NoToken => {
+                // AI Plus, and `/me` hasn't answered since the sign-in.
+                self.licensing.notice = Some((
+                    "Voltrus could not be reached to prepare the purchase. Check your internet \
+                     connection and try again."
+                        .into(),
+                    true,
+                ));
+                self.sync_account(Vec::new(), cx);
+                cx.notify();
+                return;
+            }
         };
         self.licensing.busy = Some(match product {
             PRO_MONTHLY => Busy::Monthly,
@@ -1153,7 +1199,7 @@ impl AppModel {
         cx.notify();
         off_thread(
             cx,
-            move || app_store::purchase(product, Some(&token)),
+            move || app_store::purchase(product, token.as_deref()),
             move |model, result, cx| {
                 model.licensing.busy = None;
                 match result {
@@ -1170,7 +1216,12 @@ impl AppModel {
                         if model.licensing.licence.pro_features() {
                             model.licensing.sheet = None;
                             model.licensing.focus_main = true;
-                            model.show_toast("Welcome to Voltrus Tools Pro. Thank you!", false, cx);
+                            let welcome = if model.licensing.user.is_some() {
+                                "Welcome to Voltrus Tools Pro. Thank you!"
+                            } else {
+                                PRO_WELCOME_SIGNED_OUT
+                            };
+                            model.show_toast(welcome, false, cx);
                         }
                         model.sync_account(jws.into_iter().collect(), cx);
                     }
@@ -1313,6 +1364,13 @@ impl AppModel {
                         let email = state.email.clone();
                         model.licensing.last_sync = Some(Instant::now());
                         model.take_refresh(Refresh::Fresh(state), cx);
+                        if vt_store::store_build() {
+                            // Pro bought before signing in (no account
+                            // token): StoreKit's current subscriptions go to
+                            // the account now, which links them by their
+                            // original transaction, then `/me` is asked.
+                            model.refresh_licence(cx);
+                        }
                         let signed = if email.is_empty() {
                             "Signed in.".to_owned()
                         } else {
@@ -1502,11 +1560,13 @@ impl AppModel {
                         .with_kept_fallback(AccountEntitlement::default());
                     self.licensing.cache.set_account(kept);
                     self.recheck_licence(cx);
-                    self.show_toast(
-                        "You were signed out of Voltrus. Sign in again to use Voltrus Tools Pro.",
-                        true,
-                        cx,
-                    );
+                    // Pro bought in the App Store on this Mac stays.
+                    let message = if self.licensing.licence.pro_features() {
+                        "You were signed out of Voltrus. Sign in again to sync your connections."
+                    } else {
+                        "You were signed out of Voltrus. Sign in again to use Voltrus Tools Pro."
+                    };
+                    self.show_toast(message, true, cx);
                 }
             }
             Refresh::Unreachable(_) => {}
@@ -2422,6 +2482,68 @@ mod tests {
         assert!(pro.admit(&open));
         assert!(pro.admit(&read(16, 30 * 86_400_000)));
         assert!(pro.admit(&export));
+    }
+
+    /// App Review 5.1.1(v): Pro is bought signed out without a sign-in;
+    /// AI Plus, which runs on our servers for an account, still asks first.
+    #[test]
+    fn pro_is_bought_signed_out_and_ai_plus_asks_to_sign_in() {
+        for product in vt_store::SUBSCRIPTIONS {
+            assert_eq!(purchase_step(product, None), PurchaseStep::Buy(None));
+        }
+        for product in vt_store::AI_PLUS {
+            assert_eq!(purchase_step(product, None), PurchaseStep::SignIn);
+        }
+        // Signed in: bound to the account with its token.
+        let user = AccountState {
+            email: "b@plant.example".into(),
+            app_account_token: Some("0b0c3d2e-0000-4000-8000-000000000001".into()),
+            ..AccountState::default()
+        };
+        let bound = PurchaseStep::Buy(user.app_account_token.clone());
+        assert_eq!(purchase_step(PRO_YEARLY, Some(&user)), bound);
+        assert_eq!(purchase_step(vt_store::AI_PLUS_YEARLY, Some(&user)), bound);
+        // Signed in, `/me` not answered yet: Pro is still bought (linked
+        // afterwards); AI Plus waits for the token.
+        let unconfirmed = AccountState::default();
+        assert_eq!(
+            purchase_step(PRO_MONTHLY, Some(&unconfirmed)),
+            PurchaseStep::Buy(None)
+        );
+        assert_eq!(
+            purchase_step(vt_store::AI_PLUS_MONTHLY, Some(&unconfirmed)),
+            PurchaseStep::NoToken
+        );
+    }
+
+    /// A Pro subscription StoreKit verified unlocks Pro with no Voltrus
+    /// account, and still does after a restart (the cache file, then
+    /// StoreKit's current entitlements); a sign-out keeps it.
+    #[test]
+    fn a_signed_out_store_purchase_unlocks_pro_and_survives_a_restart() {
+        let now = 1_800_000_000;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("licence.json");
+        let mut cache = Cache::default();
+        cache.purchased(PRO_YEARLY, now, Some(now + 365 * 86_400));
+        assert!(matches!(
+            cache.licence(now),
+            Licence::Pro {
+                source: ProSource::StoreKit,
+                grace: false,
+                ..
+            }
+        ));
+        cache.save(&path).unwrap();
+        let mut relaunched = Cache::load(&path);
+        relaunched.set_account(AccountEntitlement::default());
+        assert!(relaunched.licence(now + 86_400).pro_features());
+        // StoreKit's answer at launch still has the subscription.
+        let mut answer = Snapshot::default();
+        answer.entitlements.store_pro = Some(now + 365 * 86_400);
+        relaunched.update(&answer);
+        assert!(relaunched.licence(now + 86_400).paid());
+        assert!(relaunched.entitlements.cloud_services(now + 86_400));
     }
 
     #[test]

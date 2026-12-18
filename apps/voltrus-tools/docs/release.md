@@ -96,11 +96,15 @@ Voltrus console; its contract is `voltrus-console/docs/connect-api.md` (§1 sign
   `VOLTRUS-TOOLS` keys) keeps every local feature of this version for good, like a fallback; it includes no cloud
   services.
 - **App Store build.** Auto-renewable subscriptions `com.joyodigitama.voltrustools.connect.monthly` and `.yearly` in
-  one subscription group. Buying needs a sign-in first: the purchase carries `/me.app_account_token` as
-  `appAccountToken`. StoreKit's own verified entitlement unlocks at once (`Entitlements::store_pro`), even with the
-  console unreachable; each subscription's signed transaction is then posted to
-  `POST /api/connect/app-store/transactions` after a purchase, a StoreKit update and at launch. The unlock item is no
-  longer offered but still honoured.
+  one subscription group. Pro needs no Voltrus account (App Review 5.1.1(v), since 1.6.1): signed out, it is bought
+  without an `appAccountToken`; signed in, the purchase carries `/me.app_account_token` as `appAccountToken`.
+  StoreKit's own verified entitlement unlocks at once (`Entitlements::store_pro`, kept in `licence.json` and replaced by
+  StoreKit's current entitlements at every launch), with or without an account and even with the console unreachable.
+  Signed in, each subscription's signed transaction is posted to `POST /api/connect/app-store/transactions` after a
+  purchase, a StoreKit update, at launch and right after a sign-in, so Pro bought signed out is linked to the account
+  by its original transaction when the user signs in later. AI Plus is account-based (it runs on Voltrus servers for
+  the account), so buying it still signs in first, and the AI Plus sheet says why. The unlock item is no longer
+  offered but still honoured.
 - **Restore Purchases**, signed in: `AppStore.sync()`, then each current subscription's signed transaction (it names
   the original transaction) is posted for the signed-in account, then `/me` is asked, and the sheet says what came of
   it ("Restored: Voltrus Tools Pro is active on b@…"). Per connect-api §5 the console re-attaches a subscription
