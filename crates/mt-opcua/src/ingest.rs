@@ -51,6 +51,12 @@ pub const MAX_NOTIFICATIONS_PER_PUBLISH: u32 = 5000;
 /// nodes with room to spare.
 pub const MAX_ARRAY_LENGTH: usize = MAX_NOTIFICATIONS_PER_PUBLISH as usize;
 
+/// Largest response the client accepts (any number of chunks). async-opcua's default, 5 chunks of
+/// 64 KiB (320 KiB), is too small for a Read of everything Prosys Simulation Server shows, whose
+/// ComplianceNodes hold multi-dimensional arrays; Prosys then sends no reply at all, and the Read
+/// fails with BadTimeout after a minute.
+pub const MAX_MESSAGE_SIZE: usize = 64 * 1024 * 1024;
+
 /// What the server allows for monitored items.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ItemLimits {

@@ -5,7 +5,7 @@ use anyhow::{Result, anyhow};
 use opcua::client::{Client, ClientBuilder, IdentityToken, Session};
 use opcua::types::{
     ApplicationDescription, AttributeId, BrowseDescription, BrowseDirection, BrowseResultMask,
-    DataValue, DateTime, ExtensionObject, MessageSecurityMode,
+    DataValue, DateTime, EndpointDescription, ExtensionObject, MessageSecurityMode,
     MonitoringMode, MonitoringParameters, MonitoredItemCreateRequest, NodeClass, NodeClassMask,
     NodeId, NumericRange, ObjectId, ReadValueId, ReferenceTypeId, StatusCode,
     TimestampsToReturn, Variant, WriteValue, DataTypeId,
@@ -425,13 +425,12 @@ impl OpcUaProtocolClient {
             .session_retry_limit(0)
             // Publish responses carry up to MAX_NOTIFICATIONS_PER_PUBLISH values.
             .max_array_length(crate::ingest::MAX_ARRAY_LENGTH)
+            .max_message_size(crate::ingest::MAX_MESSAGE_SIZE)
+            .max_chunk_count(0)
             .client()
             .map_err(|e| format!("Failed to create client: {e:?}"))?;
 
-        let endpoints = client
-            .get_server_endpoints_from_url(reached.to_url().as_str())
-            .await
-            .map_err(|e| connect::discovery_failed(&reached, &e.to_string()))?;
+        let (endpoints, reached) = Self::server_endpoints(&client, &reached).await?;
         let endpoint = connect::select_endpoint(&endpoints, &reached, policy_uri, security_mode)?;
         connect::check_login(&endpoint, login)?;
         eprintln!("[OPCUA-CLIENT] Using endpoint {}", endpoint.endpoint_url.as_ref());
@@ -508,6 +507,34 @@ impl OpcUaProtocolClient {
         .await
     }
 
+    /// GetEndpoints at `reached`. When a URL without a path gets discovery endpoints only
+    /// (Prosys Simulation Server at opc.tcp://host:53530), FindServers names the server's path and
+    /// the endpoints come from there, with that path in the returned URL.
+    async fn server_endpoints(
+        client: &Client,
+        reached: &connect::OpcUrl,
+    ) -> Result<(Vec<EndpointDescription>, connect::OpcUrl), String> {
+        let endpoints = client
+            .get_server_endpoints_from_url(reached.to_url().as_str())
+            .await
+            .map_err(|e| connect::discovery_failed(reached, &e.to_string()))?;
+        if !reached.path.is_empty() || !connect::discovery_only(&endpoints) {
+            return Ok((endpoints, reached.clone()));
+        }
+        let path = match client.find_servers(reached.to_url().as_str(), None, None).await {
+            Ok(servers) => connect::server_path(&servers, reached.port),
+            Err(_) => None,
+        };
+        let Some(path) = path else {
+            return Ok((endpoints, reached.clone()));
+        };
+        let full = connect::OpcUrl { path, ..reached.clone() };
+        match client.get_server_endpoints_from_url(full.to_url().as_str()).await {
+            Ok(found) if !found.is_empty() => Ok((found, full)),
+            _ => Ok((endpoints, reached.clone())),
+        }
+    }
+
     /// The server's endpoints. Each `url` is at the host and port in `url` (what the user can
     /// reach) with the server's path; `advertised_url` is the URL as the server sent it.
     pub async fn get_endpoints(url: &str) -> Result<Vec<EndpointInfo>, String> {
@@ -515,10 +542,7 @@ impl OpcUaProtocolClient {
         let typed = connect::OpcUrl::parse(url)?;
         let reached = connect::reach(&typed).await?;
         let client = Self::discovery_client()?;
-        let endpoints = client
-            .get_server_endpoints_from_url(reached.to_url().as_str())
-            .await
-            .map_err(|e| connect::discovery_failed(&reached, &e.to_string()))?;
+        let (endpoints, _) = Self::server_endpoints(&client, &reached).await?;
 
         Ok(endpoints
             .iter()
