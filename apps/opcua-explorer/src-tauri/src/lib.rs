@@ -83,6 +83,14 @@ impl NotificationSink for NotificationForwarder {
             SessionNotifications { session: self.session.clone(), values },
         );
     }
+
+    /// The session lost its connection (and is reconnecting) or got it back.
+    fn link_state(&self, connected: bool, detail: &str) {
+        let _ = self.app.emit(
+            "opcua://link",
+            serde_json::json!({ "session": self.session, "connected": connected, "detail": detail }),
+        );
+    }
 }
 
 #[tauri::command]

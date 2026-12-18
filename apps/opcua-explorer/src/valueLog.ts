@@ -73,7 +73,7 @@ export class ValueLog {
   constructor(private readonly cap = 20000) {}
 
   get size(): number {
-    return this.samples.length;
+    return Math.min(this.samples.length, this.cap);
   }
 
   /** `scope` identifies the session, `session` is its display label. */
@@ -83,7 +83,9 @@ export class ValueLog {
     if (this.last.get(key) === sig) return;
     this.last.set(key, sig);
     this.samples.push({ t, session, nodeId, name, value });
-    if (this.samples.length > this.cap) this.samples.splice(0, this.samples.length - this.cap);
+    // Trimmed in steps of a quarter of the cap: dropping one sample per new one would move the whole array on every
+    // value once the log is full.
+    if (this.samples.length >= this.cap + Math.max(1, this.cap >> 2)) this.samples.splice(0, this.samples.length - this.cap);
   }
 
   /** Forget what was last seen for a session (on disconnect), keeping its samples. */
@@ -97,7 +99,8 @@ export class ValueLog {
     this.last.clear();
   }
 
+  /** The newest `cap` samples, oldest first. */
   all(): ValueSample[] {
-    return this.samples;
+    return this.samples.length > this.cap ? this.samples.slice(this.samples.length - this.cap) : this.samples;
   }
 }

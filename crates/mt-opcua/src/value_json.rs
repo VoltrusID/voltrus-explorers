@@ -13,7 +13,7 @@
 use opcua::types::json::{JsonStreamWriter, JsonWriter};
 use opcua::types::type_loader::{ByteStringBody, JsonBody, XmlBody};
 use opcua::types::{
-    Array, ContextOwned, DataValue, DiagnosticInfo, DynEncodable, ExtensionObject, Variant,
+    Array, ContextOwned, DataValue, DiagnosticInfo, DynEncodable, ExtensionObject, Guid, Variant,
 };
 use serde_json::{Map, Value, json};
 
@@ -56,7 +56,7 @@ pub fn variant_to_json(value: &Variant) -> Value {
             .map_or(Value::Null, |t| Value::String(t.clone())),
         Variant::XmlElement(xml) => Value::String(xml.to_string()),
         Variant::DateTime(at) => Value::String(at.to_rfc3339()),
-        Variant::Guid(guid) => Value::String(guid.to_string()),
+        Variant::Guid(guid) => Value::String(guid_text(guid)),
         Variant::StatusCode(status) => Value::String(status.to_string()),
         Variant::ByteString(bytes) => {
             if bytes.is_null() {
@@ -89,6 +89,27 @@ pub fn variant_to_json(value: &Variant) -> Value {
         Variant::DiagnosticInfo(info) => diagnostic_info_json(info),
         Variant::Array(array) => array_json(array),
     }
+}
+
+/// A Guid as the standard text other OPC UA tools show. On the wire its first three fields are
+/// little-endian (OPC UA Part 6, 5.1.3); async-opcua 0.18 keeps the 16 bytes as they arrive and prints
+/// them as if big-endian, which would show every Guid byte-swapped (`912b9672-75fa-e64a-…` for
+/// `72962b91-fa75-4ae6-…`).
+pub fn guid_text(guid: &Guid) -> String {
+    Guid::from_bytes(swap_guid_fields(*guid.as_bytes())).to_string()
+}
+
+/// The Guid that [`guid_text`] shows as `text`: what writes send.
+pub fn parse_guid(text: &str) -> Option<Guid> {
+    let shown: Guid = text.trim().parse().ok()?;
+    Some(Guid::from_bytes(swap_guid_fields(*shown.as_bytes())))
+}
+
+fn swap_guid_fields(mut bytes: [u8; 16]) -> [u8; 16] {
+    bytes[0..4].reverse();
+    bytes[4..6].reverse();
+    bytes[6..8].reverse();
+    bytes
 }
 
 /// A JSON number, or a number in the text forms [`variant_to_json`] writes (`"NaN"`, `"Infinity"`,
@@ -283,7 +304,6 @@ mod tests {
         ByteString, DateTime, EUInformation, ExpandedNodeId, Guid, LocalizedText, NodeId,
         QualifiedName, Range, StatusCode, UAString, VariantScalarTypeId, XmlElement,
     };
-    use std::str::FromStr;
 
     fn array(kind: VariantScalarTypeId, values: Vec<Variant>, dims: Option<Vec<u32>>) -> Variant {
         Variant::Array(Box::new(Array {
@@ -397,11 +417,27 @@ mod tests {
 
     #[test]
     fn ids_guids_and_status_codes_are_their_standard_text() {
-        let guid = Guid::from_str("72962b91-fa75-4ae6-8d28-b404dc7daf63").unwrap();
+        // 72962b91-fa75-4ae6-8d28-b404dc7daf63 as OPC UA sends it: the first three fields little-endian.
+        let wire = [
+            0x91, 0x2b, 0x96, 0x72, 0x75, 0xfa, 0xe6, 0x4a, 0x8d, 0x28, 0xb4, 0x04, 0xdc, 0x7d,
+            0xaf, 0x63,
+        ];
+        let mut stream = std::io::Cursor::new(wire);
+        let decoded = <Guid as opcua::types::BinaryDecodable>::decode(
+            &mut stream,
+            &ContextOwned::default().context(),
+        )
+        .unwrap();
         assert_eq!(
-            variant_to_json(&Variant::Guid(Box::new(guid))),
+            variant_to_json(&Variant::Guid(Box::new(decoded.clone()))),
             json!("72962b91-fa75-4ae6-8d28-b404dc7daf63")
         );
+        // A write sends it back as it came.
+        assert_eq!(
+            parse_guid("72962b91-fa75-4ae6-8d28-b404dc7daf63"),
+            Some(decoded)
+        );
+        assert_eq!(parse_guid("not a guid"), None);
         assert_eq!(
             variant_to_json(&Variant::NodeId(Box::new(NodeId::new(2, "Pump.Speed")))),
             json!("ns=2;s=Pump.Speed")

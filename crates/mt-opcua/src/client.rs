@@ -23,6 +23,8 @@ impl ProtocolClient for OpcUaClient {
 
     async fn connect(config: Self::Config) -> Result<Self, ProtocolError> {
         let mut inner = OpcUaProtocolClient::new();
+        // The Explorer keeps a session open across server restarts and network drops.
+        inner.set_auto_reconnect(true);
         inner.connect(config).await.map_err(ProtocolError::ConnectionFailed)?;
         Ok(Self {
             inner: Arc::new(Mutex::new(inner)),
