@@ -2519,6 +2519,21 @@ mod tests {
     /// A Pro subscription StoreKit verified unlocks Pro with no Voltrus
     /// account, and still does after a restart (the cache file, then
     /// StoreKit's current entitlements); a sign-out keeps it.
+    /// The Keychain, in memory, for tests that save and reload the cache.
+    #[derive(Default)]
+    struct MemoryMarks(std::cell::Cell<Option<vt_store::Marks>>);
+
+    impl vt_store::MarkStore for MemoryMarks {
+        fn read(&self) -> Option<vt_store::Marks> {
+            self.0.get()
+        }
+
+        fn write(&self, marks: vt_store::Marks) -> std::io::Result<()> {
+            self.0.set(Some(marks));
+            Ok(())
+        }
+    }
+
     #[test]
     fn a_signed_out_store_purchase_unlocks_pro_and_survives_a_restart() {
         let now = 1_800_000_000;
@@ -2534,8 +2549,10 @@ mod tests {
                 ..
             }
         ));
-        cache.save(&path).unwrap();
-        let mut relaunched = Cache::load(&path);
+        // The real Keychain blocks on a headless macOS runner: keep the marks in memory.
+        let marks = MemoryMarks::default();
+        cache.save_with(&path, &marks).unwrap();
+        let mut relaunched = Cache::load_with(&path, &marks);
         relaunched.set_account(AccountEntitlement::default());
         assert!(relaunched.licence(now + 86_400).pro_features());
         // StoreKit's answer at launch still has the subscription.
