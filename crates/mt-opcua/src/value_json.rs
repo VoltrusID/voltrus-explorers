@@ -13,7 +13,8 @@
 use opcua::types::json::{JsonStreamWriter, JsonWriter};
 use opcua::types::type_loader::{ByteStringBody, JsonBody, XmlBody};
 use opcua::types::{
-    Array, ContextOwned, DataValue, DiagnosticInfo, DynEncodable, ExtensionObject, Guid, Variant,
+    Array, ContextOwned, DataValue, DiagnosticInfo, DynEncodable, ExpandedNodeId, ExtensionObject,
+    Guid, Identifier, NodeId, Variant,
 };
 use serde_json::{Map, Value, json};
 
@@ -77,12 +78,12 @@ pub fn variant_to_json(value: &Variant) -> Value {
             .value()
             .as_ref()
             .map_or(Value::Null, |t| Value::String(t.clone())),
-        Variant::NodeId(id) => Value::String(id.to_string()),
+        Variant::NodeId(id) => Value::String(node_id_text(id)),
         // On this server and without a namespace URI it is a plain node id: print it as one.
         Variant::ExpandedNodeId(id) if id.server_index == 0 && id.namespace_uri.is_null() => {
-            Value::String(id.node_id.to_string())
+            Value::String(node_id_text(&id.node_id))
         }
-        Variant::ExpandedNodeId(id) => Value::String(id.to_string()),
+        Variant::ExpandedNodeId(id) => Value::String(expanded_node_id_text(id)),
         Variant::ExtensionObject(object) => extension_object_json(object),
         Variant::Variant(inner) => variant_to_json(inner),
         Variant::DataValue(value) => data_value_json(value),
@@ -103,6 +104,43 @@ pub fn guid_text(guid: &Guid) -> String {
 pub fn parse_guid(text: &str) -> Option<Guid> {
     let shown: Guid = text.trim().parse().ok()?;
     Some(Guid::from_bytes(swap_guid_fields(*shown.as_bytes())))
+}
+
+/// A node id as the standard text (`ns=1;g=72962b91-fa75-…`). Ids other than Guid ones print as
+/// async-opcua prints them; a Guid identifier would print byte-swapped (see [`guid_text`]).
+pub fn node_id_text(id: &NodeId) -> String {
+    match &id.identifier {
+        Identifier::Guid(_) => swap_node_guid(id.clone()).to_string(),
+        _ => id.to_string(),
+    }
+}
+
+/// An expanded node id as the standard text, its Guid identifier too (see [`node_id_text`]).
+pub fn expanded_node_id_text(id: &ExpandedNodeId) -> String {
+    match &id.node_id.identifier {
+        Identifier::Guid(_) => {
+            let mut id = id.clone();
+            id.node_id = swap_node_guid(id.node_id);
+            id.to_string()
+        }
+        _ => id.to_string(),
+    }
+}
+
+/// The node id that [`node_id_text`] shows as `text` (any form the standard prints: `i=85`,
+/// `ns=2;s=Pump`, `ns=1;g=…`, `ns=1;b=…`), whose Guid then goes on the wire as typed.
+pub fn parse_node_id_text(text: &str) -> Option<NodeId> {
+    let id: NodeId = text.trim().parse().ok()?;
+    Some(swap_node_guid(id))
+}
+
+/// `id` with the first three fields of a Guid identifier byte-swapped, between the text form and
+/// how async-opcua holds the wire bytes; it works both ways. Other ids are returned as they are.
+pub fn swap_node_guid(mut id: NodeId) -> NodeId {
+    if let Identifier::Guid(guid) = &id.identifier {
+        id.identifier = Identifier::Guid(Guid::from_bytes(swap_guid_fields(*guid.as_bytes())));
+    }
+    id
 }
 
 fn swap_guid_fields(mut bytes: [u8; 16]) -> [u8; 16] {
@@ -435,9 +473,34 @@ mod tests {
         // A write sends it back as it came.
         assert_eq!(
             parse_guid("72962b91-fa75-4ae6-8d28-b404dc7daf63"),
-            Some(decoded)
+            Some(decoded.clone())
         );
         assert_eq!(parse_guid("not a guid"), None);
+        // A Guid node id: the same bytes on the wire, shown and typed in the standard form.
+        let on_wire = NodeId::new(3, decoded.clone());
+        assert_eq!(
+            node_id_text(&on_wire),
+            "ns=3;g=72962b91-fa75-4ae6-8d28-b404dc7daf63"
+        );
+        assert_eq!(
+            parse_node_id_text(" ns=3;g=72962b91-fa75-4ae6-8d28-b404dc7daf63 "),
+            Some(on_wire.clone())
+        );
+        assert_eq!(
+            variant_to_json(&Variant::NodeId(Box::new(on_wire.clone()))),
+            json!("ns=3;g=72962b91-fa75-4ae6-8d28-b404dc7daf63")
+        );
+        let mut far = ExpandedNodeId::new(on_wire);
+        far.server_index = 1;
+        assert_eq!(
+            variant_to_json(&Variant::ExpandedNodeId(Box::new(far))),
+            json!("svr=1;ns=3;g=72962b91-fa75-4ae6-8d28-b404dc7daf63")
+        );
+        assert_eq!(node_id_text(&NodeId::new(0, 2258)), "i=2258");
+        assert_eq!(
+            parse_node_id_text("ns=2;s=Pump.Speed"),
+            Some(NodeId::new(2, "Pump.Speed"))
+        );
         assert_eq!(
             variant_to_json(&Variant::NodeId(Box::new(NodeId::new(2, "Pump.Speed")))),
             json!("ns=2;s=Pump.Speed")

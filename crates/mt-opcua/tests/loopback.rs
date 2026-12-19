@@ -183,6 +183,61 @@ async fn discovery_attributes_and_live_subscription() {
     server.stop().unwrap();
 }
 
+/// Every change of a value reaches the sink, also several between two publishes (the Explorer
+/// records them all), oldest first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_change_between_two_publishes_arrives() {
+    let (mut server, url) = started_server().await;
+    let sink = Arc::new(Collect(Mutex::new(Vec::new())));
+    let mut client = OpcUaProtocolClient::new();
+    client.set_notification_sink(sink.clone());
+    client.connect(config(&url, "None", "None")).await.expect("connect");
+    let node = "ns=2;s=Reactor.Temperature";
+    let sub = client
+        .create_subscription(SubscriptionConfig {
+            publishing_interval_ms: 3000,
+            lifetime_count: 30,
+            max_keep_alive_count: 10,
+            max_notifications_per_publish: 0,
+            priority: 0,
+            publishing_enabled: true,
+        })
+        .await
+        .expect("create subscription");
+    let item = MonitoredItemDef {
+        node_id: node.into(),
+        attribute_id: 13,
+        sampling_interval_ms: 100.0,
+        queue_size: 10,
+        discard_oldest: true,
+        monitoring_mode: "Reporting".into(),
+        trigger: "StatusValue".into(),
+        deadband_type: 0,
+        deadband_value: 0.0,
+    };
+    assert_eq!(client.create_monitored_items(sub, vec![item]).await.expect("monitor"), 1);
+    // The first publish carries the current value; then five writes within one publishing interval.
+    tokio::time::sleep(Duration::from_millis(3500)).await;
+    for k in 1..=5 {
+        server.write_node(node, serde_json::json!(1000.0 + f64::from(k)), "Double").unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(4000)).await;
+    let seen: Vec<serde_json::Value> = sink
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|n| n.node_id == node && n.value.as_f64().is_some_and(|v| v > 1000.0))
+        .map(|n| n.value.clone())
+        .collect();
+    let want: Vec<serde_json::Value> = (1..=5).map(|k| serde_json::json!(1000.0 + f64::from(k))).collect();
+    assert_eq!(seen, want);
+    client.delete_subscription(sub).await.expect("delete subscription");
+    client.disconnect().unwrap();
+    server.stop().unwrap();
+}
+
 /// Values and lost / restored connection reports.
 #[derive(Default)]
 struct Watch {

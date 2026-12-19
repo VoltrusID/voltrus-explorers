@@ -18,6 +18,7 @@ use crate::inventory::{
     FORMAT, FORMAT_VERSION, Inventory, InventoryNode, InventoryOptions, InventoryProgress,
     MAX_DEPTH_LIMIT, MAX_NODES_LIMIT, access_words,
 };
+use crate::value_json::node_id_text;
 
 /// Parents browsed per progress report (and cancel check).
 const PARENTS_PER_STEP: usize = 250;
@@ -105,7 +106,7 @@ impl OpcUaProtocolClient {
         for (index, (text, address)) in texts.iter().zip(parsed).enumerate() {
             let resolved = match address {
                 Err(error) => Err(error),
-                Ok(NodeAddress::Id(id)) => node(&id).map(|id| id.to_string()),
+                Ok(NodeAddress::Id(id)) => node(&id).map(|id| node_id_text(&id)),
                 Ok(NodeAddress::Nsu { uri, identifier }) => address::index_of(&uri, &namespaces)
                     .and_then(|ns| {
                         let id = if ns == 0 {
@@ -114,7 +115,7 @@ impl OpcUaProtocolClient {
                             format!("ns={ns};{identifier}")
                         };
                         node(&id)
-                            .map(|id| id.to_string())
+                            .map(|id| node_id_text(&id))
                             .map_err(|_| format!("“{text}” is not an nsu= node id"))
                     }),
                 Ok(NodeAddress::Path(segments)) => {
@@ -177,7 +178,7 @@ impl OpcUaProtocolClient {
                             .unwrap_or_default()
                             .into_iter()
                             .find(|target| target.remaining_path_index == u32::MAX && target.target_id.server_index == 0)
-                            .map(|target| target.target_id.node_id.to_string())
+                            .map(|target| node_id_text(&target.target_id.node_id))
                             .ok_or_else(|| format!("The browse path “{text}” does not lead to a node on this server")),
                     };
                 }
@@ -243,7 +244,7 @@ impl OpcUaProtocolClient {
         let id = node(node_id)?;
         let namespaces = self.namespace_uris().await?;
         let segments = self.path_from_objects(&id).await?.unwrap_or_default();
-        let text = id.to_string();
+        let text = node_id_text(&id);
         Ok(NodeAddresses {
             node_id_nsu: address::nsu_form(&text, &namespaces),
             node_id: text,
@@ -446,10 +447,10 @@ impl OpcUaProtocolClient {
         to_name.extend(
             data_types
                 .values()
-                .filter(|id| type_name(id) == id.to_string())
+                .filter(|id| type_name(id) == node_id_text(id))
                 .cloned(),
         );
-        to_name.sort_by_key(|id| id.to_string());
+        to_name.sort_by_key(node_id_text);
         to_name.dedup();
         let names = self.browse_names(&to_name).await;
 
@@ -473,13 +474,13 @@ impl OpcUaProtocolClient {
             .iter()
             .enumerate()
             .map(|(i, f)| {
-                let id = f.id.to_string();
+                let id = node_id_text(&f.id);
                 let namespace = usize::from(f.id.namespace);
                 let data_type = data_types
                     .get(&i)
                     .map(|id| {
                         let builtin = type_name(id);
-                        if builtin == id.to_string() {
+                        if builtin == node_id_text(id) {
                             names.get(id).cloned().unwrap_or(builtin)
                         } else {
                             builtin
@@ -501,7 +502,7 @@ impl OpcUaProtocolClient {
                     reference_type: names
                         .get(&f.reference_type)
                         .cloned()
-                        .unwrap_or_else(|| f.reference_type.to_string()),
+                        .unwrap_or_else(|| node_id_text(&f.reference_type)),
                     access_level: access.get(&i).copied(),
                     access: access
                         .get(&i)
@@ -509,9 +510,9 @@ impl OpcUaProtocolClient {
                         .unwrap_or_default(),
                     namespace_uri: namespaces.get(namespace).cloned().unwrap_or_default(),
                     parent_node_id: if f.parent == usize::MAX {
-                        root.to_string()
+                        node_id_text(&root)
                     } else {
-                        found[f.parent].id.to_string()
+                        node_id_text(&found[f.parent].id)
                     },
                     depth: f.depth,
                 }
@@ -522,7 +523,7 @@ impl OpcUaProtocolClient {
             version: FORMAT_VERSION,
             endpoint: endpoint.to_owned(),
             exported_at: opcua::types::DateTime::now().to_rfc3339(),
-            root: root.to_string(),
+            root: node_id_text(&root),
             root_path: root_segments
                 .as_deref()
                 .map(address::path_by_index)

@@ -78,17 +78,21 @@ export function SubscriptionPanel({
         return next;
       });
       setCount((c) => c + batch.length);
-      setHistory((prev) => {
-        let next: Record<string, number[]> | null = null;
-        for (const n of batch) {
-          const num = numeric(n.value);
-          if (Number.isNaN(num)) continue;
-          next ??= { ...prev };
-          const cur = next[n.node_id] ?? [];
-          const appended = [...cur, num];
-          next[n.node_id] = appended.length > CAP ? appended.slice(appended.length - CAP) : appended;
+      // A batch holds every change, so one node can come several times: its values are appended once, in order.
+      const added = new Map<string, number[]>();
+      for (const n of batch) {
+        const num = numeric(n.value);
+        if (Number.isNaN(num)) continue;
+        const list = added.get(n.node_id);
+        if (list) list.push(num); else added.set(n.node_id, [num]);
+      }
+      if (added.size > 0) setHistory((prev) => {
+        const next = { ...prev };
+        for (const [id, nums] of added) {
+          const appended = [...(next[id] ?? []), ...nums];
+          next[id] = appended.length > CAP ? appended.slice(appended.length - CAP) : appended;
         }
-        return next ?? prev;
+        return next;
       });
     }).then((fn) => { if (active) unlistenRef.current = fn; });
     return () => { active = false; unlistenRef.current?.(); unlistenRef.current = null; };
