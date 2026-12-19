@@ -1,0 +1,12 @@
+[package]
+name = "spike-core"
+description = "UI-free part of the spike: OPC UA session, value table, browse tree, stage palette"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+mt-opcua = { path = "../../../crates/mt-opcua" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+serde_json = "1"

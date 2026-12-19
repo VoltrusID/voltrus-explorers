@@ -1,0 +1,20 @@
+[package]
+name = "spike-rune"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "spike-rune"
+path = "src/main.rs"
+
+[dependencies]
+spike-core = { path = "../core" }
+# Pinned dev rev (Rune has no releases).
+rune = { git = "https://github.com/anomalyco/rune", rev = "2fc234b29179c090b566f073af57c3a159b096d2" }
+
+[features]
+# `tooling` keeps --snap/--tree/--script in release builds (debug builds always have them).
+default = ["tooling"]
+tooling = ["rune/tooling"]

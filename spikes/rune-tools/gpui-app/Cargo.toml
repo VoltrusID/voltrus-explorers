@@ -1,0 +1,29 @@
+[package]
+name = "spike-gpui"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "spike-gpui"
+path = "src/main.rs"
+
+[dependencies]
+spike-core = { path = "../core" }
+# The same gpui and design system Voltrus Tools uses (vt-ui: theme, fonts, TextInput).
+gpui = "0.2.2"
+a-vt-ui = { package = "vt-ui", path = "../../../apps/voltrus-tools/crates/vt-ui" }
+async-channel = "2"
+
+# A workspace of its own: see ../Cargo.toml (gpui's xattr 0.2.3 needs libc <= 0.2.189, Rune
+# needs libc >= 0.2.191).
+[workspace]
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+
+# Same gpui as Voltrus Tools (apps/voltrus-tools/Cargo.toml): 0.2.2 plus the VoltrusID fixes.
+[patch.crates-io]
+gpui = { git = "https://github.com/VoltrusID/gpui", rev = "006435b1298bba807375568f8a75c1bcb025a8de" }
