@@ -7,6 +7,8 @@
 //!   out of the decoded response). A newer change of the same item replaces the older one before
 //!   the reader took it, so a slow reader costs memory bounded by the item count, never a queue.
 //! * The reader takes everything pending at once ([`Feed::take`]) after [`Feed::changed`].
+//! * A feed made with [`Feed::every_change`] keeps every change instead, in arrival order (the OPC
+//!   UA Explorer records them all), up to [`MAX_KEPT_CHANGES`] waiting for the reader.
 //! * Monitored items go in as many server subscriptions as the server needs ([`Subscriptions`]):
 //!   at most its MaxMonitoredItemsPerSubscription each when it announces one, otherwise as many as
 //!   it takes before it answers BadTooManyMonitoredItems. All of them file into the one feed.
@@ -56,6 +58,10 @@ pub const MAX_ARRAY_LENGTH: usize = MAX_NOTIFICATIONS_PER_PUBLISH as usize;
 /// ComplianceNodes hold multi-dimensional arrays; Prosys then sends no reply at all, and the Read
 /// fails with BadTimeout after a minute.
 pub const MAX_MESSAGE_SIZE: usize = 64 * 1024 * 1024;
+
+/// Most changes a [`Feed::every_change`] feed holds for a reader that fell behind; past it the
+/// oldest go (counted as superseded). About 100 MB of Double values.
+pub const MAX_KEPT_CHANGES: usize = 1_000_000;
 
 /// What the server allows for monitored items.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,6 +136,8 @@ pub struct Feed {
     notifiers: AtomicUsize,
     received: AtomicU64,
     superseded: AtomicU64,
+    /// Keep every change (in `Pending::log`), not only the latest of each item.
+    every: bool,
 }
 
 #[derive(Default)]
@@ -138,6 +146,9 @@ struct Pending {
     slots: Vec<Option<DataValue>>,
     /// Handles with a change waiting, in the order they first changed.
     waiting: Vec<u32>,
+    /// Every change waiting, oldest first, as `(client handle - 1, value)`: feeds that keep every
+    /// change only.
+    log: VecDeque<(u32, DataValue)>,
 }
 
 impl Pending {
@@ -170,12 +181,24 @@ impl Feed {
             pending: Mutex::new(Pending {
                 slots: vec![None; items],
                 waiting: Vec::new(),
+                log: VecDeque::new(),
             }),
             wake: tokio::sync::Notify::new(),
             closed: AtomicBool::new(false),
             notifiers: AtomicUsize::new(0),
             received: AtomicU64::new(0),
             superseded: AtomicU64::new(0),
+            every: false,
+        }
+    }
+
+    /// A feed that keeps every change, several of one item included, in the order they arrived
+    /// (each item's oldest first), for a reader that records them all. A reader that falls more
+    /// than [`MAX_KEPT_CHANGES`] behind loses the oldest.
+    pub fn every_change() -> Self {
+        Self {
+            every: true,
+            ..Self::new(0)
         }
     }
 
@@ -192,7 +215,12 @@ impl Feed {
     /// Move every pending change into `out` as `(client handle - 1, value)`, oldest first.
     pub fn take(&self, out: &mut Vec<(u32, DataValue)>) {
         let mut pending = self.pending();
-        let Pending { slots, waiting } = &mut *pending;
+        let Pending {
+            slots,
+            waiting,
+            log,
+        } = &mut *pending;
+        out.extend(log.drain(..));
         for index in waiting.drain(..) {
             if let Some(value) = slots.get_mut(index as usize).and_then(Option::take) {
                 out.push((index, value));
@@ -228,11 +256,22 @@ impl Feed {
                     continue;
                 };
                 for item in changes.monitored_items.into_iter().flatten() {
-                    if let Some(replaced) = pending.set(item.client_handle, item.value) {
+                    if self.every {
+                        let Some(index) = item.client_handle.checked_sub(1) else {
+                            continue;
+                        };
+                        pending.log.push_back((index, item.value));
+                        received += 1;
+                    } else if let Some(replaced) = pending.set(item.client_handle, item.value) {
                         received += 1;
                         superseded += u64::from(replaced);
                     }
                 }
+            }
+            if self.every && pending.log.len() > MAX_KEPT_CHANGES {
+                let over = pending.log.len() - MAX_KEPT_CHANGES;
+                pending.log.drain(..over);
+                superseded += over as u64;
             }
         }
         if received > 0 {
@@ -644,6 +683,22 @@ mod tests {
         assert_eq!(got, vec![(1, 3.0), (0, 2.0), (4, 4.0)]);
         assert_eq!(feed.received(), 4, "handle 0 is not ours");
         assert_eq!(feed.superseded(), 1);
+        out.clear();
+        feed.take(&mut out);
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn a_feed_of_every_change_keeps_them_all_in_arrival_order() {
+        let feed = Feed::every_change();
+        feed.file(publish(&[(2, 1.0), (1, 2.0), (2, 5.0)]));
+        feed.file(publish(&[(2, 3.0), (0, 9.0)]));
+        let mut out = Vec::new();
+        feed.take(&mut out);
+        let got: Vec<(u32, f64)> = out.iter().map(|(i, v)| (*i, number(v))).collect();
+        assert_eq!(got, vec![(1, 1.0), (0, 2.0), (1, 5.0), (1, 3.0)]);
+        assert_eq!(feed.received(), 4, "handle 0 is not ours");
+        assert_eq!(feed.superseded(), 0);
         out.clear();
         feed.take(&mut out);
         assert!(out.is_empty());

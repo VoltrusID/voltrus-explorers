@@ -5,7 +5,6 @@
 //! method calls with their argument definitions.
 
 use std::path::PathBuf;
-use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,6 +19,7 @@ use opcua::types::{
 
 use super::{OpcUaProtocolClient, datetime_to_ms, parse_node_id};
 use crate::types::OpcUaConfig;
+use crate::value_json::{node_id_text, parse_node_id_text};
 
 /// References asked for per browse request; the rest come through continuation points.
 const BROWSE_BATCH: u32 = 500;
@@ -116,14 +116,13 @@ pub(super) fn node(text: &str) -> Result<NodeId, String> {
     if text.eq_ignore_ascii_case("root") {
         return Ok(ObjectId::RootFolder.into());
     }
-    NodeId::from_str(text)
-        .or_else(|_| parse_node_id(text))
+    parse_node_id(text)
         .map_err(|_| format!("“{text}” is not a node id (e.g. ns=2;s=Pump.Speed or i=2258)"))
 }
 
 /// The node id the server would print for `text`, so ids typed differently compare equal.
 pub fn canonical_node_id(text: &str) -> Result<String, String> {
-    node(text).map(|id| id.to_string())
+    node(text).map(|id| node_id_text(&id))
 }
 
 pub(super) fn node_class_name(class: NodeClass) -> &'static str {
@@ -167,7 +166,7 @@ pub fn type_name(id: &NodeId) -> String {
         Ok(DataTypeId::UInteger) => "UInteger",
         Ok(DataTypeId::Enumeration) => "Enumeration",
         Ok(DataTypeId::BaseDataType) => "BaseDataType",
-        _ => return id.to_string(),
+        _ => return node_id_text(id),
     };
     name.to_owned()
 }
@@ -210,7 +209,7 @@ pub fn variant_text(value: &Variant) -> (Option<f64>, String) {
             (None, format!("{}:{}", name.namespace_index, name.name.as_ref()))
         }
         Variant::DateTime(at) => (None, at.to_rfc3339()),
-        Variant::NodeId(id) => (None, id.to_string()),
+        Variant::NodeId(id) => (None, node_id_text(id)),
         Variant::StatusCode(status) => (None, format!("{status}")),
         Variant::ByteString(bytes) => (
             None,
@@ -477,7 +476,7 @@ fn scalar_variant(data_type: &str, value: &serde_json::Value) -> Result<Variant,
         }
         "NodeId" => {
             let text = value.as_str().ok_or("A NodeId takes text like ns=2;s=Tank.Level")?.trim();
-            Variant::NodeId(Box::new(NodeId::from_str(text).map_err(|_| format!("“{text}” is not a node id"))?))
+            Variant::NodeId(Box::new(parse_node_id_text(text).ok_or_else(|| format!("“{text}” is not a node id"))?))
         }
         other => return Err(format!("Writing {other} values is not supported")),
     })
@@ -651,7 +650,7 @@ impl OpcUaProtocolClient {
             .into_iter()
             .enumerate()
             .map(|(i, r)| BrowseNode {
-                node_id: r.node_id.node_id.to_string(),
+                node_id: node_id_text(&r.node_id.node_id),
                 browse_name: r.browse_name.name.as_ref().to_owned(),
                 display_name: r.display_name.text.as_ref().to_owned(),
                 node_class: node_class_name(r.node_class).to_owned(),
@@ -738,7 +737,7 @@ impl OpcUaProtocolClient {
                         _ => 0,
                     };
                     Ok(VariableInfo {
-                        node_id: id.to_string(),
+                        node_id: node_id_text(&id),
                         display_name: text_of(at(1).and_then(|v| v.value.as_ref())),
                         data_type: type_of(at(2).and_then(|v| v.value.as_ref())),
                         // AccessLevel bit 1: CurrentWrite.
@@ -747,7 +746,8 @@ impl OpcUaProtocolClient {
                     })
                 }
                 Some(Variant::Int32(other)) => Err(format!(
-                    "{id} is not a variable but {}",
+                    "{} is not a variable but {}",
+                    node_id_text(&id),
                     match other {
                         1 => "an object",
                         4 => "a method",
@@ -755,7 +755,8 @@ impl OpcUaProtocolClient {
                     }
                 )),
                 _ => Err(format!(
-                    "{id}: {}",
+                    "{}: {}",
+                    node_id_text(&id),
                     class.and_then(|v| v.status).map(status_text).unwrap_or_else(|| "no such node".into())
                 )),
             };
@@ -850,7 +851,7 @@ impl OpcUaProtocolClient {
         let values = crate::ingest::read_chunked(session, &reads, TimestampsToReturn::Both)
             .await
             .map_err(|e| format!("Read failed: {e}"))?;
-        Ok(ids.iter().zip(&values).map(|(id, value)| ua_value(id.to_string(), value)).collect())
+        Ok(ids.iter().zip(&values).map(|(id, value)| ua_value(node_id_text(id), value)).collect())
     }
 
     /// Write `value` (JSON, converted to `data_type`) to a variable's Value.

@@ -65,6 +65,14 @@ describe("ValueLog", () => {
     const log = new ValueLog(3);
     for (let i = 0; i < 5; i++) log.record("s", "A", "n", "N", i, i);
     expect(log.all().map((s) => s.value)).toEqual([2, 3, 4]);
+    expect(log.dropped).toBe(2);
+  });
+
+  it("records every change of a node, several in one batch included", () => {
+    const log = new ValueLog();
+    for (const [v, t] of [[1, 100], [2, 200], [3, 300]]) log.record("s", "A", "n", "N", v, t);
+    expect(log.all().map((s) => [s.value, s.t])).toEqual([[1, 100], [2, 200], [3, 300]]);
+    expect(log.dropped).toBe(0);
   });
 
   it("stays at the cap through many samples", () => {

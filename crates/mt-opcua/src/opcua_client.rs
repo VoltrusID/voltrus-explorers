@@ -71,9 +71,10 @@ fn event_loop_runtime() -> Option<&'static tokio::runtime::Runtime> {
 pub trait NotificationSink: Send + Sync {
     fn notify(&self, value: NotificationValue);
 
-    /// The changes of one publish response (at most one per monitored item). The default hands
-    /// them to [`notify`](Self::notify) one by one; a sink that crosses a costly boundary (a
-    /// webview event) overrides it to send them together.
+    /// The changes received since the last batch, oldest first: every change, so one monitored
+    /// item can appear several times (a server queue of more than one sample, or a slow sink).
+    /// The default hands them to [`notify`](Self::notify) one by one; a sink that crosses a
+    /// costly boundary (a webview event) overrides it to send them together.
     fn notify_batch(&self, values: Vec<NotificationValue>) {
         for value in values {
             self.notify(value);
@@ -144,8 +145,9 @@ where
 }
 
 fn parse_node_id(s: &str) -> Result<NodeId> {
-    // Every form the standard prints (`i=85`, `ns=2;s=Pump`, `ns=1;g=…`, `ns=1;b=…`).
-    if let Ok(id) = <NodeId as std::str::FromStr>::from_str(s.trim()) {
+    // Every form the standard prints (`i=85`, `ns=2;s=Pump`, `ns=1;g=…`, `ns=1;b=…`), a Guid
+    // in its standard text.
+    if let Some(id) = crate::value_json::parse_node_id_text(s) {
         return Ok(id);
     }
     let rest = s.strip_prefix("ns=").ok_or_else(|| anyhow!("missing ns="))?;
@@ -175,7 +177,7 @@ fn parse_root_node_id(s: &str) -> Result<NodeId> {
     parse_node_id(trimmed)
 }
 
-use crate::value_json::variant_to_json;
+use crate::value_json::{node_id_text, variant_to_json};
 
 /// Format an attribute property value (EURange / EngineeringUnits / Hi-Lo limits etc.)
 /// into a friendly JSON representation. Range and EUInformation arrive as
@@ -314,7 +316,7 @@ fn parse_mode(s: &str) -> MessageSecurityMode {
 
 /// Best-effort readable name for a well-known reference-type node id (ns=0 numeric).
 fn reference_type_name(node_id: &NodeId) -> String {
-    let fallback = node_id.to_string();
+    let fallback = node_id_text(node_id);
     if let Some(id) = node_id.as_u32() {
         if node_id.namespace == 0 {
             let name = match id {
@@ -743,7 +745,7 @@ impl OpcUaProtocolClient {
                         _ => None,
                     })
                     .unwrap_or("Unknown");
-                OpcUaNode { node_id: node_id.to_string(), name, data_type: data_type.to_string() }
+                OpcUaNode { node_id: node_id_text(&node_id), name, data_type: data_type.to_string() }
             })
             .collect())
     }
@@ -805,7 +807,7 @@ impl OpcUaProtocolClient {
             .iter()
             .zip(types)
             .map(|(r, data_type)| BrowseChild {
-                node_id: r.node_id.node_id.to_string(),
+                node_id: node_id_text(&r.node_id.node_id),
                 browse_name: r.browse_name.name.as_ref().to_string(),
                 display_name: r.display_name.text.as_ref().to_string(),
                 node_class: node_class_to_string(r.node_class).to_string(),
@@ -845,7 +847,7 @@ impl OpcUaProtocolClient {
                     out.push(ReferenceInfo {
                         reference_type: reference_type_name(&r.reference_type_id),
                         is_forward: r.is_forward,
-                        node_id: nid.to_string(),
+                        node_id: node_id_text(&nid),
                         browse_name: r.browse_name.name.as_ref().to_string(),
                         display_name: r.display_name.text.as_ref().to_string(),
                         node_class: node_class_to_string(r.node_class).to_string(),
@@ -1203,9 +1205,10 @@ impl OpcUaProtocolClient {
             .clone()
             .ok_or_else(|| "No notification sink registered".to_string())?;
 
-        // Each publish response is filed whole into a feed (at most one pending change per item);
-        // a task hands what is pending to the sink in one batch.
-        let feed = Arc::new(crate::ingest::Feed::default());
+        // Each publish response is filed whole into a feed that keeps every change (recordings
+        // need the samples between two publishes too); a task hands what is pending to the sink
+        // in one batch.
+        let feed = Arc::new(crate::ingest::Feed::every_change());
         let nodes = self.item_nodes.clone();
         let reader = feed.clone();
         tokio::spawn(async move {
@@ -1288,7 +1291,7 @@ impl OpcUaProtocolClient {
                     params.sampling_interval = m.sampling_interval_ms;
                     params.queue_size = m.queue_size;
                     params.discard_oldest = m.discard_oldest;
-                    nodes.push(Arc::from(node_id.to_string()));
+                    nodes.push(Arc::from(node_id_text(&node_id)));
                     params.client_handle = nodes.len() as u32;
                     if m.trigger != "Status" || m.deadband_type != 0 {
                         let trigger = match m.trigger.trim().to_ascii_lowercase().as_str() {

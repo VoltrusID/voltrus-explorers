@@ -516,7 +516,8 @@ function App() {
 
       addLog("info", `Connected to ${config.endpoint_url}`);
     } catch (e) {
-      addLog("error", `Connection failed: ${e}`);
+      // The backend's text already starts with "Connection failed:"; the log line says it once.
+      addLog("error", `Connection failed: ${String(e).replace(/^Connection failed:\s*/, "")}`);
       setConnectError(String(e));
     } finally {
       setClientLoading(false);
@@ -1306,7 +1307,7 @@ function App() {
             <ListRow
               icon={<FileDown size={18} strokeWidth={1.75} />}
               title="Recorded changes"
-              subtitle={valueLog.size === 0 ? "Nothing recorded yet" : `${valueLog.size} samples since the app started`}
+              subtitle={valueLog.size === 0 ? "Nothing recorded yet" : valueLog.dropped > 0 ? `The newest ${valueLog.size} samples (${valueLog.dropped} older ones dropped)` : `${valueLog.size} samples since the app started`}
               trailing={<ProBadge />}
               chevron={valueLog.size > 0}
               onClick={valueLog.size > 0 ? () => exportCsv("changes", "client") : undefined}
@@ -1319,6 +1320,10 @@ function App() {
           address={editingNode.id}
           currentValue={editingNode.value !== "—" ? editingNode.value : undefined}
           currentDataType={editingNode.dataType === "Boolean" && !editingNode.value.trim().startsWith("[") ? "bool" : "float64"}
+          // A server's variable is written in its own type (the text goes as typed): show that type, not Float64.
+          types={editingNode.server ? undefined : editingNode.dataType === "Boolean" && !editingNode.value.trim().startsWith("[")
+            ? [{ value: "bool", label: "Boolean" }]
+            : [{ value: "float64", label: editingNode.dataType && editingNode.dataType !== "Unknown" ? editingNode.dataType : "The variable's own type" }]}
           onSubmit={async (value, dataType) => {
             const parsed = dataType === "bool" ? value === "true" || value === "1" : parseFloat(value);
             // Int64 / UInt64 go as text, so values past 2^53 keep every digit.

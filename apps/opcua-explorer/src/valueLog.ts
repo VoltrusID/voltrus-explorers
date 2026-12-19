@@ -64,16 +64,23 @@ export function samplesToCsv(samples: ValueSample[]): string {
 
 /**
  * In-memory record of value changes per node. A node only gets a new sample when its value differs from the last
- * one recorded, so repeated reads or polls of an unchanged node add nothing. Keeps the newest `cap` samples.
+ * one recorded, so repeated reads or polls of an unchanged node add nothing. Keeps the newest `cap` samples: the
+ * default holds 50 seconds of 10,000 nodes changing every 100 ms (about 60 MB).
  */
 export class ValueLog {
   private samples: ValueSample[] = [];
   private last = new Map<string, string>();
+  private total = 0;
 
-  constructor(private readonly cap = 20000) {}
+  constructor(private readonly cap = 500_000) {}
 
   get size(): number {
     return Math.min(this.samples.length, this.cap);
+  }
+
+  /** Samples recorded and since dropped as the oldest past the cap. */
+  get dropped(): number {
+    return this.total - this.size;
   }
 
   /** `scope` identifies the session, `session` is its display label. */
@@ -83,6 +90,7 @@ export class ValueLog {
     if (this.last.get(key) === sig) return;
     this.last.set(key, sig);
     this.samples.push({ t, session, nodeId, name, value });
+    this.total++;
     // Trimmed in steps of a quarter of the cap: dropping one sample per new one would move the whole array on every
     // value once the log is full.
     if (this.samples.length >= this.cap + Math.max(1, this.cap >> 2)) this.samples.splice(0, this.samples.length - this.cap);
@@ -97,6 +105,7 @@ export class ValueLog {
   clear(): void {
     this.samples = [];
     this.last.clear();
+    this.total = 0;
   }
 
   /** The newest `cap` samples, oldest first. */
