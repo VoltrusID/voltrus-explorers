@@ -1,0 +1,23 @@
+# Spike: the same OPC UA live-values screen in GPUI (what Voltrus Tools uses) and in Rune
+# (github.com/anomalyco/rune). Not shipped; see docs/spikes/rune-vs-gpui.md.
+#
+# Its own workspace, like apps/voltrus-tools: neither UI framework's dependency graph
+# reaches the root workspace. Both apps share `spike-core` (mt-opcua session, value table,
+# browse tree) so only the UI layer differs.
+[workspace]
+resolver = "3"
+# gpui-app is NOT a member: gpui 0.2.2 pulls xattr 0.2.3 (through zed-async-tar), which no
+# longer compiles with libc >= 0.2.191, and this Rune rev requires libc >= 0.2.191. The two UI
+# stacks cannot share one Cargo.lock, so gpui-app is a workspace of its own.
+members = ["core", "rune-app"]
+exclude = ["gpui-app"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
