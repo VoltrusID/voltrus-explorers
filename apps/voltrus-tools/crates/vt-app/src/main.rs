@@ -192,7 +192,7 @@ fn main() -> ExitCode {
                 // background; never in demo or preview launches.
                 #[cfg(not(feature = "store"))]
                 if demo.is_none() && preview.is_none() {
-                    model.start_update_check(cx);
+                    model.start_update_check(window, cx);
                 }
                 // The usage ping's first-launch notice (every build that
                 // pings), never in demo or preview launches.
