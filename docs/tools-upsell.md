@@ -71,9 +71,9 @@ voltrus-voltrus-tools://open?v=1&from=modbus-poll&kind=modbus-tcp&name=Boiler&ho
 
 - Built by `handoffLink()` in mt-ui, which only copies the fields Tools reads for the kind. Passwords, tokens, keys
   and user names are never put in a link, and Tools ignores them if someone does.
-- Opened by mt-store `tools_open`, which only accepts `voltrus-voltrus-tools://open…` links (no spaces, at most 2 KB)
-  and says what happened: macOS `open` fails exactly when no app handles the scheme → `missing`; Linux `xdg-open`
-  failing → `missing`; Windows and a successful `xdg-open` cannot tell → `unknown`. The panel then offers the
+- Opened by mt-store `tools_open`, which only accepts `voltrus-voltrus-tools://open…` links (no spaces, at most 2 KB),
+  on macOS falls back to `voltrus-tools-mas://open…` (below), and says what happened: macOS `open` fails exactly when
+  no app handles the scheme → `missing`; Linux `xdg-open` failing → `missing`; Windows and a successful `xdg-open` cannot tell → `unknown`. The panel then offers the
   download ("Voltrus Tools is not installed on this computer." / "If Voltrus Tools did not open, it is not installed
   yet.").
 - Tools (`vt_app_core::handoff::parse`) validates every field (host characters, port ranges, S7 rack/slot, DNP3
@@ -87,9 +87,14 @@ voltrus-voltrus-tools://open?v=1&from=modbus-poll&kind=modbus-tcp&name=Boiler&ho
   builds).
 - Since the release after 2026-12-20 the Mac App Store build of Tools registers `voltrus-tools-mas` instead of
   `voltrus-voltrus-tools` (its own sign-in redirect, so a direct download on the same Mac can't take it). It reads
-  `voltrus-tools-mas://open?…` handoffs too, but `tools_open` only opens `voltrus-voltrus-tools://open…`: on a Mac
-  with only the App Store copy of Tools, the handoff reports `missing`. Falling back to `voltrus-tools-mas://open…`
-  there is an Explorer change still to make.
+  `voltrus-tools-mas://open?…` handoffs too. On macOS `tools_open` therefore tries `voltrus-voltrus-tools://open…`
+  first (every direct download, and App Store builds up to 1.6.1) and, when no app handles it, the same link on
+  `voltrus-tools-mas://` (mt-store `candidates`/`open_first`, unit-tested with a fake opener); only when neither
+  opens does it report `missing`. With both copies on one Mac the direct download keeps winning, as before. Windows
+  and Linux open the one `voltrus-voltrus-tools://` link as before.
+- The build-neutral `voltrus-tools://open…` is not used for Explorer handoffs: every shipped Tools routes `open` on
+  that scheme to the Commissioning reader, which refuses a link without `project`/`point` after `open` has already
+  succeeded, so there is nothing to fall back from.
 - Not offered on iOS (`tools_info.handoff` is false): Tools is a desktop app.
 
 ## App Store builds

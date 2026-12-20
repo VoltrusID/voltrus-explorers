@@ -6,12 +6,16 @@
 //!   Store (guidelines 3.1.1 and 3.1.3): the frontend then shows no prices, no voltrus.id links and no purchase words,
 //!   only the Mac App Store page of Voltrus Tools and the handoff.
 //! - [`tools_open`] opens a `voltrus-voltrus-tools://open?…` link (read by Voltrus Tools' `vt_app_core::handoff`) and
-//!   says whether an app took it, so the frontend can offer the download when Voltrus Tools is not installed.
+//!   says whether an app took it, so the frontend can offer the download when Voltrus Tools is not installed. On macOS
+//!   it falls back to `voltrus-tools-mas://open?…` for the Mac App Store build of Tools (see [`candidates`]).
 
 use serde::Serialize;
 
-/// The URL scheme Voltrus Tools registers.
+/// The URL scheme Voltrus Tools registers: every direct download, and Mac App Store builds up to 1.6.1.
 pub const SCHEME: &str = "voltrus-voltrus-tools";
+/// The scheme the Mac App Store build of Voltrus Tools registers instead of [`SCHEME`] after 1.6.1 (so a direct
+/// download on the same Mac can't take its sign-in redirect); it reads `open` handoffs on it too.
+pub const STORE_SCHEME: &str = "voltrus-tools-mas";
 
 /// Id of the Help menu item (macOS) that opens the panel.
 pub const MENU_ID: &str = "mt-only-in-tools";
@@ -111,13 +115,43 @@ pub fn outcome(os: &str, success: bool) -> OpenOutcome {
     }
 }
 
+/// The links to try for a valid handoff `link`, in order. On macOS: `link` itself (direct download, and App Store
+/// builds up to 1.6.1), then the same link on [`STORE_SCHEME`] (App Store builds after 1.6.1). The direct download
+/// comes first so a Mac with both copies keeps opening the one it opened before. Elsewhere only `link`: the App Store
+/// build exists only on macOS.
+pub fn candidates(link: &str, os: &str) -> Vec<String> {
+    let mut links = vec![link.to_owned()];
+    if os == "macos"
+        && let Some(rest) = link.get(SCHEME.len()..)
+    {
+        links.push(format!("{STORE_SCHEME}{rest}"));
+    }
+    links
+}
+
+/// Hands the [`candidates`] to `open` in order and stops at the first that is not [`OpenOutcome::Missing`]; when
+/// every one is missing, so is Voltrus Tools. An error stops the chain.
+pub fn open_first(
+    link: &str,
+    os: &str,
+    mut open: impl FnMut(&str) -> Result<OpenOutcome, String>,
+) -> Result<OpenOutcome, String> {
+    for candidate in candidates(link, os) {
+        match open(&candidate)? {
+            OpenOutcome::Missing => continue,
+            outcome => return Ok(outcome),
+        }
+    }
+    Ok(OpenOutcome::Missing)
+}
+
 /// Opens a handoff link in Voltrus Tools.
 #[tauri::command]
 pub async fn tools_open(link: String) -> Result<OpenOutcome, String> {
     if !valid_link(&link) {
         return Err("not a Voltrus Tools link".into());
     }
-    tauri::async_runtime::spawn_blocking(move || run_opener(&link))
+    tauri::async_runtime::spawn_blocking(move || open_first(&link, os(), run_opener))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -196,6 +230,86 @@ mod tests {
             serde_json::to_value(Channel::AppStore).unwrap(),
             serde_json::json!("app_store")
         );
+    }
+
+    const LINK: &str = "voltrus-voltrus-tools://open?v=1&from=s7-explorer&kind=s7&host=10.0.0.5";
+    const STORE_LINK: &str = "voltrus-tools-mas://open?v=1&from=s7-explorer&kind=s7&host=10.0.0.5";
+
+    /// Runs [`open_first`] against a Mac where only the schemes in `handled` have an app, and records what was tried.
+    fn run(os: &str, handled: &[&str]) -> (OpenOutcome, Vec<String>) {
+        let mut tried = Vec::new();
+        let outcome = open_first(LINK, os, |link| {
+            tried.push(link.to_owned());
+            let scheme = link.split("://").next().unwrap();
+            let success = handled.iter().any(|h| h.eq_ignore_ascii_case(scheme));
+            Ok(outcome(os, success))
+        })
+        .unwrap();
+        (outcome, tried)
+    }
+
+    #[test]
+    fn macos_tries_the_direct_scheme_then_the_app_store_one() {
+        assert_eq!(candidates(LINK, "macos"), [LINK, STORE_LINK]);
+        // Upper-case scheme from an old frontend: the rest of the link is kept as it is.
+        assert_eq!(
+            candidates("VOLTRUS-VOLTRUS-TOOLS://open?v=1", "macos"),
+            [
+                "VOLTRUS-VOLTRUS-TOOLS://open?v=1",
+                "voltrus-tools-mas://open?v=1"
+            ]
+        );
+        for os in ["windows", "linux", "ios"] {
+            assert_eq!(candidates(LINK, os), [LINK], "{os}");
+        }
+    }
+
+    #[test]
+    fn macos_finds_whichever_copy_of_tools_is_installed() {
+        // Direct download (any version), or an App Store build up to 1.6.1: the first link opens it.
+        assert_eq!(
+            run("macos", &[SCHEME, "voltrus-tools"]),
+            (OpenOutcome::Opened, vec![LINK.into()])
+        );
+        // Only an App Store build after 1.6.1.
+        assert_eq!(
+            run("macos", &[STORE_SCHEME, "voltrus-tools"]),
+            (OpenOutcome::Opened, vec![LINK.into(), STORE_LINK.into()])
+        );
+        // Both copies: the direct download, as before.
+        assert_eq!(
+            run("macos", &[SCHEME, STORE_SCHEME, "voltrus-tools"]),
+            (OpenOutcome::Opened, vec![LINK.into()])
+        );
+        // Neither: only then "not installed".
+        assert_eq!(
+            run("macos", &[]),
+            (OpenOutcome::Missing, vec![LINK.into(), STORE_LINK.into()])
+        );
+    }
+
+    #[test]
+    fn other_systems_open_one_link_as_before() {
+        assert_eq!(run("linux", &[]), (OpenOutcome::Missing, vec![LINK.into()]));
+        assert_eq!(
+            run("linux", &[SCHEME]),
+            (OpenOutcome::Unknown, vec![LINK.into()])
+        );
+        assert_eq!(
+            run("windows", &[]),
+            (OpenOutcome::Unknown, vec![LINK.into()])
+        );
+    }
+
+    #[test]
+    fn an_opener_error_stops_the_chain() {
+        let mut calls = 0;
+        let result = open_first(LINK, "macos", |_| {
+            calls += 1;
+            Err("no /usr/bin/open".into())
+        });
+        assert_eq!(result, Err("no /usr/bin/open".into()));
+        assert_eq!(calls, 1);
     }
 
     #[test]
