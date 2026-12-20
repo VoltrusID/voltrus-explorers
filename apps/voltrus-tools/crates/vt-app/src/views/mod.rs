@@ -7,6 +7,8 @@
 mod ai_plus;
 #[cfg(all(test, not(any(feature = "store", feature = "license"))))]
 pub(crate) use ai_plus::{prices as ai_plus_prices, text as ai_plus_text};
+#[cfg(all(test, not(any(feature = "store", feature = "license"))))]
+pub(crate) use licence::{buy_button_label, selected_plan};
 mod assistant;
 mod ble;
 pub mod cached;

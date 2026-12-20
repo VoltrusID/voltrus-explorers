@@ -26,7 +26,8 @@ use vt_ui::theme::*;
 
 use crate::model::AppModel;
 use crate::model::licence::{
-    Busy, LICENCE, LicenceConfirm, LicenceDismiss, Sheet, Upsell, is_free, plural_days as days,
+    Busy, LICENCE, LicenceConfirm, LicenceDismiss, LicenceMonthly, LicenceYearly, Sheet, Upsell,
+    is_free, plural_days as days,
 };
 
 /// Everything Pro and the trial cover.
@@ -215,6 +216,12 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                 }))
                 .on_action(cx.listener(|model, _: &LicenceDismiss, window, cx| {
                     model.close_licence_sheet(window, cx);
+                }))
+                .on_action(cx.listener(|model, _: &LicenceMonthly, _, cx| {
+                    model.select_plan(PRO_MONTHLY, cx);
+                }))
+                .on_action(cx.listener(|model, _: &LicenceYearly, _, cx| {
+                    model.select_plan(PRO_YEARLY, cx);
                 }))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .flex()
@@ -804,14 +811,20 @@ enum Part {
     AiPlus,
 }
 
-/// How the plans work, under them.
-/// Pro's terms under the plans; `app_store`: the App Store build's.
+/// How the plans work, under them: the subscriptions only. They have no
+/// free trial; the trial is a separate free item ([`trial_offer`]).
+/// `app_store`: the App Store build's.
 fn plan_terms(app_store: bool) -> String {
+    let cancel = if app_store {
+        " in your Apple Account settings"
+    } else {
+        ""
+    };
     let terms = format!(
-        "Monthly or yearly, with a {TRIAL_DAYS}-day free trial. When the trial or a subscription \
-         ends, the app stays on Community. Once 12 months are paid, the version you have stays \
-         yours as a permanent fallback licence. Cloud services (sync, team sharing, AI register \
-         mapping) need an active subscription."
+        "Monthly or yearly, renews automatically until you cancel it{cancel}. When a \
+         subscription ends, the app stays on Community. Once 12 months are paid, the version you \
+         have stays yours as a permanent fallback licence. Cloud services (sync, team sharing, \
+         AI register mapping) need an active subscription."
     );
     if !app_store {
         return terms;
@@ -819,6 +832,34 @@ fn plan_terms(app_store: bool) -> String {
     // The App Store build: buying Pro needs no Voltrus account.
     format!("{terms} {PRO_WITHOUT_ACCOUNT}")
 }
+
+/// The trial, in a sentence of its own: it is not part of the subscriptions
+/// (which have no free trial) and never turns into one.
+fn trial_offer() -> String {
+    format!(
+        "Not sure yet? Try every Pro feature free for {TRIAL_DAYS} days, with nothing to pay and \
+         no subscription."
+    )
+}
+
+/// Apple's subscription disclosure, under the App Store build's buy button
+/// (the price and period are on the button and the cards).
+macro_rules! store_renews {
+    () => {
+        "Pro renews automatically until you cancel it in your Apple Account settings at least 24 \
+         hours before the period ends. Terms: \
+         apple.com/legal/internet-services/itunes/dev/stdeula · Privacy: \
+         voltrus.id/voltrus-tools/privacy"
+    };
+}
+const STORE_RENEWS: &str = store_renews!();
+/// Before the trial: the trial apart from the subscriptions, then Apple's
+/// subscription disclosure.
+const STORE_TRIAL_AND_RENEWS: &str = concat!(
+    "The trial is free and separate from the subscriptions: it never renews and never \
+     charges. ",
+    store_renews!()
+);
 
 /// Store builds: under Pro's plans.
 pub const PRO_WITHOUT_ACCOUNT: &str = "Buying Pro needs no Voltrus account. Sign in any time to \
@@ -901,8 +942,16 @@ impl Part {
             Part::Plans => {
                 let (monthly, yearly) = plan_prices(model);
                 let known = monthly.is_some() || yearly.is_some();
-                let card = |name: &'static str, price: Option<String>| {
+                // App Store copies: a card picks the plan the buy button buys.
+                let chosen = selected_plan(model);
+                let picks = chosen.is_some();
+                let hover = theme.hover;
+                let card = |product: &'static str, price: Option<String>| {
+                    let (id, name) = plan_card(product);
+                    let selected = chosen == Some(product);
                     div()
+                        .id(id)
+                        .debug_selector(move || id.to_owned())
                         .flex()
                         .flex_col()
                         .flex_1()
@@ -910,14 +959,36 @@ impl Part {
                         .gap(SPACE_2)
                         .p(SPACE_5)
                         .rounded(RADIUS_LG)
-                        .bg(theme.surface)
+                        .bg(if selected {
+                            theme.accent.alpha(0.12)
+                        } else {
+                            theme.surface
+                        })
                         .border_1()
-                        .border_color(theme.border)
+                        .border_color(if selected { theme.accent } else { theme.border })
+                        .when(picks && !selected, |this| {
+                            this.cursor_pointer().hover(move |style| style.bg(hover))
+                        })
+                        .when(picks, |this| {
+                            this.on_click(cx.listener(move |model, _, _, cx| {
+                                model.select_plan(product, cx);
+                            }))
+                        })
                         .child(
                             div()
+                                .flex()
+                                .items_center()
+                                .gap(SPACE_2)
                                 .text_size(FONT_SMALL)
-                                .text_color(theme.fg_muted)
-                                .child(name),
+                                .text_color(if selected { theme.fg } else { theme.fg_muted })
+                                .child(div().flex_1().min_w_0().child(name))
+                                .when(selected, |this| {
+                                    this.child(vt_ui::icon(
+                                        Icon::CircleCheck,
+                                        ICON_SM,
+                                        theme.accent,
+                                    ))
+                                }),
                         )
                         .when_some(price, |this, price| {
                             this.child(
@@ -943,8 +1014,8 @@ impl Part {
                         div()
                             .flex()
                             .gap(SPACE_4)
-                            .child(card("Monthly", monthly))
-                            .child(card("Yearly", yearly)),
+                            .child(card(PRO_MONTHLY, monthly))
+                            .child(card(PRO_YEARLY, yearly)),
                     )
                     .when_some(team, |this, team| {
                         this.child(caption(
@@ -955,20 +1026,23 @@ impl Part {
                     .child(caption(
                         plan_terms(model.licensing.sells() && !vt_store::license_build()).into(),
                     ))
+                    // The trial apart from the subscriptions, while it can start.
+                    .when(model.licensing.licence == Licence::NotStarted, |this| {
+                        this.child(caption(trial_offer().into()))
+                    })
                     .into_any_element()
             }
             Part::Price => {
                 let (monthly, yearly) = plan_prices(model);
                 let line = match (monthly, yearly) {
-                    (Some(monthly), Some(yearly)) => Some(format!(
-                        "{monthly} or {yearly}, {TRIAL_DAYS}-day free trial"
-                    )),
-                    (Some(price), None) | (None, Some(price)) => {
-                        Some(format!("{price}, {TRIAL_DAYS}-day free trial"))
-                    }
+                    (Some(monthly), Some(yearly)) => Some(format!("{monthly} or {yearly}")),
+                    (Some(price), None) | (None, Some(price)) => Some(price),
                     (None, None) => None,
                 };
-                match line {
+                // The trial apart from the subscriptions, while it can start.
+                let trial = (model.licensing.licence == Licence::NotStarted)
+                    .then(|| caption(trial_offer().into()));
+                let price = match line {
                     Some(line) => div()
                         .flex()
                         .items_center()
@@ -991,12 +1065,17 @@ impl Part {
                         .flex()
                         .flex_col()
                         .gap(SPACE_2)
-                        .child(caption(
-                            format!("Monthly or yearly, {TRIAL_DAYS}-day free trial.").into(),
-                        ))
+                        .child(caption("Pro is a monthly or yearly subscription.".into()))
                         .child(see_plans_line(model, cx))
                         .into_any_element(),
-                }
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(SPACE_3)
+                    .child(price)
+                    .children(trial)
+                    .into_any_element()
             }
             Part::Note(glyph, text) => div()
                 .flex()
@@ -1068,11 +1147,66 @@ fn plan_prices(model: &AppModel) -> (Option<String>, Option<String>) {
     (per(&prices.monthly, "month"), per(&prices.yearly, "year"))
 }
 
+/// A Pro plan card's id and name.
+fn plan_card(product: &'static str) -> (&'static str, &'static str) {
+    if product == PRO_MONTHLY {
+        ("licence-plan-monthly", "Monthly")
+    } else {
+        ("licence-plan-yearly", "Yearly")
+    }
+}
+
+/// The plan whose card is selected (highlighted, and bought by the buy
+/// button), where the cards pick one: App Store copies on the Pro sheet
+/// while Pro can be bought. `None` elsewhere: licence-key builds choose the
+/// plan on voltrus.id.
+pub fn selected_plan(model: &AppModel) -> Option<&'static str> {
+    let licensing = &model.licensing;
+    (licensing.sheet == Some(Sheet::Unlock)
+        && licensing.picks_plan()
+        && buys_plan(licensing.licence))
+    .then_some(licensing.plan)
+}
+
+/// The buy button's label for the selected plan.
+pub fn buy_button_label(model: &AppModel) -> String {
+    let (monthly, yearly) = plan_prices(model);
+    buy_label(model.licensing.plan, &monthly, &yearly)
+}
+
+/// Whether the Pro sheet offers the plans for sale with `licence`.
+fn buys_plan(licence: Licence) -> bool {
+    matches!(
+        licence,
+        Licence::NotStarted | Licence::Trial { .. } | Licence::Expired | Licence::Fallback { .. }
+    )
+}
+
+/// The buy button's label for `product`: "Yearly · <price>/year", or
+/// "Subscribe yearly" while the price isn't known.
+fn buy_label(product: &'static str, monthly: &Option<String>, yearly: &Option<String>) -> String {
+    let (_, name) = plan_card(product);
+    let price = if product == PRO_MONTHLY {
+        monthly
+    } else {
+        yearly
+    };
+    match price {
+        // The first currency only: the cards show the rest.
+        Some(price) => format!(
+            "{name} · {}",
+            price.split(" · ").next().unwrap_or(price.as_str())
+        ),
+        None => format!("Subscribe {}", name.to_lowercase()),
+    }
+}
+
 fn unlock_text(model: &AppModel) -> (SharedString, SharedString, Vec<Part>) {
     match model.licensing.licence {
         Licence::NotStarted => (
             format!("Try Voltrus Tools Pro free for {TRIAL_DAYS} days").into(),
-            "Every simulator and protocol, and the demo plants. Starting the trial costs nothing."
+            "Every simulator and protocol, and the demo plants. Starting the trial costs nothing \
+             and starts no subscription."
                 .into(),
             vec![
                 Part::Tiers,
@@ -1228,9 +1362,15 @@ pub fn upsell_panel(model: &AppModel, upsell: Upsell, cx: &mut Context<AppModel>
         (Some(price), None) | (None, Some(price)) => format!("{price}. "),
         (None, None) => String::new(),
     };
+    // The trial apart from the subscriptions, while it can start.
+    let trial = if model.licensing.licence == Licence::NotStarted {
+        format!("{} ", trial_offer())
+    } else {
+        String::new()
+    };
     let body = format!(
-        "{price}Try it free for {TRIAL_DAYS} days. Community keeps the Modbus, MQTT and OPC UA \
-         clients and a historian viewer free."
+        "{price}{trial}Community keeps the Modbus, MQTT and OPC UA clients and a historian viewer \
+         free."
     );
     empty_state(
         Icon::Lock,
@@ -1382,7 +1522,7 @@ fn footer(model: &AppModel, sheet: Sheet, cx: &mut Context<AppModel>) -> AnyElem
             .primary()
             .on_click(cx.listener(|model, _, window, cx| model.close_licence_sheet(window, cx)));
         let buttons = vec![div().flex_1().into_any_element(), done.into_any_element()];
-        return footer_frame(buttons, None, sheet, licensing.licence, &theme, cx);
+        return footer_frame(buttons, None, false, sheet, licensing.licence, &theme, cx);
     }
     if sheet == Sheet::AiPlus {
         let (buttons, fine_print, subscribes) = super::ai_plus::footer(model, cx);
@@ -1392,18 +1532,18 @@ fn footer(model: &AppModel, sheet: Sheet, cx: &mut Context<AppModel>) -> AnyElem
         } else {
             Licence::Unrestricted
         };
-        return footer_frame(buttons, fine_print, sheet, licence, &theme, cx);
+        return footer_frame(buttons, fine_print, false, sheet, licence, &theme, cx);
     }
     if matches!(sheet, Sheet::Upsell(_)) {
         let mut buttons = vec![div().flex_1().into_any_element()];
         buttons.extend(upsell_buttons(model, "licence-upsell", cx));
         let licence = licensing.licence;
-        return footer_frame(buttons, None, sheet, licence, &theme, cx);
+        return footer_frame(buttons, None, false, sheet, licence, &theme, cx);
     }
     if licensing.uses_keys() {
         let licence = licensing.licence;
         let (buttons, fine_print) = key_buttons(model, sheet, cx);
-        return footer_frame(buttons, fine_print, sheet, licence, &theme, cx);
+        return footer_frame(buttons, fine_print, false, sheet, licence, &theme, cx);
     }
     let busy = licensing.busy;
     let waiting = |item: Busy, label: String| -> String {
@@ -1413,27 +1553,19 @@ fn footer(model: &AppModel, sheet: Sheet, cx: &mut Context<AppModel>) -> AnyElem
             label
         }
     };
-    let (monthly_price, yearly_price) = plan_prices(model);
-    let plan = |product: &'static str, primary: bool| {
-        let (id, item, name, price) = if product == PRO_MONTHLY {
-            ("licence-monthly", Busy::Monthly, "Monthly", &monthly_price)
+    // One buy button, for the plan whose card is selected.
+    let buy = |primary: bool| {
+        let product = licensing.plan;
+        let item = if product == PRO_MONTHLY {
+            Busy::Monthly
         } else {
-            ("licence-yearly", Busy::Yearly, "Yearly", &yearly_price)
+            Busy::Yearly
         };
-        let label = waiting(
-            item,
-            match price {
-                // The first currency only: the cards show the rest.
-                Some(price) => format!(
-                    "{name} · {}",
-                    price.split(" · ").next().unwrap_or(price.as_str())
-                ),
-                None => format!("Subscribe {}", name.to_lowercase()),
-            },
-        );
-        let button = Button::new(id, label)
+        let label = waiting(item, buy_button_label(model));
+        let button = Button::new("licence-buy", label)
             .disabled(busy.is_some())
-            .on_click(cx.listener(move |model, _, window, cx| {
+            .on_click(cx.listener(|model, _, window, cx| {
+                let product = model.licensing.plan;
                 model.subscribe(product, window, cx);
             }));
         if primary { button.primary() } else { button }
@@ -1456,10 +1588,7 @@ fn footer(model: &AppModel, sheet: Sheet, cx: &mut Context<AppModel>) -> AnyElem
         }));
     let sells = licensing.sells();
     let licence = licensing.licence;
-    let renews = "Pro renews automatically until you cancel it in your Apple Account settings at \
-                  least 24 hours before the period ends. Terms: \
-                  apple.com/legal/internet-services/itunes/dev/stdeula · Privacy: \
-                  voltrus.id/voltrus-tools/privacy";
+    let renews = STORE_RENEWS;
 
     let mut buttons: Vec<AnyElement> = Vec::new();
     let mut fine_print = None;
@@ -1467,7 +1596,7 @@ fn footer(model: &AppModel, sheet: Sheet, cx: &mut Context<AppModel>) -> AnyElem
         (Sheet::Unlock, Licence::NotStarted) => {
             buttons.push(restore.into_any_element());
             buttons.push(div().flex_1().into_any_element());
-            buttons.push(plan(PRO_YEARLY, false).into_any_element());
+            buttons.push(buy(false).into_any_element());
             buttons.push(
                 Button::new(
                     "licence-trial",
@@ -1479,16 +1608,12 @@ fn footer(model: &AppModel, sheet: Sheet, cx: &mut Context<AppModel>) -> AnyElem
                 .on_click(cx.listener(|model, _, _, cx| model.start_trial(cx)))
                 .into_any_element(),
             );
-            fine_print = Some(
-                "The trial is a free in-app purchase. Pro renews automatically until you cancel \
-                 it in your Apple Account settings.",
-            );
+            fine_print = Some(STORE_TRIAL_AND_RENEWS);
         }
         (Sheet::Unlock, Licence::Trial { .. } | Licence::Expired | Licence::Fallback { .. }) => {
             buttons.push(restore.into_any_element());
             buttons.push(div().flex_1().into_any_element());
-            buttons.push(plan(PRO_MONTHLY, false).into_any_element());
-            buttons.push(plan(PRO_YEARLY, true).into_any_element());
+            buttons.push(buy(true).into_any_element());
             fine_print = Some(renews);
         }
         (
@@ -1513,7 +1638,9 @@ fn footer(model: &AppModel, sheet: Sheet, cx: &mut Context<AppModel>) -> AnyElem
             buttons.push(done.into_any_element());
         }
     }
-    footer_frame(buttons, fine_print, sheet, licence, &theme, cx)
+    // ← and → pick a plan wherever its cards do.
+    let plans = sheet == Sheet::Unlock && licensing.picks_plan() && buys_plan(licence);
+    footer_frame(buttons, fine_print, plans, sheet, licence, &theme, cx)
 }
 
 /// Licence-key builds' buttons: start the trial, subscribe on voltrus.id,
@@ -1576,7 +1703,7 @@ fn key_buttons(
                     .on_click(cx.listener(|model, _, _, cx| model.start_trial(cx)))
                     .into_any_element(),
             ],
-            Some("The trial needs no account and no payment."),
+            Some("The trial needs no account and no payment, and starts no subscription."),
         ),
         (Sheet::Unlock, Licence::Trial { .. } | Licence::Expired | Licence::Fallback { .. }) => (
             vec![
@@ -1620,6 +1747,7 @@ fn key_buttons(
 fn footer_frame(
     buttons: Vec<AnyElement>,
     fine_print: Option<&'static str>,
+    plans: bool,
     sheet: Sheet,
     licence: Licence,
     theme: &Theme,
@@ -1646,6 +1774,7 @@ fn footer_frame(
                     this.child(div().flex_1().min_w_0().child(text))
                 })
                 .when(fine_print.is_none(), |this| this.child(div().flex_1()))
+                .when(plans, |this| this.child(hint("← →", "plan", theme, cx)))
                 .child(hint("↵", primary_hint(sheet, licence), theme, cx))
                 .child(hint("esc", "close", theme, cx)),
         )
@@ -1723,6 +1852,63 @@ mod tests {
         }
         assert!(plan_terms(false).contains("permanent fallback"));
         assert!(!plan_terms(false).contains("account"));
+    }
+
+    /// Owner rule: the Tools subscriptions have no free trial. The plans' copy describes the
+    /// subscriptions only; the trial (a separate free item) gets its own sentence and never
+    /// reads as part of a subscription.
+    #[test]
+    fn the_subscription_copy_has_no_free_trial() {
+        let source = include_str!("licence.rs");
+        let copy = &source[..source.find("#[cfg(test)]").unwrap()];
+        for banned in [
+            "-day free trial",
+            "with a {TRIAL_DAYS}",
+            "When the trial or a",
+        ] {
+            assert!(!copy.contains(banned), "{banned:?} in the licence views");
+        }
+        for app_store in [false, true] {
+            let terms = plan_terms(app_store);
+            assert!(!terms.contains("trial"), "{terms}");
+            assert!(
+                terms.starts_with("Monthly or yearly, renews automatically until you cancel it"),
+                "{terms}"
+            );
+        }
+        assert!(plan_terms(true).contains("in your Apple Account settings"));
+        let trial = trial_offer();
+        assert!(
+            trial.starts_with("Not sure yet? Try every Pro feature free for 14 days"),
+            "{trial}"
+        );
+        assert!(trial.contains("no subscription"), "{trial}");
+        // Apple's disclosures stay under the buy button, before the trial and after it.
+        for fine_print in [STORE_RENEWS, STORE_TRIAL_AND_RENEWS] {
+            assert!(fine_print.contains("renews automatically"), "{fine_print}");
+            assert!(fine_print.contains("24 hours before the period ends"));
+            assert!(
+                fine_print.contains("Terms: apple.com/legal/internet-services/itunes/dev/stdeula")
+            );
+            assert!(fine_print.contains("Privacy: voltrus.id/voltrus-tools/privacy"));
+        }
+        assert!(STORE_TRIAL_AND_RENEWS.starts_with("The trial is free and separate"));
+    }
+
+    /// The buy button names the selected plan and its price (the first currency only).
+    #[test]
+    fn the_buy_button_names_the_selected_plan() {
+        let monthly = Some("$11.99/month".to_owned());
+        let yearly = Some("$99.99/year · Rp 1.599.000/year".to_owned());
+        assert_eq!(
+            buy_label(PRO_MONTHLY, &monthly, &yearly),
+            "Monthly · $11.99/month"
+        );
+        assert_eq!(
+            buy_label(PRO_YEARLY, &monthly, &yearly),
+            "Yearly · $99.99/year"
+        );
+        assert_eq!(buy_label(PRO_MONTHLY, &None, &None), "Subscribe monthly");
     }
 
     /// App Review 5.1.1(v): the App Store build's Pro copy never says an

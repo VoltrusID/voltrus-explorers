@@ -2939,6 +2939,81 @@ fn the_update_banner_links_to_the_notes_and_the_download(cx: &mut TestAppContext
     );
 }
 
+/// The App Store Pro sheet (a preview, so nothing is bought): Yearly is selected at first; the
+/// Monthly card selects Monthly, and the buy button follows it ("Monthly · $11.99/month") and
+/// buys monthly; the Yearly card goes back. ← and → pick the plan too, and Enter buys the
+/// selected one once the trial is over.
+#[gpui::test]
+fn the_pro_sheet_cards_pick_the_plan_the_buy_button_buys(cx: &mut TestAppContext) {
+    use crate::model::licence::Preview;
+    use crate::views::{buy_button_label, selected_plan};
+    use vt_store::{PRO_MONTHLY, PRO_YEARLY};
+
+    let (model, cx) = open(cx);
+    cx.update(|_, cx| cx.bind_keys(crate::model::licence::key_bindings()));
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| {
+            model.preview_licence(Preview::NotStarted, window, cx);
+            model.licensing.prices.monthly = Some("$11.99".to_owned());
+            model.licensing.prices.yearly = Some("$99.99".to_owned());
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    let chosen = |cx: &mut VisualTestContext| {
+        model.read_with(cx, |model, _| {
+            (selected_plan(model), buy_button_label(model))
+        })
+    };
+    assert_eq!(
+        chosen(cx),
+        (Some(PRO_YEARLY), "Yearly · $99.99/year".to_owned())
+    );
+
+    click(cx, "licence-plan-monthly".into());
+    assert_eq!(
+        chosen(cx),
+        (Some(PRO_MONTHLY), "Monthly · $11.99/month".to_owned())
+    );
+    click(cx, "licence-buy".into());
+    assert_eq!(
+        model.read_with(cx, |model, _| model.licensing.previewed_purchase),
+        Some(PRO_MONTHLY),
+        "the button buys the selected plan"
+    );
+
+    click(cx, "licence-plan-yearly".into());
+    assert_eq!(
+        chosen(cx),
+        (Some(PRO_YEARLY), "Yearly · $99.99/year".to_owned())
+    );
+    click(cx, "licence-buy".into());
+    assert_eq!(
+        model.read_with(cx, |model, _| model.licensing.previewed_purchase),
+        Some(PRO_YEARLY)
+    );
+
+    // The keyboard: ← Monthly, → Yearly.
+    cx.simulate_keystrokes("left");
+    assert_eq!(chosen(cx).0, Some(PRO_MONTHLY));
+    cx.simulate_keystrokes("right");
+    assert_eq!(chosen(cx).0, Some(PRO_YEARLY));
+
+    // After the trial, Enter buys the selected plan (before it, Enter starts the trial).
+    model.update(cx, |model, cx| model.apply_licence(Licence::Expired, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("left");
+    assert_eq!(
+        chosen(cx),
+        (Some(PRO_MONTHLY), "Monthly · $11.99/month".to_owned())
+    );
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        model.read_with(cx, |model, _| model.licensing.previewed_purchase),
+        Some(PRO_MONTHLY)
+    );
+}
+
 /// The usage ping's first-launch notice: shown once per install under the tab bar in a build
 /// that pings, recorded at once so it never comes back, "Privacy" opens the policy, "Got it"
 /// hides it, and the ping waits for it.
@@ -3025,6 +3100,37 @@ fn no_ping_notice_when_the_ping_is_off(cx: &mut TestAppContext) {
     });
     assert!(!model.read_with(cx, |model, _| model.licensing.ping_notice));
     assert!(!vt_store::ping::load(&path).notice_shown);
+}
+
+/// The launch's check answers after the window is up (from another thread, as the real check
+/// does): the banner appears in the running window, with no input and no explicit redraw.
+#[cfg(not(feature = "store"))]
+#[gpui::test]
+fn the_update_check_answer_shows_the_banner_in_the_running_window(cx: &mut TestAppContext) {
+    let (model, cx) = open(cx);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("update-banner").is_none());
+    let (tx, rx) = async_channel::bounded(1);
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| model.await_update_answer(rx, window, cx));
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("update-banner").is_none(), "no answer yet");
+
+    std::thread::spawn(move || tx.send_blocking(Some("99.0.0".to_owned())))
+        .join()
+        .unwrap()
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        model.read_with(cx, |model, _| model.update.offer.clone()),
+        Some("99.0.0".to_owned())
+    );
+    assert!(
+        cx.debug_bounds("update-banner").is_some(),
+        "drawn without any input"
+    );
+    assert!(cx.debug_bounds("update-banner-text").is_some());
 }
 
 /// Settings' check box turns the check off, and the banner with it.

@@ -47,6 +47,10 @@ actions!(
         /// The sheet's main button: start the trial, unlock, or close.
         LicenceConfirm,
         LicenceDismiss,
+        /// The Pro sheet's Monthly card (←).
+        LicenceMonthly,
+        /// The Pro sheet's Yearly card (→).
+        LicenceYearly,
         ShowAbout,
         ShowUnlock,
     ]
@@ -59,6 +63,8 @@ pub fn key_bindings() -> Vec<KeyBinding> {
     vec![
         KeyBinding::new("enter", LicenceConfirm, Some(LICENCE)),
         KeyBinding::new("escape", LicenceDismiss, Some(LICENCE)),
+        KeyBinding::new("left", LicenceMonthly, Some(LICENCE)),
+        KeyBinding::new("right", LicenceYearly, Some(LICENCE)),
     ]
 }
 
@@ -425,6 +431,12 @@ pub struct Licensing {
     /// Store builds: the AI Plus subscription to buy once the sign-in it
     /// needs ends (Pro needs none).
     pub(super) pending_purchase: Option<&'static str>,
+    /// Store builds: the Pro plan whose card is selected, which the buy
+    /// button buys ([`PRO_MONTHLY`] or [`PRO_YEARLY`]).
+    pub plan: &'static str,
+    /// Tests: the product a preview's buy button would have bought.
+    #[cfg(all(test, not(any(feature = "store", feature = "license"))))]
+    pub(crate) previewed_purchase: Option<&'static str>,
     /// When the account was last asked, for the daily check.
     last_sync: Option<Instant>,
     /// A refused App Store link was reported this session.
@@ -538,6 +550,9 @@ impl Licensing {
             account,
             user,
             pending_purchase: None,
+            plan: PRO_YEARLY,
+            #[cfg(all(test, not(any(feature = "store", feature = "license"))))]
+            previewed_purchase: None,
             last_sync: None,
             link_refusal_shown: false,
             ping_enabled: ping_path
@@ -560,6 +575,13 @@ impl Licensing {
     /// Whether this copy is sold (or previews a store copy).
     pub fn sells(&self) -> bool {
         vt_store::sells() || self.preview
+    }
+
+    /// Whether the Pro sheet's plan cards pick the plan the buy button buys:
+    /// copies that buy through the App Store (and their previews). Licence-key
+    /// builds subscribe on voltrus.id, where the plan is chosen.
+    pub fn picks_plan(&self) -> bool {
+        self.sells() && !self.uses_keys()
     }
 
     /// Whether this copy unlocks with a licence key instead of the App Store.
@@ -1099,9 +1121,23 @@ impl AppModel {
             (
                 Some(Sheet::Unlock),
                 Licence::Trial { .. } | Licence::Expired | Licence::Fallback { .. },
-            ) => self.subscribe(PRO_YEARLY, window, cx),
+            ) => self.subscribe(self.licensing.plan, window, cx),
             _ => self.close_licence_sheet(window, cx),
         }
+    }
+
+    /// A Pro plan card (or ← and →): the plan the buy button buys.
+    pub fn select_plan(&mut self, product: &'static str, cx: &mut Context<Self>) {
+        let licensing = &mut self.licensing;
+        if !licensing.picks_plan()
+            || licensing.busy.is_some()
+            || ![PRO_MONTHLY, PRO_YEARLY].contains(&product)
+            || licensing.plan == product
+        {
+            return;
+        }
+        licensing.plan = product;
+        cx.notify();
     }
 
     /// Licence-key builds: the Pro sheet with the key field open; the root view focuses the
@@ -1140,6 +1176,10 @@ impl AppModel {
             return;
         }
         if !self.licensing.live() {
+            #[cfg(all(test, not(any(feature = "store", feature = "license"))))]
+            {
+                self.licensing.previewed_purchase = Some(product);
+            }
             self.licensing.notice = Some(("A preview: nothing is bought.".into(), false));
             cx.notify();
             return;

@@ -8,7 +8,8 @@
 
 use std::path::PathBuf;
 
-use gpui::Context;
+use async_channel::Receiver;
+use gpui::{Context, Window};
 use vt_app_core::store;
 use vt_store::update_check;
 
@@ -69,7 +70,7 @@ impl AppModel {
     /// The launch's check, in the background with a short timeout: at most
     /// once a day, nothing when turned off, silent when offline. Not run in
     /// demo or preview launches.
-    pub fn start_update_check(&mut self, cx: &mut Context<Self>) {
+    pub fn start_update_check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if cfg!(test) || !self.update.checks() || !self.update.enabled {
             return;
         }
@@ -86,15 +87,36 @@ impl AppModel {
                 let offer = update_check::run(&path, now, CURRENT, target, update_check::fetch);
                 let _ = tx.send_blocking(offer);
             });
-            cx.spawn(async move |this, cx| {
-                if let Ok(offer) = rx.recv().await {
-                    let _ = this.update(cx, |model, cx| model.show_update(offer, cx));
-                }
-            })
-            .detach();
+            self.await_update_answer(rx, window, cx);
         }
         #[cfg(not(feature = "license"))]
-        let _ = (path, target, cx);
+        let _ = (path, target, window, cx);
+    }
+
+    /// The check's answer, shown in this window as soon as it arrives: the
+    /// model takes the offer and the window is asked for a full redraw, so
+    /// the banner appears in the running window, not only at the next
+    /// launch.
+    #[cfg_attr(
+        not(feature = "license"),
+        allow(dead_code, reason = "only the direct download checks")
+    )]
+    pub(crate) fn await_update_answer(
+        &mut self,
+        answer: Receiver<Option<String>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(offer) = answer.recv().await {
+                let _ = this.update_in(cx, |model, window, cx| {
+                    if model.show_update(offer, cx) {
+                        window.refresh();
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     /// Show the banner for `offer` (or hide it): the check's answer.
@@ -102,12 +124,15 @@ impl AppModel {
         not(feature = "license"),
         allow(dead_code, reason = "only the direct download checks")
     )]
-    pub fn show_update(&mut self, offer: Option<String>, cx: &mut Context<Self>) {
+    /// Whether the banner changed.
+    pub fn show_update(&mut self, offer: Option<String>, cx: &mut Context<Self>) -> bool {
         let offer = offer.filter(|version| update_check::newer(version, CURRENT));
         if self.update.enabled && self.update.offer != offer {
             self.update.offer = offer;
             cx.notify();
+            return true;
         }
+        false
     }
 
     /// The banner's ✕: hidden for this version, for good.
