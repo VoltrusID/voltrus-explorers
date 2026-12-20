@@ -85,6 +85,11 @@ voltrus-voltrus-tools://open?v=1&from=modbus-poll&kind=modbus-tcp&name=Boiler&ho
   Windows MSIX manifest and registry key) and already forwarded deep links to the running instance on Windows; the
   only change there is routing `open` links to the new handler, in every build (the sign-in queue only runs in sold
   builds).
+- Since the release after 2026-12-20 the Mac App Store build of Tools registers `voltrus-tools-mas` instead of
+  `voltrus-voltrus-tools` (its own sign-in redirect, so a direct download on the same Mac can't take it). It reads
+  `voltrus-tools-mas://open?…` handoffs too, but `tools_open` only opens `voltrus-voltrus-tools://open…`: on a Mac
+  with only the App Store copy of Tools, the handoff reports `missing`. Falling back to `voltrus-tools-mas://open…`
+  there is an Explorer change still to make.
 - Not offered on iOS (`tools_info.handoff` is false): Tools is a desktop app.
 
 ## App Store builds

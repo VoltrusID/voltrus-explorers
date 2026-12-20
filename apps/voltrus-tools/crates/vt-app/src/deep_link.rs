@@ -1,6 +1,6 @@
-//! Deep links (`voltrus-voltrus-tools:` and `voltrus-tools:` URLs, see
-//! `vt_app_core::links`) and, on Windows and Linux, one running instance per
-//! user.
+//! Deep links (`voltrus-voltrus-tools:`, `voltrus-tools-mas:` in the Mac App
+//! Store build, and `voltrus-tools:` URLs, see `vt_app_core::links`) and, on
+//! Windows and Linux, one running instance per user.
 //!
 //! Windows opens a deep link, such as the Voltrus sign-in redirect or "Open
 //! in Voltrus Tools" from Voltrus Commissioning, by starting the app with the
@@ -19,7 +19,18 @@ use std::sync::OnceLock;
 
 use async_channel::{Receiver, Sender};
 
-use vt_app_core::links::SCHEMES;
+use vt_app_core::links::Build;
+
+/// This build's link schemes: the Mac App Store build has its own sign-in
+/// scheme, so a direct download on the same Mac never gets its redirect.
+pub const BUILD: Build = if cfg!(feature = "store") {
+    Build::AppStore
+} else {
+    Build::Direct
+};
+
+/// The schemes this build registers and reads.
+pub const SCHEMES: [&str; 2] = BUILD.schemes();
 
 /// The longest URL taken from the command line or the pipe.
 const MAX_URL: usize = 8 * 1024;
@@ -250,7 +261,7 @@ mod registry {
     use std::os::windows::process::CommandExt as _;
     use std::process::Command;
 
-    use vt_app_core::links::SCHEMES;
+    use super::SCHEMES;
 
     /// `CREATE_NO_WINDOW`: no console flashes up for `reg.exe`.
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -389,40 +400,64 @@ mod tests {
 
     #[test]
     fn finds_deep_links_among_the_arguments() {
+        let sign_in = format!(
+            "{}://connect?code=c1&state=s",
+            BUILD.app_scheme().to_ascii_uppercase()
+        );
         let args = vec![
             "voltrus-tools.exe".to_owned(),
             "--demo".to_owned(),
-            "VOLTRUS-voltrus-tools://connect?code=c1&state=s".to_owned(),
+            sign_in.clone(),
             "https://voltrus.id".to_owned(),
-            "voltrus-voltrus-toolsx://no".to_owned(),
+            format!("{}x://no", BUILD.app_scheme()),
             "voltrus-tools://open?v=1&project=p&point=x".to_owned(),
             "voltrus-toolsy://no".to_owned(),
         ];
         assert_eq!(
             urls_in(&args),
             vec![
-                "VOLTRUS-voltrus-tools://connect?code=c1&state=s".to_owned(),
+                sign_in,
                 "voltrus-tools://open?v=1&project=p&point=x".to_owned(),
             ]
         );
     }
 
     #[test]
+    fn each_build_takes_its_own_sign_in_scheme() {
+        let direct = "voltrus-voltrus-tools://connect?code=c&state=s".to_owned();
+        let store = "voltrus-tools-mas://connect?code=c&state=s".to_owned();
+        let found = urls_in(&[direct.clone(), store.clone()]);
+        if cfg!(feature = "store") {
+            assert_eq!(BUILD, Build::AppStore);
+            assert_eq!(found, vec![store]);
+        } else {
+            assert_eq!(BUILD, Build::Direct);
+            assert_eq!(found, vec![direct]);
+        }
+        // The account signs in on the scheme the links are read on.
+        assert_eq!(BUILD.app_scheme(), vt_store::account::CALLBACK_SCHEME);
+        assert_eq!(
+            vt_store::account::REDIRECT_URI,
+            format!("{}://connect", BUILD.app_scheme())
+        );
+    }
+
+    #[test]
     fn a_message_round_trips_and_drops_other_lines() {
+        let app = BUILD.app_scheme();
         let urls = vec![
-            "voltrus-voltrus-tools://connect?code=a".to_owned(),
-            "voltrus-voltrus-tools://connect?code=b".to_owned(),
+            format!("{app}://connect?code=a"),
+            format!("{app}://connect?code=b"),
         ];
         assert_eq!(decode(&encode(&urls)), urls);
         assert_eq!(decode(&encode(&[])), Vec::<String>::new());
         assert_eq!(
-            decode("file:///etc/passwd\r\nvoltrus-voltrus-tools:x\r\nvoltrus-tools:y\r\n"),
-            vec![
-                "voltrus-voltrus-tools:x".to_owned(),
-                "voltrus-tools:y".to_owned()
-            ]
+            decode(&format!(
+                "file:///etc/passwd\r\n{app}:x\r\nvoltrus-tools:y\r\n"
+            )),
+            vec![format!("{app}:x"), "voltrus-tools:y".to_owned()]
         );
-        let long = format!("voltrus-voltrus-tools:{}", "a".repeat(MAX_URL));
+        let long = format!("{app}:{}", "a".repeat(MAX_URL));
         assert!(decode(&long).is_empty());
     }
 
@@ -442,7 +477,7 @@ mod tests {
         drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
         assert!(path.exists());
         assert_eq!(socket::claim_at(&path, &[], sink), Instance::First);
-        let link = "voltrus-voltrus-tools://connect?code=linux".to_owned();
+        let link = format!("{}://connect?code=linux", BUILD.app_scheme());
         assert_eq!(
             socket::claim_at(&path, std::slice::from_ref(&link), sink),
             Instance::Forwarded

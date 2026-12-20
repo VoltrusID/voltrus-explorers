@@ -1,7 +1,8 @@
 //! Deep links, routed by `vt_app_core::links`:
 //!
 //! - "Open in Voltrus Tools" from the Explorers
-//!   (`voltrus-voltrus-tools://open?…`, read by `vt_app_core::handoff`): the
+//!   (`voltrus-voltrus-tools://open?…`, `voltrus-tools-mas://open?…` in the
+//!   Mac App Store build, read by `vt_app_core::handoff`): the
 //!   connection is added to the sidebar and opened, not connected.
 //! - "Open in Voltrus Tools" from Voltrus Commissioning
 //!   (`voltrus-tools://open?…`, read by `vt_app_core::commissioning`): the
@@ -39,7 +40,7 @@ fn queue() -> &'static Queue {
 pub fn deliver_urls(urls: Vec<String>) {
     let mut sign_in = Vec::new();
     for url in urls {
-        match links::route(&url) {
+        match links::route(&url, crate::deep_link::BUILD) {
             Route::Explorer | Route::Commissioning => {
                 let _ = queue().0.try_send(url);
             }
@@ -113,7 +114,7 @@ impl AppModel {
 
     /// One queued link, by its route.
     pub fn apply_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
-        match links::route(url) {
+        match links::route(url, crate::deep_link::BUILD) {
             Route::Explorer => self.apply_handoff(url, cx),
             Route::Commissioning => self.apply_commissioning(url, window, cx),
             Route::SignIn | Route::Unknown => {

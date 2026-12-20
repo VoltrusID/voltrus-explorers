@@ -329,13 +329,20 @@ impl AppModel {
         let appearance = cx.observe_window_appearance(window, |model, window, cx| {
             model.apply_theme(window, cx);
         });
+        // Back from another copy of Voltrus Tools on this Mac: it may have
+        // signed in to the account the two share.
+        let activation = cx.observe_window_activation(window, |model, window, cx| {
+            if window.is_window_active() {
+                model.adopt_shared_sign_in(cx);
+            }
+        });
         // ⌘Q, the menu and closing the window all end here: stop the
         // sessions and save the layout.
         let quit = cx.on_app_quit(|model, _| {
             model.shutdown();
             async {}
         });
-        let subscriptions = vec![write_events, appearance, quit];
+        let subscriptions = vec![write_events, appearance, activation, quit];
         let licensing = licence::Licensing::new(window, cx);
         let assistant = assistant::Assistant::default();
         let review =

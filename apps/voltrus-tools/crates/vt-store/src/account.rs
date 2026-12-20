@@ -3,8 +3,9 @@
 //! Pro is the Voltrus Connect entitlement of the user's Voltrus account: one
 //! subscription unlocks Voltrus Tools and the Connect services. The app signs
 //! in with OAuth code + PKCE (client `voltrus-tools`, redirect
-//! `voltrus-voltrus-tools://connect`; `ASWebAuthenticationSession` on macOS,
-//! the system browser and the deep link elsewhere) and reads
+//! `voltrus-voltrus-tools://connect`, or `voltrus-tools-mas://connect` in the
+//! Mac App Store build; `ASWebAuthenticationSession` on macOS, the system
+//! browser and the deep link elsewhere) and reads
 //! `GET /api/connect/me`: `entitlement` and `fallback.cutoff`.
 //!
 //! The rules, as for licence keys ([`crate::license`]):
@@ -33,10 +34,26 @@ use crate::{Pro, ProSource, ms_to_seconds};
 
 /// The Connect client id of Voltrus Tools.
 pub const CLIENT_ID: &str = "voltrus-tools";
-/// The URL scheme of the sign-in redirect, `voltrus-voltrus-tools`.
-pub const CALLBACK_SCHEME: &str = "voltrus-voltrus-tools";
-/// The sign-in redirect registered for [`CLIENT_ID`].
-pub const REDIRECT_URI: &str = "voltrus-voltrus-tools://connect";
+/// The sign-in redirect's URL scheme in the direct download (licence-key
+/// builds on macOS, Windows and Linux) and source builds.
+pub const DIRECT_CALLBACK_SCHEME: &str = "voltrus-voltrus-tools";
+/// The sign-in redirect's URL scheme in the Mac App Store build. Its own, so
+/// that with both copies on one Mac, macOS never hands one copy's redirect to
+/// the other (which holds no sign-in to finish): the App Store bundle claims
+/// only this one, the direct download only [`DIRECT_CALLBACK_SCHEME`].
+pub const STORE_CALLBACK_SCHEME: &str = "voltrus-tools-mas";
+/// The URL scheme of this build's sign-in redirect.
+pub const CALLBACK_SCHEME: &str = if cfg!(feature = "store") {
+    STORE_CALLBACK_SCHEME
+} else {
+    DIRECT_CALLBACK_SCHEME
+};
+/// This build's sign-in redirect, registered for [`CLIENT_ID`] in the console.
+pub const REDIRECT_URI: &str = if cfg!(feature = "store") {
+    "voltrus-tools-mas://connect"
+} else {
+    "voltrus-voltrus-tools://connect"
+};
 /// The Keychain service of the sign-in's items on macOS (and the
 /// Credential Manager service on Windows).
 #[cfg_attr(
@@ -207,6 +224,19 @@ pub struct Linked {
     pub refusal: Option<String>,
     /// Some transaction couldn't be posted (offline, 5xx): try later.
     pub unreachable: bool,
+}
+
+/// What [`Account::adopt_shared_sign_in`] found and did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Adopted {
+    /// The account as saved by the copy that signed in.
+    pub state: AccountState,
+    /// StoreKit's answer, when it gave one.
+    pub snapshot: Option<crate::Snapshot>,
+    /// The subscriptions in it posted to the account.
+    pub linked: Linked,
+    /// `/me` after the link.
+    pub refresh: Refresh,
 }
 
 /// The answer to [`Account::refresh`].
@@ -426,6 +456,63 @@ impl Account {
             let _ = signed;
             Linked::default()
         }
+    }
+
+    /// A sign-in another copy of Voltrus Tools on this Mac (the direct
+    /// download beside the App Store build, or the other way round) saved in
+    /// the Keychain they share while this copy was signed out. Call it only
+    /// while signed out here: it reads the saved session again, and when it
+    /// now holds an account, posts the subscriptions in `snapshot`
+    /// (StoreKit's answer; asked only then, and only in App Store builds) to
+    /// it and asks `/me`. So an App Store subscription bought before signing
+    /// in joins the account now, not at the next launch. `None` while there
+    /// is still no account.
+    pub fn adopt_shared_sign_in(
+        &self,
+        snapshot: impl FnOnce() -> Result<crate::Snapshot, crate::StoreError>,
+    ) -> Option<Adopted> {
+        #[cfg(feature = "connect")]
+        {
+            let state = self.runtime.block_on(self.inner.reload_saved())?;
+            eprintln!("account: signed in through another copy of Voltrus Tools on this computer");
+            let mut linked = Linked::default();
+            let snapshot = if crate::store_build() {
+                let snapshot = snapshot()
+                    .inspect_err(|e| eprintln!("account: the App Store did not answer: {e}"))
+                    .ok();
+                let transactions = snapshot
+                    .as_ref()
+                    .map(|snapshot| snapshot.transactions.as_slice())
+                    .unwrap_or_default();
+                linked = self.link_found(transactions, "a sign-in in another copy");
+                snapshot
+            } else {
+                None
+            };
+            let refresh = self.refresh();
+            Some(Adopted {
+                state,
+                snapshot,
+                linked,
+                refresh,
+            })
+        }
+        #[cfg(not(feature = "connect"))]
+        {
+            let _ = snapshot;
+            None
+        }
+    }
+
+    /// [`Account::link_transactions`], logging when StoreKit found nothing
+    /// to link `after` something (a sign-in): the console then never hears
+    /// of a subscription.
+    pub fn link_found(&self, signed: &[String], after: &str) -> Linked {
+        if signed.is_empty() {
+            eprintln!("account: no App Store subscription to link after {after}");
+            return Linked::default();
+        }
+        self.link_transactions(signed)
     }
 
     /// The fallback cutoff (Unix seconds) kept on this Mac from the last
@@ -830,6 +917,19 @@ mod client {
             }
         }
 
+        /// The saved account, read from the vault again (another copy of the
+        /// app may have signed in through it).
+        pub async fn reload_saved(&self) -> Option<AccountState> {
+            match self.session.reload().await {
+                Ok(true) => Some(self.load_state().unwrap_or_default()),
+                Ok(false) => None,
+                Err(e) => {
+                    eprintln!("account: {e}");
+                    None
+                }
+            }
+        }
+
         pub fn begin_sign_in(&self) -> Result<String, String> {
             self.session
                 .begin_sign_in()
@@ -902,7 +1002,7 @@ mod client {
                 {
                     Ok(res) => res,
                     Err(e) => {
-                        eprintln!("account: linking a subscription: {e}");
+                        eprintln!("account: linking a subscription failed: {e}");
                         report.unreachable = true;
                         continue;
                     }
@@ -914,6 +1014,13 @@ mod client {
                 let code = serde_json::from_str::<Refusal>(&res.body)
                     .ok()
                     .and_then(|r| r.error);
+                // The status and the console's code only: never the
+                // transaction or a token.
+                eprintln!(
+                    "account: linking a subscription was refused: HTTP {} ({})",
+                    res.status,
+                    code.as_deref().unwrap_or("no code")
+                );
                 let message = match code.as_deref() {
                     Some("moved_recently") => Some(
                         "This App Store subscription moved to another Voltrus account in the \
@@ -927,7 +1034,6 @@ mod client {
                             .to_owned(),
                     ),
                     _ => {
-                        eprintln!("account: linking a subscription: {}", res.error());
                         if res.status >= 500 {
                             report.unreachable = true;
                         }
@@ -1126,7 +1232,19 @@ mod tests {
     #[test]
     fn the_redirect_follows_the_connect_convention() {
         assert_eq!(REDIRECT_URI, format!("{CALLBACK_SCHEME}://connect"));
-        assert_eq!(CALLBACK_SCHEME, format!("voltrus-{CLIENT_ID}"));
+        assert_eq!(DIRECT_CALLBACK_SCHEME, format!("voltrus-{CLIENT_ID}"));
+        assert_ne!(STORE_CALLBACK_SCHEME, DIRECT_CALLBACK_SCHEME);
+    }
+
+    #[test]
+    fn each_build_has_its_own_redirect() {
+        if cfg!(feature = "store") {
+            assert_eq!(CALLBACK_SCHEME, "voltrus-tools-mas");
+            assert_eq!(REDIRECT_URI, "voltrus-tools-mas://connect");
+        } else {
+            assert_eq!(CALLBACK_SCHEME, "voltrus-voltrus-tools");
+            assert_eq!(REDIRECT_URI, "voltrus-voltrus-tools://connect");
+        }
     }
 
     #[test]
@@ -1319,17 +1437,30 @@ mod client_tests {
         let query: std::collections::HashMap<_, _> = authorize.query_pairs().into_owned().collect();
         assert_eq!(authorize.path(), "/connect/authorize");
         assert_eq!(query["client_id"], "voltrus-tools");
-        assert_eq!(query["redirect_uri"], "voltrus-voltrus-tools://connect");
+        // The App Store build signs in on its own scheme, the direct
+        // download (licence-key build) on the one it always had.
+        let (redirect, other) = if cfg!(feature = "store") {
+            (
+                "voltrus-tools-mas://connect",
+                "voltrus-voltrus-tools://connect",
+            )
+        } else {
+            (
+                "voltrus-voltrus-tools://connect",
+                "voltrus-tools-mas://connect",
+            )
+        };
+        assert_eq!(query["redirect_uri"], redirect);
         assert_eq!(query["code_challenge_method"], "S256");
 
         assert_eq!(
             account.complete_sign_in("voltrus-modbus-poll://connect?code=x&state=y"),
             Err(SignInError::Foreign)
         );
-        let callback = format!(
-            "voltrus-voltrus-tools://connect?code=c1&state={}",
-            query["state"]
-        );
+        // The other copy's redirect, even with this sign-in's state, is not
+        // this copy's.
+        assert!(!account.owns_callback(&format!("{other}?code=c1&state={}", query["state"])));
+        let callback = format!("{redirect}?code=c1&state={}", query["state"]);
         assert!(account.owns_callback(&callback));
         let Ok(Refresh::Fresh(state)) = account.complete_sign_in(&callback) else {
             panic!("expected a signed-in account");
@@ -1337,7 +1468,7 @@ mod client_tests {
         assert_eq!(state.email, "ops@plant.example");
         let token = server.requests.lock()[0].form();
         assert_eq!(token["client_id"], "voltrus-tools");
-        assert_eq!(token["redirect_uri"], "voltrus-voltrus-tools://connect");
+        assert_eq!(token["redirect_uri"], redirect);
         assert_eq!(token["code"], "c1");
 
         account.sign_out();
@@ -1385,6 +1516,153 @@ mod client_tests {
         assert_eq!(server.count("POST", LINK), 4);
         let posted = server.requests.lock()[0].json();
         assert_eq!(posted["signed_transaction"], "ok");
+    }
+}
+
+/// Two copies of Voltrus Tools on one Mac share the Keychain: one signing in
+/// gives the other an account it never signed in to.
+#[cfg(test)]
+#[cfg(feature = "connect")]
+mod shared_sign_in_tests {
+    use std::sync::Arc;
+
+    use mt_connect_core::ConnectError;
+    use mt_connect_core::testutil::{MockServer, json};
+    use mt_connect_core::vault::{MemoryVault, Vault};
+    use serde_json::json;
+
+    use super::*;
+    use crate::StoreError;
+
+    /// One Keychain, two apps.
+    #[derive(Clone, Default)]
+    struct Keychain(Arc<MemoryVault>);
+
+    impl Vault for Keychain {
+        fn get(&self, key: &str) -> Result<Option<String>, ConnectError> {
+            self.0.get(key)
+        }
+        fn set(&self, key: &str, value: &str) -> Result<(), ConnectError> {
+            self.0.set(key, value)
+        }
+        fn delete(&self, key: &str) -> Result<(), ConnectError> {
+            self.0.delete(key)
+        }
+    }
+
+    fn me() -> serde_json::Value {
+        json!({
+            "user": { "id": "u1", "email": "ops@plant.example", "email_verified": true },
+            "client_id": "voltrus-tools",
+            "entitlement": { "active": true, "source": "app_store", "expires_at": 1_798_761_600_000_i64 },
+            "teams": [],
+        })
+    }
+
+    fn console() -> (tokio::runtime::Runtime, MockServer) {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start(|r| match r.path.as_str() {
+            "/api/connect/me" => json(200, me()),
+            "/api/connect/app-store/transactions" => json(
+                200,
+                json!({ "entitlement": { "active": true, "source": "app_store", "expires_at": 1_798_761_600_000_i64 } }),
+            ),
+            _ => json(404, json!({})),
+        }));
+        (rt, server)
+    }
+
+    #[cfg(feature = "store")]
+    fn snapshot(transactions: &[&str]) -> crate::Snapshot {
+        crate::Snapshot {
+            transactions: transactions.iter().map(|t| (*t).to_owned()).collect(),
+            ..crate::Snapshot::default()
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "store")]
+    fn an_account_gained_through_the_other_copy_links_the_snapshot() {
+        let (_rt, server) = console();
+        let keychain = Keychain::default();
+        let store_copy = Account::with(&server.base, Box::new(keychain.clone())).unwrap();
+        let direct_copy = Account::with(&server.base, Box::new(keychain)).unwrap();
+        // Launched signed out.
+        assert_eq!(store_copy.saved(), None);
+        let asked = std::cell::Cell::new(false);
+        let nothing_yet = store_copy.adopt_shared_sign_in(|| {
+            asked.set(true);
+            Ok(snapshot(&["jws-pro"]))
+        });
+        assert_eq!(nothing_yet, None);
+        assert!(
+            !asked.get(),
+            "StoreKit is asked only once there is an account"
+        );
+        assert!(server.requests.lock().is_empty());
+
+        // The direct download signs in while the App Store copy runs.
+        let far = mt_connect_core::session::system_now() + 3600;
+        direct_copy
+            .inner
+            .session_for_test()
+            .seed_tokens_for_test("a1", "r1", far);
+        direct_copy.inner.store_state_for_test();
+
+        let adopted = store_copy
+            .adopt_shared_sign_in(|| Ok(snapshot(&["jws-pro", "jws-ai"])))
+            .expect("the shared sign-in is picked up");
+        assert_eq!(adopted.state.email, "ops@plant.example");
+        assert_eq!(adopted.linked.linked, 2);
+        assert_eq!(adopted.linked.refusal, None);
+        let Refresh::Fresh(state) = &adopted.refresh else {
+            panic!("expected /me's answer, got {:?}", adopted.refresh);
+        };
+        assert!(state.entitlement.pro.is_some());
+        let requests = server.requests.lock();
+        let posted: Vec<_> = requests
+            .iter()
+            .filter(|r| r.path == "/api/connect/app-store/transactions")
+            .map(|r| {
+                assert_eq!(r.authorization.as_deref(), Some("Bearer a1"));
+                r.json()["signed_transaction"].as_str().unwrap().to_owned()
+            })
+            .collect();
+        assert_eq!(posted, ["jws-pro", "jws-ai"]);
+        assert_eq!(requests.last().unwrap().path, "/api/connect/me");
+    }
+
+    /// StoreKit unavailable (or, in the direct download, no App Store at
+    /// all): the account is still taken and asked.
+    #[test]
+    fn without_storekit_the_account_is_still_taken() {
+        let (_rt, server) = console();
+        let keychain = Keychain::default();
+        let this_copy = Account::with(&server.base, Box::new(keychain.clone())).unwrap();
+        assert_eq!(this_copy.saved(), None);
+        let far = mt_connect_core::session::system_now() + 3600;
+        Account::with(&server.base, Box::new(keychain))
+            .unwrap()
+            .inner
+            .session_for_test()
+            .seed_tokens_for_test("a1", "r1", far);
+
+        let asked = std::cell::Cell::new(false);
+        let adopted = this_copy
+            .adopt_shared_sign_in(|| {
+                asked.set(true);
+                Err(StoreError::Failed("offline".to_owned()))
+            })
+            .unwrap();
+        assert_eq!(asked.get(), cfg!(feature = "store"));
+        assert_eq!(adopted.snapshot, None);
+        assert_eq!(adopted.linked, Linked::default());
+        assert!(matches!(adopted.refresh, Refresh::Fresh(_)));
+        assert_eq!(
+            server.count("POST", "/api/connect/app-store/transactions"),
+            0
+        );
+        assert_eq!(server.count("GET", "/api/connect/me"), 1);
     }
 }
 
