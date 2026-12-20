@@ -29,8 +29,10 @@
     <!-- Sign in with Voltrus: the console redirects to voltrus-voltrus-tools://connect. macOS uses
          ASWebAuthenticationSession, which needs no registered scheme; the scheme is the browser fallback.
          The Explorers' "Open in Voltrus Tools" uses it too (voltrus-voltrus-tools://open).
+         The Mac App Store bundle has its own sign-in scheme instead, voltrus-tools-mas (scripts/build-mas.sh
+         rewrites the first entry), so with both copies on one Mac neither gets the other's redirect.
          Voltrus Commissioning's "Open in Voltrus Tools" links are voltrus-tools://open (vt-app-core
-         src/commissioning.rs). Neither needs an App Sandbox entitlement. -->
+         src/commissioning.rs), claimed by both. Neither needs an App Sandbox entitlement. -->
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

@@ -14,7 +14,10 @@
 
 use std::path::{Path, PathBuf};
 
-use vt_app_core::links::SCHEMES;
+use vt_app_core::links::Build;
+
+/// The direct download's schemes: Linux has no App Store build.
+const SCHEMES: [&str; 2] = Build::Direct.schemes();
 
 /// The desktop entry's file name (and the icon's name), after the app id.
 const ENTRY: &str = "id.voltrus.tools.desktop";

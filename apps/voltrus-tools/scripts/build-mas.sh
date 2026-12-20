@@ -58,6 +58,15 @@ bundle)
   put CFBundleVersion string "${BUILD_NUMBER:-$(date +%s)}"
   put NSBluetoothAlwaysUsageDescription string \
     "Voltrus Tools connects to the Bluetooth LE devices you choose to inspect."
+  # Its own sign-in scheme (vt-store CALLBACK_SCHEME with `store`): with the
+  # direct download on the same Mac, both claiming voltrus-voltrus-tools let
+  # macOS hand one copy's sign-in redirect to the other, which never finished
+  # it. Voltrus Commissioning's voltrus-tools stays on both.
+  put "CFBundleURLTypes:0:CFBundleURLName" string "Voltrus sign-in (App Store)"
+  put "CFBundleURLTypes:0:CFBundleURLSchemes:0" string voltrus-tools-mas
+  schemes="$(/usr/libexec/PlistBuddy -c "Print :CFBundleURLTypes" "$plist")"
+  [[ "$schemes" == *voltrus-tools-mas* && "$schemes" != *voltrus-voltrus-tools* ]] \
+    || { echo "the store bundle must claim voltrus-tools-mas and not voltrus-voltrus-tools: $schemes" >&2; exit 1; }
   # Ad-hoc again after the Info.plist changes, so the unsigned bundle still
   # launches for a smoke test; `package` replaces it.
   codesign --force --sign - "$app"

@@ -5,7 +5,8 @@ means for users and for the Microsoft Store build. CI builds and tests the
 Windows flavour on `windows-latest` with `--features vt-app/license` (see
 `.github/workflows/voltrus-tools.yml`).
 
-MSIX packaging, the `voltrus-voltrus-tools://` deep link, single instance,
+MSIX packaging, the `voltrus-voltrus-tools://` deep link (the direct download's; only the Mac App Store build
+uses `voltrus-tools-mas://`), single instance,
 the title bar, fonts and DPI are milestone W2 and are not covered here.
 
 ## Parity with macOS

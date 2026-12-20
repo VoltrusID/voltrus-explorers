@@ -441,6 +441,12 @@ pub struct Licensing {
     last_sync: Option<Instant>,
     /// A refused App Store link was reported this session.
     link_refusal_shown: bool,
+    /// The Keychain is being read for a sign-in another copy made
+    /// ([`AppModel::adopt_shared_sign_in`]).
+    adopting: bool,
+    /// App Store builds: the next StoreKit answer is the one asked for right
+    /// after a sign-in here; its subscriptions go to the new account.
+    link_after_sign_in: bool,
     /// `usage-ping.json` beside `licence.json`.
     ping_path: Option<PathBuf>,
     /// "Send anonymous daily usage ping" (About sheet).
@@ -555,6 +561,8 @@ impl Licensing {
             previewed_purchase: None,
             last_sync: None,
             link_refusal_shown: false,
+            adopting: false,
+            link_after_sign_in: false,
             ping_enabled: ping_path
                 .as_deref()
                 .is_none_or(|path| vt_store::ping::load(path).enabled),
@@ -1409,6 +1417,7 @@ impl AppModel {
                             // token): StoreKit's current subscriptions go to
                             // the account now, which links them by their
                             // original transaction, then `/me` is asked.
+                            model.licensing.link_after_sign_in = true;
                             model.refresh_licence(cx);
                         }
                         let signed = if email.is_empty() {
@@ -1946,7 +1955,12 @@ impl AppModel {
         off_thread(cx, app_store::snapshot, |model, result, cx| match result {
             Ok(snapshot) => model.take_snapshot(snapshot, cx),
             // StoreKit unavailable: still ask the account.
-            Err(_) => model.sync_account(Vec::new(), cx),
+            Err(error) => {
+                if std::mem::take(&mut model.licensing.link_after_sign_in) {
+                    eprintln!("account: the App Store did not answer after the sign-in: {error}");
+                }
+                model.sync_account(Vec::new(), cx);
+            }
         });
     }
 
@@ -1959,7 +1973,74 @@ impl AppModel {
             cx.notify();
         }
         self.recheck_licence(cx);
+        if std::mem::take(&mut self.licensing.link_after_sign_in)
+            && snapshot.transactions.is_empty()
+        {
+            eprintln!("account: no App Store subscription to link after the sign-in");
+        }
         self.sync_account(snapshot.transactions, cx);
+    }
+
+    /// Another copy of Voltrus Tools on this Mac (the direct download beside
+    /// the App Store build, or the other way round) signed in through the
+    /// Keychain they share while this one was signed out: take the account
+    /// now, and in the App Store build link StoreKit's subscriptions to it
+    /// (a subscription bought before signing in), instead of at the next
+    /// launch. Called when the window becomes active, which is how the user
+    /// comes back from the other copy: one Keychain read per activation while
+    /// signed out here, nothing while signed in, no polling.
+    pub(super) fn adopt_shared_sign_in(&mut self, cx: &mut Context<Self>) {
+        let licensing = &self.licensing;
+        if !licensing.live()
+            || licensing.user.is_some()
+            || licensing.busy.is_some()
+            || licensing.adopting
+        {
+            return;
+        }
+        let Some(account) = licensing.account.clone() else {
+            return;
+        };
+        self.licensing.adopting = true;
+        off_thread(
+            cx,
+            move || account.adopt_shared_sign_in(app_store::snapshot),
+            |model, adopted, cx| {
+                model.licensing.adopting = false;
+                let Some(adopted) = adopted else {
+                    return;
+                };
+                // Signed in here meanwhile: that sign-in has its own answer.
+                if model.licensing.user.is_some() || model.licensing.busy.is_some() {
+                    return;
+                }
+                if let Some(snapshot) = &adopted.snapshot {
+                    model.licensing.cache.update(snapshot);
+                    if snapshot.prices != Prices::default() {
+                        model.licensing.prices = snapshot.prices.clone();
+                    }
+                }
+                if adopted.refresh == Refresh::SignedOut {
+                    // The other copy's session is already over.
+                    model.recheck_licence(cx);
+                    cx.notify();
+                    return;
+                }
+                let entitlement = model
+                    .licensing
+                    .with_kept_fallback(adopted.state.entitlement);
+                model.licensing.cache.set_account(entitlement);
+                model.licensing.user = Some(adopted.state);
+                model.licensing.last_sync = Some(Instant::now());
+                model.recheck_licence(cx);
+                model.take_refresh(adopted.refresh, cx);
+                if let Some(message) = adopted.linked.refusal
+                    && !std::mem::replace(&mut model.licensing.link_refusal_shown, true)
+                {
+                    model.show_toast(message, true, cx);
+                }
+            },
+        );
     }
 
     /// Licence-key builds: read Pro's prices from the console and cache

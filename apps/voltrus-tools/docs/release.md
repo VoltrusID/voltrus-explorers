@@ -68,7 +68,14 @@ unlocks Voltrus Tools and the Connect services (profile sync, teams, the AI assi
 Voltrus console; its contract is `voltrus-console/docs/connect-api.md` (§1 sign-in, §2 `/me`, §5 App Store).
 
 - **Sign in with Voltrus.** OAuth code + PKCE, client `voltrus-tools`, redirect `voltrus-voltrus-tools://connect`
-  (registered in [`packaging/Info.plist`](../packaging/Info.plist) as the browser fallback). On macOS the console's
+  in the direct download (Mac, Windows, Linux) and source builds, `voltrus-tools-mas://connect` in the Mac App Store
+  build (`vt_store::account::REDIRECT_URI`; the console allows both for the client). The scheme is registered in
+  [`packaging/Info.plist`](../packaging/Info.plist) as the browser fallback; `build-mas.sh` replaces it with
+  `voltrus-tools-mas` in the store bundle, which does not claim `voltrus-voltrus-tools`. With both copies on one Mac
+  and one scheme, macOS handed the redirect to whichever copy it liked, and the copy that had started the sign-in sat
+  on "Signing in…" (found 2026-12-20). `voltrus-tools:` (Voltrus Commissioning's links, which carry everything they
+  need) stays on both. In the store build the Explorers' `voltrus-voltrus-tools://open` links reach only a direct
+  download; the store copy also reads `voltrus-tools-mas://open`. On macOS the console's
   page opens in `ASWebAuthenticationSession`, elsewhere in the browser and the redirect comes back as a deep link.
   The client is [`mt-connect-core`](../../../crates/mt-connect-core) (shared with the explorer apps' `mt-connect`);
   [`vt-store/src/account.rs`](../crates/vt-store/src/account.rs) wraps it. Tokens and the last `/me` answer live in
@@ -102,7 +109,11 @@ Voltrus console; its contract is `voltrus-console/docs/connect-api.md` (§1 sign
   StoreKit's current entitlements at every launch), with or without an account and even with the console unreachable.
   Signed in, each subscription's signed transaction is posted to `POST /api/connect/app-store/transactions` after a
   purchase, a StoreKit update, at launch and right after a sign-in, so Pro bought signed out is linked to the account
-  by its original transaction when the user signs in later. AI Plus is account-based (it runs on Voltrus servers for
+  by its original transaction when the user signs in later. Both copies on one Mac share the Keychain items: when a
+  copy that is signed out becomes the active window and the Keychain now holds a session (the other copy signed
+  in), it takes the account, and the store copy asks StoreKit and posts its subscriptions at once instead of at the
+  next launch (`Account::adopt_shared_sign_in`). Refused or failed link posts are logged with the HTTP status and
+  the console's error code (never the transaction), and so is a sign-in that finds no subscription to link. AI Plus is account-based (it runs on Voltrus servers for
   the account), so buying it still signs in first, and the AI Plus sheet says why. The unlock item is no longer
   offered but still honoured.
   Known gap (accepted by the owner, 2026-12-18): the permanent fallback licence after 12 paid months comes from the

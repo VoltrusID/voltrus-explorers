@@ -113,6 +113,19 @@ impl Session {
         Ok(cache.tokens.is_some())
     }
 
+    /// Reads the tokens from the vault again and says whether there is a session. Another app sharing the vault
+    /// (a second copy of the app on the same device, through the Keychain) may have signed in since they were
+    /// loaded. An unreadable vault keeps what is loaded.
+    pub async fn reload(&self) -> Result<bool, ConnectError> {
+        let mut cache = self.cache.lock().await;
+        cache.loaded = false;
+        if let Err(e) = self.load(&mut cache) {
+            cache.loaded = true;
+            return Err(e);
+        }
+        Ok(cache.tokens.is_some())
+    }
+
     /// Starts a sign-in: remembers the PKCE verifier and returns the URL for the system browser.
     pub fn begin_sign_in(&self) -> Result<Url, ConnectError> {
         let pending = PendingLogin::new(&self.redirect_uri, (self.clock)())?;
@@ -448,6 +461,17 @@ mod tests {
         seed(&s, "a1", "r1", NOW + 600);
         assert!(matches!(s.request(Method::GET, "/api/connect/me", None).await, Err(ConnectError::NotSignedIn)));
         assert!(stored(&s).is_none());
+    }
+
+    #[tokio::test]
+    async fn reload_sees_a_sign_in_written_to_the_vault_since() {
+        let s = session(&dead_base().await);
+        assert!(!s.is_signed_in().await.unwrap());
+        // Another copy of the app signs in through the shared vault: the loaded tokens don't see it, a reload does.
+        seed(&s, "a1", "r1", NOW + 600);
+        assert!(!s.is_signed_in().await.unwrap());
+        assert!(s.reload().await.unwrap());
+        assert!(s.is_signed_in().await.unwrap());
     }
 
     #[tokio::test]
