@@ -315,6 +315,16 @@ pub fn web_sign_in(
     }
 }
 
+/// Close the sign-in sheet [`web_sign_in`] opened, without calling its
+/// `on_done`: a completion that still comes from it is dropped. For giving
+/// up on a sheet that never appeared (seen on Macs whose default browser
+/// hosts the session) and signing in through the browser instead. Call on
+/// the main thread; nothing happens when no sheet is open, or off macOS.
+pub fn cancel_web_sign_in() {
+    #[cfg(all(feature = "connect", target_os = "macos"))]
+    mt_connect_core::web_auth::cancel();
+}
+
 /// Whether [`web_sign_in`] can show the sign-in sheet on this system.
 pub const fn has_web_sign_in() -> bool {
     cfg!(all(feature = "connect", target_os = "macos"))
@@ -1474,6 +1484,53 @@ mod client_tests {
         account.sign_out();
         assert_eq!(account.saved(), None);
         assert_eq!(server.count("POST", "/api/connect/revoke"), 1);
+    }
+
+    /// The browser fallback abandons the sheet's sign-in and starts a new
+    /// one: a fresh PKCE state on this build's own redirect. The abandoned
+    /// sheet's redirect, arriving late (from the sheet or as a deep link),
+    /// is foreign and leaves the new sign-in waiting; the browser's redirect
+    /// then completes it.
+    #[test]
+    fn a_restarted_sign_in_ignores_the_abandoned_ones_redirect() {
+        let rt = server_rt();
+        let server = start(&rt, |r| match r.path.as_str() {
+            "/api/connect/token" => json(
+                200,
+                json!({ "access_token": "a1", "refresh_token": "r1", "expires_in": 900 }),
+            ),
+            ME => json(200, me(true, None)),
+            _ => json(404, json!({})),
+        });
+        let account = Account::with(&server.base, Box::new(MemoryVault::default())).unwrap();
+        let query = |url: &str| -> std::collections::HashMap<String, String> {
+            mt_connect_core::Url::parse(url)
+                .unwrap()
+                .query_pairs()
+                .into_owned()
+                .collect()
+        };
+        let sheet = query(&account.begin_sign_in().unwrap());
+        account.abandon_sign_in();
+        let browser = query(&account.begin_sign_in().unwrap());
+        assert_eq!(browser["redirect_uri"], REDIRECT_URI);
+        assert_ne!(browser["state"], sheet["state"], "a fresh state");
+        assert_ne!(browser["code_challenge"], sheet["code_challenge"]);
+
+        let late = format!("{REDIRECT_URI}?code=old&state={}", sheet["state"]);
+        assert!(
+            account.owns_callback(&late),
+            "the app's redirect, so it is tried"
+        );
+        assert_eq!(account.complete_sign_in(&late), Err(SignInError::Foreign));
+        assert_eq!(server.count("POST", "/api/connect/token"), 0);
+
+        let callback = format!("{REDIRECT_URI}?code=c1&state={}", browser["state"]);
+        let Ok(Refresh::Fresh(state)) = account.complete_sign_in(&callback) else {
+            panic!("the browser's redirect signs in");
+        };
+        assert_eq!(state.email, "ops@plant.example");
+        assert_eq!(server.requests.lock()[0].form()["code"], "c1");
     }
 
     #[test]

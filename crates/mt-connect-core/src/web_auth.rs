@@ -174,6 +174,15 @@ pub fn start(window: *mut c_void, url: &Url, callback_scheme: &str, on_done: imp
     Ok(())
 }
 
+/// Main thread: cancels the running session, if any, without reporting it. A completion that still
+/// arrives from it is dropped, like one from a replaced session. For an app that gives up on the sheet
+/// (it never appeared) and signs in through the default browser instead.
+pub fn cancel() {
+    if let Some(old) = ACTIVE.with(|a| a.borrow_mut().take()) {
+        unsafe { old.session.cancel() };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::ptr::null_mut;

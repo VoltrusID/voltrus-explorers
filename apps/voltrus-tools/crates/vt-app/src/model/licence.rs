@@ -39,7 +39,8 @@ use vt_store::{
 };
 use vt_ui::text_input::{InputEvent, TextInput};
 
-use super::AppModel;
+use super::sign_in::{BROWSER_OFFER_AFTER, SHEET_SLOW, SignInAccount, SystemSession, WebSession};
+use super::{AppModel, ToastAction};
 
 actions!(
     licence,
@@ -425,6 +426,19 @@ pub struct Licensing {
     pub pro_config: ProConfig,
     /// The Voltrus account client (sold builds); `None` elsewhere.
     pub(super) account: Option<Arc<Account>>,
+    /// The account's sign-in calls: [`Self::account`], or a fake in tests.
+    pub(super) sign_in: Option<Arc<dyn SignInAccount>>,
+    /// The macOS sign-in sheet, or a fake in tests.
+    pub(super) web: Rc<dyn WebSession>,
+    /// Sign-in sheets started this session, numbering each one.
+    sheet_starts: u64,
+    /// The sign-in sheet that is open, by its number: only its answer
+    /// counts. `None` when no sheet is open (cancelled for the browser
+    /// included), so a late answer from a closed one is dropped.
+    pub(super) open_sheet: Option<u64>,
+    /// The open sheet hasn't answered for [`BROWSER_OFFER_AFTER`]: the
+    /// account row offers "Continue in your browser".
+    pub offer_browser: bool,
     /// The signed-in Voltrus account, as last confirmed; `None` when signed
     /// out.
     pub user: Option<AccountState>,
@@ -553,6 +567,13 @@ impl Licensing {
             confirm: None,
             show_key: false,
             pro_config,
+            sign_in: account
+                .clone()
+                .map(|account| account as Arc<dyn SignInAccount>),
+            web: Rc::new(SystemSession),
+            sheet_starts: 0,
+            open_sheet: None,
+            offer_browser: false,
             account,
             user,
             pending_purchase: None,
@@ -577,7 +598,17 @@ impl Licensing {
 
     /// Whether this copy has Voltrus sign-in (sold builds, and previews).
     pub fn has_account(&self) -> bool {
-        self.account.is_some() || self.preview
+        self.sign_in.is_some() || self.preview
+    }
+
+    /// Whether the open sheet shows the account row (Sign in, and "Continue
+    /// in your browser" when the sign-in sheet is slow).
+    pub fn shows_account_row(&self) -> bool {
+        self.has_account()
+            && self.licence != Licence::Unrestricted
+            && self
+                .sheet
+                .is_some_and(|sheet| !matches!(sheet, Sheet::Upsell(_)))
     }
 
     /// Whether this copy is sold (or previews a store copy).
@@ -679,6 +710,22 @@ impl Licensing {
         self.ping_enabled = vt_store::ping::load(&path).enabled;
         self.ping_path = Some(path);
         self.test_pings = true;
+    }
+
+    /// Tests: sign in through `account` and `web` instead of the Keychain,
+    /// the network and `ASWebAuthenticationSession`.
+    #[cfg(test)]
+    #[cfg_attr(
+        any(feature = "store", feature = "license"),
+        allow(dead_code, reason = "the interaction tests run in source builds")
+    )]
+    pub(crate) fn test_sign_in(
+        &mut self,
+        account: Arc<dyn SignInAccount>,
+        web: Rc<dyn WebSession>,
+    ) {
+        self.sign_in = Some(account);
+        self.web = web;
     }
 
     pub(crate) fn preview_community(&mut self) {
@@ -1311,17 +1358,19 @@ impl AppModel {
     }
 
     /// Sign in with Voltrus: the console's page in a sheet on macOS, in the
-    /// browser elsewhere (the redirect comes back as a deep link).
+    /// browser elsewhere (the redirect comes back as a deep link). A sheet
+    /// that stays silent for [`BROWSER_OFFER_AFTER`] gets "Continue in your
+    /// browser" ([`Self::continue_sign_in_in_browser`]).
     pub fn sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.licensing.busy.is_some() {
             return;
         }
-        if !self.licensing.live() {
+        if self.licensing.preview {
             self.licensing.notice = Some(("A preview: nobody signs in.".into(), false));
             cx.notify();
             return;
         }
-        let Some(account) = self.licensing.account.clone() else {
+        let Some(account) = self.licensing.sign_in.clone() else {
             return;
         };
         let url = match account.begin_sign_in() {
@@ -1335,19 +1384,34 @@ impl AppModel {
         };
         self.licensing.busy = Some(Busy::SignIn);
         self.licensing.notice = None;
+        self.licensing.offer_browser = false;
         cx.notify();
-        if vt_store::account::has_web_sign_in() {
+        let web = self.licensing.web.clone();
+        if web.available() {
+            self.licensing.sheet_starts += 1;
+            let sheet = self.licensing.sheet_starts;
             let (done, finished) = async_channel::bounded(1);
-            let started = vt_store::account::web_sign_in(&*window, &url, move |outcome| {
-                let _ = done.try_send(outcome);
-            });
+            let started = web.start(
+                window,
+                &url,
+                Box::new(move |outcome| {
+                    let _ = done.try_send(outcome);
+                }),
+            );
             match started {
                 Ok(()) => {
+                    self.licensing.open_sheet = Some(sheet);
                     cx.spawn(async move |this, cx| {
                         if let Ok(outcome) = finished.recv().await {
-                            let _ =
-                                this.update(cx, |model, cx| model.finish_web_sign_in(outcome, cx));
+                            let _ = this.update(cx, |model, cx| {
+                                model.finish_web_sign_in(sheet, outcome, cx);
+                            });
                         }
+                    })
+                    .detach();
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(BROWSER_OFFER_AFTER).await;
+                        let _ = this.update(cx, |model, cx| model.offer_browser_sign_in(sheet, cx));
                     })
                     .detach();
                     return;
@@ -1356,27 +1420,95 @@ impl AppModel {
                 Err(message) => eprintln!("sign-in sheet: {message}"),
             }
         }
+        self.sign_in_in_browser(&url, cx);
+    }
+
+    /// Open the authorize URL in the default browser; the redirect comes
+    /// back as a deep link on this build's scheme.
+    fn sign_in_in_browser(&mut self, url: &str, cx: &mut Context<Self>) {
         // The redirect may never come back (the user closes the tab): don't
         // hold the sheet busy; the deep link completes the sign-in whenever
         // it arrives.
         self.licensing.busy = None;
         crate::deep_link::ensure_registered();
-        cx.open_url(&url);
+        cx.open_url(url);
         self.licensing.notice = Some((
             "Finish signing in in your browser. Voltrus Tools continues when you come back.".into(),
             false,
         ));
+        cx.notify();
     }
 
-    /// The sign-in sheet closed.
-    fn finish_web_sign_in(&mut self, outcome: WebOutcome, cx: &mut Context<Self>) {
+    /// The sign-in sheet `sheet` has been silent for [`BROWSER_OFFER_AFTER`]:
+    /// offer the browser. The account row offers it when a sheet shows it,
+    /// otherwise a toast does. Nothing switches by itself: the sheet may be
+    /// up with someone typing a password in it.
+    fn offer_browser_sign_in(&mut self, sheet: u64, cx: &mut Context<Self>) {
+        if self.licensing.open_sheet != Some(sheet) {
+            return;
+        }
+        self.licensing.offer_browser = true;
+        if !self.licensing.shows_account_row() {
+            self.show_toast_with(SHEET_SLOW, false, Some(ToastAction::SignInInBrowser), cx);
+        }
+        cx.notify();
+    }
+
+    /// "Continue in your browser": close the sign-in sheet, drop its PKCE
+    /// state and sign in in the browser with a fresh one. Whatever the closed
+    /// sheet still returns is ignored: its answer by [`Licensing::open_sheet`],
+    /// its redirect (should a browser deliver it as a deep link) by its state.
+    pub fn continue_sign_in_in_browser(&mut self, cx: &mut Context<Self>) {
+        if self.licensing.open_sheet.is_none() {
+            return;
+        }
+        self.end_sign_in_sheet();
+        let Some(account) = self.licensing.sign_in.clone() else {
+            return;
+        };
+        account.abandon_sign_in();
+        match account.begin_sign_in() {
+            Ok(url) => self.sign_in_in_browser(&url, cx),
+            Err(message) => {
+                self.licensing.busy = None;
+                self.licensing.pending_purchase = None;
+                self.licensing.notice = Some((message.into(), true));
+                cx.notify();
+            }
+        }
+    }
+
+    /// Close the open sign-in sheet without waiting for its answer, and its
+    /// offer of the browser.
+    fn end_sign_in_sheet(&mut self) {
+        if self.licensing.open_sheet.take().is_some() {
+            self.licensing.web.cancel();
+        }
+        self.licensing.offer_browser = false;
+        if self
+            .toast
+            .as_ref()
+            .is_some_and(|toast| toast.action == Some(ToastAction::SignInInBrowser))
+        {
+            self.toast = None;
+        }
+    }
+
+    /// The sign-in sheet `sheet` closed. An answer from a sheet that is no
+    /// longer the open one (given up for the browser) is dropped.
+    fn finish_web_sign_in(&mut self, sheet: u64, outcome: WebOutcome, cx: &mut Context<Self>) {
+        if self.licensing.open_sheet != Some(sheet) {
+            return;
+        }
+        self.licensing.open_sheet = None;
+        self.end_sign_in_sheet();
         match outcome {
             WebOutcome::Callback(url) => {
                 self.licensing.busy = None;
                 self.complete_sign_in(url, true, cx);
             }
             WebOutcome::Cancelled | WebOutcome::Failed(_) => {
-                if let Some(account) = &self.licensing.account {
+                if let Some(account) = &self.licensing.sign_in {
                     account.abandon_sign_in();
                 }
                 self.licensing.busy = None;
@@ -1392,8 +1524,13 @@ impl AppModel {
     /// Exchange the sign-in redirect for tokens and read the account. A
     /// redirect that isn't this app's sign-in is ignored, unless the sheet
     /// returned it (`from_sheet`).
-    fn complete_sign_in(&mut self, url: String, from_sheet: bool, cx: &mut Context<Self>) {
-        let Some(account) = self.licensing.account.clone() else {
+    pub(crate) fn complete_sign_in(
+        &mut self,
+        url: String,
+        from_sheet: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(account) = self.licensing.sign_in.clone() else {
             return;
         };
         if !account.owns_callback(&url) {
@@ -1405,7 +1542,18 @@ impl AppModel {
             cx,
             move || account.complete_sign_in(&url),
             move |model, result, cx| {
-                model.licensing.busy = None;
+                // A deep link answered the sign-in while the sheet is still
+                // open (a browser hosting the sheet may hand the redirect to
+                // the app that way): the sheet is done. A foreign redirect
+                // leaves it, and the sign-in it waits for, alone.
+                if !matches!(result, Err(SignInError::Foreign)) {
+                    model.end_sign_in_sheet();
+                }
+                model.licensing.busy = model.licensing.open_sheet.map(|_| Busy::SignIn);
+                if model.licensing.open_sheet.is_some() {
+                    cx.notify();
+                    return;
+                }
                 let pending = model.licensing.pending_purchase.take();
                 match result {
                     Ok(Refresh::Fresh(state)) => {
