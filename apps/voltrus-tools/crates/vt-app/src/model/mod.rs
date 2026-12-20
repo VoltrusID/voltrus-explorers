@@ -34,6 +34,7 @@ pub mod s7;
 pub mod scan;
 pub mod secsgem;
 pub mod serial;
+pub mod sign_in;
 pub mod terminal;
 pub mod tour;
 #[cfg(not(feature = "store"))]
@@ -169,6 +170,9 @@ pub enum ToastAction {
     Connect(ConnectionId),
     /// Open the connection's editor.
     Edit(ConnectionId),
+    /// Close the sign-in sheet that never answered and sign in in the
+    /// browser ([`AppModel::continue_sign_in_in_browser`]).
+    SignInInBrowser,
 }
 
 impl ToastAction {
@@ -176,6 +180,7 @@ impl ToastAction {
         match self {
             Self::Connect(_) => "Connect",
             Self::Edit(_) => "Edit",
+            Self::SignInInBrowser => "Continue in browser",
         }
     }
 }
@@ -1994,6 +1999,7 @@ impl AppModel {
                     self.open_editor(EditorKind::Master, Some(connection), window, cx);
                 }
             }
+            ToastAction::SignInInBrowser => self.continue_sign_in_in_browser(cx),
         }
         cx.notify();
     }

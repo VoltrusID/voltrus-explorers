@@ -3372,3 +3372,289 @@ fn the_drawing_sheet_lists_points_compares_and_adds(cx: &mut TestAppContext) {
         assert_eq!(sheet.result.points.len(), 7);
     });
 }
+
+/// The account's sign-in calls with PKCE's state check and nothing else: each sign-in gets the next
+/// state (`s1`, `s2`, …); a redirect with another state is foreign and leaves the sign-in waiting.
+#[derive(Default)]
+struct FakeAccount {
+    begun: std::sync::Mutex<u32>,
+    pending: std::sync::Mutex<Option<String>>,
+    abandoned: std::sync::atomic::AtomicU32,
+    /// Every redirect `complete_sign_in` was given.
+    tried: std::sync::Mutex<Vec<String>>,
+}
+
+impl FakeAccount {
+    fn authorize_url(state: &str) -> String {
+        format!(
+            "https://console.example/connect/authorize?client_id=voltrus-tools&redirect_uri={}&state={state}",
+            vt_store::account::REDIRECT_URI
+        )
+    }
+
+    fn redirect(state: &str) -> String {
+        format!(
+            "{}?code=c-{state}&state={state}",
+            vt_store::account::REDIRECT_URI
+        )
+    }
+
+    fn pending(&self) -> Option<String> {
+        self.pending.lock().expect("unpoisoned").clone()
+    }
+
+    fn abandoned(&self) -> u32 {
+        self.abandoned.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl crate::model::sign_in::SignInAccount for FakeAccount {
+    fn begin_sign_in(&self) -> Result<String, String> {
+        let mut begun = self.begun.lock().expect("unpoisoned");
+        *begun += 1;
+        let state = format!("s{begun}");
+        *self.pending.lock().expect("unpoisoned") = Some(state.clone());
+        Ok(Self::authorize_url(&state))
+    }
+
+    fn abandon_sign_in(&self) {
+        self.abandoned
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        *self.pending.lock().expect("unpoisoned") = None;
+    }
+
+    fn owns_callback(&self, url: &str) -> bool {
+        url.starts_with(vt_store::account::REDIRECT_URI)
+    }
+
+    fn complete_sign_in(
+        &self,
+        url: &str,
+    ) -> Result<vt_store::account::Refresh, vt_store::account::SignInError> {
+        self.tried.lock().expect("unpoisoned").push(url.to_owned());
+        let state = url.split("state=").nth(1).map(str::to_owned);
+        let mut pending = self.pending.lock().expect("unpoisoned");
+        if pending.is_none() || *pending != state {
+            return Err(vt_store::account::SignInError::Foreign);
+        }
+        *pending = None;
+        Ok(vt_store::account::Refresh::Fresh(
+            vt_store::account::AccountState {
+                email: "ops@plant.example".into(),
+                ..Default::default()
+            },
+        ))
+    }
+}
+
+type OnDone = Box<dyn Fn(vt_store::account::WebOutcome)>;
+
+/// `ASWebAuthenticationSession` that opens and then says nothing, as on a Mac whose Chromium-based
+/// default browser hosts it and loses it; the test answers for it through `answer`.
+#[derive(Default)]
+struct SilentSheet {
+    started: std::cell::RefCell<Vec<String>>,
+    on_done: std::cell::RefCell<Vec<OnDone>>,
+    cancelled: std::cell::Cell<u32>,
+}
+
+impl SilentSheet {
+    /// What sheet `index` reports (whether or not it was cancelled meanwhile).
+    fn answer(&self, index: usize, outcome: vt_store::account::WebOutcome) {
+        (self.on_done.borrow()[index])(outcome);
+    }
+}
+
+impl crate::model::sign_in::WebSession for SilentSheet {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn start(
+        &self,
+        _window: &gpui::Window,
+        url: &str,
+        on_done: Box<dyn Fn(vt_store::account::WebOutcome)>,
+    ) -> Result<(), String> {
+        self.started.borrow_mut().push(url.to_owned());
+        self.on_done.borrow_mut().push(on_done);
+        Ok(())
+    }
+
+    fn cancel(&self) {
+        self.cancelled.set(self.cancelled.get() + 1);
+    }
+}
+
+/// A sold copy on Community, signed out, signing in through `account` and `sheet`.
+fn signing_in(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<AppModel>,
+    &mut VisualTestContext,
+    std::sync::Arc<FakeAccount>,
+    Rc<SilentSheet>,
+) {
+    let (model, cx) = open(cx);
+    let account = std::sync::Arc::new(FakeAccount::default());
+    let sheet = Rc::new(SilentSheet::default());
+    model.update(cx, |model, _| {
+        model.licensing.test_sign_in(account.clone(), sheet.clone());
+    });
+    model.update(cx, |model, cx| model.apply_licence(Licence::Expired, cx));
+    cx.run_until_parked();
+    (model, cx, account, sheet)
+}
+
+fn busy(model: &Entity<AppModel>, cx: &VisualTestContext) -> Option<crate::model::licence::Busy> {
+    model.read_with(cx, |model, _| model.licensing.busy)
+}
+
+fn signed_in_as(model: &Entity<AppModel>, cx: &VisualTestContext) -> Option<String> {
+    model.read_with(cx, |model, _| {
+        model.licensing.user.as_ref().map(|user| user.email.clone())
+    })
+}
+
+/// The sign-in sheet that never answers: after a few seconds of "Signing in…" the account row offers
+/// the browser. Choosing it closes the sheet, abandons its sign-in and opens a fresh one (new state,
+/// this build's redirect) in the browser. The closed sheet's late answers are dropped and its
+/// redirect, even as a deep link, signs nobody in; the browser's redirect, as a deep link, does.
+#[gpui::test]
+fn a_silent_sign_in_sheet_offers_the_browser(cx: &mut TestAppContext) {
+    use crate::model::licence::Busy;
+    use crate::model::sign_in::BROWSER_OFFER_AFTER;
+    use vt_store::account::WebOutcome;
+
+    let (model, cx, account, sheet) = signing_in(cx);
+    click(cx, "licence-sign-in".into());
+    assert_eq!(
+        *sheet.started.borrow(),
+        vec![FakeAccount::authorize_url("s1")]
+    );
+    assert_eq!(busy(&model, cx), Some(Busy::SignIn));
+    assert!(!shown(cx, "licence-sign-in-browser"), "not straight away");
+
+    cx.executor()
+        .advance_clock(BROWSER_OFFER_AFTER - Duration::from_secs(2));
+    assert!(
+        !shown(cx, "licence-sign-in-browser"),
+        "the sheet may still come"
+    );
+    cx.executor().advance_clock(Duration::from_secs(3));
+    assert!(shown(cx, "licence-sign-in-browser"));
+    assert!(shown(cx, "licence-sign-in-slow"));
+    assert_eq!(sheet.cancelled.get(), 0, "never switched by itself");
+    assert_eq!(cx.opened_url(), None);
+
+    click(cx, "licence-sign-in-browser".into());
+    assert_eq!(sheet.cancelled.get(), 1, "the sheet is closed");
+    assert_eq!(account.abandoned(), 1, "and its sign-in dropped");
+    assert_eq!(account.pending().as_deref(), Some("s2"), "a fresh state");
+    let opened = cx.opened_url().expect("the browser opens");
+    assert_eq!(opened, FakeAccount::authorize_url("s2"));
+    assert!(opened.contains(&format!(
+        "redirect_uri={}://connect",
+        vt_store::account::CALLBACK_SCHEME
+    )));
+    assert_eq!(busy(&model, cx), None);
+    model.read_with(cx, |model, _| {
+        assert!(!model.licensing.offer_browser);
+        let (notice, failed) = model.licensing.notice.clone().expect("a notice");
+        assert!(
+            notice.contains("Finish signing in in your browser"),
+            "{notice}"
+        );
+        assert!(!failed);
+    });
+
+    // The closed sheet answers late: with its redirect, then as closed. Neither counts.
+    sheet.answer(0, WebOutcome::Callback(FakeAccount::redirect("s1")));
+    cx.run_until_parked();
+    sheet.answer(0, WebOutcome::Cancelled);
+    cx.run_until_parked();
+    assert!(account.tried.lock().unwrap().is_empty(), "never tried");
+    assert_eq!(account.abandoned(), 1, "the browser's sign-in is kept");
+    assert_eq!(account.pending().as_deref(), Some("s2"));
+    assert_eq!(busy(&model, cx), None);
+
+    // Its redirect as a deep link: the wrong state, ignored.
+    model.update(cx, |model, cx| {
+        model.complete_sign_in(FakeAccount::redirect("s1"), false, cx);
+    });
+    wait(cx, "the stale redirect is tried", |_| {
+        account.tried.lock().unwrap().len() == 1
+    });
+    wait(cx, "the stale redirect is answered", |cx| {
+        busy(&model, cx).is_none()
+    });
+    assert_eq!(signed_in_as(&model, cx), None);
+    assert_eq!(account.pending().as_deref(), Some("s2"));
+    model.read_with(cx, |model, _| {
+        let (_, failed) = model.licensing.notice.clone().expect("a notice");
+        assert!(!failed, "a foreign redirect is no error");
+    });
+
+    // The browser's redirect as a deep link signs in.
+    model.update(cx, |model, cx| {
+        model.complete_sign_in(FakeAccount::redirect("s2"), false, cx);
+    });
+    wait(cx, "signed in", |cx| signed_in_as(&model, cx).is_some());
+    assert_eq!(
+        signed_in_as(&model, cx).as_deref(),
+        Some("ops@plant.example")
+    );
+    assert_eq!(busy(&model, cx), None);
+    assert_eq!(sheet.started.borrow().len(), 1, "one sheet in all");
+}
+
+/// A sheet that answers in time never offers the browser. Signing in without a licence sheet up
+/// (Find register map…) offers it as a toast, whose button continues in the browser.
+#[gpui::test]
+fn a_slow_sign_in_without_the_pro_sheet_offers_the_browser_in_a_toast(cx: &mut TestAppContext) {
+    use crate::model::ToastAction;
+    use crate::model::sign_in::BROWSER_OFFER_AFTER;
+    use vt_store::account::WebOutcome;
+
+    let (model, cx, account, sheet) = signing_in(cx);
+    dismiss(&model, cx);
+    let start = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| model.update(cx, |model, cx| model.sign_in(window, cx)));
+        cx.run_until_parked();
+    };
+
+    // In time: the sheet's redirect signs in, nothing is offered afterwards.
+    start(cx);
+    sheet.answer(0, WebOutcome::Callback(FakeAccount::redirect("s1")));
+    wait(cx, "signed in", |cx| signed_in_as(&model, cx).is_some());
+    cx.executor().advance_clock(BROWSER_OFFER_AFTER * 2);
+    cx.run_until_parked();
+    model.read_with(cx, |model, _| {
+        assert!(!model.licensing.offer_browser);
+        assert!(
+            model
+                .toast
+                .as_ref()
+                .is_none_or(|toast| toast.action.is_none())
+        );
+    });
+    assert_eq!(cx.opened_url(), None);
+
+    // Signed out again; this time the sheet stays silent.
+    model.update(cx, |model, _| model.licensing.user = None);
+    start(cx);
+    assert_eq!(sheet.started.borrow().len(), 2);
+    cx.executor()
+        .advance_clock(BROWSER_OFFER_AFTER + Duration::from_secs(1));
+    cx.run_until_parked();
+    model.read_with(cx, |model, _| {
+        let toast = model.toast.as_ref().expect("a toast");
+        assert_eq!(toast.action, Some(ToastAction::SignInInBrowser));
+        assert_eq!(toast.message.as_ref(), crate::model::sign_in::SHEET_SLOW);
+    });
+    click(cx, "toast-action".into());
+    assert_eq!(sheet.cancelled.get(), 1);
+    assert_eq!(account.abandoned(), 1);
+    assert_eq!(cx.opened_url(), Some(FakeAccount::authorize_url("s3")));
+    assert_eq!(busy(&model, cx), None);
+}

@@ -653,6 +653,9 @@ fn sync_group(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
 pub const ACCOUNT_OPTIONAL: &str =
     "No account needed. Sign in any time to sync your connections across computers.";
 
+/// Under the account row while the sign-in sheet hasn't answered for a while.
+const SIGN_IN_SHEET_SLOW: &str = "Sign-in window didn't open?";
+
 /// The account row's "Sign in".
 fn sign_in_button(busy: Option<Busy>, cx: &mut Context<AppModel>) -> Button {
     Button::new(
@@ -670,10 +673,7 @@ fn sign_in_button(busy: Option<Busy>, cx: &mut Context<AppModel>) -> Button {
 /// Sold builds: the Voltrus account, with Sign in or Sign out.
 fn account_row(model: &AppModel, cx: &mut Context<AppModel>) -> Option<AnyElement> {
     let licensing = &model.licensing;
-    if !licensing.has_account()
-        || licensing.licence == Licence::Unrestricted
-        || matches!(licensing.sheet, Some(Sheet::Upsell(_)))
-    {
+    if !licensing.shows_account_row() {
         return None;
     }
     let theme = theme(cx).clone();
@@ -731,11 +731,44 @@ fn account_row(model: &AppModel, cx: &mut Context<AppModel>) -> Option<AnyElemen
             .child(vt_ui::icon(Icon::Voltrus, ICON_MD, theme.fg_muted))
             .child(
                 div()
+                    .flex()
+                    .flex_col()
+                    .gap(SPACE_2)
                     .flex_1()
                     .min_w_0()
                     .text_size(FONT_SMALL)
                     .text_color(theme.fg_muted)
-                    .child(text),
+                    .child(text)
+                    .when(
+                        licensing.offer_browser && busy == Some(Busy::SignIn),
+                        |this| {
+                            this.child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(SPACE_3)
+                                    .child(
+                                        div()
+                                            .debug_selector(|| "licence-sign-in-slow".to_owned())
+                                            .child(SIGN_IN_SHEET_SLOW),
+                                    )
+                                    .child(
+                                        Button::new(
+                                            "licence-sign-in-browser",
+                                            "Continue in your browser",
+                                        )
+                                        .ghost()
+                                        .compact()
+                                        .on_click(
+                                            cx.listener(|model, _, _, cx| {
+                                                model.continue_sign_in_in_browser(cx);
+                                            }),
+                                        ),
+                                    ),
+                            )
+                        },
+                    ),
             )
             .children(check)
             .child(button)
