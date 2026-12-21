@@ -4,7 +4,7 @@ All builds run on GitHub-hosted `macos-15` runners. No local Mac is needed.
 
 | Workflow | Trigger | Secrets | Does |
 | --- | --- | --- | --- |
-| `ci.yml` | push to `main`, pull requests, manual | none | what a change touches (`scripts/ci/affected.ts`): crate tests, frontend typecheck/build/tests (Linux, the required `test`), crate tests and `cargo check` of the touched apps (macOS), Modbus Poll on Windows, Voltrus Tools (`voltrus-tools.yml`). Main, manual runs and pull requests labelled `full-ci`: everything, plus every app's unsigned universal bundle in one macOS job (`macos-bundles`). `ci-ok` sums it up |
+| `ci.yml` | push to `main`, pull requests, manual | none | what a change touches (`scripts/ci/affected.ts`): crate tests, frontend typecheck/build/tests (Linux, the required `test`), crate tests and `cargo check` of the touched apps (macOS), the touched Windows apps' installers (Windows), Voltrus Tools (`voltrus-tools.yml`). Main, manual runs and pull requests labelled `full-ci`: everything, plus every app's unsigned universal bundle in one macOS job (`macos-bundles`). `ci-ok` sums it up |
 | `release.yml` | manual only | environment `release` | Mac App Store `.pkg`, notarized Developer ID `.dmg`, iOS IPA of the apps that ship on iOS (Modbus Poll and BACnet Explorer; iPhone and iPad); optional App Store Connect upload and GitHub Release (never for Serial Monitor, BLE Inspector, CNC Explorer and SECS/GEM Explorer, see below) |
 
 Voltrus Tools (the GPUI suite in `apps/voltrus-tools`) has its own Mac App Store path: `release.yml` with
@@ -284,7 +284,7 @@ the App Store receipt on the device); everyone else gets the free tier plus the 
 
 ## Windows (Modbus Poll)
 
-Modbus Poll is the only app with a Windows build. It is sold direct, not through the Microsoft Store.
+Modbus Poll's Windows build is its own product with its own version. It is sold direct, not through the Microsoft Store.
 
 - `ci.yml` runs the crate and frontend tests on `windows-latest` (`test-windows`), builds the installer and portable zip
   for x64 and ARM64 (`windows`, ARM64 is cross-compiled on the x64 runner) and installs, starts and uninstalls them on a
@@ -319,6 +319,26 @@ Modbus Poll is the only app with a Windows build. It is sold direct, not through
   `--smoke-license [file]` asks the live licence server about a made-up key. Both exit 0 on success.
 - Not done on Windows: signing, auto-update (the updater needs a signing key and a feed), the virtual RTU port (a pty,
   macOS only) and keeping a Connect sign-in across restarts (tokens live in memory outside macOS and iOS).
+
+## Windows (the licence-key explorer apps)
+
+An app has a Windows build when it has `apps/<app>/src-tauri/tauri.windows.conf.json` (the NSIS settings; list it in
+`WINDOWS_APPS` in `scripts/ci/affected.ts` too, a test checks they agree). Today: MQTT Explorer. These are sold direct
+like their Mac DMG, with the **same licence**: the build uses the `license` feature (`crates/mt-store/src/license.rs`, the
+`license` section of `store.json`), so a key bought in the console unlocks Pro on the Mac and on Windows, one device at a
+time ("Move licence here"). On Windows the key and the device id are files under `%APPDATA%\<identifier>\licence\`
+instead of the Keychain. No separate Windows product or price.
+
+- `ci.yml` builds and smoke-tests the installer and portable zip of every touched Windows app (x64 and ARM64, matrix
+  `app` x `arch`), with `scripts/build-windows.ps1 -App <app>` and `scripts/smoke-windows.ps1 -App <app> -LicenseServer`.
+- Each app answers `--smoke [file]` (its own loopback self-test, `mt_store::smoke`) and `--smoke-license [file]` (a
+  made-up key against `dl-<app>.voltrus.id`, which must refuse it).
+- Release with the DMG, so the version has Mac and Windows files and one console entry:
+  `gh workflow run release.yml --ref main -R VoltrusID/voltrus-explorers -f app=<app> -f appstore=false -f dmg=true -f windows=true`,
+  then `scripts/publish-direct.sh <app> <version> --run <id>`, which uploads the DMG and
+  `<Product>-<version>-windows-{x64,arm64}-{setup.exe,portable.zip}` and serves them at
+  `dl-<app>.voltrus.id/latest?platform=windows|windows-portable|windows-arm64|windows-arm64-portable`.
+- Not signed yet (see the `SIGNING` hook in `scripts/build-windows.ps1`); no auto-update on Windows.
 
 ## Secrets (environment `release`)
 

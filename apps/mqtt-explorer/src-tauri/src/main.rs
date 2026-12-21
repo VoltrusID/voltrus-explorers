@@ -1,3 +1,7 @@
+// Prevents an extra console window on Windows in release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod smoke;
 mod system;
 
 use std::collections::HashMap;
@@ -574,6 +578,11 @@ pub fn run() {
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let store_json = include_str!("../store.json");
+    if let Some(code) = mt_store::smoke::run_from_args(&args, "MQTT Explorer", env!("CARGO_PKG_VERSION"), store_json, smoke::selftest) {
+        std::process::exit(code);
+    }
     run();
 }
 

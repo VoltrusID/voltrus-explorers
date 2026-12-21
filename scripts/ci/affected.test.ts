@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { affected, type Graph, outputs } from "./affected.ts";
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { affected, type Graph, outputs, WINDOWS_APPS } from "./affected.ts";
 
 const crate = (name: string, dir: string, deps: string[] = [], features: string[] = []) => ({ name, dir, deps, features });
 const graph: Graph = {
@@ -55,7 +57,21 @@ describe("affected", () => {
     expect(a.apps).toEqual(["can-explorer", "logic-analyzer"]);
     expect(outputs(a, graph).linux_tests).toBe("-p mt-can -p mt-logic");
     const p = run("crates/mt-protocol/Cargo.toml");
-    expect(p).toMatchObject({ apps: ["modbus-poll"], voltrusTools: true, windows: true });
+    expect(p).toMatchObject({ apps: ["modbus-poll"], voltrusTools: true, windows: true, windowsApps: ["modbus-poll"] });
+  });
+
+  it("builds the Windows installers of the touched Windows apps", () => {
+    expect(run("apps/can-explorer/src/App.tsx").windowsApps).toEqual([]);
+    expect(outputs(run("apps/modbus-poll/src/App.tsx"), graph).windows_apps).toBe('["modbus-poll"]');
+    // The build and smoke scripts are every Windows app's.
+    expect(run("scripts/smoke-windows.ps1")).toMatchObject({ windows: true, windowsApps: WINDOWS_APPS });
+    expect(affected([], graph, true).windowsApps).toEqual(WINDOWS_APPS);
+  });
+
+  it("lists exactly the apps that have tauri.windows.conf.json", () => {
+    const root = join(import.meta.dir, "../..");
+    const apps = readdirSync(join(root, "apps")).filter((a) => existsSync(join(root, "apps", a, "src-tauri/tauri.windows.conf.json")));
+    expect([...WINDOWS_APPS].sort()).toEqual(apps.sort());
   });
 
   it("fans a shared frontend package out to the apps using it", () => {

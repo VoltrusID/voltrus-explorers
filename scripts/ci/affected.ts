@@ -41,8 +41,13 @@ export const LINUX_TESTS = [
   "mt-ethercat", "mt-store", "mt-update", "mt-connect-core", "mt-connect", "oee-edge", "mt-historian", "mt-cfx",
 ];
 export const MACOS_TESTS = LINUX_TESTS.filter((c) => c !== "mt-ble" && c !== "oee-edge");
-/** Crates Modbus Poll for Windows links, tested on Windows. */
-export const WINDOWS_TESTS = ["mt-protocol", "mt-modbus", "mt-store", "mt-connect-core", "mt-connect", "modbus_poll"];
+/** Crates the Windows builds link, tested on Windows (ci.yml test-windows). */
+export const WINDOWS_TESTS = ["mt-protocol", "mt-modbus", "mt-store", "mt-connect-core", "mt-connect", "modbus_poll", "mt-mqtt"];
+/**
+ * Apps with a Windows build (apps/<app>/src-tauri/tauri.windows.conf.json): CI builds and smoke-tests their
+ * installers when they are touched (affected.test.ts checks this list against the files).
+ */
+export const WINDOWS_APPS = ["modbus-poll", "mqtt-explorer"];
 
 /** Changes no build reads. */
 const IGNORED = [
@@ -106,7 +111,10 @@ export interface Affected {
   voltrusTools: boolean;
   /** Voltrus Tools' packaging or screenshot scripts changed: its release builds, bundles and screenshots run too. */
   voltrusToolsPackaging: boolean;
+  /** Some Windows build is touched (`windowsApps` is not empty). */
   windows: boolean;
+  /** The apps of WINDOWS_APPS whose installers CI builds and smoke-tests. */
+  windowsApps: string[];
   packages: string[];
 }
 
@@ -186,7 +194,7 @@ export function affected(changed: string[], graph: Graph, all: boolean): Affecte
     const app = p.dir.match(/^apps\/([^/]+)$/)?.[1];
     if (packages.has(p.name) && app && BUNDLE_APPS.includes(app)) apps.add(app);
   }
-  if (apps.has("modbus-poll")) windows = true;
+  const windowsApps = WINDOWS_APPS.filter((a) => windows || apps.has(a));
 
   if (all) {
     return {
@@ -197,6 +205,7 @@ export function affected(changed: string[], graph: Graph, all: boolean): Affecte
       voltrusTools: true,
       voltrusToolsPackaging,
       windows: true,
+      windowsApps: [...WINDOWS_APPS],
       packages: graph.packages.map((p) => p.name),
     };
   }
@@ -208,7 +217,8 @@ export function affected(changed: string[], graph: Graph, all: boolean): Affecte
     apps: BUNDLE_APPS.filter((a) => apps.has(a)),
     voltrusTools,
     voltrusToolsPackaging,
-    windows,
+    windows: windowsApps.length > 0,
+    windowsApps,
     packages: graph.packages.filter((p) => packages.has(p.name)).map((p) => p.name),
   };
 }
@@ -257,6 +267,7 @@ export function outputs(a: Affected, graph: Graph): Record<string, string> {
     mt_store: String(has("mt-store")),
     oee_edge: String(has("oee-edge")),
     windows: String(a.windows),
+    windows_apps: JSON.stringify(a.windowsApps),
     voltrus_tools: String(a.voltrusTools),
     voltrus_tools_packaging: String(a.voltrusToolsPackaging),
     linux: String(!!linuxTests || a.apps.length > 0 || frontendTests.length > 0),
@@ -330,7 +341,7 @@ if (import.meta.main) {
     `- Changed files: ${changed.length}`,
     `- Crates: ${a.all ? "all" : a.crates.join(", ") || "none"}`,
     `- Apps: ${a.apps.join(", ") || "none"}`,
-    `- Voltrus Tools: ${a.voltrusTools ? "yes" : "no"}; Windows (Modbus Poll): ${a.windows ? "yes" : "no"}`,
+    `- Voltrus Tools: ${a.voltrusTools ? "yes" : "no"}; Windows: ${a.windowsApps.join(", ") || "none"}`,
   ].filter(Boolean);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary.join("\n")}\n`);
   console.error(summary.join("\n"));
