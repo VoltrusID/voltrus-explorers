@@ -310,7 +310,8 @@ else
   fi
 fi
 
-esc() { printf '%s' "${1//\'/\'\'}"; }
+# sed, not ${1//\'/...}: bash 5.2+ keeps the backslashes of that replacement inside double quotes.
+esc() { printf '%s' "$1" | sed "s/'/''/g"; }
 URL="$BASE/releases/$KEY"
 PUB_DATE="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
 SQL="$TMP/publish.sql"

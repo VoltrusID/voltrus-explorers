@@ -42,12 +42,12 @@ export const LINUX_TESTS = [
 ];
 export const MACOS_TESTS = LINUX_TESTS.filter((c) => c !== "mt-ble" && c !== "oee-edge");
 /** Crates the Windows builds link, tested on Windows (ci.yml test-windows). */
-export const WINDOWS_TESTS = ["mt-protocol", "mt-modbus", "mt-store", "mt-connect-core", "mt-connect", "modbus_poll", "mt-mqtt"];
+export const WINDOWS_TESTS = ["mt-protocol", "mt-modbus", "mt-store", "mt-connect-core", "mt-connect", "modbus_poll", "mt-mqtt", "mt-opcua"];
 /**
  * Apps with a Windows build (apps/<app>/src-tauri/tauri.windows.conf.json): CI builds and smoke-tests their
  * installers when they are touched (affected.test.ts checks this list against the files).
  */
-export const WINDOWS_APPS = ["modbus-poll", "mqtt-explorer"];
+export const WINDOWS_APPS = ["modbus-poll", "mqtt-explorer", "opcua-explorer"];
 
 /** Changes no build reads. */
 const IGNORED = [

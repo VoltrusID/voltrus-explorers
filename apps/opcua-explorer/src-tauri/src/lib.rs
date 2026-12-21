@@ -1,3 +1,4 @@
+mod smoke;
 mod system;
 
 use std::collections::HashMap;
@@ -368,6 +369,15 @@ fn cert_reject(thumbprint: String) -> Result<(), String> {
 #[tauri::command]
 fn cert_generate() -> Result<(), String> {
     mt_opcua::cert::cert_generate(&mt_opcua::pki::all_dirs()).map_err(|e| e.to_string())
+}
+
+/// `--smoke [file]` or `--smoke-license [file]`: a headless self-test instead of the app (see `mt_store::smoke`).
+pub fn smoke_from_args(args: &[String]) -> Option<i32> {
+    let version = serde_json::from_str::<serde_json::Value>(include_str!("../tauri.conf.json"))
+        .ok()
+        .and_then(|c| c["version"].as_str().map(str::to_string))
+        .unwrap_or_default();
+    mt_store::smoke::run_from_args(args, "OPC UA Explorer", &version, include_str!("../store.json"), smoke::selftest)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
