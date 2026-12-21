@@ -1,4 +1,5 @@
 pub mod core;
+mod smoke;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -20,6 +21,12 @@ fn can_list_ports(core: State<'_>) -> Result<Vec<PortInfo>, String> {
 #[tauri::command]
 async fn can_list_gsusb(core: State<'_>) -> Result<Vec<mt_can::gsusb::GsUsbDevice>, String> {
     core.list_gsusb().await
+}
+
+/// PEAK PCAN channels (Windows); an error says to install PEAK's driver when PCANBasic.dll is missing.
+#[tauri::command]
+fn can_list_pcan() -> Result<Vec<mt_can::pcan::PcanChannel>, String> {
+    mt_can::pcan::list_channels().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -175,6 +182,15 @@ fn open_url(url: String) -> Result<(), String> {
     Ok(())
 }
 
+/// `--smoke [file]` or `--smoke-license [file]`: a headless self-test instead of the app (see `mt_store::smoke`).
+pub fn smoke_from_args(args: &[String]) -> Option<i32> {
+    let version = serde_json::from_str::<serde_json::Value>(include_str!("../tauri.conf.json"))
+        .ok()
+        .and_then(|c| c["version"].as_str().map(str::to_string))
+        .unwrap_or_default();
+    mt_store::smoke::run_from_args(args, "CAN Explorer", &version, include_str!("../store.json"), smoke::selftest)
+}
+
 pub fn run() {
     let context = tauri::generate_context!();
     // The DMG with the updater runs without the App Sandbox: bring the settings of the sandboxed 1.1.x over first.
@@ -193,7 +209,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            can_list_ports, can_list_gsusb, can_list_socketcan, can_connect, can_disconnect, can_send, can_send_text,
+            can_list_ports, can_list_gsusb, can_list_pcan, can_list_socketcan, can_connect, can_disconnect, can_send, can_send_text,
             can_periodic_start, can_periodic_stop, can_set_layer,
             dbc_load, dbc_load_sim, dbc_sim_text, dbc_clear, dbc_encode, trace_decode,
             trace_open, trace_page, trace_ids, trace_close, record_start, record_stop,

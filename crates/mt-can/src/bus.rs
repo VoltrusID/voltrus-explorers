@@ -65,6 +65,14 @@ pub enum InterfaceConfig {
         #[serde(default)]
         listen_only: bool,
     },
+    /// A PEAK PCAN channel through PCAN-Basic (Windows, classic CAN), see [`crate::pcan`].
+    Pcan {
+        /// PCAN-Basic channel handle, e.g. 0x51 for PCAN-USB 1.
+        channel: u16,
+        bitrate: u32,
+        #[serde(default)]
+        listen_only: bool,
+    },
     /// A Linux SocketCAN interface (`can0`, `vcan0`), already configured and up.
     Socketcan { ifname: String },
     /// The in-process virtual bus.
@@ -90,6 +98,10 @@ impl InterfaceConfig {
                 let ch = if *channel > 0 { format!(" channel {}", channel + 1) } else { String::new() };
                 format!("gs_usb{dev}{ch} at {}{fd}{lo}", rate_text(*bitrate))
             }
+            InterfaceConfig::Pcan { channel, bitrate, listen_only } => {
+                let lo = if *listen_only { ", listen only" } else { "" };
+                format!("{} at {}{lo}", crate::pcan::channel_name(*channel), rate_text(*bitrate))
+            }
             InterfaceConfig::Socketcan { ifname } => format!("SocketCAN {ifname}"),
             InterfaceConfig::Virtual => "virtual bus".into(),
         }
@@ -100,6 +112,7 @@ impl InterfaceConfig {
         match self {
             InterfaceConfig::Slcan { .. } => "slcan0".into(),
             InterfaceConfig::GsUsb { channel, .. } => format!("can{channel}"),
+            InterfaceConfig::Pcan { .. } => "pcan0".into(),
             InterfaceConfig::Socketcan { ifname } => ifname.clone(),
             InterfaceConfig::Virtual => "vcan0".into(),
         }
@@ -330,6 +343,9 @@ pub async fn open(cfg: &InterfaceConfig, vbus: &VirtualBus) -> Result<CanHandle,
         }
         InterfaceConfig::GsUsb { device, channel, bitrate, data_bitrate, listen_only } => {
             crate::gsusb::open(device.as_deref(), *channel, *bitrate, *data_bitrate, *listen_only, cfg.describe()).await
+        }
+        InterfaceConfig::Pcan { channel, bitrate, listen_only } => {
+            crate::pcan::open(*channel, *bitrate, *listen_only, cfg.describe()).await
         }
         #[cfg(target_os = "linux")]
         InterfaceConfig::Socketcan { ifname } => crate::socketcan::open(ifname, cfg.describe()),

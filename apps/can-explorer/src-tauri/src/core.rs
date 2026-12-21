@@ -409,11 +409,16 @@ impl Core {
                 (Some(*bitrate), data_bitrate.filter(|d| *d > 0))
             }
             // The simulator's nominal rate; its FD frames are counted at a 2 Mbit/s data phase.
+            InterfaceConfig::Pcan { bitrate, .. } => (Some(*bitrate), None),
             InterfaceConfig::Virtual => (Some(500_000), Some(2_000_000)),
             InterfaceConfig::Socketcan { ifname } => socketcan_bitrates(ifname),
         };
-        let can_send =
-            !matches!(cfg, InterfaceConfig::Slcan { listen_only: true, .. } | InterfaceConfig::GsUsb { listen_only: true, .. });
+        let can_send = !matches!(
+            cfg,
+            InterfaceConfig::Slcan { listen_only: true, .. }
+                | InterfaceConfig::GsUsb { listen_only: true, .. }
+                | InterfaceConfig::Pcan { listen_only: true, .. }
+        );
         let rates = Rates { nominal: bitrate, data: data_bitrate };
         let reader = tokio::spawn(reader(events, self.emit.clone(), self.shared.clone(), self.recorder.clone(), rates));
         let sender = handle.sender();
