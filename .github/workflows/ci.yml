@@ -324,7 +324,7 @@ jobs:
 
       - name: Crate tests
         timeout-minutes: 30
-        run: cargo test -p mt-protocol -p mt-modbus -p mt-store -p mt-connect-core -p mt-connect -p mt-mqtt -p mt-opcua -p mt-s7
+        run: cargo test -p mt-protocol -p mt-modbus -p mt-store -p mt-connect-core -p mt-connect -p mt-mqtt -p mt-opcua -p mt-s7 -p mt-serial
 
       # Licence-key activation (Windows build) and the app's own tests, with the `keys` feature the installer uses.
       - name: Licence key and app tests

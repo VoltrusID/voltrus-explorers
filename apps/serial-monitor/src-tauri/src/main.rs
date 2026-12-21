@@ -1,3 +1,7 @@
+// Prevents an extra console window on Windows in release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod smoke;
 mod capture;
 mod system;
 mod virtual_port;
@@ -392,6 +396,14 @@ pub fn run() {
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let version = serde_json::from_str::<serde_json::Value>(include_str!("../tauri.conf.json"))
+        .ok()
+        .and_then(|c| c["version"].as_str().map(str::to_string))
+        .unwrap_or_default();
+    if let Some(code) = mt_store::smoke::run_from_args(&args, "Serial Monitor", &version, include_str!("../store.json"), smoke::selftest) {
+        std::process::exit(code);
+    }
     run();
 }
 

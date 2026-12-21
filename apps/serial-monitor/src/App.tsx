@@ -45,10 +45,12 @@ const bytesToHex = (bytes: number[] | Uint8Array) =>
 // App
 // ---------------------------------------------------------------------------
 
+const IS_MAC = typeof navigator !== "undefined" && /Macintosh|Mac OS X/.test(navigator.userAgent);
+
 function App() {
   const { pro, status, requirePro, openUpsell } = useProStatus();
-  // The PTY-based virtual port cannot be created inside the App Sandbox, so store builds do not offer it.
-  const virtualAvailable = status !== null && !status.store;
+  // The virtual port is a PTY: macOS only, and not inside the App Sandbox, so store builds do not offer it.
+  const virtualAvailable = status !== null && !status.store && IS_MAC;
 
   // Open ports. Free keeps one, Pro several side by side.
   const [sessions, setSessions] = useState<Session[]>(() => [newSession("s1", defaultConfig())]);
