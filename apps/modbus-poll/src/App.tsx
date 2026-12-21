@@ -63,6 +63,7 @@ import { InfoDialog } from "./components/InfoDialog";
 import { CustomTemplateDialog } from "./components/CustomTemplateDialog";
 import { AssistantHost } from "./components/AssistantHost";
 import { buildTagList } from "./scadaExport";
+import { useDemo } from "./demo";
 
 const NO_VALUES: unknown[] = [];
 
@@ -422,6 +423,11 @@ function App() {
   ];
 
   const { toggleTrend } = useTrend(tableData);
+  // `--demo <scenario>`: the Store screenshots (see demo.ts).
+  const tableDataRef = useRef(tableData);
+  tableDataRef.current = tableData;
+  const demoRowNames = useCallback(() => tableDataRef.current.map((r) => r.name), []);
+  useDemo(handleConnect, demoRowNames);
   // Adding a trend series is Pro; removing one never is.
   const toggleTrendPro = (name: string) => {
     if (!trendSeries.has(name) && !requirePro("Live trends")) return;

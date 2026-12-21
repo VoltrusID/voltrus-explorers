@@ -12,6 +12,10 @@ keys = ["dep:reqwest", "dep:sha2", "ping"]
 # Direct-download builds (macOS DMG from the console) that sell Pro by licence key (Polar, bought in the Voltrus
 # console); the key lives in the Keychain (see `license`). Exclusive with `store` and `keys`.
 license = ["dep:reqwest", "dep:uuid", "dep:security-framework", "ping"]
+# Microsoft Store builds (Windows MSIX): a paid upfront app, so every install is Pro, as in the paid Mac App Store build.
+# No licence key, no checkout link, no updater (the Store updates the package). Exclusive with `store`, `keys` and
+# `license`.
+msstore = ["ping"]
 # Anonymous once-a-day "app opened" ping (see `ping`). On in every build that sells Pro, off in source builds.
 ping = ["dep:reqwest", "dep:uuid"]
 

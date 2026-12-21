@@ -81,6 +81,14 @@ describe("App Store build gating", () => {
     }
   });
 
+  test("Microsoft Store builds show no plans, prices or purchase words", () => {
+    expect(showsPlans("ms_store")).toBe(false);
+    for (const app of apps) {
+      const text = footerText({ channel: "ms_store", os: "windows" }, app);
+      expect(text).not.toMatch(/\$|€|price|buy|subscri|trial|Pro\b|Team\b|plan|checkout|purchase/i);
+    }
+  });
+
   test("capability copy never names a price or a purchase", () => {
     for (const app of apps) {
       for (const cap of EXPLORERS[app].capabilities) {

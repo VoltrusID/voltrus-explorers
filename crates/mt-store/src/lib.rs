@@ -7,6 +7,8 @@
 //!   is unset the app is still paid, so every store install is Pro.
 //! - Direct-sale builds (`keys` feature, the Windows installer): Pro unlocks with a Voltrus licence key,
 //!   activated online once (see [`key`]). Configured by the app's `keys.json`; store builds never contain it.
+//! - Microsoft Store builds (`msstore` feature, the Windows MSIX): the app is paid upfront in the Store, so every
+//!   install is Pro (`reason: paid`), like the paid Mac App Store build. No licence key, no checkout link, no prices.
 //! - Direct-download builds (`license` feature, the macOS DMGs of Serial Monitor and BLE Inspector): Pro unlocks
 //!   with a licence key bought in the Voltrus console and activated against the app's download worker, the key
 //!   kept in the Keychain (see [`license`]). The `license` section of `store.json` names the worker and the
@@ -24,10 +26,14 @@
 #[cfg(any(
     all(feature = "store", feature = "keys"),
     all(feature = "store", feature = "license"),
-    all(feature = "keys", feature = "license")
+    all(feature = "keys", feature = "license"),
+    all(
+        feature = "msstore",
+        any(feature = "store", feature = "keys", feature = "license")
+    )
 ))]
 compile_error!(
-    "the `store`, `keys` and `license` features are different ways to sell Pro; enable one"
+    "the `store`, `keys`, `license` and `msstore` features are different ways to sell Pro; enable one"
 );
 
 #[cfg_attr(not(feature = "store"), allow(dead_code))]
@@ -310,7 +316,12 @@ pub fn setup_keys<R: tauri::Runtime>(
     builder.manage(serde_json::from_str::<key::KeyConfig>(config_json).expect("invalid keys.json"))
 }
 
-#[cfg(not(any(feature = "store", feature = "keys", feature = "license")))]
+#[cfg(not(any(
+    feature = "store",
+    feature = "keys",
+    feature = "license",
+    feature = "msstore"
+)))]
 mod commands {
     use super::{ProReason, StoreStatus};
 
@@ -346,6 +357,55 @@ mod commands {
     #[tauri::command]
     pub async fn store_deactivate() -> Result<StoreStatus, String> {
         Err(NOT_SOLD.into())
+    }
+}
+
+/// Microsoft Store build: bought in the Store, so Pro is always on. Nothing is sold in the app.
+#[cfg(feature = "msstore")]
+mod commands {
+    use super::{ProReason, StoreStatus};
+    use tauri::AppHandle;
+
+    const INCLUDED: &str = "Pro is included with your Microsoft Store purchase.";
+
+    /// `store: true` so the About window shows the Pro row ("included with your original purchase") and the
+    /// usage ping switch; no price, no key entry, no buy link.
+    pub fn status() -> StoreStatus {
+        StoreStatus {
+            store: true,
+            pro: true,
+            reason: ProReason::Paid,
+            price: None,
+            activation: false,
+            buy_url: None,
+        }
+    }
+
+    #[tauri::command]
+    pub async fn store_status(app: AppHandle) -> Result<StoreStatus, String> {
+        let s = status();
+        crate::ping::on_status(&app, s.pro);
+        Ok(s)
+    }
+
+    #[tauri::command]
+    pub async fn store_purchase() -> Result<StoreStatus, String> {
+        Err(INCLUDED.into())
+    }
+
+    #[tauri::command]
+    pub async fn store_restore() -> Result<StoreStatus, String> {
+        Ok(status())
+    }
+
+    #[tauri::command]
+    pub async fn store_activate(_key: String) -> Result<StoreStatus, String> {
+        Err(INCLUDED.into())
+    }
+
+    #[tauri::command]
+    pub async fn store_deactivate() -> Result<StoreStatus, String> {
+        Err(INCLUDED.into())
     }
 }
 

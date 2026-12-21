@@ -124,6 +124,14 @@ iOS, and that no capability or hint copy names a price, a purchase or voltrus.id
 cross-promotion strictly; if one objects, set the App Store copy to the description only (drop "View in the Mac App
 Store") rather than arguing.
 
+## Microsoft Store builds
+
+The `msstore` feature (Modbus Poll's MSIX, "Voltrus Modbus Poll") makes `tools_info.channel` `ms_store`. The app is
+paid upfront in the Store with Pro always on, so, as in App Store builds, the panel shows **no plan badges, prices
+or purchase words**; the footer reads "Voltrus Tools is a separate app, free to download." The download link goes to
+the voltrus.id Tools page with the usual UTM tags (Store policy 10.8 lets non-game PC apps link to other software).
+The test `Microsoft Store builds show no plans, prices or purchase words` checks the footer for every app.
+
 ## Direct-download and source builds
 
 - "Voltrus Tools on voltrus.id" and the not-installed fallback open

@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The MSIX manifest of Modbus Poll for the Microsoft Store ("Voltrus Modbus Poll"), filled in by
+  scripts/build-msix-modbus-poll.ps1.
+
+  PARTNER CENTER PLACEHOLDERS: @IDENTITY_NAME@, @PUBLISHER@ and @PUBLISHER_DISPLAY_NAME@ take the values on
+  Partner Center's "Product identity" page (Package/Identity/Name, Package/Identity/Publisher and
+  Package/Properties/PublisherDisplayName), passed in as MSIX_IDENTITY_NAME_MODBUS_POLL, MSIX_PUBLISHER and
+  MSIX_PUBLISHER_DISPLAY_NAME. Until the name is reserved the script uses obvious stand-ins; a package built with
+  them sideloads for testing but can't be submitted.
+
+  The Assets\ logos are rendered from src-tauri/icons/icon-1024.png by the build script.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap3 uap5 rescap">
+
+  <Identity
+    Name="@IDENTITY_NAME@"
+    Publisher="@PUBLISHER@"
+    Version="@VERSION@"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>Voltrus Modbus Poll</DisplayName>
+    <PublisherDisplayName>@PUBLISHER_DISPLAY_NAME@</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <Description>Modbus TCP and RTU master and slave simulator.</Description>
+  </Properties>
+
+  <!-- Windows 10 2004 and later: WebView2 Evergreen ships with Windows 11 and every supported Windows 10, and an
+       MSIX can't install it the way the NSIS installer does. -->
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application Id="ModbusPoll" Executable="ModbusPoll.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="Voltrus Modbus Poll"
+        Description="Modbus TCP and RTU master and slave simulator."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile
+          ShortName="Modbus Poll"
+          Wide310x150Logo="Assets\Wide310x150Logo.png"
+          Square71x71Logo="Assets\SmallTile.png"
+          Square310x310Logo="Assets\LargeTile.png">
+          <uap:ShowNameOnTiles>
+            <uap:ShowOn Tile="square150x150Logo" />
+            <uap:ShowOn Tile="wide310x150Logo" />
+            <uap:ShowOn Tile="square310x310Logo" />
+          </uap:ShowNameOnTiles>
+        </uap:DefaultTile>
+      </uap:VisualElements>
+      <Extensions>
+        <!-- The Voltrus sign-in redirect, voltrus-modbus-poll://…: Windows starts the app with the URL as its
+             argument and the running window takes it over (tauri-plugin-single-instance). A packaged app can't
+             register the scheme in the registry itself, so it is declared here. -->
+        <uap3:Extension Category="windows.protocol">
+          <uap3:Protocol Name="voltrus-modbus-poll" Parameters="&quot;%1&quot;">
+            <uap:DisplayName>Voltrus Modbus Poll</uap:DisplayName>
+          </uap3:Protocol>
+        </uap3:Extension>
+        <!-- `modbus-poll` from any terminal, with arguments (`modbus-poll --smoke`). -->
+        <uap5:Extension Category="windows.appExecutionAlias">
+          <uap5:AppExecutionAlias>
+            <uap5:ExecutionAlias Alias="modbus-poll.exe" />
+          </uap5:AppExecutionAlias>
+        </uap5:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <!-- Full trust: serial (COM) ports for Modbus RTU and raw TCP sockets to devices on the local network. -->
+  <Capabilities>
+    <Capability Name="internetClient" />
+    <Capability Name="privateNetworkClientServer" />
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>
