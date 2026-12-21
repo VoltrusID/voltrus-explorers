@@ -1,3 +1,5 @@
+mod smoke;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -363,8 +365,9 @@ fn open_url(url: String) -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("cmd")
-            .args(["/c", "start", "", &url])
+        // Not `cmd /c start`: cmd splits the URL at `&` (query strings).
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", &url])
             .spawn()
             .map_err(|e| e.to_string())?;
     }
@@ -376,6 +379,15 @@ fn open_url(url: String) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// `--smoke [file]` or `--smoke-license [file]`: a headless self-test instead of the app (see `mt_store::smoke`).
+pub fn smoke_from_args(args: &[String]) -> Option<i32> {
+    let version = serde_json::from_str::<serde_json::Value>(include_str!("../tauri.conf.json"))
+        .ok()
+        .and_then(|c| c["version"].as_str().map(str::to_string))
+        .unwrap_or_default();
+    mt_store::smoke::run_from_args(args, "S7 Explorer", &version, include_str!("../store.json"), smoke::selftest)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
