@@ -161,7 +161,7 @@ export function affected(changed: string[], graph: Graph, all: boolean): Affecte
       reasons.push(path);
       continue;
     }
-    if (/^scripts\/(build|smoke)-windows\.ps1$/.test(path)) {
+    if (/^scripts\/(build|smoke|sign)-windows\.ps1$/.test(path)) {
       windows = true;
       continue;
     }

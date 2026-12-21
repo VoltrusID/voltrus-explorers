@@ -10,7 +10,9 @@
 #                                                          and the licences; nothing is installed
 #
 # The build has the `license` feature, like the Mac DMG: the 14-day trial, then Pro from the Voltrus account or a
-# licence key. Nothing is signed (no code-signing certificate): SmartScreen warns once ("More info", "Run anyway").
+# licence key. scripts/sign-windows.ps1 signs voltrus-tools.exe, voltrus.exe, the uninstaller (NSIS !uninstfinalize)
+# and the installer when WINDOWS_SIGN_PROVIDER is set (docs/release.md, Windows code signing); otherwise nothing is
+# signed and SmartScreen warns once ("More info", "Run anyway").
 # Needs the Rust toolchain of apps/voltrus-tools, the MSVC build tools and NSIS (makensis; installed with Chocolatey
 # when missing). Publish with scripts/publish-direct.sh voltrus-tools (apps/voltrus-tools/docs/release.md).
 param(
@@ -55,6 +57,13 @@ Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'LICENSE.txt')
 Copy-Item (Join-Path $app 'NOTICE.md') $stage
 Copy-Item (Join-Path $app 'packaging/licenses/*.txt') (Join-Path $stage 'licenses')
 
+# Code signing (a no-op with a notice when WINDOWS_SIGN_PROVIDER is unset). The exes are signed before they go into the
+# installer and the zip.
+$signScript = Join-Path $root 'scripts/sign-windows.ps1'
+$signed = (pwsh -NoProfile -File $signScript -Enabled) -eq 'true'
+pwsh -NoProfile -File $signScript (Join-Path $stage 'voltrus-tools.exe') (Join-Path $stage 'voltrus.exe')
+if ($LASTEXITCODE -ne 0) { throw 'signing the exes failed' }
+
 # Installer.
 $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)?.Source
 if (-not $makensis) {
@@ -68,10 +77,20 @@ if (-not $makensis) {
   if (-not (Test-Path $makensis)) { throw 'NSIS (makensis) is not installed' }
 }
 $setup = Join-Path $Out "$name-setup.exe"
-& $makensis /V2 "/DVERSION=$version" "/DARCH=$Arch" "/DSTAGE=$stage" "/DOUT=$setup" (Join-Path $app 'packaging/windows/installer.nsi')
+$nsisArgs = @('/V2', "/DVERSION=$version", "/DARCH=$Arch", "/DSTAGE=$stage", "/DOUT=$setup")
+if ($signed) { $nsisArgs += "/DSIGN_SCRIPT=$signScript" } # signs the uninstaller it writes
+& $makensis @nsisArgs (Join-Path $app 'packaging/windows/installer.nsi')
 if ($LASTEXITCODE -ne 0) { throw "makensis failed ($LASTEXITCODE)" }
+pwsh -NoProfile -File $signScript $setup
+if ($LASTEXITCODE -ne 0) { throw 'signing the installer failed' }
 
 # Portable zip.
+$signNote = if ($signed) { 'The programs are code-signed by PT Joyo Digitama Solusi.' } else {
+  @'
+Windows SmartScreen: this build is not code-signed, so Windows may show "Windows protected your PC"
+the first time. Choose "More info", then "Run anyway".
+'@
+}
 @"
 Voltrus Tools $version for Windows ($Arch), portable
 
@@ -81,8 +100,7 @@ in the browser needs; with this zip, sign in from an installed copy or use a lic
 
 "voltrus.exe" is the command-line tool (voltrus --help).
 
-Windows SmartScreen: this build is not code-signed, so Windows may show "Windows protected your PC"
-the first time. Choose "More info", then "Run anyway".
+$signNote
 
 Free for 14 days with everything, then Community (the Modbus, MQTT and OPC UA clients) for good.
 Voltrus Tools Pro: https://voltrus.id/voltrus-tools/ (sign in with your Voltrus account, or enter

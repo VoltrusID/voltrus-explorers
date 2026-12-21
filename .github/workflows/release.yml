@@ -15,12 +15,13 @@
 #             zip for x64 and ARM64 (scripts/build-windows.ps1 -App <app>), smoke-tested on Windows runners
 #             (scripts/smoke-windows.ps1). Modbus Poll's are published with SHA256SUMS.txt as GitHub Release
 #             modbus-poll-windows-v<version> when `github_release`; the licence-key apps' go to their download worker
-#             with scripts/publish-direct.sh <app> <version> --run <id> --windows-only. Needs no secrets, so these jobs do
-#             not use the `release` environment.
+#             with scripts/publish-direct.sh <app> <version> --run <id> --windows-only. Code-signed by
+#             scripts/sign-windows.ps1 once the repository variable WINDOWS_SIGN_PROVIDER is set (the build jobs then run
+#             in the `release` environment for the signing secrets); unsigned until then.
 #   voltrus-tools  app=voltrus-tools builds the GPUI suite in apps/voltrus-tools: the Mac App Store .pkg (`appstore`, `upload`;
 #             apps/voltrus-tools/scripts/build-mas.sh), the notarized Developer ID .dmg sold by licence key (`dmg`;
 #             apps/voltrus-tools/scripts/build-dmg.sh), the Windows installer and portable zip for x64 and ARM64 (`windows`;
-#             apps/voltrus-tools/scripts/build-windows.ps1, unsigned, licence-key build like the DMG, installed, started and
+#             apps/voltrus-tools/scripts/build-windows.ps1, signed like Modbus Poll, licence-key build like the DMG, installed, started and
 #             uninstalled on Windows runners by scripts/smoke-windows.ps1) and the Linux AppImage for x86_64 (`linux`;
 #             apps/voltrus-tools/scripts/build-appimage.sh, started under Xvfb by scripts/smoke-linux.sh). All are uploaded as
 #             run artifacts and never put on GitHub: publish them with scripts/publish-direct.sh voltrus-tools <version>
@@ -66,7 +67,7 @@ on:
         type: boolean
         default: false
       windows:
-        description: Windows installer and portable zip, x64 and ARM64 (apps with tauri.windows.conf.json and Voltrus Tools; unsigned, Pro by licence key)
+        description: Windows installer and portable zip, x64 and ARM64 (apps with tauri.windows.conf.json and Voltrus Tools; signed when WINDOWS_SIGN_PROVIDER is set, Pro by licence key)
         type: boolean
         default: false
       linux:
@@ -401,6 +402,18 @@ jobs:
     if: inputs.windows && inputs.app != 'voltrus-tools'
     runs-on: windows-latest
     timeout-minutes: 60
+    # Code signing (scripts/sign-windows.ps1) is off until the repository variable WINDOWS_SIGN_PROVIDER is set; then
+    # the job runs in the `release` environment, which holds the signing secrets (docs/release.md, Windows code signing).
+    environment: ${{ vars.WINDOWS_SIGN_PROVIDER != '' && 'release' || '' }}
+    permissions:
+      contents: read
+      id-token: write # azure/login over OIDC, for Artifact Signing
+    env:
+      WINDOWS_SIGN_PROVIDER: ${{ vars.WINDOWS_SIGN_PROVIDER }}
+      AZURE_ARTIFACT_SIGNING_ENDPOINT: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+      AZURE_ARTIFACT_SIGNING_ACCOUNT: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+      AZURE_ARTIFACT_SIGNING_PROFILE: ${{ vars.AZURE_ARTIFACT_SIGNING_PROFILE }}
+      WINDOWS_SIGN_CERT_SHA1: ${{ vars.WINDOWS_SIGN_CERT_SHA1 }}
     strategy:
       fail-fast: false
       matrix:
@@ -439,6 +452,14 @@ jobs:
 
       - name: Install frontend deps
         run: bun install --frozen-lockfile
+
+      - name: Azure login (Artifact Signing)
+        if: vars.WINDOWS_SIGN_PROVIDER == 'azure'
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Build installer and portable zip
         run: pwsh scripts/build-windows.ps1 -App ${{ inputs.app }} -Arch ${{ matrix.arch }}
@@ -523,8 +544,15 @@ jobs:
         if: inputs.github_release && inputs.app == 'modbus-poll'
         env:
           GH_TOKEN: ${{ github.token }}
+          SIGN_PROVIDER: ${{ vars.WINDOWS_SIGN_PROVIDER }}
         run: |
           version="$(python3 -c "import json; c = json.load(open('apps/modbus-poll/src-tauri/tauri.conf.json')); c.update(json.load(open('apps/modbus-poll/src-tauri/tauri.windows.conf.json'))); print(c['version'])")"
+          if [[ -n "$SIGN_PROVIDER" ]]; then
+            signing_note='The installers and the app are code-signed by PT Joyo Digitama Solusi.'
+          else
+            signing_note='**These files are not code-signed.** Windows SmartScreen shows "Windows protected your PC" the first time:
+          choose "More info", then "Run anyway".'
+          fi
           cat > notes.md <<NOTES
           Modbus Poll $version for Windows 10 and 11, 64-bit (x64) and ARM64. Direct download; there is no Microsoft Store build.
 
@@ -532,8 +560,7 @@ jobs:
           - \`Modbus-Poll-$version-windows-x64-portable.zip\` and \`...-arm64-portable.zip\`: unzip and run, nothing is installed.
           - \`SHA256SUMS.txt\`: check a download with \`certutil -hashfile <file> SHA256\`.
 
-          **These files are not code-signed.** Windows SmartScreen shows "Windows protected your PC" the first time:
-          choose "More info", then "Run anyway". The app needs the Microsoft Edge WebView2 runtime (preinstalled on Windows 11 and
+          $signing_note The app needs the Microsoft Edge WebView2 runtime (preinstalled on Windows 11 and
           current Windows 10; the installer fetches it when it is missing).
 
           Free with limits (20 polled values, one connection, one saved profile). Pro unlocks with a licence key
@@ -545,11 +572,23 @@ jobs:
           echo "Record it in the Voltrus console (run locally, with your Cloudflare login): \`bun scripts/release/console.ts publish modbus-poll-windows $version\`" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Voltrus Tools for Windows: the installer and the portable zip (apps/voltrus-tools/scripts/build-windows.ps1), x64 built
-  # natively and ARM64 cross-compiled on an x64 runner. No secrets: nothing is signed.
+  # natively and ARM64 cross-compiled on an x64 runner. Signed when WINDOWS_SIGN_PROVIDER is set, unsigned otherwise.
   voltrus-tools-windows:
     if: inputs.app == 'voltrus-tools' && inputs.windows
     runs-on: windows-latest
     timeout-minutes: 120
+    # Code signing (scripts/sign-windows.ps1) is off until the repository variable WINDOWS_SIGN_PROVIDER is set; then
+    # the job runs in the `release` environment, which holds the signing secrets (docs/release.md, Windows code signing).
+    environment: ${{ vars.WINDOWS_SIGN_PROVIDER != '' && 'release' || '' }}
+    permissions:
+      contents: read
+      id-token: write # azure/login over OIDC, for Artifact Signing
+    env:
+      WINDOWS_SIGN_PROVIDER: ${{ vars.WINDOWS_SIGN_PROVIDER }}
+      AZURE_ARTIFACT_SIGNING_ENDPOINT: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+      AZURE_ARTIFACT_SIGNING_ACCOUNT: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+      AZURE_ARTIFACT_SIGNING_PROFILE: ${{ vars.AZURE_ARTIFACT_SIGNING_PROFILE }}
+      WINDOWS_SIGN_CERT_SHA1: ${{ vars.WINDOWS_SIGN_CERT_SHA1 }}
     strategy:
       fail-fast: false
       matrix:
@@ -579,6 +618,14 @@ jobs:
             apps/voltrus-tools/target
           key: voltrus-tools-windows-${{ matrix.arch }}-${{ hashFiles('apps/voltrus-tools/Cargo.lock') }}
           restore-keys: voltrus-tools-windows-${{ matrix.arch }}-
+
+      - name: Azure login (Artifact Signing)
+        if: vars.WINDOWS_SIGN_PROVIDER == 'azure'
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Build installer and portable zip
         run: pwsh apps/voltrus-tools/scripts/build-windows.ps1 -Arch ${{ matrix.arch }}
