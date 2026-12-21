@@ -14,8 +14,8 @@ export type DemoScenario = "polling" | "trend" | "traffic" | "slave";
 export const DEMO_PORT = 1502;
 /** Store screenshots are at least 1366 x 768; this leaves room for the window frame on a 1920 x 1080 desktop. */
 export const DEMO_SIZE = { width: 1440, height: 900 };
-/** Values plotted in the trend scenario. */
-const TREND_VALUES = ["Voltage_L1N", "Current_L1", "Active_Power"];
+/** Values plotted in the trend scenario: one scale, so all three lines move visibly. */
+const TREND_VALUES = ["Voltage_L1N", "Voltage_L2N", "Voltage_L3N"];
 
 /** The template's read blocks, each value named and given its unit as the template defines it. */
 export function demoBlocks(profile: DeviceProfile): ReadBlock[] {
@@ -66,12 +66,10 @@ export function useDemo(connect: (values: Record<string, string | number>) => Pr
 
       const s = useStore.getState();
       s.setTheme("dark");
+      // The slave view refreshes its register table only when the server starts in slave mode.
+      s.setMode(scenario === "slave" ? "slave" : "master");
       await startSlave(PM5560);
-      if (scenario === "slave") {
-        s.setMode("slave");
-        return;
-      }
-      s.setMode("master");
+      if (scenario === "slave") return;
       s.setBlocks(demoBlocks(PM5560));
       const values = { host: "127.0.0.1", port: DEMO_PORT, unitId: 1, pollInterval: 500 };
       s.setTcpFormValues(values);
