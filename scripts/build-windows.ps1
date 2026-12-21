@@ -11,9 +11,10 @@
 # An app has a Windows build when it has src-tauri/tauri.windows.conf.json (the NSIS settings and, for Modbus Poll,
 # its own Windows version). Pro unlocks with a licence key: Modbus Poll uses the `keys` feature (crates/mt-store
 # `key`, its own Windows product), every other app the `license` feature, the same licence as its Mac DMG
-# (crates/mt-store `license`, activated against dl-<app>.voltrus.id). Nothing is signed yet: see the SIGNING hook
-# below and docs/release.md. Run it from the repository root; needs bun, the stable Rust toolchain and the MSVC
-# build tools.
+# (crates/mt-store `license`, activated against dl-<app>.voltrus.id). Signing goes through scripts/sign-windows.ps1
+# (Tauri's bundle.windows.signCommand: the app exe, the uninstaller and the installer) and is off until
+# WINDOWS_SIGN_PROVIDER is set (docs/release.md, Windows code signing). Run it from the repository root; needs bun,
+# the stable Rust toolchain and the MSVC build tools.
 param(
   [string]$App = 'modbus-poll',
   [ValidateSet('x64', 'arm64')][string]$Arch = 'x64'
@@ -51,9 +52,18 @@ New-Item -ItemType Directory -Path $out | Out-Null
 rustup target add $triple
 if ($LASTEXITCODE -ne 0) { throw 'rustup target add failed' }
 
+# Signed builds: a --config overlay that makes Tauri call scripts/sign-windows.ps1 for every file it signs.
+$signScript = Join-Path $root 'scripts/sign-windows.ps1'
+$signConfig = Join-Path $out 'tauri-sign.json'
+pwsh -NoProfile -File $signScript -TauriConfig $signConfig
+if ($LASTEXITCODE -ne 0) { throw 'sign-windows.ps1 -TauriConfig failed' }
+$tauriArgs = @('--features', $feature, '--target', $triple, '--bundles', 'nsis')
+$signed = Test-Path $signConfig
+if ($signed) { $tauriArgs += @('--config', $signConfig) }
+
 Push-Location $appDir
 try {
-  bun run tauri build --features $feature --target $triple --bundles nsis
+  bun run tauri build @tauriArgs
   if ($LASTEXITCODE -ne 0) { throw "tauri build failed ($LASTEXITCODE)" }
 } finally { Pop-Location }
 
@@ -64,17 +74,31 @@ if (-not (Test-Path $exe)) { throw "no $exe" }
 $setup = Get-ChildItem (Join-Path $release 'bundle/nsis') -Filter "*_${version}_*-setup.exe" | Select-Object -First 1
 if (-not $setup) { throw "no $version NSIS installer under $release\bundle\nsis" }
 
-# ---- SIGNING: Authenticode signing goes here, once the shared scripts/sign-windows.ps1 (Azure Artifact Signing) and its
-# secrets exist. Sign $exe before it is zipped and $setup before it is copied out. Until then nothing is signed.
-
 $setupName = "$fileStem-$version-windows-$Arch-setup.exe"
 $zipName = "$fileStem-$version-windows-$Arch-portable.zip"
 Copy-Item $setup.FullName (Join-Path $out $setupName)
+Remove-Item $signConfig -ErrorAction SilentlyContinue
+if ($signed -and (Get-AuthenticodeSignature (Join-Path $out $setupName)).Status -ne 'Valid') {
+  throw 'signing is on but the installer has no valid signature'
+}
 
 # Portable: the same exe the installer ships, renamed to the product name, with a short README.
 $stage = Join-Path $out "stage/$product"
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 Copy-Item $exe (Join-Path $stage "$product.exe")
+# Tauri signs the exe in target\ before bundling; sign the copy if it is not.
+if ($signed -and (Get-AuthenticodeSignature (Join-Path $stage "$product.exe")).Status -ne 'Valid') {
+  pwsh -NoProfile -File $signScript (Join-Path $stage "$product.exe")
+  if ($LASTEXITCODE -ne 0) { throw 'signing the portable exe failed' }
+}
+$signNote = if ($signed) {
+  'The app is code-signed by PT Joyo Digitama Solusi. You can check the download:'
+} else {
+  @'
+Windows SmartScreen: this build is not code-signed, so Windows may show "Windows protected your PC" the first
+time. Choose "More info", then "Run anyway". You can check the download first:
+'@
+}
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'LICENSE')
 $buy = if ($App -eq 'modbus-poll') { "https://voltrus.id/modbus-poll/windows/" } else { "https://voltrus.id/$App/" }
 @"
@@ -82,8 +106,7 @@ $product $version for Windows ($Arch), portable
 
 Run "$product.exe". Nothing is installed; delete the folder to remove it.
 
-Windows SmartScreen: this build is not code-signed, so Windows may show "Windows protected your PC" the first
-time. Choose "More info", then "Run anyway". You can check the download first:
+$signNote
   certutil -hashfile "$zipName" SHA256
 
 Needs the Microsoft Edge WebView2 runtime (preinstalled on Windows 11 and current Windows 10;

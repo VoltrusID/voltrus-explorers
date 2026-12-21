@@ -296,11 +296,9 @@ Microsoft Store edition on, also in the Store (see "Microsoft Store (Modbus Poll
   version: `version` in `apps/modbus-poll/src-tauri/tauri.windows.conf.json` overrides `tauri.conf.json` (which the Mac and iOS builds read) for
   Windows only, and `build-windows.ps1` and the release job read it from there. Bump it for a Windows release; the Mac version
   is untouched.
-- **Not signed.** There is no code-signing certificate, so SmartScreen shows "Windows protected your PC" until the
-  download has built reputation. The release notes, the portable README and the landing page say so and explain "More info,
-  Run anyway". To sign later, buy an OV/EV certificate (or use Azure Trusted Signing), store it in the repository
-  secrets and add a signing step to `scripts/build-windows.ps1` (Tauri's `bundle.windows.signCommand`); then drop the
-  warning from the three places above.
+- **Signing** is wired but off: see [Windows code signing](#windows-code-signing). Until it is on, SmartScreen shows
+  "Windows protected your PC" and the release notes and the portable README explain "More info, Run anyway" (both
+  switch to "code-signed" text by themselves once signing is on; the landing page has to be edited by hand).
 - **Pro by licence key** (`keys` Cargo feature, `crates/mt-store/src/key.rs`, `apps/modbus-poll/src-tauri/keys.json`).
   The free tier is the same as the Mac free tier (the limits live in `apps/modbus-poll/src/limits.ts`). A key is the
   console licence `VLT-XXXXX-XXXXX-XXXXX` issued by the console product "Modbus Poll for Windows Pro" (app slug
@@ -318,7 +316,7 @@ Microsoft Store edition on, also in the Store (see "Microsoft Store (Modbus Poll
 - Store builds (`--features store`) never contain the keys code, the keys config or the buy link.
 - `Modbus Poll.exe --smoke [file]` runs a headless self-test (TCP master and slave on loopback, serial listing);
   `--smoke-license [file]` asks the live licence server about a made-up key. Both exit 0 on success.
-- Not done on Windows: signing, auto-update (the updater needs a signing key and a feed), the virtual RTU port (a pty,
+- Not done on Windows: a signing certificate (see below), auto-update (the updater needs a signing key and a feed), the virtual RTU port (a pty,
   macOS only) and keeping a Connect sign-in across restarts (tokens live in memory outside macOS and iOS).
 
 ## Microsoft Store (Modbus Poll)
@@ -366,7 +364,28 @@ instead of the Keychain. No separate Windows product or price.
   then `scripts/publish-direct.sh <app> <version> --run <id>`, which uploads the DMG and
   `<Product>-<version>-windows-{x64,arm64}-{setup.exe,portable.zip}` and serves them at
   `dl-<app>.voltrus.id/latest?platform=windows|windows-portable|windows-arm64|windows-arm64-portable`.
-- Not signed yet (see the `SIGNING` hook in `scripts/build-windows.ps1`); no auto-update on Windows.
+- Signed like Modbus Poll once signing is on (see [Windows code signing](#windows-code-signing)); no auto-update on Windows.
+
+## Windows code signing
+
+`scripts/sign-windows.ps1` signs every Windows download: the Tauri apps (`scripts/build-windows.ps1 -App <app>`: Modbus Poll, MQTT Explorer, …) through Tauri's `bundle.windows.signCommand` (the
+app exe, the NSIS uninstaller and the installer; `-TauriConfig` writes the `--config` overlay), Voltrus Tools from
+`apps/voltrus-tools/scripts/build-windows.ps1` (`voltrus-tools.exe`, `voltrus.exe`, the uninstaller via NSIS
+`!uninstfinalize`, the installer). The portable zips hold the same signed exes. ARM64 files are signed on the x64 runner.
+New Windows build scripts call it the same way: `pwsh scripts/sign-windows.ps1 <files>` (a no-op with a notice when
+signing is off), or `-TauriConfig <file>` and pass `--config <file>` to `tauri build` when the file exists.
+
+The switch is the repository variable `WINDOWS_SIGN_PROVIDER` (Settings -> Secrets and variables -> Actions ->
+Variables). Unset: nothing is signed, builds carry on with a notice. Set: the Windows build jobs of `release.yml` run in
+the `release` environment and a signing failure fails the build.
+
+| `WINDOWS_SIGN_PROVIDER` | Needs |
+| --- | --- |
+| `azure` (Microsoft Artifact Signing) | variables `AZURE_ARTIFACT_SIGNING_ENDPOINT` (the account's region endpoint, e.g. `https://eus.codesigning.azure.net`), `AZURE_ARTIFACT_SIGNING_ACCOUNT`, `AZURE_ARTIFACT_SIGNING_PROFILE`; `release` secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` of an app registration with a federated credential for `repo:VoltrusID/voltrus-explorers:environment:release` and the "Artifact Signing Certificate Profile Signer" role on the certificate profile (`azure/login` over OIDC, no client secret) |
+| `certstore` (a CA's cloud HSM, e.g. Certum SimplySign) | variable `WINDOWS_SIGN_CERT_SHA1` (thumbprint), optional `WINDOWS_SIGN_TIMESTAMP_URL` (default `http://time.certum.pl`); a step before the build that logs the runner in to the vendor's signing client so the certificate is in `Cert:\CurrentUser\My`. That login step is added when the vendor is chosen |
+
+Microsoft Artifact Signing Public Trust is only open to organizations in the US, Canada, the EU, the UK, Australia, New
+Zealand, Japan, South Korea, Singapore, Switzerland, Norway and Israel (2026-12), not Indonesia.
 
 ## Secrets (environment `release`)
 

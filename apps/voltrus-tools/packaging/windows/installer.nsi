@@ -21,6 +21,12 @@ ManifestDPIAware true
 
 Name "${PRODUCT}"
 OutFile "${OUT}"
+
+; Signed builds (scripts/sign-windows.ps1 on): sign the uninstaller NSIS writes into the installer. The installer
+; itself is signed by build-windows.ps1 after makensis.
+!ifdef SIGN_SCRIPT
+  !uninstfinalize 'pwsh -NoProfile -NonInteractive -File "${SIGN_SCRIPT}" "%1"' = 0
+!endif
 InstallDir "$LOCALAPPDATA\Programs\${PRODUCT}"
 InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 BrandingText "${PRODUCT} ${VERSION}"
