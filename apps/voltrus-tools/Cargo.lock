@@ -5253,6 +5253,7 @@ name = "mt-can"
 version = "2.0.0"
 dependencies = [
  "libc",
+ "libloading",
  "nusb",
  "serde",
  "thiserror 2.0.21",

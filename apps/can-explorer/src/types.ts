@@ -50,13 +50,23 @@ export interface PortInfo {
   likelyCan: boolean;
 }
 
-export type InterfaceKind = "slcan" | "gsusb" | "socketcan" | "virtual";
+export type InterfaceKind = "slcan" | "gsusb" | "pcan" | "socketcan" | "virtual";
 
 export type InterfaceConfig =
   | { kind: "slcan"; port: string; bitrate: number; dataBitrate: number | null; serialBaud: number; listenOnly: boolean }
   | { kind: "gsusb"; device: string | null; channel: number; bitrate: number; dataBitrate: number | null; listenOnly: boolean }
+  | { kind: "pcan"; channel: number; bitrate: number; listenOnly: boolean }
   | { kind: "socketcan"; ifname: string }
   | { kind: "virtual" };
+
+/** A PEAK PCAN channel (Windows, through PCANBasic.dll). */
+export interface PcanChannel {
+  /** PCAN-Basic channel handle, e.g. 0x51 for PCAN-USB 1. */
+  handle: number;
+  name: string;
+  /** Another program (PCAN-View) has it open. */
+  occupied: boolean;
+}
 
 export interface GsUsbDevice {
   id: string;

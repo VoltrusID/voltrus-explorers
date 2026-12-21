@@ -415,19 +415,25 @@ export const DATA_BITRATES = [1000000, 2000000, 4000000, 5000000, 8000000];
  * fixed table (`S0`-`S9`) and `S7` differs: 750k on CANable, 800k on Lawicel and USBtin. gs_usb
  * computes the timing from the adapter's clock, so it takes them all.
  */
-export const IFACE_BITRATES: Record<"slcan" | "gsusb", { rate: number; note?: string }[]> = {
+export type RatedKind = "slcan" | "gsusb" | "pcan";
+
+export const IFACE_BITRATES: Record<RatedKind, { rate: number; note?: string }[]> = {
   slcan: [
     { rate: 10000 }, { rate: 20000 }, { rate: 50000 }, { rate: 83333, note: "CANable 2 only" }, { rate: 100000 }, { rate: 125000 },
     { rate: 250000 }, { rate: 500000 }, { rate: 750000, note: "CANable only" }, { rate: 800000, note: "Lawicel, USBtin; not CANable" },
     { rate: 1000000 },
   ],
   gsusb: BITRATES.map((rate) => ({ rate })),
+  // PCAN-Basic's predefined classic rates (no 750 kbit/s preset).
+  pcan: BITRATES.filter((rate) => rate !== 750000).map((rate) => ({ rate })),
 };
 
 /** CAN FD data rates per adapter kind: CANable 2 slcan firmware only has 2 and 5 Mbit/s. */
-export const IFACE_DATA_BITRATES: Record<"slcan" | "gsusb", number[]> = {
+export const IFACE_DATA_BITRATES: Record<RatedKind, number[]> = {
   slcan: [2000000, 5000000],
   gsusb: DATA_BITRATES,
+  // Classic CAN only on PCAN in this version.
+  pcan: [],
 };
 
 /** Status bar badge for the controller's error state; null while it is error active with no counters to show. */
@@ -446,13 +452,13 @@ export function busStateBadge(s: BusStatus | null | undefined): { text: string; 
 const rateLabel = (b: number) => (b === 83333 ? "83.3 kbit/s" : rateText(b));
 
 /** Bit rate choices for the connect form; a saved rate this kind lacks stays listed, marked. */
-export function rateOptions(kind: "slcan" | "gsusb", current: number): { value: string; label: string }[] {
+export function rateOptions(kind: RatedKind, current: number): { value: string; label: string }[] {
   const opts = IFACE_BITRATES[kind].map(({ rate, note }) => ({ value: String(rate), label: note ? `${rateLabel(rate)} (${note})` : rateLabel(rate) }));
   if (!IFACE_BITRATES[kind].some((b) => b.rate === current)) opts.push({ value: String(current), label: `${rateLabel(current)} (not available)` });
   return opts;
 }
 
-export function dataRateOptions(kind: "slcan" | "gsusb", current: number): { value: string; label: string }[] {
+export function dataRateOptions(kind: RatedKind, current: number): { value: string; label: string }[] {
   const opts = [{ value: "0", label: "Classic CAN (no FD)" }, ...IFACE_DATA_BITRATES[kind].map((b) => ({ value: String(b), label: rateText(b) }))];
   if (current > 0 && !IFACE_DATA_BITRATES[kind].includes(current)) opts.push({ value: String(current), label: `${rateText(current)} (not available)` });
   return opts;
@@ -471,10 +477,12 @@ export interface IfaceForm {
   gsDevice: string;
   /** gs_usb channel, 0-based. */
   channel: number;
+  /** PCAN-Basic channel handle (0x51 = PCAN-USB 1). */
+  pcanChannel: number;
 }
 
 export const IFACE_DEFAULTS: IfaceForm = {
-  kind: "slcan", port: "", bitrate: 500000, dataBitrate: 0, serialBaud: 115200, listenOnly: false, ifname: "can0", gsDevice: "", channel: 0,
+  kind: "slcan", port: "", bitrate: 500000, dataBitrate: 0, serialBaud: 115200, listenOnly: false, ifname: "can0", gsDevice: "", channel: 0, pcanChannel: 0x51,
 };
 
 export interface Profile extends IfaceForm {
@@ -484,6 +492,7 @@ export interface Profile extends IfaceForm {
 export function configOf(f: IfaceForm): InterfaceConfig {
   if (f.kind === "virtual") return { kind: "virtual" };
   if (f.kind === "socketcan") return { kind: "socketcan", ifname: f.ifname.trim() };
+  if (f.kind === "pcan") return { kind: "pcan", channel: f.pcanChannel, bitrate: f.bitrate, listenOnly: f.listenOnly };
   if (f.kind === "gsusb") {
     return { kind: "gsusb", device: f.gsDevice || null, channel: f.channel, bitrate: f.bitrate, dataBitrate: f.dataBitrate > 0 ? f.dataBitrate : null, listenOnly: f.listenOnly };
   }
@@ -492,6 +501,7 @@ export function configOf(f: IfaceForm): InterfaceConfig {
 
 export function ifaceProblem(f: IfaceForm): string | null {
   if (f.kind === "slcan" && !f.port) return "Pick the adapter's serial port.";
+  if (f.kind === "pcan" && !IFACE_BITRATES.pcan.some((b) => b.rate === f.bitrate)) return "PCAN has no preset for this bit rate; pick one of the listed ones.";
   if (f.kind === "slcan" || f.kind === "gsusb") {
     if (!IFACE_BITRATES[f.kind].some((b) => b.rate === f.bitrate)) return `Pick a bit rate this adapter type offers.`;
     if (f.dataBitrate > 0 && !IFACE_DATA_BITRATES[f.kind].includes(f.dataBitrate)) {
@@ -507,7 +517,7 @@ export function normalizeProfile(raw: unknown): Profile | null {
   const r = raw as Record<string, unknown>;
   if (typeof r.name !== "string" || !r.name) return null;
   const d = IFACE_DEFAULTS;
-  const kind: InterfaceKind = r.kind === "socketcan" || r.kind === "virtual" || r.kind === "gsusb" ? r.kind : "slcan";
+  const kind: InterfaceKind = r.kind === "socketcan" || r.kind === "virtual" || r.kind === "gsusb" || r.kind === "pcan" ? r.kind : "slcan";
   const pick = (v: unknown, allowed: number[], def: number) => (typeof v === "number" && allowed.includes(v) ? v : def);
   return {
     name: r.name,
@@ -520,6 +530,7 @@ export function normalizeProfile(raw: unknown): Profile | null {
     ifname: typeof r.ifname === "string" ? r.ifname : d.ifname,
     gsDevice: typeof r.gsDevice === "string" ? r.gsDevice : d.gsDevice,
     channel: typeof r.channel === "number" && r.channel >= 0 && r.channel < 8 ? Math.floor(r.channel) : d.channel,
+    pcanChannel: typeof r.pcanChannel === "number" && Number.isInteger(r.pcanChannel) && r.pcanChannel > 0 && r.pcanChannel < 0x10000 ? r.pcanChannel : d.pcanChannel,
   };
 }
 
@@ -545,7 +556,7 @@ export function needsPro(profiles: Profile[], name: string, pro: boolean): boole
 export const sameIface = (a: IfaceForm, b: IfaceForm) =>
   a.kind === b.kind && a.port === b.port && a.bitrate === b.bitrate && a.dataBitrate === b.dataBitrate &&
   a.serialBaud === b.serialBaud && a.listenOnly === b.listenOnly && a.ifname === b.ifname &&
-  a.gsDevice === b.gsDevice && a.channel === b.channel;
+  a.gsDevice === b.gsDevice && a.channel === b.channel && a.pcanChannel === b.pcanChannel;
 
 // ── Transmit list ──
 

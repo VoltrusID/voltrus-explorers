@@ -50,7 +50,7 @@ import {
   pushCapped, rateOptions, rateText, sameIface, saveProfiles, saveTxList, toCandump, traceCsv, type IfaceForm, type MonitorRow, type Profile, type TxItem,
   ID_FILTER_HELP, ID_FILTER_PLACEHOLDER, monitorEvicted,
 } from "./can";
-import type { ConnInfo, DbcView, FrameView, GsUsbDevice, Layer, PortInfo, RecordEvent, Stats, TraceIdView, TraceInfo } from "./types";
+import type { ConnInfo, DbcView, FrameView, GsUsbDevice, Layer, PcanChannel, PortInfo, RecordEvent, Stats, TraceIdView, TraceInfo } from "./types";
 import { hint } from "./ui";
 
 type Tab = "monitor" | "trace" | "transmit" | "signals" | "replay";
@@ -85,8 +85,19 @@ const LAYERS: { value: Layer; label: string }[] = [
 ];
 
 const toForm = (p: Profile): IfaceForm => ({
-  kind: p.kind, port: p.port, bitrate: p.bitrate, dataBitrate: p.dataBitrate, serialBaud: p.serialBaud, listenOnly: p.listenOnly, ifname: p.ifname, gsDevice: p.gsDevice, channel: p.channel,
+  kind: p.kind, port: p.port, bitrate: p.bitrate, dataBitrate: p.dataBitrate, serialBaud: p.serialBaud, listenOnly: p.listenOnly, ifname: p.ifname, gsDevice: p.gsDevice, channel: p.channel, pcanChannel: p.pcanChannel,
 });
+
+/** Windows offers PCAN (PEAK's driver) and no SocketCAN. */
+const IS_WINDOWS = typeof navigator !== "undefined" && /Windows/.test(navigator.userAgent);
+
+/** "PCAN-USB 1" for 0x51; the names the app lists. */
+function pcanName(handle: number): string {
+  if (handle >= 0x51 && handle <= 0x58) return `PCAN-USB ${handle - 0x50}`;
+  if (handle >= 0x509 && handle <= 0x510) return `PCAN-USB ${handle - 0x500}`;
+  if (handle >= 0x41 && handle <= 0x48) return `PCAN-PCI ${handle - 0x40}`;
+  return `PCAN channel 0x${handle.toString(16).toUpperCase()}`;
+}
 
 function App() {
   const { requirePro, pro, status: proStatus } = useProStatus();
@@ -102,6 +113,9 @@ function App() {
   const [ports, setPorts] = useState<PortInfo[]>([]);
   const [socketcan, setSocketcan] = useState<string[]>([]);
   const [gsDevices, setGsDevices] = useState<GsUsbDevice[]>([]);
+  const [pcanChannels, setPcanChannels] = useState<PcanChannel[]>([]);
+  /** Why PCAN channels cannot be listed (PEAK's driver is not installed); null when they can. */
+  const [pcanProblem, setPcanProblem] = useState<string | null>(null);
   const [conn, setConn] = useState<ConnInfo | null>(null);
   const [connVirtual, setConnVirtual] = useState(false);
   /** SocketCAN interface the app is connected to, if any. */
@@ -237,6 +251,15 @@ function App() {
     }
     try { setSocketcan(await invoke<string[]>("can_list_socketcan")); } catch { /* not Linux */ }
     try { setGsDevices(await invoke<GsUsbDevice[]>("can_list_gsusb")); } catch (e) { addLog("error", `Listing USB adapters failed: ${String(e)}`); }
+    if (IS_WINDOWS) {
+      try {
+        setPcanChannels(await invoke<PcanChannel[]>("can_list_pcan"));
+        setPcanProblem(null);
+      } catch (e) {
+        setPcanChannels([]);
+        setPcanProblem(String(e));
+      }
+    }
   }, [addLog]);
   useEffect(() => { void refreshPorts(); }, [refreshPorts]);
 
@@ -536,7 +559,9 @@ function App() {
           block
           value={form.kind}
           onChange={(k) => set({ kind: k })}
-          options={[{ value: "slcan", label: "SLCAN" }, { value: "gsusb", label: "gs_usb" }, { value: "socketcan", label: "SocketCAN" }, { value: "virtual", label: "Virtual" }]}
+          options={IS_WINDOWS
+            ? [{ value: "slcan", label: "SLCAN" }, { value: "gsusb", label: "gs_usb" }, { value: "pcan", label: "PCAN (beta)" }, { value: "virtual", label: "Virtual" }]
+            : [{ value: "slcan", label: "SLCAN" }, { value: "gsusb", label: "gs_usb" }, { value: "socketcan", label: "SocketCAN" }, { value: "virtual", label: "Virtual" }]}
         />
         {form.kind === "slcan" && (
           <>
@@ -595,7 +620,35 @@ function App() {
             </label>
             <span style={hint}>
               candleLight firmware over USB, no driver needed: CANable and CANable 2 with candleLight, candleLight, CANtact, Geschwister Schneider USB/CAN and compatibles.
-              On Linux the kernel's gs_usb driver is detached while the app uses the adapter.
+              {IS_WINDOWS
+                ? " On Windows the adapter needs the WinUSB driver: current candleLight firmware gets it by itself; otherwise install it once with Zadig."
+                : " On Linux the kernel's gs_usb driver is detached while the app uses the adapter."}
+            </span>
+          </>
+        )}
+        {form.kind === "pcan" && (
+          <>
+            <Field label="Channel">
+              <div style={{ display: "flex", gap: 6 }}>
+                <SheetSelect aria-label="PCAN channel" sheetTitle="PCAN channel" value={String(form.pcanChannel)} disabled={connected}
+                  options={[
+                    ...pcanChannels.map((c) => ({ value: String(c.handle), label: c.occupied ? `${c.name} (in use by another program)` : c.name })),
+                    ...(pcanChannels.some((c) => c.handle === form.pcanChannel) ? [] : [{ value: String(form.pcanChannel), label: `${pcanName(form.pcanChannel)}${pcanChannels.length > 0 ? " (not present)" : ""}` }]),
+                  ]}
+                  onChange={(v) => set({ pcanChannel: Number(v) })} />
+                <Button size="sm" variant="ghost" aria-label="Refresh adapters" icon={<RefreshCw size={14} strokeWidth={1.75} />} onClick={() => void refreshPorts()} disabled={connected} />
+              </div>
+            </Field>
+            <Field label="Bit rate">
+              <SheetSelect aria-label="Bit rate" sheetTitle="Bit rate" value={String(form.bitrate)} disabled={connected}
+                options={rateOptions("pcan", form.bitrate)} onChange={(v) => set({ bitrate: Number(v) })} />
+            </Field>
+            <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: "var(--fs-sm)" }}>
+              <input type="checkbox" checked={form.listenOnly} disabled={connected} onChange={(e) => set({ listenOnly: e.target.checked })} /> Listen only (no ACK, no sending)
+            </label>
+            <span style={hint}>
+              Beta: PEAK PCAN-USB, PCAN-USB Pro and PCAN-PCI through PEAK's own driver, not yet tested on every PEAK adapter; tell us how it works for you. Classic CAN; CAN FD on PCAN is not supported yet.
+              {pcanProblem ? ` ${pcanProblem}` : pcanChannels.length === 0 ? " No PCAN adapter found: plug it in and refresh." : ""}
             </span>
           </>
         )}

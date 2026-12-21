@@ -39,7 +39,7 @@ describe("affected", () => {
 
   it("builds only the app a change is in", () => {
     const a = run("apps/can-explorer/src/App.tsx");
-    expect(a).toMatchObject({ all: false, crates: [], apps: ["can-explorer"], voltrusTools: false, windows: false });
+    expect(a).toMatchObject({ all: false, crates: [], apps: ["can-explorer"], voltrusTools: false, windows: true, windowsApps: ["can-explorer"] });
     // A frontend-only change: no cargo check on the Mac.
     expect(outputs(a, graph)).toMatchObject({ frontends: "can-explorer", frontend_tests: "apps/can-explorer", macos: "false" });
   });
@@ -61,7 +61,7 @@ describe("affected", () => {
   });
 
   it("builds the Windows installers of the touched Windows apps", () => {
-    expect(run("apps/can-explorer/src/App.tsx").windowsApps).toEqual([]);
+    expect(run("apps/logic-analyzer/src/App.tsx").windowsApps).toEqual([]);
     expect(outputs(run("apps/modbus-poll/src/App.tsx"), graph).windows_apps).toBe('["modbus-poll"]');
     // The build and smoke scripts are every Windows app's.
     expect(run("scripts/smoke-windows.ps1")).toMatchObject({ windows: true, windowsApps: WINDOWS_APPS });

@@ -330,6 +330,13 @@ describe("profiles and tiers", () => {
     });
     expect(configOf({ ...IFACE_DEFAULTS, kind: "gsusb" })).toMatchObject({ device: null, channel: 0 });
     expect(ifaceProblem({ ...IFACE_DEFAULTS, kind: "gsusb" })).toBeNull();
+    expect(configOf({ ...IFACE_DEFAULTS, kind: "pcan", pcanChannel: 0x52, bitrate: 250000, listenOnly: true })).toEqual({
+      kind: "pcan", channel: 0x52, bitrate: 250000, listenOnly: true,
+    });
+    expect(ifaceProblem({ ...IFACE_DEFAULTS, kind: "pcan" })).toBeNull();
+    // PCAN-Basic has no 750 kbit/s preset.
+    expect(ifaceProblem({ ...IFACE_DEFAULTS, kind: "pcan", bitrate: 750000 })).toMatch(/PCAN/);
+    expect(normalizeProfile({ name: "p", kind: "pcan", pcanChannel: 0x509 })).toMatchObject({ kind: "pcan", pcanChannel: 0x509 });
     expect(normalizeProfile({ name: "g", kind: "gsusb", gsDevice: "AB", channel: 9 })).toMatchObject({ kind: "gsusb", gsDevice: "AB", channel: 0 });
     expect(ifaceProblem(IFACE_DEFAULTS)).toMatch(/serial port/);
     expect(ifaceProblem({ ...IFACE_DEFAULTS, kind: "socketcan", ifname: "can0" })).toBeNull();
