@@ -1,4 +1,5 @@
 //! PEAK-System PCAN adapters (PCAN-USB, PCAN-USB Pro, PCAN-PCI ...) on Windows, through PEAK's PCAN-Basic API.
+//! Beta: written against PCANBasic.h and unit-tested, not yet run against a real PEAK adapter.
 //!
 //! `PCANBasic.dll` is not shipped with the app: PEAK's driver setup (or the free PCAN-Basic package) installs it in
 //! `System32`, and the app loads it at runtime when a PCAN connection is opened or the channels are listed. Without it

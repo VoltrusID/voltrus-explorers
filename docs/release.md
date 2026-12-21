@@ -323,7 +323,7 @@ Modbus Poll's Windows build is its own product with its own version. It is sold 
 ## Windows (the licence-key explorer apps)
 
 An app has a Windows build when it has `apps/<app>/src-tauri/tauri.windows.conf.json` (the NSIS settings; list it in
-`WINDOWS_APPS` in `scripts/ci/affected.ts` too, a test checks they agree). Today: MQTT Explorer, OPC UA Explorer, S7 Explorer, Serial Monitor, CAN Explorer (SLCAN, gs_usb over WinUSB, PEAK PCAN through the PCANBasic.dll of PEAK's driver, loaded at runtime and never shipped: PEAK's EULA only allows passing it on free of charge, and Pro is paid). These are sold direct
+`WINDOWS_APPS` in `scripts/ci/affected.ts` too, a test checks they agree). Today: MQTT Explorer, OPC UA Explorer, S7 Explorer, Serial Monitor, CAN Explorer (SLCAN, gs_usb over WinUSB, PEAK PCAN (beta: not yet tested on a real adapter) through the PCANBasic.dll of PEAK's driver, loaded at runtime and never shipped: PEAK's EULA only allows passing it on free of charge, and Pro is paid). These are sold direct
 like their Mac DMG, with the **same licence**: the build uses the `license` feature (`crates/mt-store/src/license.rs`, the
 `license` section of `store.json`), so a key bought in the console unlocks Pro on the Mac and on Windows, one device at a
 time ("Move licence here"). On Windows the key and the device id are files under `%APPDATA%\<identifier>\licence\`

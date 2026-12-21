@@ -560,7 +560,7 @@ function App() {
           value={form.kind}
           onChange={(k) => set({ kind: k })}
           options={IS_WINDOWS
-            ? [{ value: "slcan", label: "SLCAN" }, { value: "gsusb", label: "gs_usb" }, { value: "pcan", label: "PCAN" }, { value: "virtual", label: "Virtual" }]
+            ? [{ value: "slcan", label: "SLCAN" }, { value: "gsusb", label: "gs_usb" }, { value: "pcan", label: "PCAN (beta)" }, { value: "virtual", label: "Virtual" }]
             : [{ value: "slcan", label: "SLCAN" }, { value: "gsusb", label: "gs_usb" }, { value: "socketcan", label: "SocketCAN" }, { value: "virtual", label: "Virtual" }]}
         />
         {form.kind === "slcan" && (
@@ -647,7 +647,7 @@ function App() {
               <input type="checkbox" checked={form.listenOnly} disabled={connected} onChange={(e) => set({ listenOnly: e.target.checked })} /> Listen only (no ACK, no sending)
             </label>
             <span style={hint}>
-              PEAK PCAN-USB, PCAN-USB Pro and PCAN-PCI through PEAK's own driver. Classic CAN; CAN FD on PCAN is not supported yet.
+              Beta: PEAK PCAN-USB, PCAN-USB Pro and PCAN-PCI through PEAK's own driver, not yet tested on every PEAK adapter; tell us how it works for you. Classic CAN; CAN FD on PCAN is not supported yet.
               {pcanProblem ? ` ${pcanProblem}` : pcanChannels.length === 0 ? " No PCAN adapter found: plug it in and refresh." : ""}
             </span>
           </>
