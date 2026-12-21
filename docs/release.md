@@ -284,7 +284,8 @@ the App Store receipt on the device); everyone else gets the free tier plus the 
 
 ## Windows (Modbus Poll)
 
-Modbus Poll's Windows build is its own product with its own version. It is sold direct, not through the Microsoft Store.
+Modbus Poll's Windows build is its own product with its own version. It is sold direct (below) and, from the
+Microsoft Store edition on, also in the Store (see "Microsoft Store (Modbus Poll)").
 
 - `ci.yml` runs the crate and frontend tests on `windows-latest` (`test-windows`), builds the installer and portable zip
   for x64 and ARM64 (`windows`, ARM64 is cross-compiled on the x64 runner) and installs, starts and uninstalls them on a
@@ -319,6 +320,33 @@ Modbus Poll's Windows build is its own product with its own version. It is sold 
   `--smoke-license [file]` asks the live licence server about a made-up key. Both exit 0 on success.
 - Not done on Windows: signing, auto-update (the updater needs a signing key and a feed), the virtual RTU port (a pty,
   macOS only) and keeping a Connect sign-in across restarts (tokens live in memory outside macOS and iOS).
+
+## Microsoft Store (Modbus Poll)
+
+"Voltrus Modbus Poll" in the Microsoft Store is **paid upfront** (the US$19.99 tier, as on the Mac App Store) with
+every Pro feature on. The listing, pricing and the owner's submission steps are in the Voltrus workspace's
+`exports/windows-push-2026-12/ms-store-modbus-poll.md`.
+
+- `msstore` Cargo feature (`crates/mt-store` `msstore`): `store_status` is always Pro (`reason: paid`), no licence
+  key, no checkout link, no price, no updater (the Store updates the package). The usage ping adds `build=ms-store`;
+  "Only in Voltrus Tools" shows no plans or prices (`ms_store` channel). It excludes `store`, `keys` and `license`.
+- Build: `gh workflow run release.yml --ref main -R VoltrusID/voltrus-explorers -f app=modbus-poll -f appstore=false -f dmg=false -f msstore=true`.
+  `scripts/build-msix-modbus-poll.ps1 -TestSign` builds x64 and ARM64 exes, renders the logos from
+  `src-tauri/icons/icon-1024.png`, fills `apps/modbus-poll/packaging/windows/AppxManifest.xml` and bundles both into
+  `Modbus-Poll-<windows version>.msixbundle` (unsigned; the Store signs it). Artifacts:
+  `modbus-poll-msstore-<run>` (the bundle to upload, both `.msix`, `store/StoreLogo-300x300.png`),
+  `modbus-poll-msstore-sideload-<run>` (test-signed bundle + `.cer`) and `modbus-poll-msstore-screenshots-<run>`.
+- Identity: repository variables `MSIX_IDENTITY_NAME_MODBUS_POLL` (per app) and `MSIX_PUBLISHER`,
+  `MSIX_PUBLISHER_DISPLAY_NAME` (shared with Voltrus Tools), from Partner Center → the app → Product identity. Unset,
+  the bundle uses stand-ins: it sideloads but Partner Center refuses it.
+- Smoke (`scripts/smoke-msix-modbus-poll.ps1`, x64 and ARM64 runners): installs the test-signed bundle, runs
+  `modbus-poll --smoke` through the package's app execution alias, starts the app from its Start menu entry, waits
+  for WebView2, uninstalls. On x64 it also starts `modbus-poll --demo <polling|trend|traffic|slave>` (a simulated
+  PM5560 meter on 127.0.0.1:1502, the master polling it, `apps/modbus-poll/src/demo.ts`) and captures each window
+  at 1440 × 900 for the Store listing. `--demo` works only in builds that sell nothing in the app (Microsoft Store
+  and source builds).
+- MinVersion is Windows 10 2004 (10.0.19041): an MSIX can't install WebView2, which ships with Windows 11 and every
+  supported Windows 10.
 
 ## Windows (the licence-key explorer apps)
 

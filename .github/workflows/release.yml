@@ -25,12 +25,17 @@
 #             apps/voltrus-tools/scripts/build-appimage.sh, started under Xvfb by scripts/smoke-linux.sh). All are uploaded as
 #             run artifacts and never put on GitHub: publish them with scripts/publish-direct.sh voltrus-tools <version>
 #             --run <id>. `ios` and `github_release` don't apply to it.
-#   msstore   Voltrus Tools only: the Microsoft Store upload, an unsigned .msixbundle of x64 and ARM64 MSIX packages
+#   msstore   Voltrus Tools and Modbus Poll: the Microsoft Store upload, an unsigned .msixbundle of x64 and ARM64 MSIX packages
 #             (apps/voltrus-tools/scripts/build-msix-store.ps1; `msstore` feature: the licence-key build without the update
 #             check). The package identity comes from the repository variables MSIX_IDENTITY_NAME, MSIX_PUBLISHER and
 #             MSIX_PUBLISHER_DISPLAY_NAME (Partner Center -> the app -> Product identity); without them the bundle uses
 #             stand-ins and can only be sideloaded. A test-signed copy is installed, started and uninstalled on x64 and ARM64
 #             runners. Upload the artifact to Partner Center by hand; nothing is submitted from here.
+#             Modbus Poll (app=modbus-poll, `msstore`): the same for "Voltrus Modbus Poll", paid upfront in the Store with
+#             Pro always on (scripts/build-msix-modbus-poll.ps1; `msstore` feature: no licence key, no checkout link, no
+#             updater). Identity from MSIX_IDENTITY_NAME_MODBUS_POLL plus the shared MSIX_PUBLISHER and
+#             MSIX_PUBLISHER_DISPLAY_NAME. The smoke job installs the test-signed bundle on x64 and ARM64, runs --smoke,
+#             starts it from its Start menu entry, uninstalls it, and on x64 takes the Store screenshots (--demo).
 name: Release
 
 on:
@@ -69,7 +74,7 @@ on:
         type: boolean
         default: false
       msstore:
-        description: Microsoft Store .msixbundle, x64 and ARM64, unsigned for Partner Center (Voltrus Tools only)
+        description: Microsoft Store .msixbundle, x64 and ARM64, unsigned for Partner Center (Voltrus Tools and Modbus Poll)
         type: boolean
         default: false
 
@@ -738,6 +743,119 @@ jobs:
           Write-Host 'msstore: installs, starts from its link, runs the alias, uninstalls'
         env:
           MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+
+  # Modbus Poll for the Microsoft Store ("Voltrus Modbus Poll"): one unsigned .msixbundle (x64 + ARM64) for Partner
+  # Center, which signs what it publishes. No secrets; the identity values are public (they are in every Store package's
+  # manifest), so this job needs no `release` environment.
+  modbus-poll-msstore:
+    if: inputs.app == 'modbus-poll' && inputs.msstore
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      MSIX_IDENTITY_NAME_MODBUS_POLL: ${{ vars.MSIX_IDENTITY_NAME_MODBUS_POLL }}
+      MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+      MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+    steps:
+      - name: Package identity
+        shell: bash
+        run: |
+          if [ -z "$MSIX_IDENTITY_NAME_MODBUS_POLL" ] || [ -z "$MSIX_PUBLISHER" ] || [ -z "$MSIX_PUBLISHER_DISPLAY_NAME" ]; then
+            echo "::warning::MSIX_IDENTITY_NAME_MODBUS_POLL, MSIX_PUBLISHER or MSIX_PUBLISHER_DISPLAY_NAME is not set (repository variables): the bundle uses stand-ins, sideloads, and Partner Center will refuse it."
+          else
+            echo "Identity $MSIX_IDENTITY_NAME_MODBUS_POLL, publisher $MSIX_PUBLISHER ($MSIX_PUBLISHER_DISPLAY_NAME)" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-modbus-poll-msstore-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-modbus-poll-msstore-
+
+      - name: Install frontend deps
+        run: bun install --frozen-lockfile
+
+      - name: Build the bundle
+        run: pwsh scripts/build-msix-modbus-poll.ps1 -TestSign
+
+      - name: Checksums
+        shell: bash
+        run: sha256sum build/modbus-poll-msstore/*.msixbundle build/modbus-poll-msstore/packages/*.msix | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: modbus-poll-msstore-${{ github.run_number }}
+          path: |
+            build/modbus-poll-msstore/*.msixbundle
+            build/modbus-poll-msstore/packages/*.msix
+            build/modbus-poll-msstore/store/*.png
+          if-no-files-found: error
+          retention-days: 30
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: modbus-poll-msstore-sideload-${{ github.run_number }}
+          path: build/modbus-poll-msstore/sideload
+          if-no-files-found: error
+          retention-days: 30
+
+  # Installs the test-signed bundle (Windows picks the package for the machine's architecture), runs its self-test,
+  # starts it from the Start menu entry and uninstalls it (scripts/smoke-msix-modbus-poll.ps1). The x64 run also takes
+  # the Store screenshots with --demo.
+  modbus-poll-msstore-smoke:
+    needs: modbus-poll-msstore
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+          - arch: arm64
+            runner: windows-11-arm
+    env:
+      MSIX_IDENTITY_NAME_MODBUS_POLL: ${{ vars.MSIX_IDENTITY_NAME_MODBUS_POLL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: modbus-poll-msstore-sideload-${{ github.run_number }}
+          path: sideload
+
+      - name: Install, self-test, start, screenshots, uninstall
+        shell: pwsh
+        run: |
+          $shots = if ('${{ matrix.arch }}' -eq 'x64') { @('-Screenshots', 'screenshots') } else { @() }
+          pwsh scripts/smoke-msix-modbus-poll.ps1 -Dir sideload -Arch ${{ matrix.arch }} @shots
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && matrix.arch == 'x64'
+        with:
+          name: modbus-poll-msstore-screenshots-${{ github.run_number }}
+          path: screenshots
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: modbus-poll-msstore-${{ matrix.arch }}-smoke-${{ github.run_number }}
+          path: sideload/smoke/
+          if-no-files-found: ignore
+          retention-days: 30
 
   # Voltrus Tools for Linux: the x86_64 AppImage (apps/voltrus-tools/scripts/build-appimage.sh), built on the oldest
   # Ubuntu it supports and started under Xvfb with Mesa's software Vulkan (scripts/smoke-linux.sh).

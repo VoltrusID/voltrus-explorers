@@ -19,6 +19,8 @@ pub const LABEL: &str = "Report a problem or suggest something…";
 pub fn flavour() -> &'static str {
     if cfg!(feature = "store") {
         "Mac App Store"
+    } else if cfg!(feature = "msstore") {
+        "Microsoft Store"
     } else if cfg!(any(feature = "license", feature = "keys")) {
         "direct download"
     } else {

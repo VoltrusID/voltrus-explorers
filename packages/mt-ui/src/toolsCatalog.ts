@@ -28,7 +28,7 @@ export type ExplorerApp =
   | "logic-analyzer";
 
 /** Mirrors mt-store `tools::Channel`. */
-export type Channel = "app_store" | "direct" | "source";
+export type Channel = "app_store" | "ms_store" | "direct" | "source";
 
 /** Mirrors mt-store `tools::ToolsInfo`. */
 export interface ToolsInfo {
@@ -419,7 +419,8 @@ export const EXPLORERS: Record<ExplorerApp, ExplorerUpsell> = {
  * linked.
  */
 export function showsPlans(channel: Channel): boolean {
-  return channel !== "app_store";
+  // The Microsoft Store build is bought in the Store: it shows no plans or prices either.
+  return channel !== "app_store" && channel !== "ms_store";
 }
 
 /** Where "Get Voltrus Tools" goes: the Mac App Store page in App Store builds, voltrus.id (tagged) elsewhere. */
@@ -450,7 +451,9 @@ export function footerText(info: Pick<ToolsInfo, "channel" | "os">, app: Explore
       ? info.os === "ios"
         ? "Voltrus Tools is a separate desktop app, free to download from the Mac App Store."
         : "Voltrus Tools is a separate app, free to download from the Mac App Store."
-      : "Voltrus Tools is a free download. Community includes the Modbus, MQTT and OPC UA clients and a historian viewer; the other protocols, simulators and sync are in Pro, with a 14-day trial.";
+      : info.channel === "ms_store"
+        ? "Voltrus Tools is a separate app, free to download."
+        : "Voltrus Tools is a free download. Community includes the Modbus, MQTT and OPC UA clients and a historian viewer; the other protocols, simulators and sync are in Pro, with a 14-day trial.";
   const speaks = e.inTools ? "" : ` It does not speak ${e.protocol} yet.`;
   return `${where}${speaks} This app keeps working as it does today.`;
 }

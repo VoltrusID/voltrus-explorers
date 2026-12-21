@@ -1,5 +1,6 @@
 //! Anonymous "app opened" ping, at most once per UTC day, in builds that sell Pro (`ping` feature, which
-//! `store`, `keys` and `license` turn on). Source and GitHub builds never ping.
+//! `store`, `keys`, `license` and `msstore` turn on). Source and GitHub builds never ping. Microsoft Store builds add
+//! `&build=ms-store`, so the download worker can tell Store installs from the direct download.
 //!
 //! ```text
 //! GET https://dl-<app>.voltrus.id/ping?v=1.2.0&os=mac&id=<install id>&pro=0&hits=3&limits=values:2,profiles:1
@@ -90,6 +91,11 @@ pub fn platform() -> &'static str {
     } else {
         "linux"
     }
+}
+
+/// The `build` the ping names, when it is not the default for its platform: `ms-store` for the Microsoft Store MSIX.
+pub fn build() -> Option<&'static str> {
+    cfg!(feature = "msstore").then_some("ms-store")
 }
 
 /// Whether a ping is due today.
@@ -205,13 +211,17 @@ pub fn on_status<R: Runtime>(app: &AppHandle<R>, pro: bool) {
         }) else {
             return;
         };
-        let url = ping_url(
+        let mut url = ping_url(
             &base,
             &app.package_info().version.to_string(),
             platform(),
             &state,
             pro,
         );
+        if let Some(build) = build() {
+            url.push_str("&build=");
+            url.push_str(build);
+        }
         let Ok(client) = reqwest::Client::builder().timeout(TIMEOUT).build() else {
             return;
         };

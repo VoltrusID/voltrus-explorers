@@ -331,6 +331,11 @@ jobs:
         timeout-minutes: 30
         run: cargo test -p mt-store -p modbus_poll --features modbus_poll/keys
 
+      # The Microsoft Store build: Pro always on, no key, ping says build=ms-store (crates/mt-store `msstore`).
+      - name: Microsoft Store build tests
+        timeout-minutes: 30
+        run: cargo test -p mt-store -p modbus_poll --features modbus_poll/msstore
+
       # Licence keys of the other Windows apps (`license` feature: the key in files under the app data directory).
       - name: Licence (license feature) tests
         timeout-minutes: 30

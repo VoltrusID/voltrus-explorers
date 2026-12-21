@@ -33,6 +33,9 @@ const MAX_LINK: usize = 2048;
 pub enum Channel {
     /// Mac App Store or iOS App Store (`store` feature): no links to purchases outside the App Store.
     AppStore,
+    /// Microsoft Store (`msstore` feature): the app was bought in the Store, so no plans or prices of Voltrus Tools
+    /// are shown either; Voltrus Tools is described and its download page linked.
+    MsStore,
     /// Direct download (`license` or `keys` feature).
     Direct,
     /// Built from source or by CI without a sales feature.
@@ -43,6 +46,8 @@ pub enum Channel {
 pub fn channel() -> Channel {
     if cfg!(feature = "store") {
         Channel::AppStore
+    } else if cfg!(feature = "msstore") {
+        Channel::MsStore
     } else if cfg!(any(feature = "license", feature = "keys")) {
         Channel::Direct
     } else {
@@ -220,6 +225,8 @@ mod tests {
     fn the_channel_follows_the_build_features() {
         let expected = if cfg!(feature = "store") {
             Channel::AppStore
+        } else if cfg!(feature = "msstore") {
+            Channel::MsStore
         } else if cfg!(any(feature = "license", feature = "keys")) {
             Channel::Direct
         } else {
@@ -229,6 +236,10 @@ mod tests {
         assert_eq!(
             serde_json::to_value(Channel::AppStore).unwrap(),
             serde_json::json!("app_store")
+        );
+        assert_eq!(
+            serde_json::to_value(Channel::MsStore).unwrap(),
+            serde_json::json!("ms_store")
         );
     }
 

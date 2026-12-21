@@ -19,6 +19,9 @@ license = ["mt-store/license"]
 updater = ["mt-update/updater"]
 # Direct-sale Windows build: Pro unlocks with a Voltrus licence key (see crates/mt-store `key`).
 keys = ["mt-store/keys"]
+# Microsoft Store MSIX (scripts/build-msix-modbus-poll.ps1): paid upfront in the Store, so Pro is always on, like the
+# Mac App Store build. No licence key, no checkout link, no updater (the Store updates it). Exclusive with the others.
+msstore = ["mt-store/msstore"]
 
 [build-dependencies]
 tauri-build = { workspace = true }
