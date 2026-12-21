@@ -92,24 +92,25 @@ if (-not (Test-Path $installed)) { Fail "installer did not create $installed" }
 Invoke-Smoke $installed '--smoke' 'installed-smoke'
 if ($LicenseServer) { Invoke-Smoke $installed '--smoke-license' 'installed-license-smoke' }
 
-$app = Start-Process -FilePath $installed -PassThru
+# $proc, not $app: PowerShell names ignore case, so $app would be the [string] -App parameter.
+$proc = Start-Process -FilePath $installed -PassThru
 $window = $null
 for ($i = 0; $i -lt 40 -and -not $window; $i++) {
   Start-Sleep -Seconds 1
-  $app.Refresh()
-  if ($app.HasExited) { Fail "the app exited with code $($app.ExitCode) before showing a window" }
-  if ($app.MainWindowHandle -ne 0 -and $app.MainWindowTitle) { $window = $app.MainWindowTitle }
+  $proc.Refresh()
+  if ($proc.HasExited) { Fail "the app exited with code $($proc.ExitCode) before showing a window" }
+  if ($proc.MainWindowHandle -ne 0 -and $proc.MainWindowTitle) { $window = $proc.MainWindowTitle }
 }
 if (-not $window) { Fail 'the app showed no window within 40 s' }
 Write-Host "window title: $window"
 Start-Sleep -Seconds 8   # let WebView2 load the frontend
-$app.Refresh()
-if ($app.HasExited) { Fail "the app exited with code $($app.ExitCode) while loading" }
+$proc.Refresh()
+if ($proc.HasExited) { Fail "the app exited with code $($proc.ExitCode) while loading" }
 $webview = @(Get-Process msedgewebview2 -ErrorAction SilentlyContinue).Count
 Write-Host "msedgewebview2 processes: $webview"
 if ($webview -lt 1) { Fail 'WebView2 never started' }
 Save-Screenshot (Join-Path $evidence "app-$Arch.png")
-Stop-Process -Id $app.Id -Force
+Stop-Process -Id $proc.Id -Force
 
 $uninstaller = Get-ChildItem $installDir -Filter 'uninstall*.exe' | Select-Object -First 1
 if (-not $uninstaller) { Fail 'no uninstaller was installed' }
