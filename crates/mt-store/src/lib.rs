@@ -41,6 +41,7 @@ pub mod license;
 pub mod ping;
 mod receipt;
 mod review;
+pub mod smoke;
 pub mod tools;
 
 use serde::{Deserialize, Serialize};

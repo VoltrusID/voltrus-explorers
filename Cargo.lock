@@ -5034,7 +5034,7 @@ dependencies = [
 
 [[package]]
 name = "mqtt_explorer"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "mt-mqtt",
  "mt-store",

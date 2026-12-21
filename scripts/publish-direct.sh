@@ -12,13 +12,16 @@
 #   <path>          a local .dmg, or a folder holding it (and, for Voltrus Tools, the Windows and Linux files)
 #   neither         build/<app>/dmg/*-<version>-universal.dmg from a local build
 #
-# Voltrus Tools also has Windows and Linux downloads (release.yml `windows` and `linux`). With --run they come from
-# the same run; with a folder, from anywhere under it (unzipped artifacts). Each file found is uploaded and recorded
-# beside the DMG: Voltrus-Tools-<v>-windows-x64-setup.exe as windows-x86_64 (/latest?platform=windows), the
-# -portable.zip as windows-x86_64-portable (?platform=windows-portable), the arm64 pair as windows-aarch64(-portable)
+# Apps with a Windows build (Voltrus Tools, and the apps with src-tauri/tauri.windows.conf.json, release.yml `windows`)
+# and Voltrus Tools' Linux build (`linux`) publish those files beside the DMG: run the Release workflow with `dmg` and
+# `windows` together. With --run they come from the same run; with a folder, from anywhere under it (unzipped
+# artifacts). Each file found is uploaded and recorded beside the DMG (<Product> is the product name with dashes, e.g.
+# MQTT-Explorer): <Product>-<v>-windows-x64-setup.exe as windows-x86_64 (/latest?platform=windows), the -portable.zip
+# as windows-x86_64-portable (?platform=windows-portable), the arm64 pair as windows-aarch64(-portable)
 # (?platform=windows-arm64, windows-arm64-portable), Voltrus-Tools-<v>-linux-x86_64.AppImage as linux-x86_64
-# (?platform=linux). The installers and the AppImage also get notify-only update rows (windows-x86_64-update,
-# windows-aarch64-update, linux-x86_64-update) for the app's update notice. --dry-run lists what was found.
+# (?platform=linux). Voltrus Tools' installers and AppImage also get notify-only update rows (windows-x86_64-update,
+# windows-aarch64-update, linux-x86_64-update) for its update notice; the explorer apps' Windows builds have no update
+# feed. --dry-run lists what was found.
 #
 # Runs locally with your own Cloudflare login (`npx wrangler login`, or CLOUDFLARE_API_TOKEN). Same R2 + D1 layout as
 # the legacy MacTools release.sh: the DMG lands in the app's R2 bucket under its file name, `releases` gets the
@@ -181,7 +184,9 @@ if (( FEED_ONLY )); then
 elif [[ -n "$RUN" ]]; then
   step "downloading the artifacts of run $RUN"
   patterns=( --pattern "$APP-macos-*" )
-  [[ "$APP" == voltrus-tools ]] && patterns+=( --pattern "$APP-windows-*" --pattern "$APP-linux-*" )
+  # Modbus Poll's Windows build has its own version and its own GitHub release (release.yml windows-release).
+  [[ "$APP" != modbus-poll ]] && patterns+=( --pattern "$APP-windows-*" )
+  [[ "$APP" == voltrus-tools ]] && patterns+=( --pattern "$APP-linux-*" )
   gh run download "$RUN" -R "$REPO" "${patterns[@]}" -D "$TMP/artifact"
   FILES_DIR="$TMP/artifact"
 elif [[ -d "$SRC" ]]; then
@@ -203,16 +208,20 @@ if (( ! FEED_ONLY )); then
   SIZE="$(size_of "$SRC")"
 fi
 
-# ---- Windows and Linux files (Voltrus Tools) ----------------------------------------------------------------------
+# ---- Windows and Linux files ---------------------------------------------------------------------------------------
 # Each entry: platform|file name|content type|notify-only update row (1) or not (0)|path
 EXTRA=()
-if [[ "$APP" == voltrus-tools && -n "$FILES_DIR" ]]; then
-  for spec in \
-    "windows-x86_64|Voltrus-Tools-$VERSION-windows-x64-setup.exe|application/vnd.microsoft.portable-executable|1" \
-    "windows-x86_64-portable|Voltrus-Tools-$VERSION-windows-x64-portable.zip|application/zip|0" \
-    "windows-aarch64|Voltrus-Tools-$VERSION-windows-arm64-setup.exe|application/vnd.microsoft.portable-executable|1" \
-    "windows-aarch64-portable|Voltrus-Tools-$VERSION-windows-arm64-portable.zip|application/zip|0" \
-    "linux-x86_64|Voltrus-Tools-$VERSION-linux-x86_64.AppImage|application/vnd.appimage|1"; do
+if [[ -n "$FILES_DIR" && "$APP" != modbus-poll ]]; then
+  STEM="$(printf '%s' "$PRODUCT" | sed -E 's/[^A-Za-z0-9]+/-/g; s/^-+|-+$//g')"
+  NOTIFY=0; [[ "$FEED" == notify ]] && NOTIFY=1
+  specs=(
+    "windows-x86_64|$STEM-$VERSION-windows-x64-setup.exe|application/vnd.microsoft.portable-executable|$NOTIFY"
+    "windows-x86_64-portable|$STEM-$VERSION-windows-x64-portable.zip|application/zip|0"
+    "windows-aarch64|$STEM-$VERSION-windows-arm64-setup.exe|application/vnd.microsoft.portable-executable|$NOTIFY"
+    "windows-aarch64-portable|$STEM-$VERSION-windows-arm64-portable.zip|application/zip|0"
+  )
+  [[ "$APP" == voltrus-tools ]] && specs+=( "linux-x86_64|$STEM-$VERSION-linux-x86_64.AppImage|application/vnd.appimage|1" )
+  for spec in "${specs[@]}"; do
     IFS='|' read -r _ name _ _ <<< "$spec"
     found=(); while IFS= read -r f; do found+=( "$f" ); done < <(find "$FILES_DIR" -name "$name" -not -path '*/smoke/*')
     [[ ${#found[@]} -le 1 ]] || { echo "more than one $name under $FILES_DIR" >&2; exit 1; }

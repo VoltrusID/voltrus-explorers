@@ -1693,7 +1693,7 @@ function App() {
               placeholder='{"key": "value"}'
               value={publishPayload}
               onChange={(e) => setPublishPayload(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter" && e.metaKey) handlePublish(); }}
+              onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) handlePublish(); }}
             />
           </Field>
           <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
