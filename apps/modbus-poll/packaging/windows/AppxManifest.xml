@@ -71,7 +71,7 @@
             <uap:DisplayName>Voltrus Modbus Poll</uap:DisplayName>
           </uap3:Protocol>
         </uap3:Extension>
-        <!-- `modbus-poll` from any terminal, with arguments (`modbus-poll --smoke`). -->
+        <!-- The modbus-poll command in any terminal, which also takes arguments (the CI self-test and demo use it). -->
         <uap5:Extension Category="windows.appExecutionAlias">
           <uap5:AppExecutionAlias>
             <uap5:ExecutionAlias Alias="modbus-poll.exe" />
