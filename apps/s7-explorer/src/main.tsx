@@ -1,7 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
-import { ProProvider } from "@mactools/ui";
+import { ProProvider, UpdateProvider } from "@mactools/ui";
 import "./styles.css";
 
 // The phone layout has no value logging: a log file is appended to for as long as the app runs, which iOS does not allow
@@ -22,7 +22,9 @@ const PRO_FEATURES = [
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <ProProvider appName="S7 Explorer" features={PRO_FEATURES}>
-      <App />
+      <UpdateProvider appName="S7 Explorer">
+        <App />
+      </UpdateProvider>
     </ProProvider>
   </React.StrictMode>,
 );

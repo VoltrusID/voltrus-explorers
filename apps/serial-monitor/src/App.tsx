@@ -11,6 +11,7 @@ import {
   pickSavePath,
   ToolsButton,
   ToolsHint,
+  UpdateBanner,
   type ToolsHandoff,
 } from "@mactools/ui";
 import type { LogEntry } from "@mactools/ui";
@@ -742,6 +743,8 @@ function App() {
         </StatusBar>
       )}
 
+      {/* Update notice (direct-download Mac build): while something is connected or running it installs on quit. */}
+      <UpdateBanner busy={sessions.some((s) => s.connected) || virtualActive} />
       <InfoModal show={showInfo} onClose={() => setShowInfo(false)} />
     </div>
   );

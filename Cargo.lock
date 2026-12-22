@@ -5034,10 +5034,11 @@ dependencies = [
 
 [[package]]
 name = "mqtt_explorer"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "mt-mqtt",
  "mt-store",
+ "mt-update",
  "parking_lot",
  "serde",
  "serde_json",
@@ -8091,6 +8092,7 @@ dependencies = [
  "mt-protocol",
  "mt-s7",
  "mt-store",
+ "mt-update",
  "serde",
  "serde_json",
  "tauri",
@@ -8529,6 +8531,7 @@ dependencies = [
  "libc",
  "mt-serial",
  "mt-store",
+ "mt-update",
  "serde",
  "serde_json",
  "serialport",

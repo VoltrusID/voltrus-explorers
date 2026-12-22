@@ -1,7 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ProProvider } from "@mactools/ui";
+import { ProProvider, UpdateProvider } from "@mactools/ui";
 import App from "./App";
 import "./styles.css";
 
@@ -26,7 +26,9 @@ initWindow().catch(() => {});
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <ProProvider appName="Serial Monitor" features={PRO_FEATURES}>
-      <App />
+      <UpdateProvider appName="Serial Monitor">
+        <App />
+      </UpdateProvider>
     </ProProvider>
   </React.StrictMode>,
 );

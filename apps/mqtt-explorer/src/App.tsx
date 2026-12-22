@@ -20,6 +20,8 @@ import {
   ProBadge,
   ProAboutRow,
   ReportProblemButton,
+  UpdateBanner,
+  UpdateAboutRow,
   ToolsButton,
   ToolsHint,
   type ToolsHandoff,
@@ -1903,6 +1905,8 @@ function App() {
           Saved on this Mac, including the password if one is filled in.
         </p>
       </Dialog>
+      {/* Update notice (direct-download Mac build): while something is connected or running it installs on quit. */}
+      <UpdateBanner busy={sessions.some((s) => s.status === "connected") || brokerRunning} />
       <Dialog
         open={showInfo}
         onClose={() => setShowInfo(false)}
@@ -1935,6 +1939,9 @@ function App() {
           <div style={{ marginTop: 8, display: "flex", gap: 4, flexWrap: "wrap" }}>
             <ReportProblemButton />
             <ToolsButton app="mqtt-explorer" variant="button" />
+          </div>
+          <div style={{ marginTop: 8 }}>
+            <UpdateAboutRow />
           </div>
         </div>
       </Dialog>
