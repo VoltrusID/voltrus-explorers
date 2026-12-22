@@ -61,18 +61,22 @@ $tauriArgs = @('--features', $feature, '--target', $triple, '--bundles', 'nsis')
 $signed = Test-Path $signConfig
 if ($signed) { $tauriArgs += @('--config', $signConfig) }
 
+$targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
+$release = Join-Path $targetDir "$triple/release"
+# The target dir is shared by every app and cached between runs, so bundle/nsis may hold another app's installer of
+# the same version (S7 and OPC UA Explorer were both 1.6.1): empty it, and pick the installer by product name below.
+Remove-Item (Join-Path $release 'bundle/nsis') -Recurse -Force -ErrorAction SilentlyContinue
+
 Push-Location $appDir
 try {
   bun run tauri build @tauriArgs
   if ($LASTEXITCODE -ne 0) { throw "tauri build failed ($LASTEXITCODE)" }
 } finally { Pop-Location }
 
-$targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
-$release = Join-Path $targetDir "$triple/release"
 $exe = Join-Path $release "$binName.exe"
 if (-not (Test-Path $exe)) { throw "no $exe" }
-$setup = Get-ChildItem (Join-Path $release 'bundle/nsis') -Filter "*_${version}_*-setup.exe" | Select-Object -First 1
-if (-not $setup) { throw "no $version NSIS installer under $release\bundle\nsis" }
+$setup = Get-ChildItem (Join-Path $release 'bundle/nsis') -Filter "${product}_${version}_*-setup.exe" | Select-Object -First 1
+if (-not $setup) { throw "no $product $version NSIS installer under $release\bundle\nsis" }
 
 $setupName = "$fileStem-$version-windows-$Arch-setup.exe"
 $zipName = "$fileStem-$version-windows-$Arch-portable.zip"
