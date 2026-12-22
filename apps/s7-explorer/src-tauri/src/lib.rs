@@ -392,7 +392,12 @@ pub fn smoke_from_args(args: &[String]) -> Option<i32> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    mt_store::setup(tauri::Builder::default(), include_str!("../store.json"))
+    let context = tauri::generate_context!();
+    // The direct-download DMG runs without the App Sandbox (it updates itself): bring over the settings of a
+    // sandboxed copy first.
+    #[cfg(all(target_os = "macos", feature = "updater"))]
+    mt_update::migrate::from_sandbox_container(&context.config().identifier).log();
+    mt_store::setup(mt_update::register(tauri::Builder::default()), include_str!("../store.json"))
         // Native open/save panels + writes to the paths the user picked (the only
         // file access the sandboxed App Store build has).
         .plugin(tauri_plugin_dialog::init())
@@ -424,9 +429,10 @@ pub fn run() {
             mt_store::store_restore,
             mt_store::store_activate,
             mt_store::store_deactivate, mt_store::usage_ping_state, mt_store::usage_ping_set, mt_store::usage_limit_hit,
-            mt_store::report_problem, mt_store::report_problem_link, mt_store::tools_info, mt_store::tools_open
+            mt_store::report_problem, mt_store::report_problem_link, mt_store::tools_info, mt_store::tools_open,
+            mt_update::update_supported, mt_update::update_check, mt_update::update_download, mt_update::update_install, mt_update::update_open_download,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running tauri application");
 }
 

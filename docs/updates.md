@@ -3,7 +3,8 @@
 CAN Explorer (from 1.2.0) updates itself: on launch, and every six hours while it runs, it asks its download worker
 whether there is a newer version and shows a small card ("CAN Explorer 1.2.1 is available", What's new, Install and
 restart, Later). Offline or a server error shows nothing. The About dialog has "Check for updates". Modbus Poll,
-BACnet, DNP3 and EtherNet/IP Explorer (licence-key DMGs) and OPC UA Explorer (from 1.6.2) do the same, all with the
+BACnet, DNP3 and EtherNet/IP Explorer (licence-key DMGs), OPC UA Explorer (from 1.6.2), MQTT Explorer (1.5.1),
+S7 Explorer (1.6.1) and Serial Monitor (1.8.1) do the same, all with the
 same signing key. The other direct-download apps can turn it on with the steps at the end. Only the Mac DMGs update
 themselves; the Windows builds (scripts/build-windows.ps1) are built without `updater`.
 

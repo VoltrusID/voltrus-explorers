@@ -12,6 +12,8 @@ import {
   PhoneTabBar,
   ProAboutRow,
   ReportProblemButton,
+  UpdateBanner,
+  UpdateAboutRow,
   ToolsButton,
   ProBadge,
   Section,
@@ -342,6 +344,8 @@ function App() {
         </p>
       </Dialog>
 
+      {/* Update notice (direct-download Mac build): while something is connected or running it installs on quit. */}
+      <UpdateBanner busy={live.connected || sim.running} />
       <Dialog
         open={showInfo}
         onClose={() => setShowInfo(false)}
@@ -376,6 +380,9 @@ function App() {
           <div style={{ marginTop: 8, display: "flex", gap: 4, flexWrap: "wrap" }}>
             <ReportProblemButton />
             <ToolsButton app="s7-explorer" variant="button" />
+          </div>
+          <div style={{ marginTop: 8 }}>
+            <UpdateAboutRow />
           </div>
         </div>
       </Dialog>
