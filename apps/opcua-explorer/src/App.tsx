@@ -27,6 +27,8 @@ import {
   ProAboutRow,
   ReportProblemButton,
   ToolsButton,
+  UpdateAboutRow,
+  UpdateBanner,
   ToolsHint,
   type ToolsHandoff,
   ProBadge,
@@ -1352,6 +1354,8 @@ function App() {
           onCancel={() => setEditingNode(null)}
         />
       )}
+      {/* Update notice (direct-download Mac build); while a session, the server or the simulation runs it installs on quit. */}
+      <UpdateBanner busy={sessions.length > 0 || serverOn || simRunning} />
       {showInfo && (
         <Dialog
           open
@@ -1398,6 +1402,9 @@ function App() {
             <div style={{ marginTop: 8, display: "flex", gap: 4, flexWrap: "wrap" }}>
               <ReportProblemButton />
               <ToolsButton app="opcua-explorer" variant="button" />
+            </div>
+            <div style={{ marginTop: 8 }}>
+              <UpdateAboutRow />
             </div>
           </div>
         </Dialog>

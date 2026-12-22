@@ -1,7 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
-import { ProProvider } from "@mactools/ui";
+import { ProProvider, UpdateProvider } from "@mactools/ui";
 import "./styles.css";
 
 const PRO_FEATURES = [
@@ -17,7 +17,9 @@ const PRO_FEATURES = [
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <ProProvider appName="OPC UA Explorer" features={PRO_FEATURES}>
-      <App />
+      <UpdateProvider appName="OPC UA Explorer">
+        <App />
+      </UpdateProvider>
     </ProProvider>
   </React.StrictMode>,
 );

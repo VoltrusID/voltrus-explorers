@@ -2,8 +2,10 @@
 
 CAN Explorer (from 1.2.0) updates itself: on launch, and every six hours while it runs, it asks its download worker
 whether there is a newer version and shows a small card ("CAN Explorer 1.2.1 is available", What's new, Install and
-restart, Later). Offline or a server error shows nothing. The About dialog has "Check for updates". The other
-direct-download apps can turn it on with the steps at the end.
+restart, Later). Offline or a server error shows nothing. The About dialog has "Check for updates". Modbus Poll,
+BACnet, DNP3 and EtherNet/IP Explorer (licence-key DMGs) and OPC UA Explorer (from 1.6.2) do the same, all with the
+same signing key. The other direct-download apps can turn it on with the steps at the end. Only the Mac DMGs update
+themselves; the Windows builds (scripts/build-windows.ps1) are built without `updater`.
 
 App Store builds never contain it (the App Store forbids apps that update themselves): the code is behind the
 `updater` Cargo feature, which `scripts/build-macos.sh` only enables for `dmg` builds, and CI fails if
