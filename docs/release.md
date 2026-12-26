@@ -141,7 +141,8 @@ Release one of them:
    The script downloads the run artifact, checks the notarization (on macOS), uploads the DMG to the R2 bucket
    (`serial-monitor-releases`, `ble-inspector-releases`, `cnc-explorer-releases`, `secsgem-explorer-releases`) and writes the `releases` and `release_files`
    (`darwin-aarch64`, `darwin-x86_64`) rows to D1 (`serial-monitor-releases-db`, `ble-inspector-releases-db`, `cnc-explorer-releases-db`, `secsgem-explorer-releases-db`), then
-   checks that `/latest` redirects to the new file. `--dry-run` prints what it would do. The run id is in the
+   checks that `/latest` redirects to the new file. Beside each download it uploads its SHA-256 as `<file name>.sha256`
+   (`/releases/<file name>.sha256`). `--dry-run` prints what it would do. The run id is in the
    workflow summary and the run's URL.
 
 ### Pro by licence key (`license` feature)

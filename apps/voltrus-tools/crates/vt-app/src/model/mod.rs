@@ -25,6 +25,7 @@ pub mod nats;
 pub mod opcua;
 pub mod opcua_inventory;
 pub mod palette;
+mod ports;
 pub mod publish;
 pub mod register_map;
 pub mod remote;
@@ -231,6 +232,8 @@ pub struct AppModel {
     pub drag: Option<Drag>,
     pub split_bounds: SplitBounds,
     pub pane_widths: PaneWidths,
+    /// The tab strip's scroll position.
+    pub tab_strip: views::tabs::TabStrip,
     pane_scrolls: RefCell<HashMap<PaneId, PaneScroll>>,
     pub chrome: Chrome,
     pub write_input: Entity<TextInput>,
@@ -372,6 +375,7 @@ impl AppModel {
             drag: None,
             split_bounds: Rc::default(),
             pane_widths: Rc::default(),
+            tab_strip: views::tabs::TabStrip::default(),
             pane_scrolls: RefCell::default(),
             chrome: Chrome {
                 sidebar: CachedView::new(

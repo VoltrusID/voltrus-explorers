@@ -29,11 +29,17 @@ pub fn score(query: &str, text: &str) -> Option<i32> {
 /// Score `query` against several fields of one entry, each with a weight
 /// (an entry's title above its keywords above its description). Every query
 /// word has to match a word in some field; each counts where it matches
-/// best.
+/// best. The query is split into words as the text is, so a title typed as it
+/// reads finds itself ("EtherNet/IP", "IPC-CFX").
 pub fn score_fields(query: &str, fields: &[(&str, i32)]) -> Option<i32> {
-    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    let query = query.trim();
+    let words = text_words(query);
     if words.is_empty() {
-        return Some(0);
+        // Nothing typed matches everything; signs alone match where they stand.
+        return fields
+            .iter()
+            .any(|(text, _)| text.contains(query))
+            .then_some(0);
     }
     let fields: Vec<(Vec<String>, i32)> = fields
         .iter()
@@ -184,6 +190,24 @@ mod tests {
         let title = score_fields("trend", &[("Show trend", 3), ("", 1)]).unwrap();
         let detail = score_fields("trend", &[("Serial demo", 3), ("lines into trends", 1)]);
         assert!(title > detail.unwrap(), "{title} vs {detail:?}");
+    }
+
+    #[test]
+    fn a_title_typed_as_it_reads_finds_itself() {
+        for title in [
+            "Start the EtherNet/IP demo",
+            "Start the SECS/GEM demo",
+            "Start the IPC-CFX demo",
+            "New OPC UA connection…",
+            "PLC 192.168.1.10:502 (line 2)",
+            "—",
+        ] {
+            assert!(score(title, title).is_some(), "{title}");
+        }
+        assert!(score("ethernet/", "Start the EtherNet/IP demo").is_some());
+        assert!(score("opc-ua", "New OPC UA connection…").is_some());
+        assert_eq!(score("/", "Start the MQTT demo"), None);
+        assert_eq!(score("secs/gem", "Start the EtherNet/IP demo"), None);
     }
 
     #[test]

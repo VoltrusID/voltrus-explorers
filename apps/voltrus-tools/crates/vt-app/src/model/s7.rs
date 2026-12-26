@@ -1,8 +1,6 @@
 //! The Siemens S7 parts of the model: reading what a CPU says about itself,
 //! a client beside a new simulator, and the S7 demo.
 
-use std::net::TcpListener;
-
 use gpui::Context;
 use vt_app_core::{Axis, ConnectionId, PaneView};
 use vt_engine::templates;
@@ -11,6 +9,7 @@ use vt_ui::Icon;
 
 use super::AppModel;
 use super::palette::{Command, Entry};
+use super::ports;
 
 /// Whether connections of `spec` have a Device view (an S7 client's PLC).
 pub fn has_device_view(spec: &SessionSpec) -> bool {
@@ -181,6 +180,6 @@ impl AppModel {
             .collect();
         DEMO_PORTS
             .clone()
-            .find(|port| !taken.contains(port) && TcpListener::bind(("0.0.0.0", *port)).is_ok())
+            .find(|port| !taken.contains(port) && ports::tcp_free(*port))
     }
 }

@@ -23,6 +23,9 @@
 # windows-aarch64-update, linux-x86_64-update) for its update notice; the explorer apps' Windows builds have no update
 # feed. --dry-run lists what was found.
 #
+# Beside each download goes its checksum, <file name>.sha256 (`shasum -a 256 -c` reads it), at
+# https://dl-<app>.voltrus.id/releases/<file name>.sha256; the script prints the sums too.
+#
 # Runs locally with your own Cloudflare login (`npx wrangler login`, or CLOUDFLARE_API_TOKEN). Same R2 + D1 layout as
 # the legacy MacTools release.sh: the DMG lands in the app's R2 bucket under its file name, `releases` gets the
 # version row (appcast), and `release_files` gets darwin-aarch64 and darwin-x86_64 rows (the DMG is universal),
@@ -165,6 +168,7 @@ fi
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 step() { echo "==> $*"; }
+sha256_of() { if command -v sha256sum >/dev/null; then sha256sum < "$1"; else shasum -a 256 < "$1"; fi | cut -d' ' -f1; }
 size_of() { stat -f%z "$1" 2>/dev/null || stat -c%s "$1"; }
 check_key() {
   [[ "$KEY" == *"-$VERSION-"* || "$KEY" == *"_${VERSION}_"* ]] || { echo "file name $KEY does not carry version $VERSION" >&2; exit 1; }
@@ -237,6 +241,21 @@ for e in ${EXTRA[@]+"${EXTRA[@]}"}; do
   IFS='|' read -r platform name _ _ path <<< "$e"
   KEY="$name" check_key
   echo "    $platform: $name ($(size_of "$path") bytes)"
+done
+
+# ---- checksums ----------------------------------------------------------------------------------------------------
+SUMS=()
+add_sum() { # <published name> <path>
+  local sum; sum="$(sha256_of "$2")"
+  [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || { echo "no SHA-256 for $2" >&2; exit 1; }
+  printf '%s  %s\n' "$sum" "$1" > "$TMP/$1.sha256"
+  SUMS+=( "$1.sha256" )
+  echo "    sha256 $sum  $1"
+}
+(( FEED_ONLY )) || add_sum "$KEY" "$SRC"
+for e in ${EXTRA[@]+"${EXTRA[@]}"}; do
+  IFS='|' read -r _ name _ _ path <<< "$e"
+  add_sum "$name" "$path"
 done
 
 # ---- update package (apps that update themselves) -------------------------------------------------------------
@@ -372,6 +391,9 @@ if (( DRY )); then
     IFS='|' read -r _ name ctype _ path <<< "$e"
     echo "+ wrangler r2 object put $BUCKET/$name --file $path --content-type $ctype --remote"
   done
+  for s in "${SUMS[@]}"; do
+    echo "+ wrangler r2 object put $BUCKET/$s --file $TMP/$s --content-type text/plain --remote"
+  done
   echo "+ wrangler d1 execute $DB --remote --file publish.sql:"
   cat "$SQL"
   if (( CONSOLE )); then bun "$ROOT/scripts/release/console.ts" publish "$APP" "$VERSION" --dry-run; fi
@@ -386,6 +408,10 @@ for e in ${EXTRA[@]+"${EXTRA[@]}"}; do
   IFS='|' read -r _ name ctype _ path <<< "$e"
   step "uploading $name to R2 bucket $BUCKET"
   wr r2 object put "$BUCKET/$name" --file "$path" --content-type "$ctype" --remote
+done
+for s in ${SUMS[@]+"${SUMS[@]}"}; do
+  step "uploading $s to R2 bucket $BUCKET"
+  wr r2 object put "$BUCKET/$s" --file "$TMP/$s" --content-type text/plain --remote
 done
 if [[ -n "$UPD" ]]; then
   step "uploading $UKEY to R2 bucket $BUCKET"
