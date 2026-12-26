@@ -41,8 +41,33 @@ fn bind(socket: &Socket, address: Ipv4Addr, port: u16) -> io::Result<()> {
     // Without it Windows lets one program bind every address while another holds the port on one,
     // and the other way round.
     #[cfg(windows)]
-    socket.set_exclusive_address(true)?;
+    exclusive(socket)?;
     socket.bind(&SocketAddr::from((address, port)).into())
+}
+
+/// Sets `SO_EXCLUSIVEADDRUSE`: one Winsock call, hence the `unsafe`.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn exclusive(socket: &Socket) -> io::Result<()> {
+    use std::os::windows::io::AsRawSocket as _;
+    use windows_sys::Win32::Networking::WinSock::{
+        SO_EXCLUSIVEADDRUSE, SOCKET, SOCKET_ERROR, SOL_SOCKET, setsockopt,
+    };
+    let on = 1_i32.to_ne_bytes();
+    // SAFETY: the socket is open while borrowed, and `on` is the four bytes the option reads.
+    let result = unsafe {
+        setsockopt(
+            socket.as_raw_socket() as SOCKET,
+            SOL_SOCKET,
+            SO_EXCLUSIVEADDRUSE,
+            on.as_ptr(),
+            4,
+        )
+    };
+    if result == SOCKET_ERROR {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
