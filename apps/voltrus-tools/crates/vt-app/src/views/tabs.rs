@@ -299,7 +299,7 @@ pub fn render(model: &AppModel, window: &Window, cx: &mut Context<AppModel>) -> 
             .size_0()
         })
         .when_some(strip.more.get(), |this, more| {
-            let button = |id: &'static str, icon, tooltip: &'static str, direction, enabled| {
+            let button = |id: &'static str, icon, tooltip: &'static str, direction: f32, enabled: bool| {
                 let strip = strip.clone();
                 IconButton::new(id, icon)
                     .disabled(!enabled)
