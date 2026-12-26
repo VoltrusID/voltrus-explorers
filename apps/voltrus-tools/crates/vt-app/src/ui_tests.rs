@@ -1238,6 +1238,67 @@ fn assistant_writes_wait_for_the_users_click(cx: &mut TestAppContext) {
     });
 }
 
+/// The confirmation sheet shows the registers a scaled point's write sends (450 for 45.0 at
+/// scale 0.1), and they follow the value typed in the sheet.
+#[gpui::test]
+fn the_confirmation_shows_a_scaled_points_registers(cx: &mut TestAppContext) {
+    let _demo = demo_lock();
+    let (model, cx) = open(cx);
+    let client = model
+        .update(cx, |model, cx| model.try_demo(None, cx))
+        .expect("the demo starts");
+    let speed = |model: &AppModel| {
+        model.live.get(&client).and_then(|live| {
+            live.points
+                .iter()
+                .find(|info| info.name == "Line 3 speed")
+                .map(|info| info.id)
+        })
+    };
+    wait(cx, "the client lists its points", |cx| {
+        model.read_with(cx, |model, _| speed(model).is_some())
+    });
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| {
+            let point = speed(model).expect("listed above");
+            model.workspace.open(client);
+            model.select_point(client, point, cx);
+            model
+                .write_input
+                .update(cx, |input, cx| input.set_text("45.0", cx));
+            model.act_for_assistant(
+                "write_point",
+                |model, window, cx| model.write_selected(window, cx),
+                window,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    model.read_with(cx, |model, _| {
+        let pending = model.assistant.gate.pending();
+        assert_eq!(pending.len(), 1);
+        let registers = |lines: Vec<(&'static str, String)>| {
+            lines
+                .into_iter()
+                .find(|(label, _)| *label == "Registers")
+                .map(|(_, value)| value)
+        };
+        assert_eq!(
+            registers(model.describe_pending(&pending[0])).as_deref(),
+            Some("0x01C2")
+        );
+        assert_eq!(
+            registers(model.describe_with_value(&pending[0], Some(50.0))).as_deref(),
+            Some("0x01F4")
+        );
+        assert_eq!(
+            registers(model.describe_with_value(&pending[0], None)),
+            None
+        );
+    });
+}
+
 /// A PDF dropped without a Voltrus account opens the assistant and says what to do instead;
 /// nothing is sent.
 #[gpui::test]

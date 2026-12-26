@@ -27,8 +27,7 @@ use vt_assist::parse::table::{AiMapping, Unmapped};
 use vt_assist::proposal::{Change, ItemId, PointDraft, Proposal, ProposalId};
 use vt_assist::{DocKind, ImportError, apply, history};
 use vt_protocol::{
-    Command as EngineCommand, DataType, LogEntry, LogLevel, ModbusSlaveSpec, Protocol, Role,
-    SessionSpec, WordOrder,
+    Command as EngineCommand, LogEntry, LogLevel, ModbusSlaveSpec, Protocol, Role, SessionSpec,
 };
 use vt_ui::text_input::TextInput;
 
@@ -830,9 +829,12 @@ impl AppModel {
                 _ => None,
             })
             .unwrap_or_default();
+        let value = cx.new(|cx| TextInput::new(cx).text(value).mono());
+        // The sheet's registers follow the value typed.
+        cx.observe(&value, |_, _, cx| cx.notify()).detach();
         self.assistant.confirm = Some(Confirm {
             id,
-            value: cx.new(|cx| TextInput::new(cx).text(value).mono()),
+            value,
             error: None,
         });
         cx.notify();
@@ -918,9 +920,23 @@ impl AppModel {
     }
 
     /// What the sheet shows about a pending command: the connection, its
-    /// address, the point, the current and new values and the registers the
-    /// new value encodes to.
+    /// address, the point, the current and requested values and the registers
+    /// the write sends.
     pub fn describe_pending(&self, pending: &Pending) -> Vec<(&'static str, String)> {
+        let requested = match pending.command {
+            EngineCommand::Write { value, .. } => Some(value),
+            _ => None,
+        };
+        self.describe_with_value(pending, requested)
+    }
+
+    /// [`Self::describe_pending`] with the registers of `new`, the value
+    /// typed in the sheet (`None` while it is not a number: no registers).
+    pub fn describe_with_value(
+        &self,
+        pending: &Pending,
+        new: Option<f64>,
+    ) -> Vec<(&'static str, String)> {
         let session = vt_assist::gate::session_of(&pending.command);
         let connection = session.and_then(|session| self.sessions.get(&session).copied());
         let saved = connection.and_then(|id| self.workspace.connection(id));
@@ -952,16 +968,20 @@ impl AppModel {
                     ));
                 }
                 lines.push(("Requested value", value.to_string()));
-                if let (Some(saved), Some(info)) = (saved, info)
-                    && let Some(words) = modbus_words(&saved.spec, &info.data_type, *value)
+                if let Some(SessionSpec::ModbusMaster(spec)) = saved.map(|saved| &saved.spec)
+                    && let Some(registers) =
+                        new.and_then(|new| vt_engine::modbus_write_registers(spec, *point, new))
                 {
                     lines.push((
                         "Registers",
-                        words
-                            .iter()
-                            .map(|word| format!("0x{word:04X}"))
-                            .collect::<Vec<_>>()
-                            .join(" "),
+                        match registers {
+                            Ok(words) => words
+                                .iter()
+                                .map(|word| format!("0x{word:04X}"))
+                                .collect::<Vec<_>>()
+                                .join(" "),
+                            Err(error) => error,
+                        },
                     ));
                 }
             }
@@ -973,58 +993,6 @@ impl AppModel {
         }
         lines
     }
-}
-
-/// The registers a Modbus client writes for `value` as `data_type` (the
-/// point's type name), in the connection's word order.
-fn modbus_words(spec: &SessionSpec, data_type: &str, value: f64) -> Option<Vec<u16>> {
-    let SessionSpec::ModbusMaster(spec) = spec else {
-        return None;
-    };
-    let data_type = DataType::ALL
-        .into_iter()
-        .find(|candidate| candidate.name() == data_type)?;
-    #[allow(clippy::cast_possible_truncation)]
-    let big: Vec<u16> = match data_type {
-        DataType::U16 => vec![value as u16],
-        DataType::I16 => vec![value as i16 as u16],
-        DataType::I32 => {
-            let bits = value as i32 as u32;
-            vec![(bits >> 16) as u16, bits as u16]
-        }
-        DataType::U32 => {
-            let bits = value as u32;
-            vec![(bits >> 16) as u16, bits as u16]
-        }
-        DataType::U64 | DataType::I64 => {
-            let bits = if data_type == DataType::U64 {
-                value as u64
-            } else {
-                value as i64 as u64
-            };
-            (0..4)
-                .rev()
-                .map(|word| (bits >> (word * 16)) as u16)
-                .collect()
-        }
-        DataType::F32 => {
-            let bits = (value as f32).to_bits();
-            vec![(bits >> 16) as u16, bits as u16]
-        }
-        DataType::F64 => {
-            let bits = value.to_bits();
-            (0..4)
-                .rev()
-                .map(|word| (bits >> (word * 16)) as u16)
-                .collect()
-        }
-    };
-    Some(match spec.word_order {
-        WordOrder::Big => big,
-        WordOrder::Little => big.into_iter().rev().collect(),
-        WordOrder::Swapped => big.into_iter().map(u16::swap_bytes).collect(),
-        WordOrder::Reversed => big.into_iter().rev().map(u16::swap_bytes).collect(),
-    })
 }
 
 fn renamable(point: &PointDraft) -> bool {

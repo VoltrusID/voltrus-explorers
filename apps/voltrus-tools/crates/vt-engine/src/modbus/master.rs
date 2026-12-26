@@ -367,6 +367,25 @@ fn unscaled(tag: &ModbusTag, value: f64) -> f64 {
     }
 }
 
+/// The registers a write of `value` (engineering units) to `point` sends, as
+/// they go on the wire, or why it is refused. The same steps as [`write`], so
+/// a confirmation shows what is sent. `None` for coils and unknown points.
+pub fn write_registers(
+    spec: &ModbusMasterSpec,
+    point: u32,
+    value: f64,
+) -> Option<Result<Vec<u16>, String>> {
+    let (_, tags, offsets) = layout(spec);
+    let index = usize::try_from(point).ok()?;
+    let tag = tags.get(index).filter(|tag| !tag.is_bit_area())?;
+    let raw = unscaled(tag, value - offsets.get(index).copied().unwrap_or(0.0));
+    Some(
+        mt_modbus::check_writable(raw, &tag.reg_type)
+            .map(|()| mt_modbus::value_to_words(raw, &tag.reg_type, &endianness(spec.word_order)))
+            .map_err(|error| error.to_string()),
+    )
+}
+
 async fn write_and_report(
     client: &ModbusClient,
     tags: &[ModbusTag],
@@ -485,6 +504,41 @@ mod tests {
         );
         assert_eq!(frame.readings[0].raw[0], 5001);
         assert_eq!(frame.readings[1].raw[0], 1);
+    }
+
+    #[test]
+    fn write_registers_are_the_ones_sent() {
+        let block = |area, data_type, scale, offset| RegisterBlock {
+            name: "Value".into(),
+            area,
+            start: 0,
+            count: 1,
+            data_type,
+            unit: String::new(),
+            scale,
+            offset,
+        };
+        let spec = ModbusMasterSpec {
+            blocks: vec![
+                block(Area::Holding, DataType::U16, 0.1, 0.0),
+                block(Area::Holding, DataType::I16, 0.1, -40.0),
+                block(Area::Holding, DataType::F32, 1.0, 0.0),
+                block(Area::Coil, DataType::U16, 1.0, 0.0),
+            ],
+            word_order: WordOrder::Little,
+            ..ModbusMasterSpec::default()
+        };
+        // 45.0 at scale 0.1 is register value 450, not 45.
+        assert_eq!(write_registers(&spec, 0, 45.0), Some(Ok(vec![0x01C2])));
+        // 25.0 with offset -40 is (25 + 40) / 0.1 = 650.
+        assert_eq!(write_registers(&spec, 1, 25.0), Some(Ok(vec![650])));
+        assert_eq!(
+            write_registers(&spec, 2, 55.0),
+            Some(Ok(vec![0x0000, 0x425C]))
+        );
+        assert!(write_registers(&spec, 0, 7_000.0).is_some_and(|words| words.is_err()));
+        assert_eq!(write_registers(&spec, 3, 1.0), None);
+        assert_eq!(write_registers(&spec, 9, 1.0), None);
     }
 
     #[test]
