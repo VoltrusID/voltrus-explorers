@@ -1,7 +1,6 @@
 //! The MTConnect and FANUC parts of the model: their palette commands, a
 //! client beside a new simulator, and the demos.
 
-use std::net::TcpListener;
 use std::ops::Range;
 
 use gpui::Context;
@@ -14,6 +13,7 @@ use vt_ui::Icon;
 
 use super::AppModel;
 use super::palette::{Command, Entry};
+use super::ports;
 
 /// Ports the MTConnect demo agent tries. 5000 is left alone: macOS's AirPlay
 /// Receiver listens there.
@@ -204,7 +204,7 @@ impl AppModel {
             .collect();
         range
             .into_iter()
-            .find(|port| !taken.contains(port) && TcpListener::bind(("0.0.0.0", *port)).is_ok())
+            .find(|port| !taken.contains(port) && ports::tcp_free(*port))
     }
 }
 

@@ -2093,6 +2093,126 @@ fn the_active_tab_joins_the_page(cx: &mut TestAppContext) {
     );
 }
 
+/// More tabs than the window has room for: the active tab is always scrolled into view, however it
+/// became active, and two buttons reach the others. They go when every tab fits.
+#[gpui::test]
+fn the_tab_strip_scrolls_to_the_active_tab(cx: &mut TestAppContext) {
+    use vt_app_core::{Axis, TabId};
+    use vt_protocol::{ModbusMasterSpec, SessionSpec};
+
+    fn check(cx: &mut VisualTestContext, tab: TabId, what: &str) {
+        let strip = bounds(cx, "tab-strip".into());
+        let tab = bounds(cx, format!("tab-{}", tab.0));
+        let slack = gpui::px(0.5);
+        assert!(
+            tab.left() >= strip.left() - slack && tab.right() <= strip.right() + slack,
+            "{what}: the tab is at {tab:?}, the strip at {strip:?}"
+        );
+    }
+
+    let (model, cx) = open(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(900.0)));
+    let mut tabs = Vec::new();
+    for number in 1..=9 {
+        // As the demos open: a client and its simulator side by side.
+        let tab = model.update(cx, |model, cx| {
+            let mut add = |name: String| {
+                model.workspace.add_connection(
+                    &name,
+                    SessionSpec::ModbusMaster(ModbusMasterSpec::default()),
+                )
+            };
+            let client = add(format!("Line {number} PLC"));
+            let simulator = add(format!("Line {number} simulator"));
+            model.open_connection(client, cx);
+            model
+                .workspace
+                .split(simulator, Axis::Horizontal, PaneView::Points);
+            cx.notify();
+            model.workspace.active_tab.expect("a tab")
+        });
+        tabs.push(tab);
+        check(cx, tab, &format!("tab {number} just opened"));
+    }
+    let (first, last) = (tabs[0], tabs[8]);
+    bounds(cx, "tabs-right".into());
+
+    model.update(cx, |model, cx| model.cycle_tab(1, cx));
+    check(cx, first, "round to the first tab");
+    model.update(cx, |model, cx| model.cycle_tab(-1, cx));
+    check(cx, last, "and back to the last");
+    model.update(cx, |model, cx| model.select_tab(tabs[4], cx));
+    check(cx, tabs[4], "a tab in the middle");
+    cx.simulate_resize(gpui::size(gpui::px(960.0), gpui::px(600.0)));
+    check(cx, tabs[4], "in a smaller window");
+
+    // The buttons reach the other tabs, and the strip stays where they leave it.
+    for _ in 0..9 {
+        click(cx, "tabs-left".into());
+    }
+    check(cx, first, "scrolled to the start");
+    model.update(cx, |_, cx| cx.notify());
+    check(cx, first, "still there when something else changes");
+    for _ in 0..9 {
+        click(cx, "tabs-right".into());
+    }
+    check(cx, last, "scrolled to the end");
+    click(cx, format!("tab-{}", last.0));
+    assert_eq!(
+        model.read_with(cx, |model, _| model.workspace.active_tab),
+        Some(last)
+    );
+
+    for tab in &tabs[1..] {
+        model.update(cx, |model, cx| model.close_tab(*tab, cx));
+    }
+    check(cx, first, "the only tab left");
+    assert!(
+        cx.debug_bounds("tabs-right").is_none(),
+        "no scroll buttons when the tabs fit"
+    );
+}
+
+/// Every entry of the palette, the new-tab picker and the theme picker is found by its own title,
+/// typed as it reads.
+#[gpui::test]
+fn every_palette_title_finds_itself(cx: &mut TestAppContext) {
+    use crate::model::palette::{self, Mode};
+    use vt_protocol::{ModbusMasterSpec, SessionSpec};
+
+    let (model, cx) = open(cx);
+    model.update(cx, |model, cx| {
+        let connection = model.workspace.add_connection(
+            "SMT-4 / Oven (zone 2)",
+            SessionSpec::ModbusMaster(ModbusMasterSpec::default()),
+        );
+        model.open_connection(connection, cx);
+    });
+    model.read_with(cx, |model, _| {
+        for mode in [Mode::Commands, Mode::Open, Mode::Themes] {
+            let all = palette::entries(model, mode, "");
+            assert!(!all.is_empty());
+            for entry in all {
+                assert!(
+                    palette::entries(model, mode, &entry.title)
+                        .iter()
+                        .any(|found| found.command == entry.command),
+                    "“{}” does not find itself in {mode:?}",
+                    entry.title
+                );
+            }
+        }
+        for title in [
+            "Start the EtherNet/IP demo",
+            "Start the SECS/GEM demo",
+            "Start the IPC-CFX demo",
+        ] {
+            let found = palette::entries(model, Mode::Commands, title);
+            assert_eq!(found.first().map(|entry| entry.title.as_ref()), Some(title));
+        }
+    });
+}
+
 /// In a split tab, the panes without focus are dimmed and the focused one is
 /// not; no pane draws a focus line above its header. A click on a dimmed pane
 /// goes through the dimming and focuses it. A lone pane is never dimmed.

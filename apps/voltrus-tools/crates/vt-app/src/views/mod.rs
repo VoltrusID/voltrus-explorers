@@ -344,26 +344,15 @@ pub(crate) fn now_ms() -> f64 {
         + offset
 }
 
-/// `hh:mm:ss.mmm` of a Unix-epoch millisecond time, in UTC.
+/// `hh:mm:ss.mmm` of a Unix-epoch millisecond time, in this computer's time zone: every time on
+/// screen, so one moment reads the same everywhere. Files keep UTC (vt-engine's serial capture) or
+/// carry both (the reports).
 pub(crate) fn clock(at_ms: u64) -> String {
-    let millis = at_ms % 1000;
-    let seconds = at_ms / 1000;
-    format!(
-        "{:02}:{:02}:{:02}.{millis:03}",
-        (seconds / 3600) % 24,
-        (seconds / 60) % 60,
-        seconds % 60
-    )
-}
-
-/// `hh:mm:ss.mmm` of a Unix-epoch millisecond time, in this computer's time zone: what the
-/// watch list and the demo's banner show, so one moment reads the same everywhere on screen.
-pub(crate) fn local_clock(at_ms: u64) -> String {
-    use chrono::TimeZone;
+    use chrono::TimeZone as _;
     i64::try_from(at_ms)
         .ok()
         .and_then(|ms| chrono::Local.timestamp_millis_opt(ms).single())
-        .map_or_else(|| clock(at_ms), |t| t.format("%H:%M:%S%.3f").to_string())
+        .map_or_else(String::new, |t| t.format("%H:%M:%S%.3f").to_string())
 }
 
 /// Resize handle for the edge of a side panel; the caller places it.
@@ -465,7 +454,30 @@ pub(crate) fn protocol_icon(protocol: Protocol) -> Icon {
 
 #[cfg(test)]
 mod tests {
-    use super::at_end;
+    use super::{at_end, clock};
+
+    /// The terminal, CFX, log and traffic lists show local time. CI's computers run in UTC, where
+    /// UTC and local read the same, so the check runs in a copy of this test seven hours east.
+    #[cfg(unix)]
+    #[test]
+    fn times_on_screen_are_local() {
+        const ZONE: &str = "WIB-7";
+        if std::env::var("TZ").as_deref() == Ok(ZONE) {
+            // 2026-10-26 08:30:05.042 UTC.
+            assert_eq!(clock(1_793_003_405_042), "15:30:05.042");
+            return;
+        }
+        let run = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .args(["--exact", "views::tests::times_on_screen_are_local"])
+            .env("TZ", ZONE)
+            .output()
+            .expect("the copy runs");
+        let output = String::from_utf8_lossy(&run.stdout);
+        assert!(
+            run.status.success() && output.contains("1 passed"),
+            "{output}"
+        );
+    }
 
     #[test]
     fn lists_follow_only_from_their_end() {

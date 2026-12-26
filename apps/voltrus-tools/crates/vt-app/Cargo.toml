@@ -37,6 +37,9 @@ async-channel.workspace = true
 serde_json.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 gpui = "0.2.2"
+# Free ports for simulators, checked without listening (src/model/ports.rs). 0.6.7: the exclusive
+# bind on Windows.
+socket2 = { version = "0.6.7", features = ["all"] }
 
 [dev-dependencies]
 # Interaction tests drive the app in gpui's test windows (src/ui_tests.rs).
