@@ -30,6 +30,7 @@ pub mod templates;
 
 pub use emit::{clock_offset_ms, set_demo_clock};
 pub use enip::cip_service_name;
+pub use modbus::master::write_registers as modbus_write_registers;
 /// In-app virtual serial ports (`virtual:…`): what the serial device
 /// simulator plays on where there are no pseudo-terminals (Windows).
 pub use serial::in_app as in_app_serial;

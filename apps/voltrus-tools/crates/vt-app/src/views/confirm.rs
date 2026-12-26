@@ -49,7 +49,8 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         return div().into_any_element();
     };
     let theme = theme(cx).clone();
-    let details = model.describe_pending(&pending);
+    let typed = confirm.value.read(cx).value().trim().parse::<f64>().ok();
+    let details = model.describe_with_value(&pending, typed.filter(|value| value.is_finite()));
     let is_write = matches!(pending.command, EngineCommand::Write { .. });
     let title = match pending.effect {
         Effect::Network => "The assistant wants to scan the network",
