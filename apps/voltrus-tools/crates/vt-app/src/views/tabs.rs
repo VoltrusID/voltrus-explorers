@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    Bounds, Context, Div, ElementId, FontWeight, Pixels, ScrollHandle, SharedString, Window,
-    canvas, div, point, px,
+    Bounds, Context, Div, ElementId, EntityId, FontWeight, Pixels, ScrollHandle, SharedString,
+    Window, canvas, div, point, px,
 };
 use vt_app_core::{Axis, TabId};
 use vt_ui::Icon;
@@ -114,6 +114,23 @@ fn reveal(
 /// The two scroll buttons and the gap before them.
 fn scroll_buttons_width() -> Pixels {
     CONTROL_SM * 2.0 + SPACE_2
+}
+
+/// The arrow that scrolls the strip `forward` or back; dimmed when there is no more that way.
+fn scroll_button(strip: &TabStrip, view: EntityId, forward: bool, enabled: bool) -> IconButton {
+    let (id, icon, tooltip, direction) = if forward {
+        ("tabs-right", Icon::ChevronRight, "Scroll tabs right", 1.0)
+    } else {
+        ("tabs-left", Icon::ChevronLeft, "Scroll tabs left", -1.0)
+    };
+    let strip = strip.clone();
+    IconButton::new(id, icon)
+        .disabled(!enabled)
+        .tooltip(tooltip)
+        .on_click(move |_, _, cx| {
+            strip.page(direction);
+            cx.notify(view);
+        })
 }
 
 /// `child` centred in the tabs' band, so buttons line up with the titles.
@@ -299,31 +316,9 @@ pub fn render(model: &AppModel, window: &Window, cx: &mut Context<AppModel>) -> 
             .size_0()
         })
         .when_some(strip.more.get(), |this, more| {
-            let button = |id: &'static str, icon, tooltip: &'static str, direction: f32, enabled: bool| {
-                let strip = strip.clone();
-                IconButton::new(id, icon)
-                    .disabled(!enabled)
-                    .tooltip(tooltip)
-                    .on_click(move |_, _, cx| {
-                        strip.page(direction);
-                        cx.notify(view);
-                    })
-            };
             this.child(
-                band(button(
-                    "tabs-left",
-                    Icon::ChevronLeft,
-                    "Scroll tabs left",
-                    -1.0,
-                    more.left,
-                ))
-                .child(button(
-                    "tabs-right",
-                    Icon::ChevronRight,
-                    "Scroll tabs right",
-                    1.0,
-                    more.right,
-                )),
+                band(scroll_button(&strip, view, false, more.left))
+                    .child(scroll_button(&strip, view, true, more.right)),
             )
         })
         .when(active.is_some(), |this| {
