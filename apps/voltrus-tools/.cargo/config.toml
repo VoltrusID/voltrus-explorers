@@ -4,3 +4,11 @@
 # concurrency runtime by @rpath (macOS has it built in only from 12) and the
 # store build can't launch.
 MACOSX_DEPLOYMENT_TARGET = "13.0"
+
+# Windows: link Microsoft's C runtime into the programs. By default they need
+# VCRUNTIME140.dll, which a clean Windows doesn't have: Voltrus Tools 1.6.1
+# didn't start there. Cargo reads this file only when it runs in this folder
+# (or below), and a RUSTFLAGS variable would replace these flags;
+# scripts/check-windows-imports.py checks what the builds made.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
