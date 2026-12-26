@@ -1,6 +1,6 @@
 # Package voltrus-tools.exe as an MSIX for the Microsoft Store, and a
 # test-signed copy for sideloading. Needs the Windows 10/11 SDK (makeappx,
-# makepri, signtool), as on GitHub's windows-latest runners.
+# makepri, signtool) and Python 3, as on GitHub's windows-latest runners.
 #
 # Usage: scripts/build-msix.ps1 -Exe target/release/voltrus-tools.exe -Out dist-msix [-Cli target/release/voltrus.exe] [-Arch x64|arm64] [-Name "Voltrus Tools"] [-TestSign]
 #
@@ -62,6 +62,12 @@ function Invoke-Tool([string]$tool) {
     & (Join-Path $tools $tool) @args
     if ($LASTEXITCODE -ne 0) { throw "$tool failed with exit code $LASTEXITCODE" }
 }
+
+# A clean Windows has no Visual C++ runtime, and the manifest declares no dependency on its package: neither program
+# may need it (.cargo/config.toml links it statically).
+$programs = @($Exe) + @($Cli | Where-Object { $_ })
+python (Join-Path $PSScriptRoot 'check-windows-imports.py') @programs
+if ($LASTEXITCODE -ne 0) { throw 'the programs would not start on a clean Windows (check-windows-imports.py)' }
 
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
