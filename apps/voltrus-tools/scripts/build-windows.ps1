@@ -13,7 +13,7 @@
 # licence key. scripts/sign-windows.ps1 signs voltrus-tools.exe, voltrus.exe, the uninstaller (NSIS !uninstfinalize)
 # and the installer when WINDOWS_SIGN_PROVIDER is set (docs/release.md, Windows code signing); otherwise nothing is
 # signed and SmartScreen warns once ("More info", "Run anyway").
-# Needs the Rust toolchain of apps/voltrus-tools, the MSVC build tools and NSIS (makensis; installed with Chocolatey
+# Needs the Rust toolchain of apps/voltrus-tools, the MSVC build tools, Python 3 and NSIS (makensis; installed with Chocolatey
 # when missing). Publish with scripts/publish-direct.sh voltrus-tools (apps/voltrus-tools/docs/release.md).
 param(
   [ValidateSet('x64', 'arm64')][string]$Arch = 'x64',
@@ -56,6 +56,10 @@ Copy-Item (Join-Path $app 'packaging/windows/voltrus-tools.ico') $stage
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'LICENSE.txt')
 Copy-Item (Join-Path $app 'NOTICE.md') $stage
 Copy-Item (Join-Path $app 'packaging/licenses/*.txt') (Join-Path $stage 'licenses')
+
+# A clean Windows has no Visual C++ runtime: neither program may need it (.cargo/config.toml links it statically).
+python (Join-Path $PSScriptRoot 'check-windows-imports.py') (Join-Path $stage 'voltrus-tools.exe') (Join-Path $stage 'voltrus.exe')
+if ($LASTEXITCODE -ne 0) { throw 'the programs would not start on a clean Windows (check-windows-imports.py)' }
 
 # Code signing (a no-op with a notice when WINDOWS_SIGN_PROVIDER is unset). The exes are signed before they go into the
 # installer and the zip.

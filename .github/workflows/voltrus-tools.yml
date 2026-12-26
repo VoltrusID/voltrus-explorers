@@ -191,6 +191,11 @@ jobs:
           cargo nextest run --locked --no-fail-fast --workspace --features vt-app/license
           cargo test --locked --doc --workspace --features vt-app/license
 
+      # A clean Windows has no Visual C++ runtime, and this runner does, so starting a program here doesn't show that it
+      # needs one: read its imports. Every run checks the CLI the tests built; `full` runs check both release programs.
+      - name: No Visual C++ runtime needed (CLI, debug)
+        run: python scripts/check-windows-imports.py target/debug/voltrus.exe
+
       # The app's Windows-only code (title bar, single instance, resources).
       - name: Lint app
         run: cargo clippy --locked -p vt-app --all-targets --features vt-app/license -- -D warnings
@@ -198,6 +203,10 @@ jobs:
       - name: Build release
         if: env.FULL == 'true'
         run: cargo build --locked --release -p vt-app -p vt-cli --features vt-app/license,vt-cli/license
+
+      - name: No Visual C++ runtime needed (release)
+        if: env.FULL == 'true'
+        run: python scripts/check-windows-imports.py target/release/voltrus-tools.exe target/release/voltrus.exe
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: env.FULL == 'true'
