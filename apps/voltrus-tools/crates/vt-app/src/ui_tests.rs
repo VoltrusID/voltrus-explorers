@@ -2101,6 +2101,8 @@ fn the_tab_strip_scrolls_to_the_active_tab(cx: &mut TestAppContext) {
     use vt_protocol::{ModbusMasterSpec, SessionSpec};
 
     fn check(cx: &mut VisualTestContext, tab: TabId, what: &str) {
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
         let strip = bounds(cx, "tab-strip".into());
         let tab = bounds(cx, format!("tab-{}", tab.0));
         let slack = gpui::px(0.5);
@@ -2167,9 +2169,12 @@ fn the_tab_strip_scrolls_to_the_active_tab(cx: &mut TestAppContext) {
         model.update(cx, |model, cx| model.close_tab(*tab, cx));
     }
     check(cx, first, "the only tab left");
+    // The test window remembers elements it no longer draws: look at the room they took instead.
+    let strip = bounds(cx, "tab-strip".into());
+    let next = bounds(cx, "split-right".into());
     assert!(
-        cx.debug_bounds("tabs-right").is_none(),
-        "no scroll buttons when the tabs fit"
+        next.left() - strip.right() < gpui::px(20.0),
+        "no scroll buttons when the tabs fit: {strip:?}, then {next:?}"
     );
 }
 
