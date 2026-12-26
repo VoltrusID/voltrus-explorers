@@ -165,6 +165,22 @@ when the MSIX is published, so neither prompt appears there. A direct
 download outside the Store would need an Authenticode certificate (an OV or
 EV code-signing certificate, or Azure Trusted Signing).
 
+## Visual C++ runtime
+
+Users don't need to install Microsoft's Visual C++ runtime. A clean Windows
+doesn't have it, and Voltrus Tools 1.6.1 didn't start there ("VCRUNTIME140.dll
+was not found"). `.cargo/config.toml` now links the C runtime into
+`voltrus-tools.exe` and `voltrus.exe` (`+crt-static`), for x64 and ARM64.
+
+- Cargo reads that file only when it runs in `apps/voltrus-tools`, and a
+  `RUSTFLAGS` environment variable replaces its flags. The build scripts and
+  CI run there and set none.
+- `scripts/check-windows-imports.py` reads the programs' import tables and
+  fails when one needs a runtime DLL. `build-windows.ps1` (installer and zip)
+  and `build-msix.ps1` (both MSIX builds) run it on the programs they
+  package, and CI's `windows` job on every run. Starting the app on a CI
+  runner doesn't show the problem: runners have the runtime installed.
+
 ## Notes for the Store submission
 
 - The licence server's seat-limit message says "active on another Mac"; it
