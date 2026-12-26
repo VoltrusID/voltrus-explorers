@@ -3,7 +3,6 @@
 //! walks), adding its variables to the points, typed writes and method calls; and the OPC UA demo.
 
 use std::collections::{HashMap, HashSet};
-use std::net::TcpListener;
 use std::path::Path;
 
 use gpui::{
@@ -20,6 +19,7 @@ use vt_protocol::{
 use vt_ui::text_input::{InputEvent, InputKind, TextInput};
 
 use super::AppModel;
+use super::ports;
 
 actions!(
     opcua_browser,
@@ -1195,8 +1195,7 @@ impl AppModel {
                 _ => None,
             })
             .collect();
-        (OPCUA_PORT..OPCUA_PORT + 100)
-            .find(|port| !taken.contains(port) && TcpListener::bind(("0.0.0.0", *port)).is_ok())
+        (OPCUA_PORT..OPCUA_PORT + 100).find(|port| !taken.contains(port) && ports::tcp_free(*port))
     }
 
     /// After a new OPC UA simulator is saved: a client of it, side by side.

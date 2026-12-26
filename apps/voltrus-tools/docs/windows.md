@@ -142,7 +142,8 @@ administrators.
 
 TCP simulators listen on `127.0.0.1` by default on every OS (Modbus, S7,
 EtherNet/IP, OPC UA, DNP3, FOCAS, MTConnect, SECS/GEM, NATS, MQTT), so
-Windows Firewall stays quiet. It asks once ("Allow Voltrus Tools on private
+Windows Firewall stays quiet; the search for a free port does not listen
+either (`vt-app` `model/ports.rs`). It asks once ("Allow Voltrus Tools on private
 networks?") when the app first listens on every interface:
 
 - a simulator the user sets to `0.0.0.0` or a LAN address, to reach it from

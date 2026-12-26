@@ -1,8 +1,6 @@
 //! The EtherNet/IP parts of the model: the editor's device picker
 //! (ListIdentity), the inspector's explicit message, and the demo plant.
 
-use std::net::{TcpListener, UdpSocket};
-
 use gpui::{AppContext as _, Context, Entity, Subscription, Window};
 use vt_app_core::forms::CipRequestForm;
 use vt_app_core::{Axis, ConnectionId, PaneView};
@@ -15,6 +13,7 @@ use vt_ui::text_input::{InputEvent, TextInput};
 
 use super::AppModel;
 use super::editor::{EnipDiscovery, EnipFields};
+use super::ports;
 
 /// How long the device picker collects ListIdentity answers.
 const DISCOVERY_WAIT_MS: u64 = 1500;
@@ -369,10 +368,7 @@ impl AppModel {
                 _ => None,
             })
             .collect();
-        (ENIP_PORT..ENIP_PORT + 100).find(|port| {
-            !taken.contains(port)
-                && TcpListener::bind(("0.0.0.0", *port)).is_ok()
-                && UdpSocket::bind(("0.0.0.0", *port)).is_ok()
-        })
+        (ENIP_PORT..ENIP_PORT + 100)
+            .find(|port| !taken.contains(port) && ports::tcp_free(*port) && ports::udp_free(*port))
     }
 }

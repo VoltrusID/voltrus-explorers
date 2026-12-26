@@ -9996,6 +9996,7 @@ dependencies = [
  "embed-resource",
  "gpui",
  "serde_json",
+ "socket2 0.6.5",
  "tempfile",
  "tokio",
  "vt-app-core",
@@ -10004,6 +10005,7 @@ dependencies = [
  "vt-protocol",
  "vt-store",
  "vt-ui",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
