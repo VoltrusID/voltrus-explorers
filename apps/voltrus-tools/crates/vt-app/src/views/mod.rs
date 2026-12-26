@@ -454,7 +454,7 @@ pub(crate) fn protocol_icon(protocol: Protocol) -> Icon {
 
 #[cfg(test)]
 mod tests {
-    use super::{at_end, clock};
+    use super::at_end;
 
     /// The terminal, CFX, log and traffic lists show local time. CI's computers run in UTC, where
     /// UTC and local read the same, so the check runs in a copy of this test seven hours east.
@@ -464,7 +464,7 @@ mod tests {
         const ZONE: &str = "WIB-7";
         if std::env::var("TZ").as_deref() == Ok(ZONE) {
             // 2026-10-26 08:30:05.042 UTC.
-            assert_eq!(clock(1_793_003_405_042), "15:30:05.042");
+            assert_eq!(super::clock(1_793_003_405_042), "15:30:05.042");
             return;
         }
         let run = std::process::Command::new(std::env::current_exe().expect("this test"))
