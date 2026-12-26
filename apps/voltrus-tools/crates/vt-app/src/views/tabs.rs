@@ -29,14 +29,22 @@ struct More {
     right: bool,
 }
 
+/// A tab scrolled to, with the strip's place and its own then.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Shown {
+    id: TabId,
+    strip: Bounds<Pixels>,
+    tab: Bounds<Pixels>,
+}
+
 /// The tab strip's scroll position. The active tab is scrolled into view when it changes or moves
 /// (another tab opened or closed, the window resized), not while the user scrolls the strip.
 #[derive(Clone, Default)]
 pub struct TabStrip {
     scroll: ScrollHandle,
     more: Rc<Cell<Option<More>>>,
-    /// The tab last scrolled to, with the strip's place and its own then.
-    shown: Rc<Cell<Option<(TabId, Bounds<Pixels>, Bounds<Pixels>)>>>,
+    /// The tab last scrolled to.
+    shown: Rc<Cell<Option<Shown>>>,
 }
 
 impl TabStrip {
@@ -49,7 +57,7 @@ impl TabStrip {
         let before = offset.x;
         match active.zip(index.and_then(|index| self.scroll.bounds_for_item(index))) {
             Some((id, tab)) => {
-                let place = Some((id, strip, tab));
+                let place = Some(Shown { id, strip, tab });
                 if self.shown.replace(place) != place {
                     // The last tab brings the "+" after it along.
                     let end = if index == Some(count - 1) {
