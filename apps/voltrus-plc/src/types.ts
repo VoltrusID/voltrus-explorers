@@ -175,6 +175,8 @@ export interface DeployResult {
 
 export interface ScadaRegistration {
   scada_url: string;
+  /** Admin API key of the SCADA. */
+  api_key: string;
   device_name: string;
   device_url: string;
   transport: string;
