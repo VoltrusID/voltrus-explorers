@@ -2,6 +2,7 @@
 #include "plc_ws_server.h"
 #include "plc_io_bridge.h"
 #include "plc_bytecode.h"
+#include "plc_number.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -279,49 +280,51 @@ esp_err_t plc_runtime_unforce_variable(uint32_t var_index) {
     return ret;
 }
 
-int plc_runtime_get_variables_json(char *buf, int buf_len) {
+esp_err_t plc_runtime_write_variable_by_name(const char *name, double number, const char **err) {
+    esp_err_t ret = ESP_ERR_NOT_FOUND;
+    *err = "Variable not found";
+
     xSemaphoreTakeRecursive(s_runtime.mutex, portMAX_DELAY);
-
-    int pos = 0;
-    buf[pos++] = '{';
-
     plc_vm_t *vm = &s_runtime.vm;
     for (uint32_t i = 0; i < vm->variable_count; i++) {
-        if (i > 0) buf[pos++] = ',';
+        const char *vname = plc_vm_get_variable_name(vm, i);
+        if (!vname || strcmp(vname, name) != 0) continue;
 
-        const char *name = plc_vm_get_variable_name(vm, i);
-        plc_value_t *val = &vm->variables[i];
-
-        // Write "name":
-        pos += snprintf(buf + pos, buf_len - pos, "\"%s\":", name ? name : "");
-
-        // Convert value to number based on type
-        double num_val = 0;
-        switch (val->type) {
-            case PLC_TYPE_BOOL:   num_val = val->bool_val ? 1.0 : 0.0; break;
-            case PLC_TYPE_BYTE:   num_val = val->byte_val; break;
-            case PLC_TYPE_INT:    num_val = val->int_val; break;
-            case PLC_TYPE_DINT:   num_val = val->dint_val; break;
-            case PLC_TYPE_REAL:   num_val = val->real_val; break;
-            case PLC_TYPE_TIME:   num_val = val->time_val; break;
-            case PLC_TYPE_WORD:   num_val = val->word_val; break;
-            case PLC_TYPE_DWORD:  num_val = val->dword_val; break;
-            case PLC_TYPE_STRING: num_val = val->str_idx; break;
-            default: break;
-        }
-
-        if (val->type == PLC_TYPE_REAL) {
-            pos += snprintf(buf + pos, buf_len - pos, "%.6g", num_val);
+        plc_value_t val;
+        if (plc_vm_is_variable_forced(vm, i)) {
+            *err = "The variable is forced; remove the force to write it";
+            ret = ESP_ERR_INVALID_STATE;
+        } else if ((*err = plc_number_to_value(vm->variables[i].type, number, &val)) != NULL) {
+            ret = ESP_ERR_INVALID_ARG;
         } else {
-            pos += snprintf(buf + pos, buf_len - pos, "%.0f", num_val);
+            ret = plc_vm_set_variable(vm, i, &val);
         }
-
-        if (pos >= buf_len - 32) break; // prevent overflow
+        break;
     }
+    xSemaphoreGiveRecursive(s_runtime.mutex);
+    return ret;
+}
 
-    buf[pos++] = '}';
-    buf[pos] = '\0';
+uint32_t plc_runtime_get_variable_count(void) {
+    return s_runtime.vm.variable_count;
+}
 
+int plc_runtime_print_variables(uint32_t *index, char *buf, int buf_len) {
+    int pos = 0;
+    buf[0] = '\0';
+
+    xSemaphoreTakeRecursive(s_runtime.mutex, portMAX_DELAY);
+    plc_vm_t *vm = &s_runtime.vm;
+    for (; *index < vm->variable_count; (*index)++) {
+        char entry[PLC_MAX_NAME_LEN + 32];
+        const char *name = plc_vm_get_variable_name(vm, *index);
+        int len = plc_number_print_json(entry, sizeof(entry), name ? name : "", &vm->variables[*index]);
+        if (len == 0) continue; // NaN has no JSON form
+        if (pos + 1 + len >= buf_len) break;
+        if (pos > 0) buf[pos++] = ',';
+        memcpy(buf + pos, entry, len + 1);
+        pos += len;
+    }
     xSemaphoreGiveRecursive(s_runtime.mutex);
     return pos;
 }

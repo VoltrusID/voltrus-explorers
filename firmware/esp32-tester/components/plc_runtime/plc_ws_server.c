@@ -2,6 +2,7 @@
 #include "plc_flatbuf.h"
 #include "plc_runtime.h"
 #include "plc_bytecode.h"
+#include "plc_number.h"
 #include "esp_log.h"
 #include "esp_http_server.h"
 #include "esp_heap_caps.h"
@@ -213,15 +214,36 @@ static esp_err_t state_get_handler(httpd_req_t *req) {
 }
 
 // GET /api/variables
+// Sent in chunks: a program may have more variables than fit in one buffer.
 static esp_err_t variables_get_handler(httpd_req_t *req) {
-    char buf[4096];
-    int len = plc_runtime_get_variables_json(buf, sizeof(buf));
+    char buf[1024];
+    uint32_t index = 0;
+    bool first = true;
+
     httpd_resp_set_type(req, "application/json");
-    httpd_resp_send(req, buf, len);
-    return ESP_OK;
+    esp_err_t ret = httpd_resp_send_chunk(req, "{", 1);
+    while (ret == ESP_OK && index < plc_runtime_get_variable_count()) {
+        int len = plc_runtime_print_variables(&index, buf, sizeof(buf));
+        if (len == 0) break;
+        if (!first) ret = httpd_resp_send_chunk(req, ",", 1);
+        if (ret == ESP_OK) ret = httpd_resp_send_chunk(req, buf, len);
+        first = false;
+    }
+    if (ret == ESP_OK) ret = httpd_resp_send_chunk(req, "}", 1);
+    if (ret == ESP_OK) ret = httpd_resp_send_chunk(req, NULL, 0);
+    return ret;
 }
 
-// POST /api/variables/<name>
+static esp_err_t write_refused(httpd_req_t *req, const char *status, const char *error) {
+    char resp[128];
+    int len = snprintf(resp, sizeof(resp), "{\"success\":false,\"error\":\"%s\"}", error);
+    httpd_resp_set_status(req, status);
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_send(req, resp, len);
+}
+
+// POST /api/variables/<name>, body {"value": <number>}: sets the variable once.
+// The program may change it afterwards; to hold a value, force it over /ws/plc.
 static esp_err_t variable_write_handler(httpd_req_t *req) {
     // Extract variable name from URI: /api/variables/<name>
     const char *uri = req->uri;
@@ -252,30 +274,21 @@ static esp_err_t variable_write_handler(httpd_req_t *req) {
     }
     body[received] = '\0';
 
-    // Parse value from JSON (simple extraction: find "value" key)
-    double value = 0;
-    char *val_str = strstr(body, "\"value\"");
-    if (val_str) {
-        val_str = strchr(val_str + 7, ':');
-        if (val_str) {
-            value = atof(val_str + 1);
-        }
+    double value;
+    if (!plc_number_from_json(body, &value)) {
+        return write_refused(req, "400 Bad Request", "The body needs a number: {'value': 1.5}");
     }
 
-    // Force variable by name
-    plc_value_t force_val = {
-        .type = PLC_TYPE_DINT,
-        .dint_val = (int32_t)value,
-    };
-    esp_err_t ret = plc_runtime_force_variable_by_name(var_name, &force_val);
-
+    const char *error = NULL;
+    esp_err_t ret = plc_runtime_write_variable_by_name(var_name, value, &error);
+    if (ret == ESP_ERR_NOT_FOUND) {
+        return write_refused(req, "404 Not Found", error);
+    }
+    if (ret != ESP_OK) {
+        return write_refused(req, "400 Bad Request", error ? error : "The write failed");
+    }
     httpd_resp_set_type(req, "application/json");
-    if (ret == ESP_OK) {
-        httpd_resp_sendstr(req, "{\"success\":true}");
-    } else {
-        httpd_resp_sendstr(req, "{\"success\":false,\"error\":\"Variable not found\"}");
-    }
-    return ESP_OK;
+    return httpd_resp_sendstr(req, "{\"success\":true}");
 }
 
 // --- URI registration ---

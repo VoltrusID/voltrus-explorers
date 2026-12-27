@@ -278,6 +278,39 @@ pub enum PlcValue {
 }
 
 impl PlcValue {
+    /// `number` as a value of this value's type. Refused, never rounded or
+    /// clamped, when the type cannot hold it.
+    pub fn with_number(&self, number: f64) -> Result<PlcValue, String> {
+        let type_name = self.type_name();
+        if !number.is_finite() {
+            return Err(format!("{number} is not a number"));
+        }
+        let integer = |min: f64, max: f64| {
+            if number.fract() != 0.0 {
+                Err(format!("{type_name} takes whole numbers, not {number}"))
+            } else if number < min || number > max {
+                Err(format!("{number} is outside {type_name}'s {min} to {max}"))
+            } else {
+                Ok(number)
+            }
+        };
+        Ok(match self {
+            PlcValue::Bool(_) if number == 0.0 || number == 1.0 => PlcValue::Bool(number == 1.0),
+            PlcValue::Bool(_) => return Err(format!("BOOL takes 0 or 1, not {number}")),
+            PlcValue::Byte(_) => PlcValue::Byte(integer(0.0, u8::MAX.into())? as u8),
+            PlcValue::Word(_) => PlcValue::Word(integer(0.0, u16::MAX.into())? as u16),
+            PlcValue::Dword(_) => PlcValue::Dword(integer(0.0, u32::MAX.into())? as u32),
+            PlcValue::Int(_) => PlcValue::Int(integer(i16::MIN.into(), i16::MAX.into())? as i16),
+            PlcValue::Dint(_) => PlcValue::Dint(integer(i32::MIN.into(), i32::MAX.into())? as i32),
+            PlcValue::Time(_) => PlcValue::Time(integer(i32::MIN.into(), i32::MAX.into())? as i32),
+            PlcValue::Real(_) if (number as f32).is_finite() => PlcValue::Real(number as f32),
+            PlcValue::Real(_) => return Err(format!("{number} is outside REAL's range")),
+            PlcValue::String(_) | PlcValue::Array(_) | PlcValue::Struct(_) | PlcValue::Enum(_) => {
+                return Err(format!("a {type_name} variable cannot be set to a number"));
+            }
+        })
+    }
+
     pub fn type_name(&self) -> &'static str {
         match self {
             PlcValue::Bool(_) => "BOOL",

@@ -335,6 +335,7 @@ Extract the bytecode VM from the IDE into a standalone-capable library.
     rpc Stop(Empty) returns (RuntimeState);
     rpc Step(Empty) returns (RuntimeState);
     rpc WatchVariables(WatchRequest) returns (stream VariableUpdate);
+    rpc WriteVariable(WriteVariableRequest) returns (WriteVariableResponse);
     rpc ForceVariable(ForceRequest) returns (ForceResponse);
     rpc UnforceVariable(UnforceRequest) returns (ForceResponse);
     rpc GetIoStatus(Empty) returns (IoStatus);
@@ -355,7 +356,7 @@ Extract the bytecode VM from the IDE into a standalone-capable library.
 - [x] **Remote variable watching** — WebSocket reader task streams `watch-update` events into existing WatchTable (zero UI changes needed)
 - [x] **Execution mode toggle** — Local/Remote switch in target panel, local VM for offline simulation
 - [x] **SCADA registration** — one-click "Register in SCADA" button adds the target as a device in SCADA (with an admin API key) and starts polling; tags are added in SCADA
-- [x] **ESP32 REST endpoints** — `GET /api/health`, `/api/variables`, `/api/state`, `POST /api/variables/<name>` for SCADA polling compatibility
+- [x] **ESP32 REST endpoints** — `GET /api/health`, `/api/variables`, `/api/state`, `POST /api/variables/<name>` for SCADA polling compatibility (the write sets the variable once, in its own type; 404 for an unknown variable, 400 for a value it cannot take)
 - [x] **Mode-aware toolbar controls** — Run/Stop/Step dispatch to local or remote runtime based on execution mode; mode switch stops active runtime
 - [x] **Target disconnect detection** — frontend listens for `target-disconnected` events, resets state on network loss
 - [x] **Connect loading state** — Connect button shows "Connecting..." and disables during connection attempt
