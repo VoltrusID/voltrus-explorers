@@ -354,7 +354,7 @@ Extract the bytecode VM from the IDE into a standalone-capable library.
 - [x] **Remote runtime controls** — Run/Stop/Step buttons control the remote ESP32 runtime via WebSocket binary commands
 - [x] **Remote variable watching** — WebSocket reader task streams `watch-update` events into existing WatchTable (zero UI changes needed)
 - [x] **Execution mode toggle** — Local/Remote switch in target panel, local VM for offline simulation
-- [x] **SCADA registration** — one-click "Register in SCADA" button sends device + tags to SCADA REST API
+- [x] **SCADA registration** — one-click "Register in SCADA" button adds the target as a device in SCADA (with an admin API key) and starts polling; tags are added in SCADA
 - [x] **ESP32 REST endpoints** — `GET /api/health`, `/api/variables`, `/api/state`, `POST /api/variables/<name>` for SCADA polling compatibility
 - [x] **Mode-aware toolbar controls** — Run/Stop/Step dispatch to local or remote runtime based on execution mode; mode switch stops active runtime
 - [x] **Target disconnect detection** — frontend listens for `target-disconnected` events, resets state on network loss

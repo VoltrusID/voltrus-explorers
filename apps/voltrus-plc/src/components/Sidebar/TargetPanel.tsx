@@ -31,6 +31,9 @@ export default function TargetPanel() {
   const targetDeploying = useStore((s) => s.targetDeploying);
   const scadaUrl = useStore((s) => s.scadaUrl);
   const setScadaUrl = useStore((s) => s.setScadaUrl);
+  const scadaApiKey = useStore((s) => s.scadaApiKey);
+  const setScadaApiKey = useStore((s) => s.setScadaApiKey);
+  const [registering, setRegistering] = useState(false);
   const executionMode = useStore((s) => s.executionMode);
   const setExecutionMode = useStore((s) => s.setExecutionMode);
 
@@ -280,17 +283,35 @@ export default function TargetPanel() {
             onChange={(e) => setScadaUrl(e.target.value)}
             aria-label="SCADA server URL"
           />
+          <input
+            type="password"
+            autoComplete="off"
+            className="vt-input vt-input--mono"
+            placeholder="Admin API key from SCADA"
+            value={scadaApiKey}
+            onChange={(e) => setScadaApiKey(e.target.value)}
+            aria-label="SCADA admin API key"
+          />
           <Button
             variant="default"
             block
-            onClick={connectScada}
-            disabled={!targetConnected || !scadaUrl.trim()}
+            loading={registering}
+            onClick={() => {
+              setRegistering(true);
+              void connectScada().finally(() => setRegistering(false));
+            }}
+            disabled={isCloud || registering || !targetConnected || !scadaUrl.trim() || !scadaApiKey.trim()}
           >
             Register in SCADA
           </Button>
-          {targetConnected && scadaUrl && (
+          {isCloud && (
+            <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-muted)" }}>
+              SCADA reads the PLC over the plant network, not through the cloud relay. Register from the desktop app.
+            </div>
+          )}
+          {!isCloud && targetConnected && scadaUrl && (
             <div style={{ fontSize: "var(--fs-xs)", color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>
-              Device: ESP32-{targetIp} | Transport: websocket
+              Device: {targetKind === "grpc" ? "Linux" : "ESP32"}-{targetIp} | Transport: {targetKind}
             </div>
           )}
         </div>

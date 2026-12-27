@@ -159,6 +159,8 @@ interface AppState {
   targetConnected: boolean;
   targetDeploying: boolean;
   scadaUrl: string;
+  /** Kept in memory only: never in a project file. */
+  scadaApiKey: string;
   executionMode: "local" | "remote";
   discoveredTargets: DiscoveredTarget[];
   scanningTargets: boolean;
@@ -166,6 +168,7 @@ interface AppState {
   setTargetKind: (kind: TargetKind) => void;
   setTargetIp: (ip: string) => void;
   setScadaUrl: (url: string) => void;
+  setScadaApiKey: (key: string) => void;
   setExecutionMode: (mode: "local" | "remote") => void;
   targetConnect: () => Promise<void>;
   targetDisconnect: () => Promise<void>;
@@ -853,6 +856,7 @@ export const useStore = create<AppState>((set, get) => ({
   targetConnected: false,
   targetDeploying: false,
   scadaUrl: "http://localhost:3000",
+  scadaApiKey: "",
   executionMode: "local",
   discoveredTargets: [],
   scanningTargets: false,
@@ -863,6 +867,7 @@ export const useStore = create<AppState>((set, get) => ({
   },
   setTargetIp: (ip) => set({ targetIp: ip }),
   setScadaUrl: (url) => set({ scadaUrl: url }),
+  setScadaApiKey: (key) => set({ scadaApiKey: key }),
   setExecutionMode: (mode) => {
     const { runtimeState, targetConnected } = get();
     if (mode === "remote" && runtimeState === "running") {
@@ -993,34 +998,25 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   connectScada: async () => {
-    const scadaUrl = get().scadaUrl.trim();
-    // In cloud mode the "target" identity is the relay device id, not an IP.
-    const targetIdentity =
-      bridgeMode === "cloud" ? (localStorage.getItem("vplc_device") ?? "") : get().targetIp.trim();
-    if (!scadaUrl || !targetIdentity || !get().targetConnected) return;
+    const s = get();
+    const scada_url = s.scadaUrl.trim();
+    const api_key = s.scadaApiKey.trim();
+    const ip = s.targetIp.trim();
+    if (!scada_url || !api_key || !ip || !s.targetConnected || bridgeMode === "cloud") return;
 
     const registration: ScadaRegistration = {
-      scada_url: scadaUrl,
-      device_name: bridgeMode === "cloud" ? `Voltrus-Relay-${targetIdentity}` : `ESP32-${targetIdentity}`,
-      device_url:
-        bridgeMode === "cloud" ? `relay://${targetIdentity}` : `ws://${targetIdentity}/ws/plc`,
-      transport: "websocket",
+      scada_url,
+      api_key,
+      device_name: `${s.targetKind === "grpc" ? "Linux" : "ESP32"}-${ip}`,
+      // SCADA wants the host; it knows the port and path of each transport.
+      device_url: ip,
+      transport: s.targetKind,
       interval_ms: 1000,
     };
-
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      try {
-        const result = await invoke("register_scada_device", { registration });
-        get().addLog("system", `Registered in SCADA: ${JSON.stringify(result)}`);
-        return;
-      } catch (e) {
-        if (attempt < 3) {
-          get().addLog("system", `SCADA registration attempt ${attempt} failed, retrying...`);
-          await new Promise((r) => setTimeout(r, 1000 * attempt));
-        } else {
-          get().addLog("system", `SCADA registration failed after 3 attempts: ${e}`);
-        }
-      }
+    try {
+      get().addLog("system", await invoke<string>("register_scada_device", { registration }));
+    } catch (e) {
+      get().addLog("system", `SCADA registration failed: ${e}`);
     }
   },
 
@@ -1238,6 +1234,8 @@ Format as a structured test plan.`;
       breakpoints: p.breakpoints?.[0]?.[1] || [],
       targetIp: p.target_ip || "",
       scadaUrl: p.scada_url || "http://localhost:3000",
+      // The project may name another server: the key is not for that one.
+      scadaApiKey: "",
       executionMode: "local",
       targetKind: (p as any).target_kind === "grpc" ? "grpc" : "websocket",
       watchedVariables: [],

@@ -7,7 +7,7 @@
 // this module), so registration runs synchronously when the module loads.
 import { BridgeError, emitLocalEvent, registerCloudCommands } from "./bridge-core";
 import { RelayClient } from "./relay-client";
-import type { DeployResult, IoMapping, ScadaRegistration, TargetStatus } from "../types";
+import type { DeployResult, IoMapping, TargetStatus } from "../types";
 
 // One relay session per browser tab; deploy CRC persists across reconnects
 // like the desktop app's last_deployed_crc32 does across target sessions.
@@ -123,39 +123,6 @@ async function deployOverRelay(cmd: string, args?: Record<string, unknown>): Pro
   };
 }
 
-// Browser mirror of commands::target::register_scada_device: same endpoint,
-// same payload, so the SCADA registration works identically in cloud mode.
-async function registerScada(cmd: string, args?: Record<string, unknown>): Promise<unknown> {
-  const reg = args?.registration as ScadaRegistration | undefined;
-  if (!reg || typeof reg.scada_url !== "string") {
-    throw new BridgeError("bad_request", cmd, `${cmd} requires a registration object`);
-  }
-  const base = reg.scada_url.trim().replace(/\/+$/, "");
-  if (!base.startsWith("http://") && !base.startsWith("https://")) {
-    throw new BridgeError("bad_request", cmd, "SCADA URL must start with http:// or https://");
-  }
-  let res: Response;
-  try {
-    res = await fetch(`${base}/api/v1/voltrus-plc/devices`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: reg.device_name,
-        url: reg.device_url,
-        transport: reg.transport,
-        interval_ms: reg.interval_ms,
-      }),
-    });
-  } catch (e) {
-    throw new BridgeError("network", cmd, `SCADA registration failed: ${e instanceof Error ? e.message : e}`);
-  }
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new BridgeError("network", cmd, `SCADA registration failed (HTTP ${res.status}): ${body}`);
-  }
-  return res.json();
-}
-
 registerCloudCommands({
   target_connect: (cmd) => connectAndReadStatus(cmd),
   target_disconnect: async () => {
@@ -184,5 +151,6 @@ registerCloudCommands({
   set_target_kind: async () => undefined,
   // No LAN visibility from the cloud: an empty list, not an error.
   scan_mdns_targets: async () => [],
-  register_scada_device: (cmd, args) => registerScada(cmd, args),
+  // SCADA polls the PLC over the plant network and cannot reach a relay address.
+  register_scada_device: (cmd) => unsupportedOverRelay(cmd),
 });

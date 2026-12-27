@@ -52,9 +52,12 @@ pub struct DeployResult {
     pub crc32: Option<u32>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Clone)]
+/// Not `Serialize` or `Debug`: it holds a secret.
+#[derive(serde::Deserialize)]
 pub struct ScadaRegistration {
     pub scada_url: String,
+    /// An admin API key of the SCADA; adding a device needs one.
+    pub api_key: String,
     pub device_name: String,
     pub device_url: String,
     pub transport: String,
@@ -476,43 +479,91 @@ mod drift_tests {
     }
 }
 
-/// Register the ESP32 target as a device in Voltrus SCADA.
+/// Register the target as a device in Voltrus SCADA and start polling it.
+/// Answers the line for the log. Never retried: a request that timed out may
+/// have added the device.
 #[tauri::command]
-pub async fn register_scada_device(
-    _state: tauri::State<'_, AppState>,
-    registration: ScadaRegistration,
-) -> Result<serde_json::Value, String> {
-    let client = reqwest::Client::new();
-    let base = registration.scada_url.trim_end_matches('/');
+pub async fn register_scada_device(registration: ScadaRegistration) -> Result<String, String> {
+    let base = registration.scada_url.trim().trim_end_matches('/');
     if !base.starts_with("http://") && !base.starts_with("https://") {
         return Err("SCADA URL must start with http:// or https://".into());
     }
-    let url = format!("{base}/api/v1/voltrus-plc/devices");
+    let key = registration.api_key.trim();
+    // No redirects: the key goes to the server the user named and no other.
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| e.to_string())?;
+    let devices = format!("{base}/api/v1/voltrus-plc/devices");
 
-    let payload = serde_json::json!({
-        "name": registration.device_name,
-        "url": registration.device_url,
-        "transport": registration.transport,
-        "interval_ms": registration.interval_ms,
-    });
-
-    let resp = client
-        .post(&url)
-        .json(&payload)
+    let added = client
+        .post(&devices)
+        .header("X-API-Key", key)
+        .json(&serde_json::json!({
+            "name": registration.device_name,
+            "url": registration.device_url,
+            "transport": registration.transport,
+            "interval_ms": registration.interval_ms,
+        }))
         .send()
         .await
-        .map_err(|e| format!("SCADA registration failed: {e}"))?;
+        .map_err(|e| format!("SCADA did not answer: {e}"))?;
+    let status = added.status();
+    let body = added.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(scada_refusal(status.as_u16(), &body));
+    }
+    let id = serde_json::from_str::<serde_json::Value>(&body)
+        .ok()
+        .and_then(|device| device["id"].as_i64())
+        .ok_or("The answer is not from a Voltrus SCADA server")?;
 
-    if resp.status().is_success() {
-        let result: serde_json::Value = resp
-            .json()
-            .await
-            .map_err(|e| format!("Invalid SCADA response: {e}"))?;
-        Ok(result)
-    } else {
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        Err(format!("SCADA registration failed (HTTP {status}): {body}"))
+    let started = client
+        .post(format!("{devices}/{id}/start"))
+        .header("X-API-Key", key)
+        .send()
+        .await;
+    Ok(match started {
+        Ok(answer) if answer.status().is_success() => format!(
+            "Registered in SCADA as {} (device {id}); add its tags there",
+            registration.device_name
+        ),
+        _ => format!(
+            "Registered in SCADA as {} (device {id}), but polling did not start: start it in SCADA",
+            registration.device_name
+        ),
+    })
+}
+
+/// Why SCADA refused, with what to do about it where that is known.
+fn scada_refusal(status: u16, body: &str) -> String {
+    match status {
+        401 => "SCADA refused the API key (HTTP 401): it is wrong, expired or revoked".into(),
+        403 => "This API key may not add devices (HTTP 403): use one with the admin role".into(),
+        _ => {
+            let reason = serde_json::from_str::<serde_json::Value>(body)
+                .ok()
+                .and_then(|answer| answer["error"].as_str().map(str::to_owned))
+                .unwrap_or_else(|| body.chars().take(200).collect());
+            format!("SCADA refused the device (HTTP {status}): {reason}")
+        }
+    }
+}
+
+#[cfg(test)]
+mod scada_tests {
+    use super::scada_refusal;
+
+    #[test]
+    fn a_refusal_says_what_to_do() {
+        assert!(scada_refusal(401, "").contains("API key"));
+        assert!(scada_refusal(403, "{}").contains("admin"));
+        assert_eq!(
+            scada_refusal(409, r#"{"error":"The name is taken"}"#),
+            "SCADA refused the device (HTTP 409): The name is taken"
+        );
+        assert!(scada_refusal(502, "Bad gateway").ends_with("Bad gateway"));
     }
 }
 

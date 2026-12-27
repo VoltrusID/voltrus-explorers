@@ -268,42 +268,7 @@ describe("relay bridge", () => {
     await expect(invoke("target_status")).rejects.toThrow("Not connected");
   });
 
-  it("register_scada_device mirrors the desktop endpoint and payload", async () => {
-    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ id: 7 }) }));
-    vi.stubGlobal("fetch", fetchMock);
-
-    const result = await invoke("register_scada_device", {
-      registration: {
-        scada_url: "http://scada.local:3000/",
-        device_name: "ESP32-1.2.3.4",
-        device_url: "ws://1.2.3.4/ws/plc",
-        transport: "websocket",
-        interval_ms: 1000,
-      },
-    });
-    expect(result).toEqual({ id: 7 });
-    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("http://scada.local:3000/api/v1/voltrus-plc/devices");
-    expect(init.method).toBe("POST");
-    expect(JSON.parse(String(init.body))).toEqual({
-      name: "ESP32-1.2.3.4",
-      url: "ws://1.2.3.4/ws/plc",
-      transport: "websocket",
-      interval_ms: 1000,
-    });
-  });
-
-  it("register_scada_device rejects non-http URLs", async () => {
-    await expect(
-      invoke("register_scada_device", {
-        registration: {
-          scada_url: "ftp://scada.local",
-          device_name: "n",
-          device_url: "u",
-          transport: "websocket",
-          interval_ms: 1000,
-        },
-      }),
-    ).rejects.toThrow("SCADA URL must start with http");
+  it("register_scada_device is refused: SCADA cannot poll a relay address", async () => {
+    await expect(invoke("register_scada_device", { registration: {} })).rejects.toThrow("not supported over the device relay");
   });
 });

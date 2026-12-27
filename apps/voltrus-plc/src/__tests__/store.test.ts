@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { useStore, clearUndoHistory } from "../store";
+import { invoke } from "../api/bridge";
 
 vi.mock("../api/bridge", () => ({
+  bridgeMode: "tauri",
   invoke: vi.fn().mockResolvedValue(undefined),
   listen: vi.fn().mockResolvedValue(() => {}),
   // Pulled in transitively: store/cloud.ts imports api/ai-bridge, which
@@ -9,6 +11,40 @@ vi.mock("../api/bridge", () => ({
   emitLocalEvent: vi.fn(),
   registerCloudCommands: vi.fn(),
 }));
+
+describe("Register in SCADA", () => {
+  const register = async (kind: "websocket" | "grpc", key: string) => {
+    vi.mocked(invoke).mockClear();
+    useStore.setState({ targetIp: " 10.0.0.5 ", targetConnected: true, targetKind: kind, scadaUrl: "http://scada:3000", scadaApiKey: key });
+    await useStore.getState().connectScada();
+    return vi.mocked(invoke).mock.calls;
+  };
+
+  it("sends the key, the PLC's host and the transport it uses", async () => {
+    expect(await register("websocket", "vk_1")).toEqual([["register_scada_device", { registration: {
+      scada_url: "http://scada:3000", api_key: "vk_1", device_name: "ESP32-10.0.0.5",
+      device_url: "10.0.0.5", transport: "websocket", interval_ms: 1000,
+    } }]]);
+    const [[, args]] = await register("grpc", "vk_1");
+    expect(args).toMatchObject({ registration: { device_name: "Linux-10.0.0.5", transport: "grpc" } });
+  });
+
+  it("does nothing without a key, and never saves the key", async () => {
+    expect(await register("grpc", " ")).toEqual([]);
+    useStore.setState({ scadaApiKey: "vk_secret" });
+    const project = useStore.getState().serializeProject();
+    expect(JSON.stringify(project)).not.toContain("vk_secret");
+    useStore.getState().deserializeProject(project);
+    expect(useStore.getState().scadaApiKey).toBe("");
+  });
+
+  it("asks once and logs why SCADA refused", async () => {
+    vi.mocked(invoke).mockRejectedValueOnce("This API key may not add devices (HTTP 403)");
+    const calls = await register("grpc", "vk_1");
+    expect(calls).toHaveLength(1);
+    expect(JSON.stringify(useStore.getState().log)).toContain("HTTP 403");
+  });
+});
 
 describe("store", () => {
   beforeEach(() => {
