@@ -1,11 +1,13 @@
+use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::{Mutex, RwLock, broadcast, watch};
 use tokio::task::JoinHandle;
-use tokio_stream::wrappers::BroadcastStream;
-use tokio_stream::{Stream, StreamExt};
+use tokio_stream::Stream;
+use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status};
 
 use mt_plc_runtime::io_manager::{self, IoAddress, IoArea, IoDriver};
@@ -109,6 +111,64 @@ fn now_us() -> u64 {
         .unwrap_or(0)
 }
 
+fn to_update(var: mt_plc_runtime::WatchedVariable) -> VariableUpdate {
+    VariableUpdate {
+        current: Some(plc_value_to_variable_value(&var.value)),
+        name: var.name,
+        type_name: var.type_name,
+        quality: var.quality,
+        timestamp_us: now_us(),
+    }
+}
+
+/// Every variable after one scan, as sent to the watchers.
+struct Snapshot {
+    at: Instant,
+    updates: Vec<VariableUpdate>,
+}
+
+/// Scans a slow watcher may fall behind before it skips to newer ones.
+const WATCH_BACKLOG: usize = 16;
+
+/// The push interval each open watch asked for. The scan loop pushes as often
+/// as the fastest one needs, and not at all while there is none.
+#[derive(Default)]
+struct Watchers {
+    next_id: AtomicU64,
+    intervals: std::sync::Mutex<HashMap<u64, Duration>>,
+}
+
+impl Watchers {
+    fn intervals(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Duration>> {
+        self.intervals.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn fastest(&self) -> Option<Duration> {
+        self.intervals().values().min().copied()
+    }
+
+    fn join(self: &Arc<Self>, interval: Duration) -> Watcher {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        self.intervals().insert(id, interval);
+        Watcher {
+            id,
+            watchers: self.clone(),
+        }
+    }
+}
+
+/// An open watch; dropping it ends its claim on the push interval.
+struct Watcher {
+    id: u64,
+    watchers: Arc<Watchers>,
+}
+
+impl Drop for Watcher {
+    fn drop(&mut self) {
+        self.watchers.intervals().remove(&self.id);
+    }
+}
+
 /// Internal state shared between the gRPC handlers and the scan-cycle task.
 struct RuntimeInner {
     runtime: Option<PlcRuntime>,
@@ -141,12 +201,10 @@ pub struct PlcRuntimeGrpcServer {
     inner: Arc<RwLock<RuntimeInner>>,
     scan_handle: Arc<Mutex<Option<ScanHandle>>>,
     scan_loop_handle: Arc<Mutex<Option<JoinHandle<()>>>>,
-    watch_tx: broadcast::Sender<Result<VariableUpdate, Status>>,
+    watch_tx: broadcast::Sender<Arc<Snapshot>>,
+    watchers: Arc<Watchers>,
     /// Fires [`DeployEvent`] after each successful Deploy.
     deploy_tx: broadcast::Sender<DeployEvent>,
-    /// Filter for which variables to stream.
-    watch_filter: Arc<RwLock<Vec<String>>>,
-    watch_interval_ms: Arc<RwLock<u32>>,
     /// Field-device I/O: one primary driver plus variable↔address mappings.
     io: Arc<std::sync::Mutex<ServerIoState>>,
 }
@@ -214,7 +272,7 @@ impl From<IoMappingJson> for pb::IoMapping {
 
 impl PlcRuntimeGrpcServer {
     pub fn new() -> Self {
-        let (watch_tx, _) = broadcast::channel(256);
+        let (watch_tx, _) = broadcast::channel(WATCH_BACKLOG);
         let (deploy_tx, _) = broadcast::channel(1);
         Self {
             inner: Arc::new(RwLock::new(RuntimeInner {
@@ -228,9 +286,8 @@ impl PlcRuntimeGrpcServer {
             scan_handle: Arc::new(Mutex::new(None)),
             scan_loop_handle: Arc::new(Mutex::new(None)),
             watch_tx,
+            watchers: Arc::default(),
             deploy_tx,
-            watch_filter: Arc::new(RwLock::new(Vec::new())),
-            watch_interval_ms: Arc::new(RwLock::new(0)),
             io: Arc::new(std::sync::Mutex::new(ServerIoState::default())),
         }
     }
@@ -293,8 +350,7 @@ impl PlcRuntimeGrpcServer {
 
         let inner = self.inner.clone();
         let broadcast_tx = self.watch_tx.clone();
-        let watch_filter = self.watch_filter.clone();
-        let watch_interval_ms = self.watch_interval_ms.clone();
+        let watchers = self.watchers.clone();
         let io_state = self.io.clone();
 
         // Store the cancel handle
@@ -304,7 +360,7 @@ impl PlcRuntimeGrpcServer {
         }
 
         let loop_handle = tokio::spawn(async move {
-            let mut last_push = std::time::Instant::now();
+            let mut last_push: Option<Instant> = None;
 
             loop {
                 // Pace the loop by the deployed program's configured scan
@@ -358,54 +414,30 @@ impl PlcRuntimeGrpcServer {
                     }
                 };
 
-                // Push variable updates via broadcast channel
-                let interval = {
-                    let ms = watch_interval_ms.read().await;
-                    *ms
-                };
-                let elapsed_since_push = last_push.elapsed().as_millis() as u64;
-                if interval == 0 || elapsed_since_push >= interval as u64 {
-                    let should_push = {
+                // Push the variables to the watchers, as one message per scan
+                // so a program with many variables does not overrun them.
+                let now = Instant::now();
+                let due = watchers
+                    .fastest()
+                    .is_some_and(|every| last_push.is_none_or(|at| now - at >= every));
+                if due {
+                    let updates = {
                         let guard = inner.read().await;
-                        guard.state == DomainRuntimeState::Running
-                            || matches!(guard.state, DomainRuntimeState::Error(_))
+                        let running = guard.state == DomainRuntimeState::Running
+                            || matches!(guard.state, DomainRuntimeState::Error(_));
+                        guard
+                            .runtime
+                            .as_ref()
+                            .filter(|_| running)
+                            .map(|rt| rt.watch_variables())
                     };
-
-                    if should_push {
-                        let updates = {
-                            let guard = inner.read().await;
-                            let filter = watch_filter.read().await;
-                            guard.runtime.as_ref().map(|rt| {
-                                let watched = rt.watch_variables();
-                                if filter.is_empty() {
-                                    watched
-                                } else {
-                                    watched
-                                        .into_iter()
-                                        .filter(|v| filter.contains(&v.name))
-                                        .collect()
-                                }
-                            })
-                        };
-
-                        if let Some(watched) = updates {
-                            for var in &watched {
-                                let update = VariableUpdate {
-                                    name: var.name.clone(),
-                                    type_name: var.type_name.clone(),
-                                    current: Some(plc_value_to_variable_value(&var.value)),
-                                    quality: var.quality.clone(),
-                                    timestamp_us: now_us(),
-                                };
-                                match broadcast_tx.send(Ok(update)) {
-                                    Ok(_) => {}
-                                    Err(tokio::sync::broadcast::error::SendError(_)) => {
-                                        // No active receivers — skip.
-                                    }
-                                }
-                            }
-                        }
-                        last_push = std::time::Instant::now();
+                    if let Some(watched) = updates {
+                        // An error only means that no one is watching.
+                        let _ = broadcast_tx.send(Arc::new(Snapshot {
+                            at: now,
+                            updates: watched.into_iter().map(to_update).collect(),
+                        }));
+                        last_push = Some(now);
                     }
                 }
             }
@@ -582,27 +614,63 @@ impl PlcRuntimeTrait for PlcRuntimeGrpcServer {
     ) -> Result<Response<Self::WatchVariablesStream>, Status> {
         let req = request.into_inner();
 
-        // Update watch filter (applies globally to all watchers)
-        {
-            let mut filter = self.watch_filter.write().await;
-            *filter = req.variable_names;
-        }
-        {
-            let mut interval = self.watch_interval_ms.write().await;
-            *interval = req.interval_ms;
-        }
+        let every = Duration::from_millis(req.interval_ms.into());
+        let names: std::collections::HashSet<String> = req.variable_names.into_iter().collect();
 
-        // Subscribe to the broadcast channel — each caller gets its own receiver.
-        let rx = self.watch_tx.subscribe();
-        let stream = BroadcastStream::new(rx).filter_map(|result| match result {
-            Ok(update_result) => Some(update_result),
-            Err(tokio_stream::wrappers::errors::BroadcastStreamRecvError::Lagged(_)) => {
-                // A lagged receiver means some messages were dropped; skip silently.
-                None
+        // The filter and the interval are this watcher's own.
+        let mut snapshots = self.watch_tx.subscribe();
+        let watcher = self.watchers.join(every);
+        let (tx, rx) = tokio::sync::mpsc::channel(64);
+        tokio::spawn(async move {
+            let _watcher = watcher;
+            let mut last: Option<Instant> = None;
+            loop {
+                let snapshot = tokio::select! {
+                    _ = tx.closed() => return,
+                    snapshot = snapshots.recv() => match snapshot {
+                        Ok(snapshot) => snapshot,
+                        // Too slow: older scans are skipped, whole.
+                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(broadcast::error::RecvError::Closed) => return,
+                    },
+                };
+                if last.is_some_and(|at| snapshot.at - at < every) {
+                    continue;
+                }
+                last = Some(snapshot.at);
+                for update in &snapshot.updates {
+                    if (names.is_empty() || names.contains(&update.name))
+                        && tx.send(Ok(update.clone())).await.is_err()
+                    {
+                        return;
+                    }
+                }
             }
         });
 
-        Ok(Response::new(Box::pin(stream)))
+        Ok(Response::new(Box::pin(ReceiverStream::new(rx))))
+    }
+
+    async fn write_variable(
+        &self,
+        request: Request<WriteVariableRequest>,
+    ) -> Result<Response<WriteVariableResponse>, Status> {
+        let req = request.into_inner();
+        let mut guard = self.inner.write().await;
+        let Some(rt) = guard.runtime.as_mut() else {
+            return Err(Status::failed_precondition("No program deployed"));
+        };
+        let result = rt.write_number(&req.variable_name, req.value);
+        let current = rt
+            .watch_variables()
+            .into_iter()
+            .find(|v| v.name == req.variable_name)
+            .map(to_update);
+        Ok(Response::new(WriteVariableResponse {
+            success: result.is_ok(),
+            error_message: result.err().unwrap_or_default(),
+            current,
+        }))
     }
 
     async fn force_variable(
@@ -1011,5 +1079,180 @@ mod drift_tests {
         let event = events.recv().await.expect("deploy event");
         assert_eq!(event.deployed_bundle_crc32, crc32_le(&bytes));
         assert_eq!(event.deployed_bundle_len, bytes.len() as u64);
+    }
+}
+
+#[cfg(test)]
+mod watch_and_write_tests {
+    use super::*;
+
+    use mt_plc_types::{Instruction, Opcode};
+    use tokio_stream::StreamExt;
+
+    /// Variables of several types and `count` more DINTs `v0`... The program
+    /// sets `reset` to 7 on every scan.
+    fn module(count: usize) -> CompiledModule {
+        let mut slots = vec![
+            ("setpoint".to_string(), PlcValue::Real(1.0)),
+            ("run".to_string(), PlcValue::Bool(false)),
+            ("count".to_string(), PlcValue::Int(0)),
+            ("label".to_string(), PlcValue::String("a".into())),
+            ("reset".to_string(), PlcValue::Dint(0)),
+        ];
+        slots.extend((0..count).map(|i| (format!("v{i}"), PlcValue::Dint(i as i32))));
+        CompiledModule {
+            name: "Main".into(),
+            instructions: vec![
+                Instruction {
+                    opcode: Opcode::PushDint,
+                    operand: Some(7),
+                },
+                Instruction {
+                    opcode: Opcode::StoreVar,
+                    operand: Some(4),
+                },
+            ],
+            variable_slots: slots,
+            pou_table: vec![("Main".to_string(), 0)],
+            name_constants: vec![],
+            line_map: vec![(1, 0)],
+        }
+    }
+
+    async fn server(count: usize) -> PlcRuntimeGrpcServer {
+        let server = PlcRuntimeGrpcServer::new();
+        server
+            .deploy(Request::new(DeployRequest {
+                bytecode: bincode::serialize(&module(count)).unwrap(),
+                config_json: String::new(),
+            }))
+            .await
+            .unwrap();
+        server
+    }
+
+    async fn start(server: &PlcRuntimeGrpcServer) {
+        let req = StartConfig {
+            config_json: String::new(),
+        };
+        server.start(Request::new(req)).await.unwrap();
+    }
+
+    async fn write(server: &PlcRuntimeGrpcServer, name: &str, value: f64) -> WriteVariableResponse {
+        let req = WriteVariableRequest {
+            variable_name: name.into(),
+            value,
+        };
+        let resp = server.write_variable(Request::new(req)).await;
+        resp.unwrap().into_inner()
+    }
+
+    async fn value(server: &PlcRuntimeGrpcServer, name: &str) -> PlcValue {
+        let mut values = server.variable_snapshot(&[name.to_string()]).await;
+        values.remove(0).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_write_lands_in_the_variables_own_type() {
+        let server = server(0).await;
+        for (name, number, expect) in [
+            ("setpoint", 10.7, PlcValue::Real(10.7)),
+            ("run", 1.0, PlcValue::Bool(true)),
+            ("count", -300.0, PlcValue::Int(-300)),
+        ] {
+            let resp = write(&server, name, number).await;
+            assert!(resp.success, "{name}: {}", resp.error_message);
+            assert_eq!(resp.current.unwrap().quality, "good", "not a force");
+            assert_eq!(
+                value(&server, name).await.to_string(),
+                expect.to_string(),
+                "{name}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_program_can_change_a_written_variable() {
+        let server = server(0).await;
+        assert!(write(&server, "reset", 3.0).await.success);
+        assert_eq!(value(&server, "reset").await.to_string(), "3");
+        server.step(Request::new(Empty {})).await.unwrap();
+        assert_eq!(value(&server, "reset").await.to_string(), "7");
+    }
+
+    #[tokio::test]
+    async fn a_value_the_variable_cannot_take_is_refused() {
+        let server = server(0).await;
+        for (name, number, says) in [
+            ("nothing", 1.0, "not found"),
+            ("label", 1.0, "STRING"),
+            ("count", 10.7, "whole"),
+            ("count", 40_000.0, "outside"),
+            ("run", 2.0, "0 or 1"),
+            ("setpoint", f64::NAN, "not a number"),
+            ("setpoint", 1e300, "outside"),
+        ] {
+            let resp = write(&server, name, number).await;
+            assert!(!resp.success, "{name} = {number}");
+            assert!(resp.error_message.contains(says), "{}", resp.error_message);
+        }
+        let force = ForceRequest {
+            variable_name: "count".into(),
+            value: Some(VariableValue {
+                value: Some(variable_value::Value::IntVal(4)),
+            }),
+        };
+        server.force_variable(Request::new(force)).await.unwrap();
+        let resp = write(&server, "count", 1.0).await;
+        assert!(!resp.success && resp.error_message.contains("forced"));
+        assert_eq!(value(&server, "count").await.to_string(), "4");
+
+        let empty = PlcRuntimeGrpcServer::new();
+        let req = WriteVariableRequest {
+            variable_name: "a".into(),
+            value: 1.0,
+        };
+        let status = empty.write_variable(Request::new(req)).await.unwrap_err();
+        assert_eq!(status.code(), tonic::Code::FailedPrecondition);
+    }
+
+    #[tokio::test]
+    async fn watchers_do_not_change_each_others_variables() {
+        let server = server(400).await;
+        start(&server).await;
+        let watch = |names: &[&str], interval_ms| {
+            server.watch_variables(Request::new(WatchRequest {
+                variable_names: names.iter().map(|n| n.to_string()).collect(),
+                interval_ms,
+            }))
+        };
+        let mut all = watch(&[], 0).await.unwrap().into_inner();
+        let mut one = watch(&["run"], 100).await.unwrap().into_inner();
+
+        // More variables than the old 256-message queue held, and none lost.
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..405 {
+            seen.insert(all.next().await.unwrap().unwrap().name);
+        }
+        assert_eq!(seen.len(), 405);
+
+        let first = one.next().await.unwrap().unwrap();
+        let second = one.next().await.unwrap().unwrap();
+        assert_eq!((first.name.as_str(), second.name.as_str()), ("run", "run"));
+        assert!(second.timestamp_us - first.timestamp_us >= 90_000);
+
+        assert_eq!(server.watchers.intervals().len(), 2);
+        drop((all, one));
+        for _ in 0..100 {
+            if server.watchers.intervals().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            server.watchers.fastest().is_none(),
+            "closed watches are gone"
+        );
+        server.stop(Request::new(Empty {})).await.unwrap();
     }
 }

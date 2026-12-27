@@ -104,10 +104,25 @@ esp_err_t plc_runtime_unforce_variable(uint32_t var_index);
 esp_err_t plc_runtime_unforce_variable_by_name(const char *name);
 
 /**
- * Build a JSON object string of all variable name→value pairs.
- * Thread-safe (takes runtime mutex).
- * @param buf     Output buffer for JSON string
+ * Set a variable once, in its own type; the program may change it on its next
+ * scan. Thread-safe (takes runtime mutex).
+ * @param err Set to the reason when the write is refused
+ * @return ESP_OK, ESP_ERR_NOT_FOUND (no such variable), ESP_ERR_INVALID_STATE
+ *         (the variable is forced) or ESP_ERR_INVALID_ARG (its type cannot
+ *         hold the number)
+ */
+esp_err_t plc_runtime_write_variable_by_name(const char *name, double number, const char **err);
+
+/**
+ * Print variables as `"name":value` pairs, separated by commas, as many as
+ * fit. Thread-safe (takes runtime mutex).
+ * @param index   In: the first variable to print. Out: the first one that did
+ *                not fit, or the variable count when all are printed.
+ * @param buf     Output buffer, at least 128 bytes
  * @param buf_len Size of output buffer
  * @return Number of bytes written (excluding null terminator)
  */
-int plc_runtime_get_variables_json(char *buf, int buf_len);
+int plc_runtime_print_variables(uint32_t *index, char *buf, int buf_len);
+
+/** Number of variables of the loaded program. */
+uint32_t plc_runtime_get_variable_count(void);

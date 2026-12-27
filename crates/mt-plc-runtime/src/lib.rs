@@ -197,6 +197,12 @@ impl PlcRuntime {
         self.vm.memory_mut().set_variable(name, value)
     }
 
+    /// Set a variable to a number once, in its own type (see
+    /// [`memory::MemoryModel::write_number`]).
+    pub fn write_number(&mut self, name: &str, number: f64) -> Result<(), String> {
+        self.vm.memory_mut().write_number(name, number)
+    }
+
     pub fn force_variable(&mut self, name: &str, value: PlcValue) -> Result<(), String> {
         self.vm.memory_mut().force_variable(name, value)
     }

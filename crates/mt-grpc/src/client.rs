@@ -102,6 +102,20 @@ impl PlcRuntimeClient {
         })
     }
 
+    /// Set a variable once; the program may change it on its next scan.
+    pub async fn write_variable(
+        &mut self,
+        name: &str,
+        value: f64,
+    ) -> Result<WriteVariableResponse, tonic::Status> {
+        let req = WriteVariableRequest {
+            variable_name: name.to_string(),
+            value,
+        };
+        let resp = self.inner.write_variable(req).await?;
+        Ok(resp.into_inner())
+    }
+
     /// Force a variable to a specific value.
     pub async fn force_variable(
         &mut self,

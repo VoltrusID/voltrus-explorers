@@ -84,6 +84,24 @@ impl MemoryModel {
         Ok(())
     }
 
+    /// Set a variable to `number` once, in the variable's own type; the
+    /// program may change it on its next scan. Unlike [`Self::set_variable`],
+    /// a forced variable is an error: the write would have no effect.
+    pub fn write_number(&mut self, name: &str, number: f64) -> Result<(), String> {
+        let index = self
+            .get_variable_index(name)
+            .ok_or_else(|| format!("Variable '{}' not found", name))?;
+        if self.forced.get(index).copied().unwrap_or(false) {
+            return Err(format!(
+                "Variable '{}' is forced; remove the force to write it",
+                name
+            ));
+        }
+        let value = self.variables[index].1.with_number(number)?;
+        self.variables[index].1 = value;
+        Ok(())
+    }
+
     pub fn unforce_variable(&mut self, name: &str) {
         if let Some(index) = self.variables.iter().position(|(n, _)| n == name) {
             self.forced[index] = false;
