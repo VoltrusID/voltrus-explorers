@@ -14,7 +14,7 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download 52249245549 -n voltrus-tools-macos-arm64 -D z && ditto -x -k z/*.zip app
+          gh run download 52250655849 -n voltrus-tools-macos-arm64 -D z && ditto -x -k z/*.zip app
           cd apps/voltrus-tools/scripts
           clang -fobjc-arc -framework Foundation -framework CoreGraphics -o /tmp/vd virtual-display.m
           swiftc -O -o /tmp/window-id window-id.swift
@@ -22,10 +22,10 @@ jobs:
           bin="$GITHUB_WORKSPACE/app/Voltrus Tools.app/Contents/MacOS/voltrus-tools"
           for size in "1200 774" "1024 768"; do
             /tmp/vd $size > /tmp/vd.log & vd=$!
-            sleep 8; cat /tmp/vd.log; system_profiler SPDisplaysDataType | grep -i 'resol\|looks\|main'
-            for s in welcome points mqtt-points opcua-points s7-plc palette can-inspector; do
+            sleep 8; cat /tmp/vd.log;
+            for s in welcome points mqtt-points mqtt-inspector opcua-points s7-plc palette can-inspector can-traffic; do
               "$bin" --demo $s & p=$!
-              sleep 11
+              sleep 8
               screencapture -o -x -l "$(/tmp/window-id $p)" "/tmp/out/${size% *}-$s.png" || true
               kill $p; wait $p || true
             done
