@@ -9,6 +9,8 @@ review (App Store Connect accepts text edits in that state). Screenshots are loc
 - **en-US texts**: in 1.6.1 since 28 Dec 2026, with "adds simulators" instead of "adds a simulator for every protocol"
   (Bluetooth LE has none).
 - **Screenshots, other languages**: with the next version after 1.6.1. Adding a screenshot in Waiting for Review gives a 409.
+- **IPC-CFX in the description** (client and SMT line simulator, in the app since 1.3.0), all languages: with the next
+  version. It is not in the text saved on 1.6.1.
 
 ## Screenshots
 
