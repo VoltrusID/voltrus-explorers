@@ -15,11 +15,11 @@ Checked against the code on 2026-12-10. If a default port, a button or a menu ch
 
 | App | On the Mac App Store | Listens? | What listens (default port, default address) |
 | --- | --- | --- | --- |
-| Voltrus Tools | yes | yes | Simulators the user starts: Modbus TCP slave 5020, OPC UA server 4840, MQTT broker 1883, NATS server 4222, S7 server 102, EtherNet/IP adapter 44818 (TCP and UDP), DNP3 outstation 20000, MTConnect agent 5100 and SHDR 7878, FANUC FOCAS 8193, SECS/GEM HSMS 5600, IPC-CFX 5673, all on 127.0.0.1 by default; BACnet device on UDP 47808, 0.0.0.0. BACnet and EtherNet/IP discovery receive broadcast replies |
+| Voltrus Tools | yes | yes | Simulators the user starts: Modbus TCP slave 5020, OPC UA server 4840, MQTT broker 1883, NATS server 4222, S7 server 102, EtherNet/IP adapter 44818 (TCP and UDP), DNP3 outstation 20000, MTConnect agent 5100 and SHDR 7878, FANUC FOCAS 8193, SECS/GEM HSMS 5600, IPC-CFX 5673, all on 127.0.0.1 by default; BACnet device on UDP 47808, 127.0.0.1 by default. BACnet and EtherNet/IP discovery receive broadcast replies |
 | Modbus Poll | yes | yes | Slave mode: Modbus TCP server, port 5020, 0.0.0.0 |
-| BACnet Explorer | yes | yes | Device simulator, UDP 47808 (falls back to a free port), 0.0.0.0; the COV listener (trend view) receives notifications on UDP 47808 |
+| BACnet Explorer | yes | yes | Device simulator, UDP 47808 (falls back to a free port), 127.0.0.1 unless "Let other computers connect" is ticked (ticked by default on iPhone and iPad); the COV listener (trend view) receives notifications on UDP 47808 |
 | DNP3 Explorer | yes | yes | Outstation mode: DNP3 TCP server, port 20000, 0.0.0.0 |
-| EtherNet/IP Explorer | yes | yes | Adapter mode simulator: TCP and UDP 44818, 0.0.0.0; implicit I/O receives on UDP 2222 |
+| EtherNet/IP Explorer | yes | yes | Adapter mode simulator: TCP and UDP 44818, 127.0.0.1 unless "Let other computers connect" is ticked; implicit I/O receives on UDP 2222 |
 | S7 Explorer | yes (new record) | yes | Simulator: S7 TCP server, port 1102 by default (102 can be chosen), 0.0.0.0 |
 | OPC UA Explorer | no (direct download) | yes | Server mode: OPC UA server, port 4840 |
 | MQTT Explorer | no (direct download) | yes | Broker mode: MQTT broker, port 1883, 0.0.0.0 |
@@ -39,7 +39,7 @@ The notes are plain text for App Store Connect (under 4000 characters each).
 ### Voltrus Tools
 
 ```text
-About com.apple.security.network.server: Voltrus Tools includes simulators of industrial devices (Modbus TCP slave, OPC UA server, MQTT broker, NATS server, S7 PLC, EtherNet/IP adapter, DNP3 outstation, BACnet device, MTConnect agent, FANUC CNC, SECS/GEM equipment, IPC-CFX). A simulator opens a listening port only when the user starts it, and by default it listens on 127.0.0.1 so only this Mac can connect (the BACnet device simulator uses UDP port 47808 on the local network, as BACnet/IP requires); the user can choose a LAN address so that HMIs, SCADA or PLC software on the local network can connect to the simulated device. Nothing listens when the app starts, and no simulator is reachable from the internet.
+About com.apple.security.network.server: Voltrus Tools includes simulators of industrial devices (Modbus TCP slave, OPC UA server, MQTT broker, NATS server, S7 PLC, EtherNet/IP adapter, DNP3 outstation, BACnet device, MTConnect agent, FANUC CNC, SECS/GEM equipment, IPC-CFX). A simulator opens a listening port only when the user starts it, and by default it listens on 127.0.0.1 so only this Mac can connect; the user can choose a LAN address so that HMIs, SCADA or PLC software on the local network can connect to the simulated device. Nothing listens when the app starts, and no simulator is reachable from the internet.
 
 To see it: start the free trial, then click "Try demo" on the welcome screen. It starts a Modbus TCP slave (port 5020), an OPC UA server (port 4840) and an MQTT broker (port 1883), all on 127.0.0.1, and connects the app's own clients to them; the values update live. A single simulator can also be started with File > New Simulator… (Shift-Command-N). BACnet and EtherNet/IP discovery also receive broadcast replies from devices on the local network. Outgoing connections to real devices use com.apple.security.network.client.
 ```
@@ -55,7 +55,7 @@ To see it: in the sidebar, set Mode to "Slave", keep the TCP port 5020, and clic
 ### BACnet Explorer
 
 ```text
-About com.apple.security.network.server: BACnet/IP runs over UDP, and BACnet Explorer receives on UDP port 47808 (the standard BACnet port) in two cases, both started by the user: (1) the device simulator, which makes this Mac appear as a BACnet device that building-automation software on the local network can discover and read, and (2) the change-of-value listener used by the trend view, which receives notifications that BACnet devices send to the app. Nothing listens at launch and nothing is exposed to the internet.
+About com.apple.security.network.server: BACnet/IP runs over UDP, and BACnet Explorer receives on UDP port 47808 (the standard BACnet port) in two cases, both started by the user: (1) the device simulator, which makes this Mac appear as a BACnet device; it answers this Mac only until the user ticks "Let other computers connect", which lets building-automation software on the local network discover and read it, and (2) the change-of-value listener used by the trend view, which receives notifications that BACnet devices send to the app. Nothing listens at launch and nothing is exposed to the internet.
 
 To see it: in the sidebar's "Simulation" section (a Pro feature), pick a template (for example an air handling unit), keep port 47808 and click "Start simulation". The log shows "Simulation started ... UDP 47808", and the app offers to connect to the simulated device at 127.0.0.1.
 ```
@@ -71,7 +71,7 @@ To see it: in the sidebar, set the mode to "Outstation" (a Pro feature), keep TC
 ### EtherNet/IP Explorer
 
 ```text
-About com.apple.security.network.server: EtherNet/IP Explorer can simulate an EtherNet/IP device ("Adapter" mode), so that PLCs, HMIs, scanners or another copy of the app on the local network can find it and read or write its tags. The simulator listens only after the user starts it, on TCP and UDP port 44818 (the standard EtherNet/IP port; the user can change it). For implicit I/O as a scanner, the app also receives the device's cyclic data on UDP port 2222, and device discovery receives broadcast replies. Nothing listens at launch and nothing is exposed to the internet.
+About com.apple.security.network.server: EtherNet/IP Explorer can simulate an EtherNet/IP device ("Adapter" mode), so that PLCs, HMIs, scanners or another copy of the app on the local network can find it and read or write its tags. The simulator listens only after the user starts it, on TCP and UDP port 44818 (the standard EtherNet/IP port; the user can change it), and answers this Mac only until the user ticks "Let other computers connect". For implicit I/O as a scanner, the app also receives the device's cyclic data on UDP port 2222, and device discovery receives broadcast replies. Nothing listens at launch and nothing is exposed to the internet.
 
 To see it: in the sidebar, set Mode to "Adapter" (a Pro feature), keep TCP port 44818 in the "Simulator" section, pick a template and click "Start simulator". Then switch to "Scanner" and connect to 127.0.0.1 to browse the simulated tags.
 ```
