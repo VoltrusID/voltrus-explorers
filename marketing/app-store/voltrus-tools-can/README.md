@@ -1,12 +1,14 @@
 # Voltrus Tools: CAN bus in the Mac App Store listing (draft)
 
-Status: draft, 28 Dec 2026. Nothing here has been entered in App Store Connect. App id 6827042077.
+Status, 28 Dec 2026: the en-US description, keywords and promotional text are saved on version 1.6.1 while it waits for
+review (App Store Connect accepts text edits in that state). Screenshots are locked until the next version. App id
+6827042077.
 
 ## When each part can go in
 
-- **Promotional text**: any time, without review, once 1.6.1 is on sale.
-- **Screenshots, description, keywords**: only with the next version after 1.6.1. App Store Connect locks them on an
-  approved version, and 1.6.1 is in review.
+- **en-US texts**: in 1.6.1 since 28 Dec 2026, with "adds simulators" instead of "adds a simulator for every protocol"
+  (BLE and NATS have none).
+- **Screenshots, other languages**: with the next version after 1.6.1. Adding a screenshot in Waiting for Review gives a 409.
 
 ## Screenshots
 
