@@ -175,7 +175,7 @@ fn an_older_bacnet_simulator_stays_on_this_computer_and_says_so(cx: &mut TestApp
     let connection = model.update(cx, |model, cx| {
         let connection = model
             .workspace
-            .add_connection("Old air handler".into(), SessionSpec::BacnetDevice(spec));
+            .add_connection("Old air handler", SessionSpec::BacnetDevice(spec));
         model.connect(connection, cx);
         connection
     });
