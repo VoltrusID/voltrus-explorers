@@ -42,7 +42,7 @@ jobs:
           ditto -x -k bundle/*.zip bundle
           echo "Captured from CI run $RUN" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Capture
-        run: for w in 1200 1280; do WIDTH=$w marketing/app-store/voltrus-tools-screenshots/capture.sh "bundle/Voltrus Tools.app" captures/$w; done
+        run: for w in 1200 1240; do WIDTH=$w marketing/app-store/voltrus-tools-screenshots/capture.sh "bundle/Voltrus Tools.app" captures/$w; done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
