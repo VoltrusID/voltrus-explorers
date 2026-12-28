@@ -41,7 +41,7 @@ fn main() {
         point("mode", "multiStateValue", 4, 3.0, None, false, Some(4.0)),
         point("valve", "analogOutput", 5, 50.0, Some("%"), false, None),
     ];
-    let dev: SimDevice = device::start(device_id, port, 999, points, Box::new(|_| {}), Box::new(|_, _| {}))
+    let dev: SimDevice = device::start(std::net::Ipv4Addr::UNSPECIFIED.into(), device_id, port, 999, points, Box::new(|_| {}), Box::new(|_, _| {}))
         .expect("start simulator");
     println!("bacnet sim listening on udp {} device {}", dev.port(), dev.device_id());
     while dev.is_running() {

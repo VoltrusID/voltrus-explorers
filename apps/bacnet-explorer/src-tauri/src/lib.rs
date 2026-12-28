@@ -1,11 +1,11 @@
 mod system;
 
 use std::collections::HashMap;
-use std::net::{SocketAddr, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
-use mt_bacnet::transport::{self, Transaction, REQUEST_TIMEOUT};
+use mt_bacnet::transport::{self, PeerSockets, Transaction, REQUEST_TIMEOUT};
 use mt_bacnet::alarm::{parse_alarm_packet, SERVICE_CONFIRMED_EVENT_NOTIFICATION};
 use mt_bacnet::cov::simple_ack_for;
 use tokio::sync::Mutex;
@@ -80,6 +80,10 @@ struct SimWritten {
 
 // ── Device Simulator ──
 
+fn sim_address(network: bool) -> std::net::IpAddr {
+    if network { Ipv4Addr::UNSPECIFIED.into() } else { Ipv4Addr::LOCALHOST.into() }
+}
+
 #[tauri::command]
 async fn sim_start(
     app: tauri::AppHandle,
@@ -87,6 +91,8 @@ async fn sim_start(
     points: Vec<SimPointDef>,
     device_id: u32,
     port: u16,
+    // Answer other computers too. Opening a port to the network makes Windows Firewall ask.
+    network: bool,
 ) -> Result<SimInfo, String> {
     // Stop any existing simulator first.
     if let Some(prev) = state.sim_device.lock().await.take() {
@@ -103,7 +109,7 @@ async fn sim_start(
     });
 
     const VENDOR_ID: u16 = 0;
-    let device = mt_bacnet::device::start(device_id, port, VENDOR_ID, points, on_tick, on_write)?;
+    let device = mt_bacnet::device::start(sim_address(network), device_id, port, VENDOR_ID, points, on_tick, on_write)?;
     let info = SimInfo { device_id, port: device.port() };
     *state.sim_device.lock().await = Some(device);
     Ok(info)
@@ -317,8 +323,35 @@ async fn write_tag(
 }
 
 #[tauri::command]
-async fn discover(timeout_secs: u64) -> Result<Vec<BacnetDiscoveredDevice>, String> {
-    discover_devices(timeout_secs).await.map_err(|e| e.to_string())
+async fn discover(
+    state: tauri::State<'_, AppState>,
+    timeout_secs: u64,
+) -> Result<Vec<BacnetDiscoveredDevice>, String> {
+    // A broadcast does not reach a simulator that answers this computer only: ask it directly.
+    let simulator = state.sim_device.lock().await.as_ref().map(|sim| sim.port());
+    let broadcast = discover_devices(timeout_secs);
+    let Some(port) = simulator else {
+        return broadcast.await.map_err(|e| e.to_string());
+    };
+    let direct = mt_bacnet::who_is(
+        (Ipv4Addr::LOCALHOST, 0).into(),
+        None,
+        vec![(Ipv4Addr::LOCALHOST, port).into()],
+        Duration::from_secs(timeout_secs.min(2)),
+    );
+    let (broadcast, direct) = tokio::join!(broadcast, direct);
+    let direct = direct.unwrap_or_default();
+    let mut found = match broadcast {
+        Ok(found) => found,
+        Err(e) if direct.is_empty() => return Err(e.to_string()),
+        Err(_) => Vec::new(),
+    };
+    for device in direct {
+        if !found.iter().any(|d| d.device_instance == device.device_instance) {
+            found.push(device);
+        }
+    }
+    Ok(found)
 }
 
 /// Close every open device.
@@ -616,7 +649,7 @@ struct CovPending {
 /// replies) back to that socket.
 struct CovListener {
     app: tauri::AppHandle,
-    socket: UdpSocket,
+    socket: PeerSockets,
     cov_subs: Arc<Mutex<Vec<CovSubscriptionInfo>>>,
     /// Subscriptions sent from this socket: key -> (subscriber id, time of the last SubscribeCOV).
     sent: HashMap<CovKey, (u32, Instant)>,
@@ -782,7 +815,7 @@ impl CovListener {
 
     /// Send the SimpleAck for a confirmed notification to its originator (the BVLC
     /// origin of a Forwarded-NPDU, routed through the NPDU source network if any).
-    fn ack_confirmed(&self, frame: &[u8], src: SocketAddr, invoke_id: u8, service_choice: u8) {
+    fn ack_confirmed(&mut self, frame: &[u8], src: SocketAddr, invoke_id: u8, service_choice: u8) {
         match simple_ack_for(frame, src, invoke_id, service_choice) {
             Some((to, ack)) => {
                 if let Err(e) = self.socket.send_to(&ack, to) {
@@ -814,6 +847,10 @@ fn run_cov_listener(
             _ => None,
         };
         if let Some((Some(addr), current)) = snapshot {
+            // After a switch to another device its own notifications arrive too.
+            if let Err(e) = l.socket.reach(addr) {
+                eprintln!("COV listener could not open a socket for {addr}: {e}");
+            }
             l.reconcile(addr, &current);
         }
 
@@ -839,16 +876,15 @@ fn run_cov_listener(
     token.store(false, Ordering::Relaxed);
 }
 
-/// Bind the listener socket: BACnet's well-known port when free, otherwise an
-/// ephemeral one (the device notifies the source address of the SubscribeCOV).
-fn bind_cov_socket() -> Result<UdpSocket, String> {
-    let socket = UdpSocket::bind("0.0.0.0:47808")
-        .or_else(|_| UdpSocket::bind("0.0.0.0:0"))
+/// The listener's sockets, one open for `device`: BACnet's well-known port when free, otherwise
+/// an ephemeral one (the device notifies the source address of the SubscribeCOV).
+fn bind_cov_sockets(device: Option<SocketAddr>) -> Result<PeerSockets, String> {
+    let mut sockets = PeerSockets::new(47808);
+    let device = device.unwrap_or_else(|| (Ipv4Addr::UNSPECIFIED, 0).into());
+    sockets
+        .reach(device)
         .map_err(|e| format!("COV listener could not bind a UDP socket: {e}"))?;
-    socket
-        .set_read_timeout(Some(Duration::from_millis(250)))
-        .map_err(|e| format!("COV listener socket setup failed: {e}"))?;
-    Ok(socket)
+    Ok(sockets)
 }
 
 /// Signal the current COV listener (if any) to exit and forget it. A listener
@@ -868,14 +904,15 @@ async fn start_cov_listener(
     // The connection is checked while holding the listener slot; `disconnect` clears the
     // device before it takes the slot, so a racing start either fails here or is stopped.
     let mut slot = state.cov_listener.lock().await;
-    if state.connected_device.lock().await.is_none() {
-        return Err("Not connected".into());
-    }
+    let device = match state.connected_device.lock().await.as_ref() {
+        Some(d) => format!("{}:{}", d.ip, d.port).parse().ok(),
+        None => return Err("Not connected".into()),
+    };
     if slot.as_ref().is_some_and(|t| t.load(Ordering::Relaxed)) {
         return Ok(());
     }
 
-    let socket = bind_cov_socket()?;
+    let socket = bind_cov_sockets(device)?;
     let token = Arc::new(AtomicBool::new(true));
     *slot = Some(token.clone());
 

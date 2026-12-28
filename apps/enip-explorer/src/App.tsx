@@ -318,6 +318,10 @@ function App() {
   // Adapter state
   const [adapterRunning, setAdapterRunning] = useState(false);
   const [adapterPort, setAdapterPort] = useState(44818);
+  // Desktop: off until asked for, as a port open to the network makes Windows Firewall ask. A phone or
+  // tablet has no other program of its own that could reach the simulator, so there it starts open.
+  const [adapterNetworkChoice, setAdapterNetworkChoice] = useState<boolean | null>(null);
+  const adapterNetwork = adapterNetworkChoice ?? window.matchMedia("(pointer: coarse)").matches;
   const [adapterTags, setAdapterTags] = useState<Array<[string, string, any]>>([]);
   const [adapterPollMs, setAdapterPollMs] = useState(1000);
   const unlistenRef = useRef<UnlistenFn | null>(null);
@@ -463,11 +467,11 @@ function App() {
 
       const udts = (simTemplate && TEMPLATES[simTemplate]?.udts) ?? [];
 
-      await invoke("sim_start", { points, udts, port: adapterPort });
+      await invoke("sim_start", { points, udts, port: adapterPort, network: adapterNetwork });
       setAdapterRunning(true);
       addLog("info", `Simulator started on port ${adapterPort} (${points.length} tags)`);
     } catch (e) { addLog("error", `Simulator start failed: ${String(e)}`); }
-  }, [adapterPort, simTemplate, addLog, requirePro]);
+  }, [adapterPort, adapterNetwork, simTemplate, addLog, requirePro]);
 
   const handleAdapterStop = useCallback(async () => {
     try {
@@ -846,6 +850,10 @@ function App() {
           </Section>
 
           <Section>
+            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12 }}>
+              <input type="checkbox" checked={adapterNetwork} disabled={adapterRunning} onChange={(e) => setAdapterNetworkChoice(e.target.checked)} />
+              Let other computers connect
+            </label>
             {!adapterRunning ? (
               <Button variant="primary" block icon={<Play size={14} />} onClick={handleAdapterStart}>Start simulator</Button>
             ) : (
@@ -859,7 +867,9 @@ function App() {
           {adapterRunning && (
             <Section title="Tags" meta={adapterTags.length}>
               <div style={{ fontSize: 12, color: "var(--text-dim)", lineHeight: 1.5 }}>
-                External clients can connect on port {adapterPort} to read and write tags.
+                {adapterNetwork
+                  ? `External clients can connect on port ${adapterPort} to read and write tags.`
+                  : `Programs on this computer can connect to 127.0.0.1:${adapterPort} to read and write tags.`}
               </div>
             </Section>
           )}

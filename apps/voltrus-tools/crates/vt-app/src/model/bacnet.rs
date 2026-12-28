@@ -12,8 +12,8 @@ use vt_protocol::{
 };
 use vt_ui::text_input::{InputKind, TextInput};
 
-use super::AppModel;
 use super::ports;
+use super::{AppModel, ToastAction};
 
 /// Where this computer reaches a simulator listening on `bind`.
 fn reachable(bind: &str) -> &str {
@@ -26,7 +26,7 @@ fn reachable(bind: &str) -> &str {
 
 /// `host:port` of a saved simulator, as a directed Who-Is takes it.
 fn address(device: &BacnetDeviceSpec) -> String {
-    let host = reachable(&device.bind);
+    let host = reachable(device.listen_on());
     if host.contains(':') {
         format!("[{host}]:{}", device.port)
     } else {
@@ -35,6 +35,42 @@ fn address(device: &BacnetDeviceSpec) -> String {
 }
 
 impl AppModel {
+    /// A simulator saved before "Listen on" existed starts on this computer
+    /// only, where it used to answer the network: keep that, and say so once.
+    pub(super) fn decide_bacnet_listen(
+        &mut self,
+        connection: ConnectionId,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(saved) = self
+            .workspace
+            .connections
+            .iter_mut()
+            .find(|saved| saved.id == connection)
+        else {
+            return;
+        };
+        let SessionSpec::BacnetDevice(device) = &mut saved.spec else {
+            return;
+        };
+        // A team's copy this account may not change is decided by its owner.
+        let theirs = saved.cloud.as_ref().is_some_and(|link| !link.can_edit);
+        if theirs || !device.decide() {
+            return;
+        }
+        let name = saved.name.clone();
+        self.save(cx);
+        self.show_toast_with(
+            format!(
+                "“{name}” now answers this computer only. To reach it from the network, set \
+                 “Listen on” to 0.0.0.0."
+            ),
+            false,
+            Some(ToastAction::Edit(connection)),
+            cx,
+        );
+    }
+
     /// Give up the command the focused BACnet client wrote to its selected
     /// point (WriteProperty NULL at the session's priority).
     pub fn relinquish_selected(&mut self, cx: &mut Context<Self>) {
@@ -301,7 +337,7 @@ impl AppModel {
         let client = self.workspace.add_connection(
             format!("{name} client"),
             SessionSpec::BacnetClient(templates::bacnet_client_for(
-                reachable(&device.bind),
+                reachable(device.listen_on()),
                 device.port,
                 device.device_instance,
             )),

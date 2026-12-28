@@ -276,7 +276,7 @@ impl SessionSpec {
             },
             Self::BacnetDevice(spec) => format!(
                 "{} · device {}",
-                host_port(&spec.bind, spec.port),
+                host_port(spec.listen_on(), spec.port),
                 spec.device_instance
             ),
             Self::OpcuaClient(spec) => match spec.nodes.as_slice() {
@@ -394,7 +394,7 @@ impl SessionSpec {
             Self::MqttClient(spec) => host_port(&spec.host, spec.port),
             Self::MqttBroker(spec) => host_port(&spec.bind, spec.port),
             Self::BacnetClient(spec) => host_port(&spec.host, spec.port),
-            Self::BacnetDevice(spec) => host_port(&spec.bind, spec.port),
+            Self::BacnetDevice(spec) => host_port(spec.listen_on(), spec.port),
             Self::OpcuaClient(spec) => opcua_host_port(&spec.endpoint)
                 .unwrap_or(&spec.endpoint)
                 .to_owned(),

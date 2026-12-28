@@ -53,9 +53,10 @@ impl BacnetClientSpec {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BacnetDeviceSpec {
     /// Address to listen on: `127.0.0.1` for this computer only, `0.0.0.0` for
-    /// every interface. Files saved before this field existed answer on every
-    /// interface, as they did then.
-    #[serde(default = "every_interface")]
+    /// every interface. Empty in files saved before this field existed, when
+    /// every simulator answered on every interface: nobody chose that, so it
+    /// means this computer only ([`listen_on`](Self::listen_on)).
+    #[serde(default)]
     pub bind: String,
     /// UDP port the device answers on.
     pub port: u16,
@@ -64,14 +65,37 @@ pub struct BacnetDeviceSpec {
     pub template: String,
 }
 
-fn every_interface() -> String {
-    "0.0.0.0".into()
+impl BacnetDeviceSpec {
+    const THIS_COMPUTER: &str = "127.0.0.1";
+
+    /// The address the simulator listens on.
+    pub fn listen_on(&self) -> &str {
+        if self.is_undecided() {
+            Self::THIS_COMPUTER
+        } else {
+            &self.bind
+        }
+    }
+
+    /// Saved before "Listen on" existed, so nobody chose where it answers.
+    pub fn is_undecided(&self) -> bool {
+        self.bind.trim().is_empty()
+    }
+
+    /// Keep the address it listens on; `true` when nobody had chosen one.
+    pub fn decide(&mut self) -> bool {
+        let undecided = self.is_undecided();
+        if undecided {
+            self.bind = Self::THIS_COMPUTER.into();
+        }
+        undecided
+    }
 }
 
 impl Default for BacnetDeviceSpec {
     fn default() -> Self {
         Self {
-            bind: "127.0.0.1".into(),
+            bind: Self::THIS_COMPUTER.into(),
             port: BACNET_PORT,
             device_instance: 1001,
             template: "ahu".into(),
@@ -111,11 +135,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn new_simulators_stay_on_this_computer_and_saved_ones_keep_the_network() {
+    fn simulators_stay_on_this_computer_unless_the_user_opens_them() {
         assert_eq!(BacnetDeviceSpec::default().bind, "127.0.0.1");
         let saved = r#"{"port":47808,"device_instance":1001,"template":"ahu"}"#;
-        let saved: BacnetDeviceSpec = serde_json::from_str(saved).unwrap();
-        assert_eq!(saved.bind, "0.0.0.0");
+        let mut saved: BacnetDeviceSpec = serde_json::from_str(saved).unwrap();
+        assert!(saved.is_undecided());
+        assert_eq!(saved.listen_on(), "127.0.0.1");
+        assert!(saved.decide());
+        assert_eq!(saved.bind, "127.0.0.1");
+        assert!(!saved.decide(), "decided once");
+        let mut opened = BacnetDeviceSpec {
+            bind: "0.0.0.0".into(),
+            ..saved
+        };
+        assert!(!opened.decide());
+        assert_eq!(opened.listen_on(), "0.0.0.0");
     }
 
     #[test]

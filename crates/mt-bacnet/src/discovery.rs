@@ -193,9 +193,14 @@ pub async fn who_is(
             .set_read_timeout(Some(Duration::from_millis(50)))
             .map_err(|e| ProtocolError::ConnectionFailed(format!("set_read_timeout: {e}")))?;
 
+        // Devices on this computer get theirs from loopback. On Windows `local` can be every
+        // interface at the very port a simulator holds on loopback: its answer to that address
+        // would go to itself.
+        let mut sockets = vec![socket];
         let mut sent = 0usize;
         let mut last_error = None;
         if let Some(port) = broadcast_port {
+            let socket = &sockets[0];
             socket
                 .set_broadcast(true)
                 .map_err(|e| ProtocolError::ConnectionFailed(format!("set_broadcast: {e}")))?;
@@ -215,8 +220,18 @@ pub async fn who_is(
                 .map_err(|e| ProtocolError::Other(format!("WhoIs encode: {e}")))?;
             let frame = crate::transport::unicast_frame(&apdu, false);
             for target in &directed {
-                match socket.send_to(&frame, target) {
-                    Ok(_) => sent += 1,
+                let result = if target.ip().is_loopback() && !local.ip().is_loopback() {
+                    UdpSocket::bind(local_for(*target)).and_then(|socket| {
+                        socket.set_read_timeout(Some(Duration::from_millis(50)))?;
+                        socket.send_to(&frame, target)?;
+                        sockets.push(socket);
+                        Ok(())
+                    })
+                } else {
+                    sockets[0].send_to(&frame, target).map(|_| ())
+                };
+                match result {
+                    Ok(()) => sent += 1,
                     Err(e) => last_error = Some(format!("Who-Is to {target}: {e}")),
                 }
             }
@@ -231,7 +246,10 @@ pub async fn who_is(
         let deadline = std::time::Instant::now() + wait;
         let mut buf = [0u8; 2048];
         while std::time::Instant::now() < deadline {
-            if let Ok((n, source)) = socket.recv_from(&mut buf) {
+            for socket in &sockets {
+                let Ok((n, source)) = socket.recv_from(&mut buf) else {
+                    continue;
+                };
                 if let Some(device) = parse_iam_response(&buf[..n], source) {
                     if !discovered.iter().any(|d| {
                         d.device_instance == device.device_instance && d.ip == device.ip && d.port == device.port
@@ -1236,7 +1254,54 @@ pub(crate) fn decode_read_property_ack(data: &[u8]) -> Option<ReadPropertyAck> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transport::{apdu_of_frame, unicast_frame};
+    use crate::transport::{apdu_of_frame, unicast_frame, PeerSockets};
+
+    fn simulator() -> crate::SimDevice {
+        let loopback = Ipv4Addr::LOCALHOST.into();
+        crate::device::start(loopback, 4711, 0, 0, Vec::new(), Box::new(|_| {}), Box::new(|_, _| {}))
+            .expect("a simulator")
+    }
+
+    /// The device picker listens on the BACnet port of every interface, which Windows allows while
+    /// a simulator holds that port on loopback.
+    #[tokio::test]
+    async fn who_is_finds_a_simulator_on_the_port_it_listens_on() {
+        let device = simulator();
+        let port = device.port();
+        let ask = |local: u16| {
+            who_is(
+                (Ipv4Addr::UNSPECIFIED, local).into(),
+                None,
+                vec![(Ipv4Addr::LOCALHOST, port).into()],
+                Duration::from_millis(600),
+            )
+        };
+        let found = match ask(port).await {
+            Ok(found) => found,
+            // macOS and Linux refuse the port, and the picker takes another.
+            Err(_) if !cfg!(windows) => ask(0).await.expect("the Who-Is went out"),
+            Err(error) => panic!("{error}"),
+        };
+        device.stop();
+        assert_eq!(found.iter().map(|d| d.device_instance).collect::<Vec<_>>(), [4711]);
+    }
+
+    #[test]
+    fn peers_on_this_computer_are_reached_from_loopback() {
+        let device = simulator();
+        let peer = SocketAddr::from((Ipv4Addr::LOCALHOST, device.port()));
+        let mut sockets = PeerSockets::new(device.port());
+        // The one for other peers may share the simulator's port (Windows).
+        sockets.reach((Ipv4Addr::new(192, 0, 2, 1), 47808).into()).expect("every interface");
+        assert!(sockets.reach(peer).unwrap().local_addr().unwrap().ip().is_loopback());
+        let mut apdu = vec![0x10, UnconfirmedServiceChoice::WhoIs as u8];
+        WhoIsRequest::new().encode(&mut apdu).unwrap();
+        sockets.send_to(&unicast_frame(&apdu, false), peer).expect("sent");
+        let mut buf = [0u8; 1500];
+        let answer = (0..30).find_map(|_| sockets.recv_from(&mut buf).ok());
+        device.stop();
+        assert_eq!(answer.expect("the simulator answers").1, peer);
+    }
 
     #[test]
     fn status_flags_read_as_words() {

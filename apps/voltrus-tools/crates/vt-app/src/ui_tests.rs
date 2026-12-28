@@ -110,21 +110,103 @@ fn pane_of(model: &Entity<AppModel>, connection: ConnectionId, cx: &VisualTestCo
     })
 }
 
-/// "Try demo" tests one at a time, on ports above the ones other tests take: each picks free
-/// loopback ports, and one replacing its PLC could free a port another's client reads.
-fn demo_lock() -> std::sync::MutexGuard<'static, ()> {
-    static DEMO: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let guard = DEMO
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    // The other tests' simulators take the first free ports of the same ranges meanwhile.
-    crate::model::tour::TEST_PORTS_TAKEN.with(|ports| {
-        *ports.borrow_mut() = [5020..5060, 4840..4880, 1883..1923, 1102..1142]
-            .into_iter()
-            .flatten()
-            .collect();
+/// "Try demo" tests that run at once, each on ports of its own: two that find the same port free
+/// would both start a broker there, and the client of the one that lost reads the other's topics.
+/// nextest gives each test a process, so the claim is a locked file, which the system lets go of
+/// when the test ends, however it ends.
+fn demo_lock() -> std::fs::File {
+    /// Tests at once, and the ports of each protocol each one has.
+    const SLOTS: u16 = 5;
+    const PORTS: u16 = 8;
+    /// Above the first ports of the ranges, which the other tests' simulators take.
+    const FIRST: u16 = 40;
+    loop {
+        for slot in 0..SLOTS {
+            let path = std::env::temp_dir().join(format!("voltrus-tools-demo-test-{slot}.lock"));
+            let file = std::fs::File::create(path).expect("a lock file");
+            match file.try_lock() {
+                Ok(()) => {}
+                Err(std::fs::TryLockError::WouldBlock) => continue,
+                Err(std::fs::TryLockError::Error(error)) => panic!("locking the ports: {error}"),
+            }
+            let own = FIRST + slot * PORTS..FIRST + (slot + 1) * PORTS;
+            let others = [5020..5100_u16, 4840..4940, 1883..1984, 1102..1200]
+                .into_iter()
+                .flat_map(|range| {
+                    let own = range.start + own.start..range.start + own.end;
+                    range.filter(move |port| !own.contains(port))
+                })
+                .collect();
+            crate::model::tour::TEST_PORTS_TAKEN.with(|ports| *ports.borrow_mut() = others);
+            return file;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Demo tests running at once never get the same port, even while it is still free.
+#[test]
+fn demo_tests_have_ports_of_their_own() {
+    let mut given = std::collections::BTreeSet::new();
+    let mut locks = Vec::new();
+    for _ in 0..2 {
+        locks.push(demo_lock());
+        let taken = crate::model::tour::TEST_PORTS_TAKEN.with(|ports| ports.borrow().clone());
+        let ports = vt_app_core::demo::Ports::free(&taken).expect("free ports");
+        for port in [ports.modbus, ports.opcua, ports.mqtt, ports.s7] {
+            assert!(given.insert(port), "{port} was given twice");
+        }
+    }
+}
+
+/// A BACnet simulator saved by 1.6.2 or older has no "Listen on". It starts on this computer only,
+/// says so once with a way to change it, and keeps the choice.
+#[gpui::test]
+fn an_older_bacnet_simulator_stays_on_this_computer_and_says_so(cx: &mut TestAppContext) {
+    use vt_protocol::SessionSpec;
+
+    let (model, cx) = open(cx);
+    let port = std::net::UdpSocket::bind(("127.0.0.1", 0))
+        .and_then(|socket| socket.local_addr())
+        .expect("a free port")
+        .port();
+    let saved = format!(r#"{{"port":{port},"device_instance":1001,"template":"ahu"}}"#);
+    let spec = serde_json::from_str(&saved).expect("a spec saved by 1.6.2");
+    let connection = model.update(cx, |model, cx| {
+        let connection = model
+            .workspace
+            .add_connection("Old air handler", SessionSpec::BacnetDevice(spec));
+        model.connect(connection, cx);
+        connection
     });
-    guard
+    wait(cx, "the simulator listens", |cx| {
+        model.read_with(cx, |model, _| {
+            model
+                .live
+                .get(&connection)
+                .is_some_and(|live| live.state.is_live())
+        })
+    });
+    model.update(cx, |model, cx| {
+        let toast = model.toast.take().expect("the change is said");
+        assert!(
+            toast.message.contains("this computer only"),
+            "{}",
+            toast.message
+        );
+        assert_eq!(
+            toast.action,
+            Some(crate::model::ToastAction::Edit(connection))
+        );
+        let saved = model.workspace.connection(connection).expect("saved");
+        assert!(
+            matches!(&saved.spec, SessionSpec::BacnetDevice(device) if device.bind == "127.0.0.1"),
+            "{:?}",
+            saved.spec
+        );
+        model.connect(connection, cx);
+        assert!(model.toast.is_none(), "said once");
+    });
 }
 
 /// Runs the app until `done`, letting the engine (real threads, real time) answer meanwhile.
