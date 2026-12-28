@@ -252,6 +252,10 @@ function App() {
   const [simDeviceId, setSimDeviceId] = useState(100);
   const [simPort, setSimPort] = useState(47808);
   const [simBoundPort, setSimBoundPort] = useState<number | null>(null);
+  // Desktop: off until asked for, as a port open to the network makes Windows Firewall ask. A phone or
+  // tablet has no other program of its own that could reach the simulator, so there it starts open.
+  const [simNetworkChoice, setSimNetworkChoice] = useState<boolean | null>(null);
+  const simNetwork = simNetworkChoice ?? window.matchMedia("(pointer: coarse)").matches;
 
   // ── Callbacks ──
   const handleConnect = useCallback(
@@ -485,6 +489,7 @@ function App() {
         points,
         deviceId: simDeviceId,
         port: simPort,
+        network: simNetwork,
       });
       setSimBoundPort(info.port);
       setSimRunning(true);
@@ -494,7 +499,7 @@ function App() {
     } catch (e) {
       addLog("error", `Simulation start failed: ${e}`);
     }
-  }, [simTemplate, simDeviceId, simPort, addLog, requirePro, inlinePanel]);
+  }, [simTemplate, simDeviceId, simPort, simNetwork, addLog, requirePro, inlinePanel]);
 
   // sim_stop emits "sim-stopped" (also when the control-panel window stops the
   // simulator), which resets this window's state in the listener above.
@@ -753,6 +758,10 @@ function App() {
                 />
               </Field>
             </div>
+            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12 }}>
+              <input type="checkbox" checked={simNetwork} disabled={simRunning} onChange={(e) => setSimNetworkChoice(e.target.checked)} />
+              Let other computers connect
+            </label>
             {!simRunning ? (
               <Button variant="primary" block icon={<Play size={14} strokeWidth={1.75} />} onClick={handleSimStart}>
                 Start simulation
@@ -779,7 +788,8 @@ function App() {
             )}
             {simRunning && simBoundPort != null && (
               <span className="vt-hint">
-                Listening on UDP <span className="mono">:{simBoundPort}</span>. Discover from YABE with Who-Is.
+                Listening on UDP <span className="mono">{simNetwork ? "" : "127.0.0.1"}:{simBoundPort}</span>.{" "}
+                {simNetwork ? "Discover from YABE with Who-Is." : "Only programs on this computer can reach it."}
               </span>
             )}
           </>

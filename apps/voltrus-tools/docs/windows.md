@@ -149,11 +149,13 @@ the app first opens a port on every interface:
 
 - a simulator the user sets to `0.0.0.0` or a LAN address, to reach it from
   another computer;
-- a BACnet device simulator saved by 1.6.2 or older, which keeps answering on
-  every interface (its "Listen on" field shows `0.0.0.0`);
 - BACnet Who-Is discovery, which binds UDP 47808 on every interface because
   Who-Is and I-Am are broadcasts;
 - EtherNet/IP ListIdentity discovery, which broadcasts from every interface.
+
+A BACnet device simulator saved by 1.6.2 or older has no "Listen on" address
+(it answered on every interface). It starts on `127.0.0.1`; the app says so the
+first time, and the session's log each time until the address is saved.
 
 Allowing private networks is enough. Declining keeps the loopback working
 (simulators and clients on the same computer) but blocks other computers

@@ -8,6 +8,7 @@
 //! are reassembled and each segment is acknowledged with a SegmentAck
 //! (clause 5.4.5.2), so large replies (object lists, log buffers) work.
 
+use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
@@ -36,6 +37,61 @@ pub fn local_for(peer: SocketAddr) -> SocketAddr {
         (IpAddr::V6(_), false) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
     };
     SocketAddr::new(ip, 0)
+}
+
+/// UDP sockets for talking to several peers over time, one per [`local_for`] address: a device on
+/// this computer is reached from loopback, the others from every interface.
+///
+/// One socket on every interface cannot do both. On Windows it can bind the port a simulator holds
+/// on loopback, and the simulator's answers to it then go to the simulator itself.
+pub struct PeerSockets {
+    /// Port wanted on every interface (any free one when it is taken).
+    port: u16,
+    open: Vec<(IpAddr, UdpSocket)>,
+}
+
+impl PeerSockets {
+    pub fn new(port: u16) -> Self {
+        Self { port, open: Vec::new() }
+    }
+
+    /// The socket that reaches `peer`, opened when there is none yet.
+    pub fn reach(&mut self, peer: SocketAddr) -> io::Result<&UdpSocket> {
+        let ip = local_for(peer).ip();
+        let index = match self.open.iter().position(|(bound, _)| *bound == ip) {
+            Some(index) => index,
+            None => {
+                let port = if ip.is_loopback() { 0 } else { self.port };
+                let socket = UdpSocket::bind((ip, port)).or_else(|_| UdpSocket::bind((ip, 0)))?;
+                socket.set_read_timeout(Some(Duration::from_millis(100)))?;
+                self.open.push((ip, socket));
+                self.open.len() - 1
+            }
+        };
+        Ok(&self.open[index].1)
+    }
+
+    pub fn send_to(&mut self, frame: &[u8], peer: SocketAddr) -> io::Result<usize> {
+        self.reach(peer)?.send_to(frame, peer)
+    }
+
+    /// The next datagram of any socket, or a timeout after about 100 ms per socket.
+    pub fn recv_from(&self, buf: &mut [u8]) -> io::Result<(usize, SocketAddr)> {
+        for (_, socket) in &self.open {
+            match socket.recv_from(buf) {
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::ConnectionReset
+                    ) => {}
+                other => return other,
+            }
+        }
+        if self.open.is_empty() {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Err(io::ErrorKind::WouldBlock.into())
+    }
 }
 
 /// Allocate the next invoke ID.

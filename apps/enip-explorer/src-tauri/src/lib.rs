@@ -119,9 +119,33 @@ async fn disconnect(state: tauri::State<'_, AppState>) -> Result<(), String> {
 // ── Discovery & Identity (explorer parity) ──
 
 #[tauri::command]
-async fn discover_devices(timeout_ms: Option<u64>) -> Result<Vec<EnipDevice>, String> {
+async fn discover_devices(
+    state: tauri::State<'_, AppState>,
+    timeout_ms: Option<u64>,
+) -> Result<Vec<EnipDevice>, String> {
     let ms = timeout_ms.unwrap_or(3000);
-    Ok(discover_devices_fn(ms).await)
+    // A broadcast does not reach a simulator that answers this computer only: ask it directly.
+    let simulator = state.sim.lock().await.as_ref().map(|sim| sim.port());
+    let Some(port) = simulator else {
+        return Ok(discover_devices_fn(ms).await);
+    };
+    let loopback = std::net::Ipv4Addr::LOCALHOST;
+    let target = [(loopback, port).into()];
+    let wait = std::time::Duration::from_millis(ms.min(1000));
+    let (mut found, direct) = tokio::join!(
+        discover_devices_fn(ms),
+        mt_enip::list_identity((loopback, 0).into(), None, &target, wait),
+    );
+    // One open to the network answered the broadcast too, at this computer's address.
+    let serials: Vec<u32> = found.iter().map(|device| device.serial_number).collect();
+    found.extend(
+        direct
+            .unwrap_or_default()
+            .into_iter()
+            .map(|reply| reply.device)
+            .filter(|device| !serials.contains(&device.serial_number)),
+    );
+    Ok(found)
 }
 
 #[tauri::command]
@@ -300,6 +324,8 @@ async fn sim_start(
     points: Vec<SimPointDef>,
     udts: Vec<SimUdtDef>,
     port: u16,
+    // Answer other computers too. Opening a port to the network makes Windows Firewall ask.
+    network: bool,
 ) -> Result<SimInfo, String> {
     // Stop any existing simulator first.
     if let Some(prev) = state.sim.lock().await.take() {
@@ -346,8 +372,9 @@ async fn sim_start(
         templates.push(tmpl);
     }
 
+    let bind = if network { "0.0.0.0" } else { "127.0.0.1" };
     let device = mt_enip::EnipSimDevice::start(
-        port, "0.0.0.0".into(), points.clone(), templates, udt_tags, on_tick, on_write, on_log,
+        port, bind.into(), points.clone(), templates, udt_tags, on_tick, on_write, on_log,
     )
     .await
     .map_err(|e| e.to_string())?;

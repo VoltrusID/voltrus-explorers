@@ -13,7 +13,7 @@
 //! encoding is hand-rolled in `wire`; the object model lives in `props`,
 //! request handling in `service` and COV in `cov`.
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -312,10 +312,11 @@ fn build_objects(points: &[SimPointDef]) -> Result<Vec<SimObj>, String> {
     Ok(objects)
 }
 
-/// Bind the UDP socket on every interface and spawn the device loop. Returns a [`SimDevice`]
-/// control handle. `on_tick` fires every ~1s (and immediately after a write)
+/// Bind the UDP socket on the local address `bind` (loopback serves this computer only) and spawn
+/// the device loop. Returns a [`SimDevice`] control handle. `on_tick` fires every ~1s (and immediately after a write)
 /// with the full snapshot; `on_write` fires when a client/UI writes a point.
 pub fn start(
+    bind: IpAddr,
     device_id: u32,
     requested_port: u16,
     vendor_id: u16,
@@ -324,12 +325,10 @@ pub fn start(
     on_write: WriteFn,
 ) -> Result<SimDevice, String> {
     let no_traffic: FrameFn = Box::new(|_: bool, _: SocketAddr, _: &[u8]| {});
-    let every_interface = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
-    start_with_traffic(every_interface, device_id, requested_port, vendor_id, points, on_tick, on_write, no_traffic)
+    start_with_traffic(bind, device_id, requested_port, vendor_id, points, on_tick, on_write, no_traffic)
 }
 
-/// [`start`] on the local address `bind` (loopback serves this computer only), also handing
-/// every received and sent datagram to `on_frame` (for a traffic monitor).
+/// [`start`], also handing every received and sent datagram to `on_frame` (for a traffic monitor).
 #[allow(clippy::too_many_arguments)]
 pub fn start_with_traffic(
     bind: IpAddr,

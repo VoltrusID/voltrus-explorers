@@ -45,7 +45,14 @@ pub(crate) async fn run(
         fail(out, format!("Unknown BACnet plant {}", spec.template));
         return;
     };
-    let Some(bind) = super::parse_ip(&spec.bind) else {
+    if spec.is_undecided() {
+        out.log(
+            LogLevel::Warn,
+            "Saved by an earlier version, which opened every BACnet simulator to the network. It \
+             now answers this computer only; set \"Listen on\" to 0.0.0.0 to open it.",
+        );
+    }
+    let Some(bind) = super::parse_ip(spec.listen_on()) else {
         fail(out, format!("Listen on an IP address, not {}", spec.bind));
         return;
     };

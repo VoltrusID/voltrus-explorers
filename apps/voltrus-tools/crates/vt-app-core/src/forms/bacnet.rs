@@ -130,7 +130,7 @@ impl BacnetDeviceForm {
     pub fn from_spec(name: &str, spec: &BacnetDeviceSpec) -> Self {
         Self {
             name: name.to_owned(),
-            bind: spec.bind.clone(),
+            bind: spec.listen_on().to_owned(),
             port: spec.port.to_string(),
             device_instance: spec.device_instance.to_string(),
             template: spec.template.clone(),

@@ -650,6 +650,7 @@ impl AppModel {
             self.licensing.gate.allow_demo(session);
         }
         self.engine.send(EngineCommand::Open { session, spec });
+        self.decide_bacnet_listen(connection, cx);
         if historian {
             self.historian_prepare(connection, cx);
         }

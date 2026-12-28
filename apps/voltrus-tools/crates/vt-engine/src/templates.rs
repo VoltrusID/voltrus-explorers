@@ -567,6 +567,7 @@ mod tests {
             // The simulator validates the objects (types, binary flags,
             // writable inputs, duplicates) before it binds.
             let device = mt_bacnet::device::start(
+                std::net::Ipv4Addr::LOCALHOST.into(),
                 1,
                 0,
                 0,
