@@ -1,0 +1,9 @@
+01-welcome	welcome	Fifteen industrial protocols.	One native Mac window. Connect, simulate or run a demo.
+02-points	points-client	Free Modbus, MQTT and OPC UA clients.	Live points, trends and raw traffic. No account, no time limit.
+03-trend	trend	Live trends.	Multi-series charts that scroll at your display's refresh rate.
+04-s7-plc	s7-plc	Siemens S7, EtherNet/IP, DNP3, BACnet.	Pro adds the other protocols, and simulators to test against.
+05-can-dbc	can-inspector	CAN bus, decoded with your DBC.	J1939 engine data by name and unit, with the raw frame beside it.
+06-opcua	opcua-points	OPC UA, browsed and monitored.	Endpoint discovery, secure sign-in, subscriptions and writes.
+07-mqtt	mqtt-inspector	MQTT and Sparkplug B.	Wildcard subscriptions, JSON values and, in Pro, a broker simulator.
+08-palette	palette	Everything a keystroke away.	Connections, actions and demos in one command palette.
+optional-can-simulator	can-traffic	A CAN bus without hardware.	A simulated genset and its client, frame by frame on a virtual bus.
