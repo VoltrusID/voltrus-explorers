@@ -1,6 +1,6 @@
 # The Mac App Store screenshots of Voltrus Tools (marketing/app-store/voltrus-tools-screenshots):
 # captures the demo scenes at 2x from main's latest CI app bundle and puts them in the listing's frame.
-# Run by hand (or by a push to this branch that changes the scripts); the images are the run's artifact. No secrets, nothing is uploaded to App Store Connect.
+# Run by hand; the images are the run's artifact. No secrets, nothing is uploaded to App Store Connect.
 name: Voltrus Tools store screenshots
 
 on:
@@ -10,13 +10,6 @@ on:
         description: CI run whose voltrus-tools-macos-arm64 bundle to capture (empty for main's latest)
         type: string
         default: ""
-  push:
-    branches: [voltrus-tools-can-listing]
-    paths:
-      - marketing/app-store/voltrus-tools-screenshots/*.sh
-      - marketing/app-store/voltrus-tools-screenshots/frame.html
-      - marketing/app-store/voltrus-tools-screenshots/shots.tsv
-      - marketing/app-store/voltrus-tools-screenshots/virtual-display.m
 
 permissions:
   contents: read
