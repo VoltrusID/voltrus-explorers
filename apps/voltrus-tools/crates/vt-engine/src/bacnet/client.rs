@@ -125,7 +125,7 @@ pub(crate) async fn run(
 
         let mut states = vec![PointState::default(); link.objects.len()];
         let mut cov = if spec.cov {
-            Cov::open(bind, out).await
+            Cov::open(local_ip(bind, link.device), out).await
         } else {
             None
         };
@@ -299,6 +299,16 @@ fn host_text(ip: IpAddr) -> String {
     }
 }
 
+/// The address to talk to `device` from: `bind`, but loopback when that is every
+/// interface and the device is on this computer, so nothing opens to the network.
+fn local_ip(bind: IpAddr, device: SocketAddr) -> IpAddr {
+    if bind.is_unspecified() && device.ip().is_loopback() {
+        mt_bacnet::transport::local_for(device).ip()
+    } else {
+        bind
+    }
+}
+
 /// Find the device, reach it, read its object list and its points' names and
 /// units.
 async fn connect(
@@ -308,6 +318,7 @@ async fn connect(
     stats: &mut Stats,
 ) -> Result<Link, String> {
     let device = resolve(&spec.host, spec.port).await?;
+    let bind = local_ip(bind, device);
     let instance = match spec.device_instance {
         Some(instance) => instance,
         None => {

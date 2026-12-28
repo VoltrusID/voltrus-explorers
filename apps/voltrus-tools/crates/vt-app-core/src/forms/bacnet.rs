@@ -9,7 +9,7 @@ use super::{Field, FormError, error, name, number};
 const MAX_INSTANCE: u32 = 4_194_302;
 
 /// A local address as typed, bare or in brackets (`[::]`), kept bare.
-fn bind_address(text: &str) -> Result<String, FormError> {
+fn ip_address(text: &str, message: &'static str) -> Result<String, FormError> {
     let text = text.trim();
     let bare = text
         .strip_prefix('[')
@@ -17,12 +17,7 @@ fn bind_address(text: &str) -> Result<String, FormError> {
         .unwrap_or(text);
     bare.parse::<std::net::IpAddr>()
         .map(|ip| ip.to_string())
-        .map_err(|_| {
-            error(
-                Field::Bind,
-                "Bind to an IP address: 0.0.0.0 for every interface, or one interface's address",
-            )
-        })
+        .map_err(|_| error(Field::Bind, message))
 }
 
 fn instance(text: &str) -> Result<u32, FormError> {
@@ -81,7 +76,10 @@ impl BacnetClientForm {
             "" => None,
             text => Some(instance(text)?),
         };
-        let bind = bind_address(&self.bind)?;
+        let bind = ip_address(
+            &self.bind,
+            "Bind to an IP address: 0.0.0.0 for every interface, or one interface's address",
+        )?;
         let local_port = number(
             &self.local_port,
             Field::LocalPort,
@@ -122,6 +120,7 @@ impl BacnetClientForm {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BacnetDeviceForm {
     pub name: String,
+    pub bind: String,
     pub port: String,
     pub device_instance: String,
     pub template: String,
@@ -131,6 +130,7 @@ impl BacnetDeviceForm {
     pub fn from_spec(name: &str, spec: &BacnetDeviceSpec) -> Self {
         Self {
             name: name.to_owned(),
+            bind: spec.bind.clone(),
             port: spec.port.to_string(),
             device_instance: spec.device_instance.to_string(),
             template: spec.template.clone(),
@@ -142,6 +142,10 @@ impl BacnetDeviceForm {
         Ok((
             name,
             BacnetDeviceSpec {
+                bind: ip_address(
+                    &self.bind,
+                    "Listen on an IP address, e.g. 127.0.0.1, 0.0.0.0 or ::",
+                )?,
                 port: number(&self.port, Field::Port, "Port", 1, u16::MAX)?,
                 device_instance: instance(&self.device_instance)?,
                 template: self.template.clone(),
@@ -226,6 +230,11 @@ mod tests {
     #[test]
     fn simulators_need_a_port_and_an_instance() {
         let mut device = BacnetDeviceForm::from_spec("Sim", &BacnetDeviceSpec::default());
+        device.bind = "0.0.0.0".into();
+        assert_eq!(device.build().unwrap().1.bind, "0.0.0.0");
+        device.bind = "en0".into();
+        assert_eq!(device.build().unwrap_err().field, Field::Bind);
+        device.bind = "127.0.0.1".into();
         device.port = "0".into();
         assert_eq!(device.build().unwrap_err().field, Field::Port);
         device.port = "47809".into();

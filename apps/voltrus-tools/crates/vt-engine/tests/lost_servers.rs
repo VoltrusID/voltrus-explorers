@@ -751,7 +751,7 @@ fn bacnet() {
         SessionSpec::BacnetDevice(BacnetDeviceSpec {
             port,
             device_instance: 2001,
-            template: "ahu".into(),
+            ..BacnetDeviceSpec::default()
         })
     };
     engine.send(Command::Open {

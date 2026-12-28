@@ -2,8 +2,6 @@
 //! picker (Who-Is) and simulator fields, relinquishing a command, and the
 //! BACnet demo plant.
 
-use std::net::UdpSocket;
-
 use gpui::{App, AppContext as _, Context, Entity};
 use vt_app_core::forms::{BacnetClientForm, BacnetDeviceForm};
 use vt_app_core::{Axis, ConnectionId, PaneView};
@@ -15,6 +13,26 @@ use vt_protocol::{
 use vt_ui::text_input::{InputKind, TextInput};
 
 use super::AppModel;
+use super::ports;
+
+/// Where this computer reaches a simulator listening on `bind`.
+fn reachable(bind: &str) -> &str {
+    match bind {
+        "0.0.0.0" => "127.0.0.1",
+        "::" => "::1",
+        bind => bind,
+    }
+}
+
+/// `host:port` of a saved simulator, as a directed Who-Is takes it.
+fn address(device: &BacnetDeviceSpec) -> String {
+    let host = reachable(&device.bind);
+    if host.contains(':') {
+        format!("[{host}]:{}", device.port)
+    } else {
+        format!("{host}:{}", device.port)
+    }
+}
 
 impl AppModel {
     /// Give up the command the focused BACnet client wrote to its selected
@@ -64,6 +82,7 @@ pub struct BacnetFields {
     pub cov: bool,
     pub discovery: Discovery,
     // Device simulator
+    pub device_bind: Entity<TextInput>,
     pub device_port: Entity<TextInput>,
     pub device_instance: Entity<TextInput>,
     pub template: String,
@@ -111,6 +130,7 @@ impl BacnetFields {
             priority: input(client.priority, "8", unsigned, cx),
             cov: client.cov,
             discovery: Discovery::Idle,
+            device_bind: input(device.bind, "127.0.0.1", InputKind::Text, cx),
             device_port: input(device.port, "47808", unsigned, cx),
             device_instance: input(device.device_instance, "1001", unsigned, cx),
             template: device.template,
@@ -118,7 +138,7 @@ impl BacnetFields {
     }
 
     /// Every text field, so the editor can watch them.
-    pub fn inputs(&self) -> [Entity<TextInput>; 9] {
+    pub fn inputs(&self) -> [Entity<TextInput>; 10] {
         [
             self.host.clone(),
             self.port.clone(),
@@ -127,6 +147,7 @@ impl BacnetFields {
             self.local_port.clone(),
             self.poll.clone(),
             self.priority.clone(),
+            self.device_bind.clone(),
             self.device_port.clone(),
             self.device_instance.clone(),
         ]
@@ -153,6 +174,7 @@ impl BacnetFields {
     pub fn device_form(&self, name: String, cx: &App) -> BacnetDeviceForm {
         BacnetDeviceForm {
             name,
+            bind: Self::text(&self.device_bind, cx),
             port: Self::text(&self.device_port, cx),
             device_instance: Self::text(&self.device_instance, cx),
             template: self.template.clone(),
@@ -175,12 +197,12 @@ impl AppModel {
         if !self.licence_allows(cx) {
             return;
         }
-        let simulators: Vec<u16> = self
+        let simulators: Vec<String> = self
             .workspace
             .connections
             .iter()
             .filter_map(|connection| match &connection.spec {
-                SessionSpec::BacnetDevice(device) => Some(device.port),
+                SessionSpec::BacnetDevice(device) => Some(address(device)),
                 _ => None,
             })
             .collect();
@@ -203,8 +225,7 @@ impl AppModel {
                 format!("{host}:{port}")
             });
         }
-        for simulator in simulators {
-            let local = format!("127.0.0.1:{simulator}");
+        for local in simulators {
             if !directed.contains(&local) {
                 directed.push(local);
             }
@@ -280,7 +301,7 @@ impl AppModel {
         let client = self.workspace.add_connection(
             format!("{name} client"),
             SessionSpec::BacnetClient(templates::bacnet_client_for(
-                "127.0.0.1",
+                reachable(&device.bind),
                 device.port,
                 device.device_instance,
             )),
@@ -314,6 +335,7 @@ impl AppModel {
             port,
             device_instance: DEMO_INSTANCE,
             template: template.id.clone(),
+            ..BacnetDeviceSpec::default()
         };
         let simulator = self.workspace.add_connection(
             format!("{} simulator", template.name),
@@ -343,7 +365,6 @@ impl AppModel {
                 _ => None,
             })
             .collect();
-        (BACNET_PORT..BACNET_PORT + 92)
-            .find(|port| !taken.contains(port) && UdpSocket::bind(("0.0.0.0", *port)).is_ok())
+        (BACNET_PORT..BACNET_PORT + 92).find(|port| !taken.contains(port) && ports::udp_free(*port))
     }
 }

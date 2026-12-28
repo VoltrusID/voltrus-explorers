@@ -1,9 +1,13 @@
 //! Whether a port is free for a simulator, asked without listening on it.
 //!
-//! Windows Firewall asks the user about a program that listens on more than the loopback address.
-//! Simulators listen on 127.0.0.1, so looking for a free port must not do more: the check binds
-//! every address, which finds a port held on any of them, but never listens (TCP) or receives
-//! (UDP). A bind alone does not make the firewall ask (tried on Windows Server in CI, 2026-12-26).
+//! Windows Firewall asks the user about a program that opens a port on more than the loopback
+//! address. Simulators listen on 127.0.0.1, so looking for a free port must not do more. What makes
+//! it ask (tried on Windows 11 and Windows Server 2025 in CI, 2026-12-28):
+//!
+//! - TCP: listening. A bind alone does not, so the check binds every address, which finds a port
+//!   held on any of them, and never listens.
+//! - UDP: binding a given port on every address, even for a moment and without receiving (port 0,
+//!   where the system picks one, does not). So the check binds loopback only.
 
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -12,15 +16,19 @@ use socket2::{Domain, Socket, Type};
 
 /// Whether no program holds TCP `port`, on any IPv4 address of this computer.
 pub fn tcp_free(port: u16) -> bool {
-    probe(Type::STREAM, port).is_ok()
+    probe(Type::STREAM, Ipv4Addr::UNSPECIFIED, port).is_ok()
 }
 
-/// Whether no program holds UDP `port`, on any IPv4 address of this computer.
+/// Whether no program holds UDP `port` on loopback or on every address of this computer.
 pub fn udp_free(port: u16) -> bool {
-    probe(Type::DGRAM, port).is_ok()
+    probe_udp(port).is_ok()
 }
 
-fn probe(kind: Type, port: u16) -> io::Result<Socket> {
+fn probe_udp(port: u16) -> io::Result<Socket> {
+    probe(Type::DGRAM, Ipv4Addr::LOCALHOST, port)
+}
+
+fn probe(kind: Type, address: Ipv4Addr, port: u16) -> io::Result<Socket> {
     let socket = Socket::new(Domain::IPV4, kind, None)?;
     // Linux: a connection closed a moment ago does not hold the port, a listener does. On macOS
     // this option would hide a listener on one address, so there it stays off.
@@ -31,7 +39,7 @@ fn probe(kind: Type, port: u16) -> io::Result<Socket> {
     // Without it Windows lets one program bind every address while another holds the port on one.
     #[cfg(windows)]
     exclusive(&socket)?;
-    socket.bind(&SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)).into())?;
+    socket.bind(&SocketAddr::from((address, port)).into())?;
     Ok(socket)
 }
 
@@ -67,7 +75,7 @@ mod tests {
 
     use super::*;
 
-    /// Addresses a program may hold a port on. macOS has no second loopback address.
+    /// Addresses a program may hold a TCP port on. macOS has no second loopback address.
     const HOLDERS: &[&str] = if cfg!(target_os = "macos") {
         &["127.0.0.1", "0.0.0.0"]
     } else {
@@ -84,18 +92,27 @@ mod tests {
     }
 
     #[test]
-    fn a_udp_port_held_on_any_address_is_busy() {
-        for address in HOLDERS {
-            let held = UdpSocket::bind((*address, 0)).expect("a port to hold");
+    fn a_udp_port_held_on_loopback_or_everywhere_is_busy() {
+        for address in ["127.0.0.1", "0.0.0.0"] {
+            let held = UdpSocket::bind((address, 0)).expect("a port to hold");
             let port = held.local_addr().expect("its address").port();
             assert!(!udp_free(port), "{port} is held on {address}");
         }
     }
 
+    /// Binding a UDP port on every address makes Windows Firewall ask, however briefly.
+    #[test]
+    fn the_udp_check_stays_on_loopback() {
+        let udp = probe_udp(0).expect("a free UDP port");
+        let address = udp.local_addr().expect("its address");
+        let ip = address.as_socket().expect("an IP address").ip();
+        assert!(ip.is_loopback(), "the check bound {ip}");
+    }
+
     /// Port 0: the system picks a free one.
     #[test]
     fn the_check_does_not_listen() {
-        let tcp = probe(Type::STREAM, 0).expect("a free TCP port");
+        let tcp = probe(Type::STREAM, Ipv4Addr::UNSPECIFIED, 0).expect("a free TCP port");
         let address = tcp.local_addr().expect("its address");
         let port = address.as_socket().expect("an IP address").port();
         let loopback = SocketAddr::from((Ipv4Addr::LOCALHOST, port));

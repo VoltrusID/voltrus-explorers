@@ -19,6 +19,8 @@ use crate::model::historian::{HistorianLimit, Preset};
 use crate::model::licence::{Sheet, Upsell};
 use crate::model::{AppModel, Boot};
 
+mod demo_sockets;
+
 /// The demo historian's clock in the fixed-clock tests: 2026-12-01 12:00 UTC.
 const END: i64 = 1_796_126_400_000;
 const HOUR: i64 = 3_600_000;
@@ -721,6 +723,103 @@ fn the_plus_button_and_the_shortcuts_run_the_menu_commands(cx: &mut TestAppConte
     cx.simulate_keystrokes(&format!("{primary}-,"));
     cx.run_until_parked();
     assert_eq!(sheet(&model, cx), Some(Sheet::Settings));
+}
+
+/// Start simulator and Connect take the keyboard focus when clicked, then disappear as the session
+/// starts: the shortcuts still work.
+#[gpui::test]
+fn shortcuts_work_after_the_clicked_button_disappears(cx: &mut TestAppContext) {
+    use vt_protocol::{ModbusLink, ModbusMasterSpec, ModbusSlaveSpec, SessionSpec};
+
+    let (model, cx) = open(cx);
+    let primary = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
+    let port = loopback_port();
+    let master = ModbusMasterSpec {
+        link: ModbusLink::Tcp {
+            host: "127.0.0.1".into(),
+            port,
+        },
+        ..ModbusMasterSpec::default()
+    };
+    let slave = ModbusSlaveSpec {
+        port,
+        ..ModbusSlaveSpec::default()
+    };
+    for (name, spec) in [
+        ("Simulator", SessionSpec::ModbusSlave(slave)),
+        ("Client", SessionSpec::ModbusMaster(master)),
+    ] {
+        let connection = model.update(cx, |model, cx| {
+            let connection = model.workspace.add_connection(name, spec);
+            model.open_connection(connection, cx);
+            connection
+        });
+        let pane = pane_of(&model, connection, cx);
+        let button: &'static str = Box::leak(format!("empty-connect-{}", pane.0).into_boxed_str());
+        click(cx, button.into());
+        wait(cx, "the button is gone", |cx| !shown(cx, button));
+
+        let inspector = |cx: &VisualTestContext| {
+            model.read_with(cx, |model, _| model.workspace.ui.inspector_open)
+        };
+        let before = inspector(cx);
+        cx.simulate_keystrokes(&format!("{primary}-i"));
+        assert_ne!(inspector(cx), before, "{name}: the inspector toggles");
+        cx.simulate_keystrokes(&format!("{primary}-k"));
+        cx.run_until_parked();
+        assert_eq!(
+            palette_mode(&model, cx),
+            Some(crate::model::palette::Mode::Commands),
+            "{name}: the palette opens"
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(palette_mode(&model, cx), None);
+    }
+}
+
+/// When the focused element disappears, the sheet in front gets the keyboard, not the panes
+/// behind it.
+#[gpui::test]
+fn lost_focus_goes_to_the_sheet_in_front(cx: &mut TestAppContext) {
+    use crate::model::Overlay;
+    use crate::model::editor::EditorKind;
+    use gpui::Focusable as _;
+
+    let (model, cx) = open(cx);
+    // An element that is not drawn, as a button that just disappeared.
+    let lose = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| window.focus(&cx.focus_handle()));
+        cx.run_until_parked();
+    };
+
+    lose(cx);
+    cx.update(|window, cx| assert!(model.read(cx).focus.is_focused(window)));
+
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| {
+            model.open_editor(EditorKind::BacnetDevice, None, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    lose(cx);
+    cx.update(|window, cx| {
+        let Overlay::Editor(editor) = &model.read(cx).overlay else {
+            panic!("the editor is open");
+        };
+        assert!(editor.name.focus_handle(cx).is_focused(window));
+    });
+
+    model.update(cx, |model, cx| {
+        model.open_licence_sheet(Sheet::Settings, cx);
+    });
+    cx.run_until_parked();
+    lose(cx);
+    cx.update(|window, cx| assert!(model.read(cx).licensing.focus.is_focused(window)));
 }
 
 /// The simulator menu lists every simulator, and in the smallest window it
