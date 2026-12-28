@@ -7,28 +7,14 @@ review (App Store Connect accepts text edits in that state). Screenshots are loc
 ## When each part can go in
 
 - **en-US texts**: in 1.6.1 since 28 Dec 2026, with "adds simulators" instead of "adds a simulator for every protocol"
-  (BLE and NATS have none).
+  (Bluetooth LE has none).
 - **Screenshots, other languages**: with the next version after 1.6.1. Adding a screenshot in Waiting for Review gives a 409.
 
 ## Screenshots
 
-1.6.1 already carries a CAN screenshot at position 5 (`05-can.png`, "New: CAN bus."), captured from 1.1.0.
-
-| File | Headline / sub-line | Place |
-|---|---|---|
-| `05-can-dbc.png` (recommended) | CAN bus, decoded with your DBC. / J1939 engine data by name and unit, with the raw frame beside it. | Replaces `05-can.png` at position 5. "New" goes stale; this one shows what the tool does: a decoded signal and its frame. |
-| `06-can-simulator.png` (optional) | A CAN bus without hardware. / A simulated genset and its client, frame by frame on a virtual bus. | Follows it at position 6; OPC UA, MQTT and the palette move down one (9 in all, the limit is 10). |
-
-Recommendation: use only the first. CAN then stays one screenshot of eight, behind the multi-protocol ones, in line with
-what we told App Review in [the 4.3 reply](../voltrus-tools-4.3-reply.md). Positions 1 to 4 stay as they are.
-
-Both are 1440 x 900 RGB PNG without alpha, an accepted Mac size and the size of the current set. The windows are unedited
-captures of the `can-inspector` and `can-traffic` demo scenes (built-in genset simulator on a virtual bus), from the
-`voltrus-tools-screenshots` artifact of CI run 50259613511 at 4704a486, the 1.6.1 commit. The frame is that of the
-current `05-can.png`; the text is set in Inter.
-
-The other seven screenshots in 1.6.1 still show "Voltrus Tools 1.1.0" and the old icon. Refresh them in the same version,
-or the new CAN shot will look different from its neighbours.
+In [voltrus-tools-screenshots](../voltrus-tools-screenshots/README.md): `05-can-dbc.png` replaces "New: CAN bus." at
+position 5 in the full set for the next version; `optional-can-simulator.png` could follow it. CAN stays one screenshot
+of eight, in line with [the 4.3 reply](../voltrus-tools-4.3-reply.md).
 
 ## What the CAN text may claim (checked in the code at 4704a486)
 
