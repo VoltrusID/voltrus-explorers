@@ -19,7 +19,8 @@ pub fn tcp_free(port: u16) -> bool {
     probe(Type::STREAM, Ipv4Addr::UNSPECIFIED, port).is_ok()
 }
 
-/// Whether no program holds UDP `port` on loopback or on every address of this computer.
+/// Whether a simulator can take UDP `port` on loopback. On Windows a program holding it on every
+/// address may go unnoticed; the simulator still gets what is sent to loopback.
 pub fn udp_free(port: u16) -> bool {
     probe_udp(port).is_ok()
 }
@@ -92,11 +93,33 @@ mod tests {
     }
 
     #[test]
-    fn a_udp_port_held_on_loopback_or_everywhere_is_busy() {
-        for address in ["127.0.0.1", "0.0.0.0"] {
-            let held = UdpSocket::bind((address, 0)).expect("a port to hold");
-            let port = held.local_addr().expect("its address").port();
-            assert!(!udp_free(port), "{port} is held on {address}");
+    fn a_udp_port_held_on_loopback_is_busy() {
+        let held = UdpSocket::bind(("127.0.0.1", 0)).expect("a port to hold");
+        let port = held.local_addr().expect("its address").port();
+        assert!(!udp_free(port), "{port} is held");
+    }
+
+    /// Busy, or (Windows) free and the simulator hears its clients all the same.
+    #[test]
+    fn a_udp_port_held_on_every_address_does_not_deafen_a_simulator() {
+        let held = UdpSocket::bind(("0.0.0.0", 0)).expect("a port to hold");
+        let port = held.local_addr().expect("its address").port();
+        if !udp_free(port) {
+            return;
+        }
+        assert!(cfg!(windows), "{port} is held on every address");
+        let simulator = UdpSocket::bind(("127.0.0.1", port)).expect("the simulator's port");
+        simulator
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("a timeout");
+        let client = UdpSocket::bind(("127.0.0.1", 0)).expect("a client");
+        for _ in 0..3 {
+            client
+                .send_to(b"who-is", ("127.0.0.1", port))
+                .expect("a request");
+            let mut request = [0; 16];
+            let (length, _) = simulator.recv_from(&mut request).expect("the request");
+            assert_eq!(&request[..length], b"who-is");
         }
     }
 

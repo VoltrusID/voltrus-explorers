@@ -759,9 +759,18 @@ fn shortcuts_work_after_the_clicked_button_disappears(cx: &mut TestAppContext) {
             connection
         });
         let pane = pane_of(&model, connection, cx);
-        let button: &'static str = Box::leak(format!("empty-connect-{}", pane.0).into_boxed_str());
-        click(cx, button.into());
-        wait(cx, "the button is gone", |cx| !shown(cx, button));
+        click(cx, format!("empty-connect-{}", pane.0));
+        // The button shows only while no session runs.
+        wait(cx, "the session runs", |cx| {
+            model.read_with(cx, |model, _| {
+                model
+                    .live
+                    .get(&connection)
+                    .is_some_and(|live| live.state.is_live())
+            })
+        });
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
 
         let inspector = |cx: &VisualTestContext| {
             model.read_with(cx, |model, _| model.workspace.ui.inspector_open)
