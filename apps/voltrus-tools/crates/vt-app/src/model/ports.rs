@@ -104,10 +104,11 @@ mod tests {
     fn a_udp_port_held_on_every_address_does_not_deafen_a_simulator() {
         let held = UdpSocket::bind(("0.0.0.0", 0)).expect("a port to hold");
         let port = held.local_addr().expect("its address").port();
-        if !udp_free(port) {
+        let free = udp_free(port);
+        assert!(!free || cfg!(windows), "{port} is held on every address");
+        if !free {
             return;
         }
-        assert!(cfg!(windows), "{port} is held on every address");
         let simulator = UdpSocket::bind(("127.0.0.1", port)).expect("the simulator's port");
         simulator
             .set_read_timeout(Some(Duration::from_secs(5)))
