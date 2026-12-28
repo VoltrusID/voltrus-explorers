@@ -34,8 +34,8 @@ The JSON files beside this folder hold the full new text. App Store Connect has 
 drafts still described 1.0.0 (one-time unlock, no subscription), so their descriptions are rewritten from 1.6.1.
 No native speaker has checked the translations.
 
-In the en-US keywords, `industrial` makes room for `dbc,j1939`: the subtitle "10 industrial protocols, 1 app" already
-has that word. If the subtitle changes, look at this again. The en-US privacy line changes because 1.6.1 sends a daily
+In the en-US keywords, `industrial` makes room for `dbc,j1939`: the subtitle "10 industrial protocols, 1 app" (15 from
+the next version, as in screenshot 1) already has that word. If the subtitle changes, look at this again. The en-US privacy line changes because 1.6.1 sends a daily
 usage ping and no longer needs an account to buy Pro.
 
 ### en-US (old = 1.6.1, in review)

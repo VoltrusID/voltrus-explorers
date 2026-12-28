@@ -21,7 +21,7 @@ gh workflow run voltrus-tools-store-shots.yml   # works once this is on main; th
 | # | Scene | Old (1.6.1 listing) | New | Why |
 |---|---|---|---|---|
 | 1 | `welcome` | Fourteen industrial protocols. / One native Mac window, with a demo for each. | **Fifteen** industrial protocols. / One native Mac window. **Connect, simulate or run a demo.** | `Protocol::ALL` has 15 since IPC-CFX (the Historian, a database client, is not counted). The per-protocol demos are Pro. |
-| 2 | `points` | Free Modbus, MQTT and OPC UA clients. / Live points, raw words and traffic. No account, no time limit. | (same) / Live points, **trends and raw traffic**. No account, no time limit. | Raw words are not in this picture. |
+| 2 | `points-client` (was `points`) | Free Modbus, MQTT and OPC UA clients. / Live points, raw words and traffic. No account, no time limit. | (same) / Live points, **trends and raw traffic**. No account, no time limit. | Raw words are not in this picture. The old scene also showed a simulator, which is Pro: now only the free client, points and trend. |
 | 3 | `trend` | Live trends. / Multi-series charts that scroll at your display's refresh rate. | (same) | True: the chart redraws every display frame. |
 | 4 | `s7-plc` | Siemens S7, EtherNet/IP, DNP3, BACnet. / Pro adds every protocol and a simulator for each. | (same) / Pro adds **the other protocols, and simulators to test against.** | Bluetooth LE has no simulator, and three clients are free. |
 | 5 | `can-inspector` | New: CAN bus. / SLCAN and gs_usb adapters, DBC decoding and a virtual bus. Beta. | CAN bus, decoded with your DBC. / J1939 engine data by name and unit, with the raw frame beside it. | See [voltrus-tools-can](../voltrus-tools-can/README.md). |
@@ -37,6 +37,9 @@ The order stays multi-protocol first, in line with [the 4.3 reply](../voltrus-to
 display of the CI runner (`virtual-display.m`; private macOS API, never part of the app), in a window of 1200 x 684
 points. `compose.sh` puts the captures, pixel for pixel, in the frame (`frame.html`, Inter). The window is wider than
 the old 1024 points, which cut off names and pane headers.
+
+`points-client` is not a `--demo` scene: a second copy of the app runs the simulator, and `client-workspace.py` writes a
+saved workspace with only the client for the copy in the picture.
 
 Everything shown is demo data on 127.0.0.1. "SMA STP 60-US-10" is the app's inverter template, a real product name that
 was already in the listing.
