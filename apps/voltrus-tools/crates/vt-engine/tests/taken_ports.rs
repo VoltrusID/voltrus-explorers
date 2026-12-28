@@ -159,8 +159,8 @@ fn every_simulator_on_a_taken_port_says_so() {
         );
     }
 
-    // BACnet/IP devices answer on UDP, on every interface.
-    let held = UdpSocket::bind(("0.0.0.0", 0)).expect("a UDP port to hold");
+    // BACnet/IP devices answer on UDP.
+    let held = UdpSocket::bind((LOOPBACK, 0)).expect("a UDP port to hold");
     let port = held.local_addr().expect("its address").port();
     let error = refused(
         &engine,
@@ -170,7 +170,7 @@ fn every_simulator_on_a_taken_port_says_so() {
         SessionSpec::BacnetDevice(BacnetDeviceSpec {
             port,
             device_instance: 2001,
-            template: "ahu".into(),
+            ..BacnetDeviceSpec::default()
         }),
     );
     assert!(

@@ -350,7 +350,13 @@ impl AppModel {
             model.shutdown();
             async {}
         });
-        let subscriptions = vec![write_events, appearance, activation, quit];
+        // A clicked button takes the keyboard focus; when it then disappears (Connect once the
+        // session starts) no shortcut would reach the window until the next click.
+        let focus_lost = cx.on_focus_lost(window, |_, window, cx| {
+            // After the frame being drawn, so the element that gets the focus is drawn with it.
+            cx.defer_in(window, |model, window, cx| model.restore_focus(window, cx));
+        });
+        let subscriptions = vec![write_events, appearance, activation, quit, focus_lost];
         let licensing = licence::Licensing::new(window, cx);
         let assistant = assistant::Assistant::default();
         let review =
@@ -574,6 +580,25 @@ impl AppModel {
         if connected {
             self.opcua_connected(connection);
             self.nats_connected(connection);
+        }
+    }
+
+    /// Focus what the keyboard should reach when the focused element is gone: the sheet or
+    /// field in front, else the window.
+    fn restore_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.licensing.sheet.is_some() {
+            window.focus(&self.licensing.focus);
+            return;
+        }
+        let field = match &self.overlay {
+            Overlay::Palette(palette) => Some(&palette.input),
+            Overlay::Editor(editor) => Some(&editor.name),
+            Overlay::Scan => self.scan.range.as_ref(),
+            _ => None,
+        };
+        match field {
+            Some(field) => field.read(cx).focus(window),
+            None => window.focus(&self.focus),
         }
     }
 

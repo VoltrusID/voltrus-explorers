@@ -812,7 +812,7 @@ pub fn unsubscribe_cov_blocking(
 }
 
 fn subscribe_request(target_addr: SocketAddr, service_data: Vec<u8>) -> Result<(), ProtocolError> {
-    let socket = UdpSocket::bind("0.0.0.0:0")
+    let socket = UdpSocket::bind(transport::local_for(target_addr))
         .map_err(|e| ProtocolError::ConnectionFailed(format!("Socket bind: {e}")))?;
     socket
         .set_read_timeout(Some(Duration::from_millis(250)))

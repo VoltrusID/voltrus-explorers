@@ -338,6 +338,11 @@ pub fn device(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
             row()
                 .child(
                     div()
+                        .flex_1()
+                        .child(field("Listen on", fields.device_bind.clone(), cx)),
+                )
+                .child(
+                    div()
                         .w(px(130.0))
                         .child(field("UDP port", fields.device_port.clone(), cx)),
                 )
@@ -345,16 +350,12 @@ pub fn device(editor: &Editor, cx: &mut Context<AppModel>) -> AnyElement {
                     "Device instance",
                     fields.device_instance.clone(),
                     cx,
-                )))
-                .child(
-                    div()
-                        .flex_1()
-                        .pb(SPACE_3)
-                        .text_size(FONT_SMALL)
-                        .text_color(theme.fg_dim)
-                        .child("Answers on every interface. 47808 is the BACnet port."),
-                ),
+                ))),
         )
+        .child(div().text_size(FONT_SMALL).text_color(theme.fg_dim).child(
+            "127.0.0.1 keeps the simulator on this computer; 0.0.0.0 opens it to the \
+                     network and answers broadcast Who-Is. 47808 is the BACnet port.",
+        ))
         .child(group("Plant", cx).children(cards))
         .when(new, |this| {
             this.child(checkbox(

@@ -56,7 +56,7 @@ standalone Tauri apps in this repository.
   address and UDP port are configurable (0.0.0.0:47808 to receive
   broadcasts).
 - **BACnet device simulator**: plays an air handler, a chiller or a VAV box
-  on any UDP port. It answers Who-Is, ReadProperty(Multiple), WriteProperty
+  on any UDP port, on this computer only or on the network. It answers Who-Is, ReadProperty(Multiple), WriteProperty
   with a 16-level priority array, and SubscribeCOV. A value set from the app
   or commanded by any client is held until released or relinquished.
 - **OPC UA client**: GetEndpoints lists the security policies, modes and

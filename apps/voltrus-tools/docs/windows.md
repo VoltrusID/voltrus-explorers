@@ -140,16 +140,18 @@ administrators.
 
 ## Windows Firewall
 
-TCP simulators listen on `127.0.0.1` by default on every OS (Modbus, S7,
-EtherNet/IP, OPC UA, DNP3, FOCAS, MTConnect, SECS/GEM, NATS, MQTT), so
-Windows Firewall stays quiet; the search for a free port does not listen
-either (`vt-app` `model/ports.rs`). It asks once ("Allow Voltrus Tools on private
-networks?") when the app first listens on every interface:
+Simulators listen on `127.0.0.1` by default on every OS (Modbus, S7,
+EtherNet/IP, OPC UA, DNP3, FOCAS, MTConnect, SECS/GEM, NATS, MQTT, IPC-CFX,
+BACnet), so Windows Firewall stays quiet. The search for a free port does not
+open one to the network either (`vt-app` `model/ports.rs` says what makes the
+firewall ask). It asks once ("Allow Voltrus Tools on private networks?") when
+the app first opens a port on every interface:
 
 - a simulator the user sets to `0.0.0.0` or a LAN address, to reach it from
   another computer;
-- the BACnet device simulator (UDP 47808) and the BACnet client and
-  Who-Is discovery, which bind UDP on every interface because BACnet's
+- a BACnet device simulator saved by 1.6.2 or older, which keeps answering on
+  every interface (its "Listen on" field shows `0.0.0.0`);
+- BACnet Who-Is discovery, which binds UDP 47808 on every interface because
   Who-Is and I-Am are broadcasts;
 - EtherNet/IP ListIdentity discovery, which broadcasts from every interface.
 

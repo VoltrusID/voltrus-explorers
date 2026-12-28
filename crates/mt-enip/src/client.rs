@@ -1207,13 +1207,6 @@ impl IoConnection {
             return Ok(Self { inner, result, mode: IoMode::Explicit { ticker } });
         }
 
-        // UDP socket for cyclic data: the registered port 2222 when free,
-        // otherwise an ephemeral port advertised in a T→O Sockaddr Info item.
-        let sock = match UdpSocket::bind(("0.0.0.0", IO_UDP_PORT)).await {
-            Ok(s) => s,
-            Err(_) => UdpSocket::bind(("0.0.0.0", 0)).await.context("bind UDP socket for I/O")?,
-        };
-        let local_port = sock.local_addr()?.port();
         let (peer_ip, local_ip) = {
             let s = inner.stream.as_ref().context("Not connected")?;
             let peer = s.peer_addr()?.ip();
@@ -1223,6 +1216,16 @@ impl IoConnection {
             };
             (peer, local)
         };
+        // UDP socket for cyclic data: the registered port 2222 when free,
+        // otherwise an ephemeral port advertised in a T→O Sockaddr Info item.
+        // A target on this computer is heard on loopback only: a fixed port on
+        // every interface makes Windows Firewall ask the user.
+        let bind = if peer_ip.is_loopback() { peer_ip } else { IpAddr::V4(Ipv4Addr::UNSPECIFIED) };
+        let sock = match UdpSocket::bind((bind, IO_UDP_PORT)).await {
+            Ok(s) => s,
+            Err(_) => UdpSocket::bind((bind, 0)).await.context("bind UDP socket for I/O")?,
+        };
+        let local_port = sock.local_addr()?.port();
         let mut extra = Vec::new();
         if local_port != IO_UDP_PORT {
             extra.push(CpfItem::new(CPF_SOCKADDR_T_TO_O, sockaddr_item_data(local_ip, local_port)));
@@ -1413,6 +1416,12 @@ mod tests {
             connection_path: vec![0x20, 0x04, 0x24, 0x66, 0x2C, 0x96, 0x2C, 0x64],
         };
         let mut conn = IoConnection::open(&cfg, params).await.unwrap();
+        match &conn.mode {
+            IoMode::Implicit { sock, .. } => {
+                assert!(sock.local_addr().unwrap().ip().is_loopback(), "a target on this computer is heard on loopback");
+            }
+            IoMode::Explicit { .. } => panic!("expected an implicit connection"),
+        }
         tokio::time::timeout(Duration::from_secs(2), conn.next_sample()).await.unwrap().unwrap();
 
         // Heartbeats keep the connection alive well past the watchdog period.

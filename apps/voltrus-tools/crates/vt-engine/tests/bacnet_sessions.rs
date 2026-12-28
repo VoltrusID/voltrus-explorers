@@ -113,7 +113,7 @@ fn device(port: u16, instance: u32) -> SessionSpec {
     SessionSpec::BacnetDevice(BacnetDeviceSpec {
         port,
         device_instance: instance,
-        template: "ahu".into(),
+        ..BacnetDeviceSpec::default()
     })
 }
 

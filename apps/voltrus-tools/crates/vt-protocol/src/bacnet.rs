@@ -52,16 +52,26 @@ impl BacnetClientSpec {
 /// values that clients read, subscribe to and command.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BacnetDeviceSpec {
-    /// UDP port the device answers on, on every interface.
+    /// Address to listen on: `127.0.0.1` for this computer only, `0.0.0.0` for
+    /// every interface. Files saved before this field existed answer on every
+    /// interface, as they did then.
+    #[serde(default = "every_interface")]
+    pub bind: String,
+    /// UDP port the device answers on.
     pub port: u16,
     pub device_instance: u32,
     /// Built-in plant template id.
     pub template: String,
 }
 
+fn every_interface() -> String {
+    "0.0.0.0".into()
+}
+
 impl Default for BacnetDeviceSpec {
     fn default() -> Self {
         Self {
+            bind: "127.0.0.1".into(),
             port: BACNET_PORT,
             device_instance: 1001,
             template: "ahu".into(),
@@ -99,6 +109,14 @@ pub struct BacnetDeviceInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_simulators_stay_on_this_computer_and_saved_ones_keep_the_network() {
+        assert_eq!(BacnetDeviceSpec::default().bind, "127.0.0.1");
+        let saved = r#"{"port":47808,"device_instance":1001,"template":"ahu"}"#;
+        let saved: BacnetDeviceSpec = serde_json::from_str(saved).unwrap();
+        assert_eq!(saved.bind, "0.0.0.0");
+    }
 
     #[test]
     fn priority_six_is_reserved() {

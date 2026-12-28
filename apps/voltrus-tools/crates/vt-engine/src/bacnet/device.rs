@@ -7,7 +7,7 @@
 //! released. Commands a client writes at its own priority hold the point too,
 //! and the app sees every held point as `Locked`.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use mt_bacnet::device::SimDevice;
@@ -45,9 +45,23 @@ pub(crate) async fn run(
         fail(out, format!("Unknown BACnet plant {}", spec.template));
         return;
     };
+    let Some(bind) = super::parse_ip(&spec.bind) else {
+        fail(out, format!("Listen on an IP address, not {}", spec.bind));
+        return;
+    };
     let (snapshot_tx, mut snapshots) = mpsc::unbounded_channel::<SimSnapshot>();
     let (frame_tx, mut frames) = mpsc::unbounded_channel::<TrafficFrame>();
-    let device = match start(&spec, template, &snapshot_tx, &frame_tx, &mut control, out).await {
+    let device = match start(
+        &spec,
+        bind,
+        template,
+        &snapshot_tx,
+        &frame_tx,
+        &mut control,
+        out,
+    )
+    .await
+    {
         Ok(Some(device)) => device,
         Ok(None) => {
             out.state(SessionState::Closed { error: None });
@@ -59,7 +73,7 @@ pub(crate) async fn run(
         }
     };
     out.state(SessionState::Listening {
-        address: format!("0.0.0.0:{}", spec.port),
+        address: SocketAddr::new(bind, spec.port).to_string(),
     });
     out.log(
         LogLevel::Info,
@@ -162,6 +176,7 @@ fn fail(out: &Emitter, message: String) {
 /// `Ok(None)` when the app closed the session meanwhile.
 async fn start(
     spec: &BacnetDeviceSpec,
+    bind: IpAddr,
     template: &BacnetTemplate,
     snapshots: &mpsc::UnboundedSender<SimSnapshot>,
     frames: &mpsc::UnboundedSender<TrafficFrame>,
@@ -173,6 +188,7 @@ async fn start(
         let snapshots = snapshots.clone();
         let frames = frames.clone();
         let device = mt_bacnet::device::start_with_traffic(
+            bind,
             spec.device_instance,
             spec.port,
             VENDOR_ID,

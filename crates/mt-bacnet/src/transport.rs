@@ -8,7 +8,7 @@
 //! are reassembled and each segment is acknowledged with a SegmentAck
 //! (clause 5.4.5.2), so large replies (object lists, log buffers) work.
 
-use std::net::{SocketAddr, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
@@ -25,6 +25,18 @@ const RECV_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Global invoke ID counter (0-255, wrapping), shared by every confirmed request.
 static NEXT_INVOKE_ID: AtomicU8 = AtomicU8::new(0);
+
+/// Where to bind a socket that only talks to `peer`: loopback for a device on this computer, so
+/// nothing is opened to the network, else every interface of the peer's address family.
+pub fn local_for(peer: SocketAddr) -> SocketAddr {
+    let ip = match (peer.ip(), peer.ip().is_loopback()) {
+        (IpAddr::V4(_), true) => IpAddr::V4(Ipv4Addr::LOCALHOST),
+        (IpAddr::V4(_), false) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+        (IpAddr::V6(_), true) => IpAddr::V6(Ipv6Addr::LOCALHOST),
+        (IpAddr::V6(_), false) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+    };
+    SocketAddr::new(ip, 0)
+}
 
 /// Allocate the next invoke ID.
 pub fn next_invoke_id() -> u8 {
@@ -485,6 +497,18 @@ mod tests {
 
     fn err_text(h: Handled) -> String {
         h.done.expect("done").expect_err("error").to_string()
+    }
+
+    #[test]
+    fn a_device_on_this_computer_is_asked_from_loopback() {
+        for (peer, local) in [
+            ("127.0.0.1:47808", "127.0.0.1:0"),
+            ("[::1]:47808", "[::1]:0"),
+            ("192.168.1.40:47808", "0.0.0.0:0"),
+            ("[fd00::40]:47808", "[::]:0"),
+        ] {
+            assert_eq!(local_for(peer.parse().unwrap()), local.parse().unwrap(), "{peer}");
+        }
     }
 
     #[test]

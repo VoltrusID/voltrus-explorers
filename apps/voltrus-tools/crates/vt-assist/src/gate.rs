@@ -115,8 +115,7 @@ fn open_effect(spec: &SessionSpec) -> Effect {
         SessionSpec::ModbusSlave(spec) if spec.serial.is_some() => Effect::DeviceWrite,
         SessionSpec::ModbusSlave(spec) => serve(&spec.bind),
         SessionSpec::MqttBroker(spec) => serve(&spec.bind),
-        // A BACnet device answers on every interface.
-        SessionSpec::BacnetDevice(_) => serve("0.0.0.0"),
+        SessionSpec::BacnetDevice(spec) => serve(&spec.bind),
         SessionSpec::OpcuaServer(spec) => serve(&spec.bind),
         SessionSpec::Dnp3Outstation(spec) => serve(&spec.bind),
         SessionSpec::EnipAdapter(spec) => serve(&spec.bind),

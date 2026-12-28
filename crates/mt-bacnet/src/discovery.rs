@@ -4,7 +4,7 @@ use std::time::Duration;
 use if_addrs::get_if_addrs;
 use mt_protocol::ProtocolError;
 
-use crate::transport::{confirmed_request, REQUEST_TIMEOUT};
+use crate::transport::{confirmed_request, local_for, REQUEST_TIMEOUT};
 use bacnet_rs::network::Npdu;
 use bacnet_rs::object::engineering_units::EngineeringUnits;
 use bacnet_rs::object::{ObjectIdentifier, ObjectType, PropertyIdentifier};
@@ -319,7 +319,7 @@ pub async fn browse_objects(
         .map_err(|e| ProtocolError::InvalidConfig(format!("Invalid address: {e}")))?;
 
     tokio::task::spawn_blocking(move || {
-        let socket = UdpSocket::bind("0.0.0.0:0")
+        let socket = UdpSocket::bind(local_for(addr))
             .map_err(|e| ProtocolError::ConnectionFailed(format!("Socket bind: {e}")))?;
         let device = ObjectIdentifier::new(ObjectType::Device, device_instance);
 
@@ -358,7 +358,7 @@ pub async fn read_object_properties(
         .map_err(|e| ProtocolError::InvalidConfig(format!("Invalid address: {e}")))?;
 
     tokio::task::spawn_blocking(move || {
-        let socket = UdpSocket::bind("0.0.0.0:0")
+        let socket = UdpSocket::bind(local_for(addr))
             .map_err(|e| ProtocolError::ConnectionFailed(format!("Socket bind: {e}")))?;
 
         let obj_id = ObjectIdentifier::new(ot, object_instance);
@@ -497,7 +497,7 @@ pub async fn inspect_device(
         .map_err(|e| ProtocolError::InvalidConfig(format!("Invalid address: {e}")))?;
 
     tokio::task::spawn_blocking(move || {
-        let socket = UdpSocket::bind("0.0.0.0:0")
+        let socket = UdpSocket::bind(local_for(addr))
             .map_err(|e| ProtocolError::ConnectionFailed(format!("Socket bind: {e}")))?;
 
         let device_obj = ObjectIdentifier::new(ObjectType::Device, device_instance);
