@@ -10,6 +10,8 @@ on:
         description: CI run whose voltrus-tools-macos-arm64 bundle to capture (empty for main's latest)
         type: string
         default: ""
+  push:
+    branches: [voltrus-tools-can-listing]
 
 permissions:
   contents: read

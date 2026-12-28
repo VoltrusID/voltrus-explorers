@@ -33,7 +33,7 @@
  },
  "Voltrus Tools": {
   "name": "Voltrus Tools",
-  "subtitle": "10 种工业协议，一个应用",
+  "subtitle": "15 种工业协议，一个应用",
   "keywords": "PLC,上位机,调试工具,串口,RS485,蓝牙,MQTT,OPC UA,西门子,仿真,组态,物联网,工控,自动化,Modbus,CAN总线,DBC,J1939",
   "promotionalText": "Modbus、MQTT 和 OPC UA 客户端免费。Pro 增加模拟器，以及 S7、BACnet、DNP3、EtherNet/IP、CAN 总线（支持 DBC）、BLE、串口、CNC 和 SECS/GEM。免费试用 14 天。",
   "description": "Voltrus Tools 让您在一个 Mac 应用中与现场设备通信：轮询设备、查看实时点位和趋势、读取原始通信并记录日志。\n\n免费（COMMUNITY）：Modbus TCP 和 RTU、MQTT 和 OPC UA 客户端，含实时点位、趋势、通信和日志。无需账户，没有时间限制，可用于商业用途。\n\nVOLTRUS TOOLS PRO 增加模拟器（Modbus 从站、支持 Sparkplug B 的 MQTT 代理、OPC UA 服务器、BACnet 设备、DNP3 子站、S7 PLC、EtherNet/IP 适配器、MTConnect 代理、FANUC CNC、SECS/GEM 设备、CAN 总线、串口设备），Siemens S7、BACnet/IP、DNP3、EtherNet/IP、NATS、串口、CAN、BLE、MTConnect、FANUC FOCAS 和 SECS/GEM 客户端，以及一键演示工厂。云服务（配置同步、团队共享、AI 寄存器映射）将在推出后加入 Pro。\n\nCAN 总线（PRO）：通过 SLCAN 适配器（CANable、CANUSB、USBtin）或 gs_usb/candleLight 适配器读取 CAN 和 CAN FD。加载 DBC 文件后，信号会显示名称和单位，包括 J1939 参数组，并可同时查看原始帧。可发送帧或 DBC 报文。没有适配器？应用内的虚拟总线可运行模拟柴油发电机组。CAN 功能已在该虚拟总线上测试；适配器尚未在真实硬件上测试。\n\n所有 Pro 工具可免费试用 14 天；试用结束后，应用仍可作为 Community 版继续使用。Pro 是按月或按年自动续订的订阅。付费满 12 个月后，即使停止付费，您当时的版本也会作为永久后备许可保留（云服务需要有效订阅）。\n\n隐私：无跟踪。应用每天发送一次匿名使用 ping，可在设置中关闭。Voltrus 账户是可选的；只有 AI Plus 附加订阅和云服务需要账户。\n\n应用界面为英文。\n\n使用条款：https://www.apple.com/legal/internet-services/itunes/dev/stdeula/\n隐私政策：https://voltrus.id/voltrus-tools/privacy/",

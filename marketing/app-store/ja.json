@@ -33,7 +33,7 @@
  },
  "Voltrus Tools": {
   "name": "Voltrus Tools",
-  "subtitle": "10種の産業用プロトコルを1つのアプリで",
+  "subtitle": "15種の産業用プロトコルを1つのアプリで",
   "keywords": "PLC,シーケンサ,SCADA,S7,DNP3,EtherNetIP,Sparkplug,NATS,シリアル通信,RS485,BLE,シミュレータ,HMI,IoT,FA,CANバス,DBC",
   "promotionalText": "Modbus、MQTT、OPC UA クライアントは無料。Pro ではシミュレータと、S7、BACnet、DNP3、EtherNet/IP、CAN バス (DBC 対応)、BLE、シリアル、CNC、SECS/GEM を追加。14 日間無料でお試しいただけます。",
   "description": "Voltrus Tools は、工場の機器と通信するための Mac アプリです。機器のポーリング、ライブ値とトレンドの監視、生の通信内容の確認と記録を 1 つのアプリで行えます。\n\n無料 (COMMUNITY): Modbus TCP/RTU、MQTT、OPC UA のクライアント。ライブポイント、トレンド、通信、ログに対応。アカウント不要、期間制限なし、商用利用も可能です。\n\nVOLTRUS TOOLS PRO では、シミュレータ (Modbus スレーブ、Sparkplug B 対応 MQTT ブローカー、OPC UA サーバー、BACnet デバイス、DNP3 アウトステーション、S7 PLC、EtherNet/IP アダプタ、MTConnect エージェント、FANUC CNC、SECS/GEM 装置、CAN バス、シリアル機器)、Siemens S7、BACnet/IP、DNP3、EtherNet/IP、NATS、シリアル、CAN、BLE、MTConnect、FANUC FOCAS、SECS/GEM のクライアント、ワンクリックのデモプラントが加わります。クラウドサービス (プロファイル同期、チーム共有、AI レジスタマッピング) は、提供開始に合わせて Pro に追加されます。\n\nCAN バス (PRO): SLCAN アダプタ (CANable、CANUSB、USBtin) または gs_usb/candleLight アダプタで CAN と CAN FD を読み取ります。DBC ファイルを読み込むと、J1939 のパラメータグループを含む信号が名前と単位付きで表示され、生フレームも並べて確認できます。フレームや DBC メッセージの送信も可能です。アダプタがなくても、アプリ内の仮想バスでディーゼル発電機のシミュレータを動かせます。CAN はこの仮想バスで動作確認済みですが、アダプタの実機での動作確認はまだ行っていません。\n\nPro の全ツールを 14 日間無料で試せます。試用期間の終了後も、アプリは Community として使い続けられます。Pro は月額または年額の自動更新サブスクリプションです。12 か月分のお支払い後は、支払いを停止しても、その時点のバージョンを永続的なフォールバックライセンスとして使えます (クラウドサービスには有効なサブスクリプションが必要です)。\n\nプライバシー: トラッキングはありません。アプリは匿名の利用状況 ping を 1 日 1 回送信しますが、設定でオフにできます。Voltrus アカウントは任意で、必要なのはアドオンの AI Plus とクラウドサービスのみです。\n\nアプリのインターフェースは英語です。\n\n利用規約: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/\nプライバシーポリシー: https://voltrus.id/voltrus-tools/privacy/",

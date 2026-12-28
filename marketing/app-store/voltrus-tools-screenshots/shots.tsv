@@ -1,5 +1,5 @@
 01-welcome	welcome	Fifteen industrial protocols.	One native Mac window. Connect, simulate or run a demo.
-02-points	points	Free Modbus, MQTT and OPC UA clients.	Live points, trends and raw traffic. No account, no time limit.
+02-points	points-client	Free Modbus, MQTT and OPC UA clients.	Live points, trends and raw traffic. No account, no time limit.
 03-trend	trend	Live trends.	Multi-series charts that scroll at your display's refresh rate.
 04-s7-plc	s7-plc	Siemens S7, EtherNet/IP, DNP3, BACnet.	Pro adds the other protocols, and simulators to test against.
 05-can-dbc	can-inspector	CAN bus, decoded with your DBC.	J1939 engine data by name and unit, with the raw frame beside it.
