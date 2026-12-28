@@ -1,0 +1,37 @@
+name: Probe 2x screenshots
+on:
+  push:
+    branches: [voltrus-tools-can-listing]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52249245549 -n voltrus-tools-macos-arm64 -D z && ditto -x -k z/*.zip app
+          cd apps/voltrus-tools/scripts
+          clang -fobjc-arc -framework Foundation -framework CoreGraphics -o /tmp/vd virtual-display.m
+          swiftc -O -o /tmp/window-id window-id.swift
+          mkdir -p /tmp/out
+          bin="$GITHUB_WORKSPACE/app/Voltrus Tools.app/Contents/MacOS/voltrus-tools"
+          for size in "1200 774" "1024 768"; do
+            /tmp/vd $size > /tmp/vd.log & vd=$!
+            sleep 8; cat /tmp/vd.log; system_profiler SPDisplaysDataType | grep -i 'resol\|looks\|main'
+            for s in welcome points mqtt-points opcua-points s7-plc palette can-inspector; do
+              "$bin" --demo $s & p=$!
+              sleep 11
+              screencapture -o -x -l "$(/tmp/window-id $p)" "/tmp/out/${size% *}-$s.png" || true
+              kill $p; wait $p || true
+            done
+            kill $vd; wait $vd || true; sleep 2
+          done
+          sips -g pixelWidth -g pixelHeight /tmp/out/*.png
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: probe, path: /tmp/out }
