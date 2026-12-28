@@ -133,8 +133,8 @@ fn demo_lock() -> std::fs::File {
             let others = [5020..5100_u16, 4840..4940, 1883..1984, 1102..1200]
                 .into_iter()
                 .flat_map(|range| {
-                    let first = range.start;
-                    range.filter(move |port| !(own.contains(&(port - first))))
+                    let own = range.start + own.start..range.start + own.end;
+                    range.filter(move |port| !own.contains(port))
                 })
                 .collect();
             crate::model::tour::TEST_PORTS_TAKEN.with(|ports| *ports.borrow_mut() = others);
@@ -163,6 +163,8 @@ fn demo_tests_have_ports_of_their_own() {
 /// says so once with a way to change it, and keeps the choice.
 #[gpui::test]
 fn an_older_bacnet_simulator_stays_on_this_computer_and_says_so(cx: &mut TestAppContext) {
+    use vt_protocol::SessionSpec;
+
     let (model, cx) = open(cx);
     let port = std::net::UdpSocket::bind(("127.0.0.1", 0))
         .and_then(|socket| socket.local_addr())
