@@ -150,7 +150,8 @@ When the plant cannot be read the line 2 values stop changing and DB100.DBX8.0 /
 ## MC protocol devices (line 2: Mitsubishi labeller)
 
 The M3 labeller's iQ-R CPU (model R04ENCPU). Read with 3E or 4E frames, binary or ASCII, batch
-read (0401) of words or bits; Read CPU Model (0101) answers too. 32-bit values are two words, low word first, as on a MELSEC CPU.
+read (0401) of words or bits with the Q/L device format (subcommands 0000/0001) or the iQ-R one
+(0002/0003); Read CPU Model (0101) answers too. 32-bit values are two words, low word first, as on a MELSEC CPU.
 
 | Device | Type | Content |
 |---|---|---|

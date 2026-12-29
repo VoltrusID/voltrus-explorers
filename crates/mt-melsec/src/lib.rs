@@ -112,6 +112,22 @@ mod e2e {
         assert!(server.memory().lock().unwrap().running);
     }
 
+    /// iQ-R device specification (subcommands 0002/0003), as iQ-R clients send it.
+    #[test]
+    fn iqr_subcommands_decode() {
+        // Binary: D5000 = 88 13 00 00, code A8 00; 3 points.
+        let body = [0x88, 0x13, 0x00, 0x00, 0xA8, 0x00, 0x03, 0x00];
+        let c = Command::decode(0x0401, 0x0002, &body, Encoding::Binary).unwrap();
+        assert_eq!(c, Command::ReadWords { head: McAddress::new(McDevice::D, 5000), count: 3 });
+        let c = Command::decode(0x0401, 0x0003, b"M***000000100002", Encoding::Ascii).unwrap();
+        assert_eq!(c, Command::ReadBits { head: McAddress::new(McDevice::M, 10), count: 2 });
+        let c = Command::decode(0x0401, 0x0002, b"X***0000001F0001", Encoding::Ascii).unwrap();
+        assert_eq!(c, Command::ReadWords { head: McAddress::new(McDevice::X, 0x1F), count: 1 });
+        let body = [0x88, 0x13, 0x00, 0x00, 0xA8, 0x00, 0x01, 0x00, 0x2A, 0x00];
+        let c = Command::decode(0x1401, 0x0002, &body, Encoding::Binary).unwrap();
+        assert_eq!(c, Command::WriteWords { head: McAddress::new(McDevice::D, 5000), values: vec![42] });
+    }
+
     #[tokio::test]
     async fn large_reads_are_split_into_batches() {
         let server = McServer::start(0, None).await.unwrap();

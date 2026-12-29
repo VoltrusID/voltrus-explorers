@@ -50,6 +50,9 @@ pub mod cmd {
     pub const REMOTE_STOP: u16 = 0x1002;
     pub const SUB_WORD: u16 = 0x0000;
     pub const SUB_BIT: u16 = 0x0001;
+    /// iQ-R device specification (4-byte device number, 2-byte device code; ASCII 4 + 8 characters).
+    pub const SUB_WORD_IQR: u16 = 0x0002;
+    pub const SUB_BIT_IQR: u16 = 0x0003;
 }
 
 /// The commands this crate speaks.
@@ -112,17 +115,23 @@ impl Command {
     /// Server side: decode a request body.
     pub fn decode(command: u16, sub: u16, body: &[u8], enc: Encoding) -> Result<Command, u16> {
         let mut r = Reader { buf: body, pos: 0, enc };
+        // The iQ-R subcommands carry the long device specification; the command itself is the same.
+        let (sub, iqr) = match sub {
+            cmd::SUB_WORD_IQR if command == cmd::BATCH_READ || command == cmd::BATCH_WRITE => (cmd::SUB_WORD, true),
+            cmd::SUB_BIT_IQR if command == cmd::BATCH_READ || command == cmd::BATCH_WRITE => (cmd::SUB_BIT, true),
+            s => (s, false),
+        };
         let c = match (command, sub) {
-            (cmd::BATCH_READ, cmd::SUB_WORD) => Command::ReadWords { head: r.device()?, count: r.u16()? },
-            (cmd::BATCH_READ, cmd::SUB_BIT) => Command::ReadBits { head: r.device()?, count: r.u16()? },
+            (cmd::BATCH_READ, cmd::SUB_WORD) => Command::ReadWords { head: r.device_spec(iqr)?, count: r.u16()? },
+            (cmd::BATCH_READ, cmd::SUB_BIT) => Command::ReadBits { head: r.device_spec(iqr)?, count: r.u16()? },
             (cmd::BATCH_WRITE, cmd::SUB_WORD) => {
-                let head = r.device()?;
+                let head = r.device_spec(iqr)?;
                 let n = r.u16()? as usize;
                 let values = (0..n).map(|_| r.u16()).collect::<Result<Vec<_>, _>>()?;
                 Command::WriteWords { head, values }
             }
             (cmd::BATCH_WRITE, cmd::SUB_BIT) => {
-                let head = r.device()?;
+                let head = r.device_spec(iqr)?;
                 let n = r.u16()? as usize;
                 let values = r.bits(n)?;
                 Command::WriteBits { head, values }
@@ -287,6 +296,36 @@ impl Reader<'_> {
                 let code = std::str::from_utf8(self.take(2)?).map_err(|_| end::ASCII_CONVERSION)?.to_string();
                 let device = McDevice::from_ascii_code(&code).ok_or(end::WRONG_DEVICE)?;
                 let digits = std::str::from_utf8(self.take(6)?).map_err(|_| end::ASCII_CONVERSION)?;
+                let radix = if device.hex_numbered() { 16 } else { 10 };
+                let number = u32::from_str_radix(digits, radix).map_err(|_| end::ASCII_CONVERSION)?;
+                Ok(McAddress::new(device, number))
+            }
+        }
+    }
+
+    /// A device specification: Q/L form, or the iQ-R form when `iqr`.
+    pub fn device_spec(&mut self, iqr: bool) -> Result<McAddress, u16> {
+        if !iqr {
+            return self.device();
+        }
+        match self.enc {
+            Encoding::Binary => {
+                let s = self.take(6)?;
+                let number = u32::from_le_bytes([s[0], s[1], s[2], s[3]]);
+                if s[5] != 0 {
+                    return Err(end::WRONG_DEVICE);
+                }
+                let device = McDevice::from_binary_code(s[4]).ok_or(end::WRONG_DEVICE)?;
+                Ok(McAddress::new(device, number))
+            }
+            Encoding::Ascii => {
+                let code = std::str::from_utf8(self.take(4)?).map_err(|_| end::ASCII_CONVERSION)?;
+                let name = code.trim_end_matches('*');
+                let device = crate::device::ALL_DEVICES
+                    .into_iter()
+                    .find(|d| d.ascii_code().trim_end_matches('*') == name)
+                    .ok_or(end::WRONG_DEVICE)?;
+                let digits = std::str::from_utf8(self.take(8)?).map_err(|_| end::ASCII_CONVERSION)?;
                 let radix = if device.hex_numbered() { 16 } else { 10 };
                 let number = u32::from_str_radix(digits, radix).map_err(|_| end::ASCII_CONVERSION)?;
                 Ok(McAddress::new(device, number))

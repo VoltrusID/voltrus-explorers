@@ -15,6 +15,7 @@ pub const LABELLER_BASE: u16 = 5000;
 pub const LABELLER_WORDS: usize = 15;
 
 /// The labeller's values in D5000.. order: (offset, name, 32-bit, scale to engineering units).
+#[allow(dead_code)] // the map the README documents; the test checks it against LABELLER_WORDS
 pub const LABELLER: &[(u16, &str, bool, f64)] = &[
     (0, "running", false, 1.0),
     (1, "fault", false, 1.0),
