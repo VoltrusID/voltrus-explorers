@@ -127,6 +127,15 @@ pub enum Command {
     ShowDrawings,
     /// Licence-key builds: the Pro sheet with the licence key field open and focused.
     EnterLicenceKey,
+    /// Sold builds, signed out: Settings with the account row, and sign in.
+    SignIn,
+    /// The sign-in sheet hasn't answered: finish signing in in the browser.
+    SignInInBrowser,
+    /// Signed in: Settings with the account row, and sign out.
+    SignOut,
+    /// Signed in: Settings with the account row, and open the console's
+    /// account deletion page (App Review 5.1.1(v)).
+    DeleteAccount,
 }
 
 /// What a command needs from the licence, for its Pro badge.
@@ -339,6 +348,10 @@ pub fn keywords(command: &Command) -> &'static str {
         }
         Command::Export(..) => "export save report csv html pdf print capture diagnostic",
         Command::EnterLicenceKey => "licence license key activate serial unlock pro register code",
+        Command::SignIn => "sign in log in login account voltrus console apple google",
+        Command::SignInInBrowser => "sign in log in login browser account",
+        Command::SignOut => "sign out log out logout account",
+        Command::DeleteAccount => "delete remove close account erase data privacy gdpr",
         Command::OpenDrawings | Command::ShowDrawings => {
             "drawing drawings electrical schematic eplan autocad electrical acade qelectrotech qet \
              automationml aml dwg dxf sdf i/o list io assignment tag table plc tags siemens compare \
@@ -405,7 +418,9 @@ pub fn section(command: &Command) -> Section {
         | ShowDrawings => Section::Actions,
         SplitRight | SplitDown | ClosePane | ToggleSidebar | ToggleInspector | ToggleWatchList
         | View(_) | ChooseTheme | About | ReportProblem | ShowPro | EnterLicenceKey | Quit
-        | Settings | NewTab | OpenForum => Section::View,
+        | Settings | NewTab | OpenForum | SignIn | SignInInBrowser | SignOut | DeleteAccount => {
+            Section::View
+        }
         Theme(_) => Section::Themes,
         NewMaster | NewSlave | QuickStart | NewMqttClient | NewMqttBroker | MqttDemo
         | NewBacnetClient | NewBacnetDevice | BacnetDemo | NewOpcuaClient | NewOpcuaServer
@@ -794,6 +809,11 @@ fn commands(model: &AppModel) -> Vec<Entry> {
         model.licensing.uses_keys(),
         model.licensing.licence.paid(),
     ));
+    entries.extend(account_entries(
+        model.licensing.has_account() && model.licensing.licence != vt_store::Licence::Unrestricted,
+        model.licensing.user.is_some(),
+        model.licensing.offer_browser,
+    ));
     if model.drawings.sheet.is_some() {
         entries.push(Entry {
             title: "Show drawing I/O list".into(),
@@ -923,9 +943,75 @@ fn licence_key_entry(uses_keys: bool, paid: bool) -> Option<Entry> {
     })
 }
 
+/// The Voltrus account by keyboard: what the account row offers, for the
+/// copy's state. `has_account`: a sold copy with the account built in.
+fn account_entries(has_account: bool, signed_in: bool, offer_browser: bool) -> Vec<Entry> {
+    if !has_account {
+        return Vec::new();
+    }
+    if signed_in {
+        return vec![
+            Entry {
+                title: "Delete Voltrus account…".into(),
+                detail:
+                    "Opens console.voltrus.id to confirm deleting your account and its synced data"
+                        .into(),
+                icon: Icon::Trash,
+                command: Command::DeleteAccount,
+            },
+            Entry {
+                title: "Sign out of Voltrus".into(),
+                detail: "This copy stops using your Voltrus account".into(),
+                icon: Icon::Voltrus,
+                command: Command::SignOut,
+            },
+        ];
+    }
+    let mut entries = vec![Entry {
+        title: "Sign in to Voltrus…".into(),
+        detail: "Your Voltrus account: sync, team sharing and the subscription it holds".into(),
+        icon: Icon::Voltrus,
+        command: Command::SignIn,
+    }];
+    if offer_browser {
+        entries.push(Entry {
+            title: "Continue signing in in your browser".into(),
+            detail: "The sign-in window didn't open: finish in the default browser".into(),
+            icon: Icon::Voltrus,
+            command: Command::SignInInBrowser,
+        });
+    }
+    entries
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_account_commands_follow_the_account_row() {
+        let titles = |entries: Vec<Entry>| {
+            entries
+                .into_iter()
+                .map(|entry| entry.command)
+                .collect::<Vec<_>>()
+        };
+        assert!(account_entries(false, false, false).is_empty());
+        assert!(account_entries(false, true, true).is_empty());
+        assert_eq!(
+            titles(account_entries(true, false, false)),
+            vec![Command::SignIn]
+        );
+        assert_eq!(
+            titles(account_entries(true, false, true)),
+            vec![Command::SignIn, Command::SignInInBrowser]
+        );
+        assert_eq!(
+            titles(account_entries(true, true, false)),
+            vec![Command::DeleteAccount, Command::SignOut]
+        );
+        assert!(keywords(&Command::DeleteAccount).contains("delete"));
+    }
 
     #[test]
     fn the_licence_key_command_is_there_until_the_copy_is_paid_for() {

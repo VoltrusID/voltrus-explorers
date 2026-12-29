@@ -1705,6 +1705,22 @@ impl AppModel {
             Command::About => self.open_licence_sheet(licence::Sheet::About, cx),
             Command::ShowPro => self.open_licence_sheet(licence::Sheet::Unlock, cx),
             Command::EnterLicenceKey => self.enter_licence_key(cx),
+            Command::SignIn => {
+                self.open_licence_sheet(licence::Sheet::Settings, cx);
+                self.sign_in(window, cx);
+            }
+            Command::SignInInBrowser => {
+                self.open_licence_sheet(licence::Sheet::Settings, cx);
+                self.continue_sign_in_in_browser(cx);
+            }
+            Command::SignOut => {
+                self.open_licence_sheet(licence::Sheet::Settings, cx);
+                self.sign_out(cx);
+            }
+            Command::DeleteAccount => {
+                self.open_licence_sheet(licence::Sheet::Settings, cx);
+                self.delete_account(cx);
+            }
             Command::Quit => cx.quit(),
             Command::Settings => self.open_licence_sheet(licence::Sheet::Settings, cx),
             Command::NewTab => self.new_tab(window, cx),
