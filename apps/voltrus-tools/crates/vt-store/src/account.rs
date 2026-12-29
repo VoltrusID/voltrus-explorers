@@ -102,6 +102,16 @@ impl ProConfig {
     fn parse(json: &str) -> Result<Self, serde_json::Error> {
         serde_json::from_str::<StoreJson>(json).map(|store| store.pro)
     }
+
+    /// The console page where the signed-in user deletes the Voltrus
+    /// account (confirmed there with an emailed code), the same page the
+    /// explorers open (`mt-connect`'s `delete_account_url`).
+    pub fn delete_account_url(&self) -> String {
+        format!(
+            "{}/app/settings?delete=1",
+            self.api_base.trim_end_matches('/')
+        )
+    }
 }
 
 /// The signed-in account as last confirmed by `/me`.
@@ -1236,6 +1246,22 @@ mod tests {
         assert_eq!(
             ProConfig::parse(include_str!("../store.json")).ok(),
             Some(config)
+        );
+    }
+
+    #[test]
+    fn delete_account_opens_the_console_settings_of_the_configured_console() {
+        assert_eq!(
+            ProConfig::bundled().delete_account_url(),
+            "https://console.voltrus.id/app/settings?delete=1"
+        );
+        let staging = ProConfig {
+            api_base: "https://staging.console.example/".to_owned(),
+            subscribe_url: String::new(),
+        };
+        assert_eq!(
+            staging.delete_account_url(),
+            "https://staging.console.example/app/settings?delete=1"
         );
     }
 

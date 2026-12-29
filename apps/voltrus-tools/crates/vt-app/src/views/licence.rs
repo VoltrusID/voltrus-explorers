@@ -656,6 +656,22 @@ pub const ACCOUNT_OPTIONAL: &str =
 /// Under the account row while the sign-in sheet hasn't answered for a while.
 const SIGN_IN_SHEET_SLOW: &str = "Sign-in window didn't open?";
 
+/// The account row's button that starts deleting the Voltrus account.
+const DELETE_ACCOUNT: &str = "Delete account…";
+
+/// Under "Delete account…": where it is confirmed and what it removes.
+fn delete_account_note(app_store: bool) -> String {
+    let apple = if app_store {
+        " App Store subscriptions are managed in your Apple Account settings."
+    } else {
+        ""
+    };
+    format!(
+        "Opens console.voltrus.id to confirm. Deleting removes your Voltrus account and its \
+         synced data.{apple}"
+    )
+}
+
 /// The account row's "Sign in".
 fn sign_in_button(busy: Option<Busy>, cx: &mut Context<AppModel>) -> Button {
     Button::new(
@@ -739,6 +755,30 @@ fn account_row(model: &AppModel, cx: &mut Context<AppModel>) -> Option<AnyElemen
                     .text_size(FONT_SMALL)
                     .text_color(theme.fg_muted)
                     .child(text)
+                    .when(licensing.user.is_some(), |this| {
+                        this.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .items_start()
+                                .gap(SPACE_1)
+                                .child(
+                                    Button::new("licence-delete-account", DELETE_ACCOUNT)
+                                        .ghost()
+                                        .compact()
+                                        .disabled(busy.is_some())
+                                        .on_click(cx.listener(|model, _, _, cx| {
+                                            model.delete_account(cx);
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .debug_selector(|| "licence-delete-account-note".to_owned())
+                                        .text_size(FONT_SMALL)
+                                        .child(delete_account_note(vt_store::store_build())),
+                                ),
+                        )
+                    })
                     .when(
                         licensing.offer_browser && busy == Some(Busy::SignIn),
                         |this| {
@@ -1959,6 +1999,19 @@ mod tests {
             assert!(!copy.contains("come with your Voltrus account"), "{copy}");
             assert!(!copy.contains("sign in first"), "{copy}");
         }
+    }
+
+    /// Delete account says where it is confirmed and what goes; only the App Store copy points
+    /// at the Apple Account for its subscription.
+    #[test]
+    fn the_delete_account_note_names_the_console_and_the_apple_subscription() {
+        assert!(DELETE_ACCOUNT.starts_with("Delete account"));
+        let store = delete_account_note(true);
+        assert!(store.contains("console.voltrus.id"), "{store}");
+        assert!(store.contains("Apple Account"), "{store}");
+        let direct = delete_account_note(false);
+        assert!(direct.contains("console.voltrus.id"), "{direct}");
+        assert!(!direct.contains("Apple"), "{direct}");
     }
 }
 
