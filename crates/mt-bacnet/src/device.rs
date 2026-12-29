@@ -128,6 +128,29 @@ enum Kind {
 struct DeviceInfo {
     id: u32,
     vendor_id: u16,
+    /// Max_APDU_Length_Accepted, also the cap on every answer.
+    max_apdu: usize,
+    /// Names shown in the Device object; `None` = the simulator's defaults.
+    ident: Option<&'static DeviceIdentity>,
+    /// Public, read-only device ([`Responder`]): writes and COV subscriptions are refused, and nothing is ever
+    /// sent to an address other than the datagram's source (no Forwarded-NPDU, no BBMD answers).
+    read_only: bool,
+}
+
+impl DeviceInfo {
+    fn sim(id: u32, vendor_id: u16) -> Self {
+        Self { id, vendor_id, max_apdu: wire::MAX_APDU_ACCEPTED, ident: None, read_only: false }
+    }
+}
+
+/// Text properties of a [`Responder`]'s Device object.
+#[derive(Debug, Clone)]
+pub struct DeviceIdentity {
+    pub name: String,
+    pub description: String,
+    pub vendor_name: String,
+    pub model_name: String,
+    pub firmware: String,
 }
 
 /// Internal mutable object state, owned solely by the device thread.
@@ -362,7 +385,7 @@ pub fn start_with_traffic(
     });
 
     let inner_loop = Arc::clone(&inner);
-    let dev = DeviceInfo { id: device_id, vendor_id };
+    let dev = DeviceInfo::sim(device_id, vendor_id);
     std::thread::Builder::new()
         .name("bacnet-sim-device".into())
         .spawn(move || {
@@ -415,6 +438,65 @@ impl SimDevice {
                 let _ = tx.send(Cmd::Release { key: key.to_string() });
             }
         }
+    }
+}
+
+// ── Read-only responder (no socket, no thread) ──
+
+/// A read-only BACnet device for a public server: the caller owns the socket (and its rate limits), hands every
+/// datagram to [`Responder::handle`] and sends back what it returns, which always goes to the datagram's source.
+/// ReadProperty, ReadPropertyMultiple and Who-Is are answered; WriteProperty answers property /
+/// write-access-denied, SubscribeCOV services / service-request-denied (notifications could be aimed at someone
+/// else); Forwarded-NPDU and BBMD functions are dropped. Answers never exceed `max_apdu`. Present values change only
+/// through [`Responder::set_value`].
+pub struct Responder {
+    dev: DeviceInfo,
+    objects: Vec<SimObj>,
+    cov: CovState,
+}
+
+impl Responder {
+    pub fn new(
+        device_id: u32,
+        vendor_id: u16,
+        identity: DeviceIdentity,
+        max_apdu: usize,
+        points: &[SimPointDef],
+    ) -> Result<Self, String> {
+        let objects = build_objects(points)?;
+        if !(50..=wire::MAX_APDU_ACCEPTED).contains(&max_apdu) {
+            return Err(format!("max_apdu {max_apdu} out of range"));
+        }
+        // Leaked once per responder (a server makes one for its lifetime) so DeviceInfo stays Copy.
+        let ident: &'static DeviceIdentity = Box::leak(Box::new(identity));
+        Ok(Self {
+            dev: DeviceInfo { id: device_id, vendor_id, max_apdu, ident: Some(ident), read_only: true },
+            objects,
+            cov: CovState::new(),
+        })
+    }
+
+    /// The answer to one datagram from `src`: (destination, frame). The destination is always `src`.
+    pub fn handle(&mut self, data: &[u8], src: SocketAddr) -> Option<(SocketAddr, Vec<u8>)> {
+        let no_write = |_: String, _: f64| {};
+        let reply =
+            service::handle_packet(data, src, self.dev, &mut self.objects, &mut self.cov, Instant::now(), &no_write)?;
+        (reply.to == src).then_some((reply.to, reply.frame))
+    }
+
+    /// Set a point's present value (from the data source, not from the network).
+    pub fn set_value(&mut self, key: &str, value: f64) -> bool {
+        match self.objects.iter_mut().find(|o| o.key == key) {
+            Some(o) => {
+                o.current = o.normalize(value);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn device_id(&self) -> u32 {
+        self.dev.id
     }
 }
 
@@ -617,6 +699,10 @@ pub fn unit_enum(unit: Option<&str>) -> u32 {
         Some("CFM") => 84,
         Some("m³/s") => 85,
         Some("Hz") => 27,
+        Some("A") => 3,
+        Some("V") => 5,
+        Some("kWh") => 19,
+        Some("%RH") => 29,
         _ => 95,
     }
 }

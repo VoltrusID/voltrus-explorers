@@ -122,7 +122,7 @@ struct Rig {
 impl Rig {
     fn new(points: &[SimPointDef]) -> Self {
         Self {
-            dev: DeviceInfo { id: 991, vendor_id: 260 },
+            dev: DeviceInfo::sim(991, 260),
             objects: build_objects(points).unwrap(),
             cov: CovState::new(),
             now: Instant::now(),
@@ -1230,4 +1230,66 @@ fn bacnet_rs_can_talk_to_the_simulator() {
     let reply = rig.send(&rs_request(ConfirmedServiceChoice::ReadProperty, sd)).unwrap();
     let parsed = ReadPropertyResponse::decode(&rs_ack_data(&reply)).unwrap();
     assert_eq!(as_real(&parsed.property_values[0]), Some(21.0));
+}
+
+// ───────────────────────── Read-only responder ─────────────────────────
+
+fn responder() -> Responder {
+    let ident = DeviceIdentity {
+        name: "Demo BMS".into(),
+        description: "public test device".into(),
+        vendor_name: "Voltrus".into(),
+        model_name: "Test".into(),
+        firmware: "0.3.0".into(),
+    };
+    Responder::new(991, 260, ident, 480, &points()).unwrap()
+}
+
+#[test]
+fn responder_reads_and_answers_who_is_with_its_max_apdu() {
+    let mut r = responder();
+    let (to, frame) = r.handle(&who_is_global(&[]), src()).expect("I-Am");
+    assert_eq!(to, src());
+    // I-Am max-APDU 480 = 22 01 E0.
+    assert_eq!(&frame[6..], &[0x10, 0x00, 0xC4, 0x02, 0x00, 0x03, 0xDF, 0x22, 0x01, 0xE0, 0x91, 0x03, 0x22, 0x01, 0x04]);
+    assert!(r.set_value("temp", 31.25));
+    let (_, frame) = r.handle(&unicast(&confirmed(SVC_RP, &rp_body(AI1, &[0x19, 0x55]))), src()).unwrap();
+    // 31.25 = 41 FA 00 00
+    assert_eq!(&frame[frame.len() - 7..], &[0x3E, 0x44, 0x41, 0xFA, 0x00, 0x00, 0x3F]);
+    // Object name comes from the identity.
+    let (_, frame) = r.handle(&unicast(&confirmed(SVC_RP, &rp_body(DEV, &[0x19, 0x4D]))), src()).unwrap();
+    assert!(frame.windows(8).any(|w| w == b"Demo BMS"));
+}
+
+#[test]
+fn responder_refuses_writes_and_cov_and_never_reflects() {
+    let mut r = responder();
+    // WriteProperty sp presentValue 50.0 at priority 8 -> Error property(2) / write-access-denied(40).
+    let wp = unicast(&confirmed(SVC_WP, &wp_body(AV1, &[0x19, 0x55], &[0x44, 0x42, 0x48, 0x00, 0x00], &[0x49, 0x08])));
+    let (_, frame) = r.handle(&wp, src()).unwrap();
+    assert_eq!(&frame[6..], &[0x50, 0x01, SVC_WP, 0x91, 0x02, 0x91, 0x28]);
+    // SubscribeCOV -> Error services(5) / service-request-denied(29).
+    let sub = unicast(&confirmed(SVC_SUBSCRIBE_COV, &[0x09, 0x01, 0x1C, 0x00, 0x00, 0x00, 0x01, 0x29, 0x00, 0x39, 0x3C]));
+    let (_, frame) = r.handle(&sub, src()).unwrap();
+    assert_eq!(&frame[6..], &[0x50, 0x01, SVC_SUBSCRIBE_COV, 0x91, 0x05, 0x91, 0x1D]);
+    // Forwarded-NPDU (reply address from the payload) and BBMD functions: no answer at all.
+    let fwd = bvlc(0x04, &[0xC0, 0xA8, 0x01, 0x64, 0xBA, 0xC0, 0x01, 0x20, 0xFF, 0xFF, 0x00, 0xFF, 0x10, 0x08]);
+    assert!(r.handle(&fwd, src()).is_none());
+    assert!(r.handle(&bvlc(0x05, &[0x00, 0x3C]), src()).is_none());
+    assert!(r.handle(&bvlc(0x02, &[]), src()).is_none());
+}
+
+#[test]
+fn responder_answers_fit_its_max_apdu() {
+    let mut r = responder();
+    // RPM ALL on every object would exceed 480 octets: abort segmentation-not-supported (4).
+    let mut body = Vec::new();
+    for oid in [DEV, AI1, AO1, AV1, BI1, BV1, MSV1] {
+        body.extend_from_slice(&[0x0C]);
+        body.extend_from_slice(&oid);
+        body.extend_from_slice(&[0x1E, 0x09, 0x08, 0x1F]);
+    }
+    let (_, frame) = r.handle(&unicast(&confirmed(SVC_RPM, &body)), src()).unwrap();
+    assert!(frame.len() <= 480 + 6);
+    assert_eq!(frame[6] >> 4, 7, "abort PDU");
 }

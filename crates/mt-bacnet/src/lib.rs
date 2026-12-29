@@ -51,7 +51,7 @@ pub mod transport;
 pub mod types;
 
 // Re-export the device simulator API.
-pub use device::{SimDevice, SimPointDef, SimSnapPoint, SimSnapshot};
+pub use device::{DeviceIdentity, Responder, SimDevice, SimPointDef, SimSnapPoint, SimSnapshot};
 
 // Re-export the primary public API at the crate root.
 pub use alarm::{

@@ -10680,11 +10680,14 @@ dependencies = [
 
 [[package]]
 name = "voltrus-test-servers"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-opcua",
+ "mt-bacnet",
  "mt-enip",
+ "mt-fins",
+ "mt-melsec",
  "mt-s7",
  "rumqttc",
  "serde_json",

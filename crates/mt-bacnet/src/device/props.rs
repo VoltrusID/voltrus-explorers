@@ -251,19 +251,21 @@ fn device_property(dev: DeviceInfo, objects: &[SimObj], pid: u32, index: Option<
     }
     let value = match pid {
         P_OBJECT_IDENTIFIER => Val::Oid(ObjectIdentifier::new(ObjectType::Device, dev.id)),
-        P_OBJECT_NAME => Val::Str(format!("SimDevice-{}", dev.id)),
+        P_OBJECT_NAME => Val::Str(dev.ident.map_or_else(|| format!("SimDevice-{}", dev.id), |i| i.name.clone())),
         P_OBJECT_TYPE => Val::Enum(u32::from(ObjectType::Device)),
-        P_DESCRIPTION => Val::Str("MacTools BACnet Simulator".into()),
+        P_DESCRIPTION => Val::Str(dev.ident.map_or_else(|| "MacTools BACnet Simulator".into(), |i| i.description.clone())),
         P_SYSTEM_STATUS => Val::Enum(0), // operational
-        P_VENDOR_NAME => Val::Str("JoyoDigitama".into()),
+        P_VENDOR_NAME => Val::Str(dev.ident.map_or_else(|| "JoyoDigitama".into(), |i| i.vendor_name.clone())),
         P_VENDOR_IDENTIFIER => Val::Unsigned(u64::from(dev.vendor_id)),
-        P_MODEL_NAME => Val::Str("Sim".into()),
-        P_FIRMWARE_REVISION | P_APPLICATION_SOFTWARE_VERSION => Val::Str("1.0.0".into()),
+        P_MODEL_NAME => Val::Str(dev.ident.map_or_else(|| "Sim".into(), |i| i.model_name.clone())),
+        P_FIRMWARE_REVISION | P_APPLICATION_SOFTWARE_VERSION => {
+            Val::Str(dev.ident.map_or_else(|| "1.0.0".into(), |i| i.firmware.clone()))
+        }
         P_PROTOCOL_VERSION => Val::Unsigned(1),
         P_PROTOCOL_REVISION => Val::Unsigned(5),
-        P_PROTOCOL_SERVICES_SUPPORTED => Val::Bits(services_supported()),
+        P_PROTOCOL_SERVICES_SUPPORTED => Val::Bits(services_supported(dev.read_only)),
         P_PROTOCOL_OBJECT_TYPES_SUPPORTED => Val::Bits(object_types_supported()),
-        P_MAX_APDU_LENGTH_ACCEPTED => Val::Unsigned(MAX_APDU_ACCEPTED as u64),
+        P_MAX_APDU_LENGTH_ACCEPTED => Val::Unsigned(dev.max_apdu as u64),
         P_SEGMENTATION_SUPPORTED => Val::Enum(3), // no-segmentation
         P_APDU_TIMEOUT => Val::Unsigned(super::cov::APDU_TIMEOUT.as_millis() as u64),
         P_NUMBER_OF_APDU_RETRIES => Val::Unsigned(u64::from(super::cov::APDU_RETRIES)),
@@ -276,7 +278,9 @@ fn device_property(dev: DeviceInfo, objects: &[SimObj], pid: u32, index: Option<
 
 /// BACnetServicesSupported (clause 21): bit positions of the services the
 /// simulator executes or initiates.
-fn services_supported() -> Vec<bool> {
+fn services_supported(read_only: bool) -> Vec<bool> {
+    // A read-only device executes only these: readProperty, readPropertyMultiple, i-Am, who-Is.
+    const READ_ONLY: [usize; 4] = [12, 14, 26, 34];
     const BITS: [usize; 8] = [
         1,  // confirmedCOVNotification (initiated)
         5,  // subscribeCOV
@@ -288,8 +292,8 @@ fn services_supported() -> Vec<bool> {
         34, // who-Is
     ];
     let mut v = vec![false; 40];
-    for b in BITS {
-        v[b] = true;
+    for b in if read_only { &READ_ONLY[..] } else { &BITS[..] } {
+        v[*b] = true;
     }
     v
 }

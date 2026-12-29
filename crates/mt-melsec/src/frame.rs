@@ -151,11 +151,13 @@ impl Command {
 pub mod end {
     pub const ASCII_CONVERSION: u16 = 0xC050;
     pub const POINTS_OUT_OF_RANGE: u16 = 0xC051;
+    pub const ONLINE_CHANGE_DISABLED: u16 = 0xC055;
     pub const DEVICE_OUT_OF_RANGE: u16 = 0xC056;
     pub const LENGTH_MISMATCH: u16 = 0xC058;
     pub const UNSUPPORTED_COMMAND: u16 = 0xC059;
     pub const WRONG_DEVICE: u16 = 0xC05B;
     pub const REQUEST_CONTENT: u16 = 0xC05C;
+    pub const NOT_EXECUTABLE: u16 = 0xC05F;
     pub const DATA_LENGTH: u16 = 0xC061;
 }
 
@@ -165,6 +167,7 @@ pub fn end_code_text(code: u16) -> Option<&'static str> {
         0x0000 => "normal completion",
         0xC050 => "the module received ASCII data it cannot convert to binary (check binary/ASCII matches the PLC's open setting)",
         0xC051..=0xC054 => "the number of points is out of range for this command",
+        0xC055 => "writing is not allowed while the CPU runs (online change is disabled)",
         0xC056 => "the request goes past the last device number of the CPU",
         0xC058 => "the request data length does not match the data that followed",
         0xC059 => "the command or subcommand is not supported by this CPU or module",

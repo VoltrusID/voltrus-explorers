@@ -85,6 +85,34 @@ mod e2e {
     }
 
     #[tokio::test]
+    async fn read_only_refuses_writes_and_remote_run_stop() {
+        let server = McServer::start_on("127.0.0.1".parse().unwrap(), 0, None).await.unwrap();
+        {
+            let mem = server.memory();
+            let mut m = mem.lock().unwrap();
+            m.read_only = true;
+            m.write_words(McAddress::new(McDevice::D, 5000), &[7]).unwrap();
+        }
+        for transport in [Transport::Tcp, Transport::Udp] {
+            for encoding in [Encoding::Binary, Encoding::Ascii] {
+                let c = client(server.port(), transport, FrameKind::E3, encoding).await;
+                let d = McAddress::new(McDevice::D, 5000);
+                assert_eq!(c.read_words(d, 1).await.unwrap(), vec![7]);
+                let err = c.write_words(d, &[1]).await.unwrap_err();
+                assert!(matches!(err, McError::EndCode { code: 0xC055 }), "{err}");
+                let err = c.write_bits(McAddress::new(McDevice::M, 0), &[true]).await.unwrap_err();
+                assert!(matches!(err, McError::EndCode { code: 0xC055 }), "{err}");
+                let err = c.remote_stop().await.unwrap_err();
+                assert!(matches!(err, McError::EndCode { code: 0xC05F }), "{err}");
+                assert!(c.remote_run(false).await.is_err());
+                assert_eq!(c.read_words(d, 1).await.unwrap(), vec![7]);
+                c.disconnect().await;
+            }
+        }
+        assert!(server.memory().lock().unwrap().running);
+    }
+
+    #[tokio::test]
     async fn large_reads_are_split_into_batches() {
         let server = McServer::start(0, None).await.unwrap();
         let mem = server.memory();

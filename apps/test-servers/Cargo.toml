@@ -1,10 +1,10 @@
 [package]
 name = "voltrus-test-servers"
-version = "0.2.0"
+version = "0.3.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Public Modbus TCP, OPC UA, MQTT, S7 and EtherNet/IP test servers fed by the Voltrus demo plant"
+description = "Public Modbus TCP, OPC UA, MQTT, S7, EtherNet/IP, MC (SLMP), FINS and BACnet/IP test servers fed by the Voltrus demo plant"
 publish = false
 
 [[bin]]
@@ -26,3 +26,7 @@ rumqttc = { version = "0.25", default-features = false }
 # The Explorers' own S7 and EtherNet/IP servers, run read-only on loopback behind the public ports.
 mt-s7 = { path = "../../crates/mt-s7" }
 mt-enip = { path = "../../crates/mt-enip" }
+# The Explorers' MC, FINS and BACnet simulators, read-only.
+mt-melsec = { path = "../../crates/mt-melsec" }
+mt-fins = { path = "../../crates/mt-fins" }
+mt-bacnet = { path = "../../crates/mt-bacnet" }

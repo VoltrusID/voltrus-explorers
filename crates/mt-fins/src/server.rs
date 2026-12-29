@@ -1,7 +1,7 @@
 //! A simulated Omron CPU: answers FINS over UDP and FINS/TCP on the same port.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -33,11 +33,14 @@ pub struct FinsMemory {
     pub mode: u8,
     pub model: String,
     pub version: String,
+    /// Refuse every write and RUN/STOP (a public, read-only CPU): they answer 0x2102 (write-protected). The owner
+    /// still updates memory directly.
+    pub read_only: bool,
 }
 
 impl Default for FinsMemory {
     fn default() -> Self {
-        Self { areas: HashMap::new(), mode: 0x04, model: "CJ2M-CPU33".into(), version: "02.10".into() }
+        Self { areas: HashMap::new(), mode: 0x04, model: "CJ2M-CPU33".into(), version: "02.10".into(), read_only: false }
     }
 }
 
@@ -108,6 +111,11 @@ impl FinsMemory {
 
     /// Execute one command; `Ok` holds the response data.
     pub fn execute(&mut self, c: &Command) -> Result<Vec<u8>, u16> {
+        if self.read_only
+            && matches!(c, Command::WriteWords { .. } | Command::WriteBits { .. } | Command::Run(_) | Command::Stop)
+        {
+            return Err(end::WRITE_PROTECTED);
+        }
         match c {
             Command::ReadWords { at, count } => {
                 Ok(self.read_words(*at, *count as usize)?.iter().flat_map(|w| w.to_be_bytes()).collect())
@@ -220,9 +228,14 @@ impl FinsServer {
     /// Listen on `0.0.0.0:port` for FINS/UDP and FINS/TCP. `node` is the simulated PLC's FINS node number, given to
     /// TCP clients in the handshake.
     pub async fn start(port: u16, node: u8, on_event: Option<EventFn>) -> std::io::Result<Self> {
-        let tcp_listener = TcpListener::bind(("0.0.0.0", port)).await?;
+        Self::start_on(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port, node, on_event).await
+    }
+
+    /// [`Self::start`] on the local address `bind` (loopback serves this computer only).
+    pub async fn start_on(bind: IpAddr, port: u16, node: u8, on_event: Option<EventFn>) -> std::io::Result<Self> {
+        let tcp_listener = TcpListener::bind((bind, port)).await?;
         let port = tcp_listener.local_addr()?.port();
-        let udp = UdpSocket::bind(("0.0.0.0", port)).await?;
+        let udp = UdpSocket::bind((bind, port)).await?;
         let memory = Arc::new(Mutex::new(FinsMemory::default()));
         let sessions: Arc<Mutex<Vec<AbortHandle>>> = Arc::default();
 

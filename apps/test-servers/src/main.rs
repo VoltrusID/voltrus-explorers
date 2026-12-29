@@ -1,6 +1,8 @@
 //! Voltrus public test servers: Modbus TCP, OPC UA and an MQTT feeder, all showing the live
 //! Voltrus demo plant (read-only) plus a sandbox anyone may write that resets on a timer, and S7
-//! and EtherNet/IP endpoints showing the plant's packaging line (read-only, no sandbox).
+//! and EtherNet/IP endpoints showing the plant's packaging line (read-only, no sandbox), MC (SLMP)
+//! and FINS endpoints showing the line's Mitsubishi labeller and Omron capper, and a BACnet/IP
+//! device showing the data hall (chiller, CRAC/AHU, racks), all read-only.
 //! Built for a shared host: small, capped and never forwarding a visitor's write anywhere.
 //!
 //! Options (all optional):
@@ -24,16 +26,25 @@
 //!   --enip ADDR               public EtherNet/IP TCP (proxy) and UDP ListIdentity [0.0.0.0:44818]
 //!   --enip-internal ADDR      loopback EtherNet/IP server       [127.0.0.1:14818]
 //!   --enip-ip IPV4            address ListIdentity advertises   [0.0.0.0]
-//!   --disable LIST            comma list of modbus,opcua,mqtt,s7,enip to skip
+//!   --mc LIST                 public MC (SLMP) TCP listeners, comma list (proxy) [0.0.0.0:5000,0.0.0.0:5007]
+//!   --mc-internal ADDR        loopback MC server                [127.0.0.1:15000]
+//!   --fins ADDR               public FINS/TCP (proxy) and FINS/UDP [0.0.0.0:9600]
+//!   --fins-internal ADDR      loopback FINS server              [127.0.0.1:19600]
+//!   --bacnet ADDR             public BACnet/IP (UDP)            [0.0.0.0:47808]
+//!   --disable LIST            comma list of modbus,opcua,mqtt,s7,enip,mc,fins,bacnet to skip
 
+mod bacnet;
 mod enip;
+mod fins;
 mod guard;
 mod line;
+mod mc;
 mod modbus;
 mod mqtt;
 mod opcua;
 mod plant;
 mod s7;
+mod sites;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -185,7 +196,7 @@ async fn run(args: Args) -> Result<()> {
     let line = line::shared();
     let mut s7_server: Option<mt_s7::S7Server> = None;
     let mut enip_server: Option<Arc<mt_enip::EnipServerState>> = None;
-    if enabled("s7") || enabled("enip") {
+    if enabled("s7") || enabled("enip") || enabled("fins") {
         tokio::spawn(line::run_poller(
             line::Sources {
                 filler: args.addr("line-filler", "127.0.0.1:5102")?,
@@ -242,6 +253,79 @@ async fn run(args: Args) -> Result<()> {
         tokio::spawn(enip::answer_list_identity(udp, advertised, public.port()));
     }
 
+    // MC, FINS and BACnet: the labeller and the data hall from the plant's Modbus port, the capper
+    // from the line 2 snapshot; each served from our own read-only copy.
+    let sites = sites::shared();
+    if enabled("mc") || enabled("bacnet") {
+        tokio::spawn(sites::run_poller(
+            args.addr("plant", "127.0.0.1:5030")?,
+            sites.clone(),
+        ));
+    }
+    let mut mc_server: Option<mt_melsec::McServer> = None;
+    if enabled("mc") {
+        let internal = args.addr("mc-internal", "127.0.0.1:15000")?;
+        mc_server = Some(mc::start(internal).await?);
+        let guard = Guard::new(
+            "mc",
+            Limits {
+                max_total: 48,
+                max_per_ip: 4,
+                max_new_per_minute: 30,
+            },
+        );
+        guards.push(("mc", guard.clone()));
+        for public in args.get("mc", "0.0.0.0:5000,0.0.0.0:5007").split(',') {
+            let public: SocketAddr = public.trim().parse().context("--mc")?;
+            let outer = TcpListener::bind(public)
+                .await
+                .with_context(|| format!("MC proxy on {public}"))?;
+            tracing::info!("MC (SLMP) admission proxy on {public} -> {internal}");
+            tokio::spawn(proxy(
+                outer,
+                internal,
+                guard.clone(),
+                Duration::from_secs(30 * 60),
+            ));
+        }
+    }
+    let mut fins_server: Option<Arc<mt_fins::FinsServer>> = None;
+    if enabled("fins") {
+        let public = args.addr("fins", "0.0.0.0:9600")?;
+        let internal = args.addr("fins-internal", "127.0.0.1:19600")?;
+        let server = Arc::new(fins::start(internal).await?);
+        let outer = TcpListener::bind(public)
+            .await
+            .with_context(|| format!("FINS/TCP proxy on {public}"))?;
+        let udp = tokio::net::UdpSocket::bind(public)
+            .await
+            .with_context(|| format!("FINS/UDP on {public}"))?;
+        let guard = Guard::new(
+            "fins",
+            Limits {
+                max_total: 48,
+                max_per_ip: 4,
+                max_new_per_minute: 30,
+            },
+        );
+        guards.push(("fins", guard.clone()));
+        tracing::info!("FINS/TCP admission proxy on {public} -> {internal}, FINS/UDP");
+        tokio::spawn(proxy(outer, internal, guard, Duration::from_secs(30 * 60)));
+        tokio::spawn(fins::serve_udp(udp, server.clone()));
+        fins_server = Some(server);
+    }
+    let mut bacnet_dev: Option<Arc<Mutex<mt_bacnet::Responder>>> = None;
+    if enabled("bacnet") {
+        let public = args.addr("bacnet", "0.0.0.0:47808")?;
+        let udp = tokio::net::UdpSocket::bind(public)
+            .await
+            .with_context(|| format!("BACnet/IP on {public}"))?;
+        let dev = Arc::new(Mutex::new(bacnet::responder(VERSION)?));
+        tracing::info!("BACnet/IP device {} on {public}", bacnet::DEVICE_ID);
+        tokio::spawn(bacnet::serve(udp, dev.clone()));
+        bacnet_dev = Some(dev);
+    }
+
     let feeder = match args.0.get("mqtt") {
         Some(addr) if enabled("mqtt") => {
             let addr: SocketAddr = addr.parse().context("--mqtt")?;
@@ -284,6 +368,15 @@ async fn run(args: Args) -> Result<()> {
         }
         if let Some(state) = &enip_server {
             enip::update(state, &line, unix).await;
+        }
+        if let Some(server) = &mc_server {
+            mc::update(server, &sites, unix);
+        }
+        if let Some(server) = &fins_server {
+            fins::update(server, &line, unix);
+        }
+        if let Some(dev) = &bacnet_dev {
+            bacnet::update(dev, &sites);
         }
         if let Some(f) = &feeder
             && n % 2 == 0
