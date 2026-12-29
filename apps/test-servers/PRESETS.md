@@ -46,6 +46,16 @@ impression is "it works".
   `sandbox/<random>/hello`). The browser/WebSocket variant uses
   `wss://demo-mqtt-ws.voltrus.id/mqtt`.
 
+## S7 and EtherNet/IP (added with test-servers 0.2.0)
+
+- S7 Explorer (`apps/s7-explorer`) and Voltrus Tools' S7 client: a preset "Voltrus live demo
+  (packaging line)" for `demo-s7.voltrus.id:102`, rack 0 slot 1, with the DB1/DB2/DB20/DB100 tags
+  from README.md named and typed.
+- Voltrus Tools' EtherNet/IP client (and any Explorer that speaks CIP): a preset for
+  `demo-enip.voltrus.id:44818` that lists the `Capper_*` tags (or just browses them: tag listing
+  works).
+- Both are read-only: the presets should not offer a write action against them.
+
 ## Guard rails
 
 - Every preset names the host in the UI ("public test server, shared with everyone"), so nobody

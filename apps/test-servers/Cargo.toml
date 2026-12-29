@@ -1,10 +1,10 @@
 [package]
 name = "voltrus-test-servers"
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Public Modbus TCP, OPC UA and MQTT test servers fed by the Voltrus demo plant"
+description = "Public Modbus TCP, OPC UA, MQTT, S7 and EtherNet/IP test servers fed by the Voltrus demo plant"
 publish = false
 
 [[bin]]
@@ -23,3 +23,6 @@ tokio-modbus = { version = "0.16", default-features = false, features = ["tcp"] 
 async-opcua = { version = "0.18", features = ["server", "generated-address-space"] }
 # Plain TCP to the local broker only: no TLS stack.
 rumqttc = { version = "0.25", default-features = false }
+# The Explorers' own S7 and EtherNet/IP servers, run read-only on loopback behind the public ports.
+mt-s7 = { path = "../../crates/mt-s7" }
+mt-enip = { path = "../../crates/mt-enip" }

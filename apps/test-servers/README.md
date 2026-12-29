@@ -2,7 +2,8 @@
 
 Public Modbus TCP, OPC UA and MQTT endpoints anyone can point a client at: live values from the
 Voltrus demo water treatment plant (the one behind https://demo.voltrus.id), read-only, plus a
-sandbox that takes writes and resets every five minutes. Documented for users at
+sandbox that takes writes and resets every five minutes. S7 and EtherNet/IP endpoints show the
+demo's packaging line (line 2) instead, read-only with no sandbox. Documented for users at
 https://voltrus.id/test-servers/.
 
 | Protocol | Endpoint | Notes |
@@ -11,10 +12,16 @@ https://voltrus.id/test-servers/.
 | OPC UA | `opc.tcp://demo-opcua.voltrus.id:4840` | Anonymous or `demo` / `voltrus-demo`; None, Basic256Sha256 (Sign, SignAndEncrypt), Aes256Sha256RsaPss |
 | MQTT | `mqtt://demo-mqtt.voltrus.id:1883` | anonymous; MQTT 3.1.1 and 5 |
 | MQTT over WebSocket | `wss://demo-mqtt-ws.voltrus.id/mqtt` (port 443) | through Cloudflare |
+| S7 (ISO-on-TCP) | `demo-s7.voltrus.id:102` | rack 0, slot 1 (any rack/slot answers); read-only |
+| EtherNet/IP | `demo-enip.voltrus.id:44818` | Logix-style tags, route path none or `1,0`; read-only; UDP ListIdentity |
 
 One binary (`voltrus-test-servers`, this crate) serves Modbus and OPC UA and feeds MQTT; a separate
 mosquitto instance (`deploy/mosquitto.conf`) is the broker. Nothing a visitor writes reaches the
-plant: the binary only reads it (Modbus FC03 on 127.0.0.1:5030) and keeps its own sandbox.
+plant: the binary only reads it (Modbus FC03 on 127.0.0.1:5030, S7 Read Var on 127.0.0.1:5102/5103,
+CIP Read Tag on 127.0.0.1:5144) and keeps its own sandbox and its own copies of the line 2 values.
+The public S7 and EtherNet/IP ports never reach the plant simulator: they are admission proxies
+to loopback servers (the Explorers' own S7 and EtherNet/IP simulators, `mt-s7` and `mt-enip`, in
+read-only mode) that this binary updates once a second.
 
 ## Modbus TCP map
 
@@ -82,6 +89,56 @@ exception 02 (Illegal Data Address). FC43/14 (Read Device Identification) answer
 
 The source of truth is `TAGS` in `src/plant.rs`.
 
+## S7 data blocks (line 2: filler, case packer, drive)
+
+One CPU image with four DBs, big-endian as on a Siemens CPU (snap7: `db_read(1, 0, 80)`).
+Mirrored from the demo plant's S7-1500 filler (DB1) and S7-1200 case packer (DB1, DB20).
+
+| DB | Offset | Type | Content |
+|---|---|---|---|
+| DB1 (M1 filler) | 0.0 / 1.0 | BOOL | running / fault |
+| | 2 | INT | stop code |
+| | 4, 8 | REAL | speed (bottles/min), cycle time (ms) |
+| | 12, 16 | DINT | good count, reject count |
+| | 20, 24, 28, 32 | REAL | OEE, availability, performance, quality (%) |
+| | 36 | REAL | downtime (min) |
+| | 40, 44 | REAL | filler bowl level (%), product temperature (°C) |
+| | 48, 52, 56, 60 | REAL | line OEE (%), line output, shift plan, line rate |
+| | 64, 68, 72, 76 | REAL | downtime by cause (min): jam, material, flow, other |
+| DB2 (M4 case packer) | 0–39 | | same layout as DB1 bytes 0–39 |
+| DB20 (G120 drive) | 100.0 / 101.0 | BOOL | running / fault |
+| | 102, 106, 110, 114, 118 | REAL | frequency (Hz), speed (rpm), current (A), torque (%), power (kW) |
+| DB100 (status) | 0 | DINT | heartbeat, +1 per second |
+| | 4 | DINT | Unix time |
+| | 8.0 | BOOL | 1 = values from the demo plant |
+
+Bytes outside the table read as 0. Other DBs answer item
+return code 0x0A (object does not exist). Every write is refused: Write Var items answer 0x03
+(access not allowed); PLC stop/start and block delete answer 0xD241. SZL reads (CPU identity) and
+block listing work.
+
+## EtherNet/IP tags (line 2: Omron capper)
+
+Controller tags, read with CIP Read Tag (unconnected or over a Forward Open; Multiple Service
+Packet and tag listing through the Symbol object work, so pycomm3's `LogixDriver` connects):
+
+| Tag | Type | Content |
+|---|---|---|
+| Capper_Running, Capper_Fault | BOOL | |
+| Capper_StopCode | INT | |
+| Capper_Speed_bpm, Capper_CycleTime_ms | REAL | |
+| Capper_GoodCount, Capper_RejectCount | DINT | |
+| Capper_OEE, Capper_Availability, Capper_Performance, Capper_Quality | REAL | % |
+| Capper_Downtime_min, Capper_CapTorque_Ncm | REAL | |
+| Heartbeat, UnixTime | DINT | +1 per second; Unix time |
+| Live | BOOL | 1 = values from the demo plant |
+
+Write Tag answers status 0x0E (attribute not settable) for every tag, as does a write to the
+output assembly. UDP ListIdentity on 44818 is answered at most once per address every 2 s and
+20 times a second in total (it cannot be used to amplify traffic).
+
+When the plant cannot be read the line 2 values stop changing and DB100.DBX8.0 / `Live` are 0.
+
 ## OPC UA address space
 
 Namespace `urn:voltrus:demo` (index 2; prefer `nsu=urn:voltrus:demo;s=…`).
@@ -115,6 +172,8 @@ QoS 0, nothing retained (`retain_available false`: a retained publish disconnect
 - OPC UA: 40 sessions and 40 connections in total, 3 per address, 20 new per address per minute;
   4 subscriptions per session, 200 monitored items per subscription, 250 ms minimum sampling and
   publishing; sessions time out after at most 10 minutes; 1 MB messages. No node management.
+- S7 and EtherNet/IP: 48 connections each in total, 4 per address, 30 new per address per minute;
+  30 min per connection. S7 PDU 480 bytes.
 - MQTT: 200 connections per listener, 8 KB packets, 100 queued messages per client, no retained
   messages, no persistence.
 - systemd: `voltrus-test-servers` MemoryMax 96M, CPUQuota 30%; `voltrus-demo-mqtt` MemoryMax 48M,
@@ -127,7 +186,9 @@ cargo run -p voltrus-test-servers -- --modbus 127.0.0.1:1502 --opcua 127.0.0.1:4
   --opcua-host localhost --plant 127.0.0.1:5030
 ```
 
-Without a plant at `--plant` the values come from a built-in simulation (register 104 = 0,
+Add `--s7 127.0.0.1:1102 --enip 127.0.0.1:44818` (and `--line-filler/--line-packer/--line-capper`
+for a plant simulator on other ports) to try S7 and EtherNet/IP locally. Without a plant at
+`--plant` the values come from a built-in simulation (register 104 = 0,
 `Status.PlantLive` = false). Options are listed at the top of `src/main.rs`.
 
 Production runs on voltrus-vps (shared host). Build a static binary and copy it over:

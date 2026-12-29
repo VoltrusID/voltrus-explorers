@@ -1,5 +1,6 @@
 //! Voltrus public test servers: Modbus TCP, OPC UA and an MQTT feeder, all showing the live
-//! Voltrus demo plant (read-only) plus a sandbox anyone may write that resets on a timer.
+//! Voltrus demo plant (read-only) plus a sandbox anyone may write that resets on a timer, and S7
+//! and EtherNet/IP endpoints showing the plant's packaging line (read-only, no sandbox).
 //! Built for a shared host: small, capped and never forwarding a visitor's write anywhere.
 //!
 //! Options (all optional):
@@ -15,13 +16,24 @@
 //!   --mqtt-user USER          feeder user                       [feeder]
 //!   --mqtt-password-file F    feeder password (first line)
 //!   --sandbox-period SECS     sandbox reset period              [300]
-//!   --disable LIST            comma list of modbus,opcua,mqtt to skip
+//!   --line-filler ADDR        plant S7 filler to read           [127.0.0.1:5102]
+//!   --line-packer ADDR        plant S7 case packer to read      [127.0.0.1:5103]
+//!   --line-capper ADDR        plant EtherNet/IP capper to read  [127.0.0.1:5144]
+//!   --s7 ADDR                 public S7 listener (proxy)        [0.0.0.0:102]
+//!   --s7-internal ADDR        loopback S7 server                [127.0.0.1:11102]
+//!   --enip ADDR               public EtherNet/IP TCP (proxy) and UDP ListIdentity [0.0.0.0:44818]
+//!   --enip-internal ADDR      loopback EtherNet/IP server       [127.0.0.1:14818]
+//!   --enip-ip IPV4            address ListIdentity advertises   [0.0.0.0]
+//!   --disable LIST            comma list of modbus,opcua,mqtt,s7,enip to skip
 
+mod enip;
 mod guard;
+mod line;
 mod modbus;
 mod mqtt;
 mod opcua;
 mod plant;
+mod s7;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -165,7 +177,69 @@ async fn run(args: Args) -> Result<()> {
         );
         guards.push(("opcua", guard.clone()));
         tracing::info!("OPC UA admission proxy on {public} -> {internal}");
-        tokio::spawn(proxy(outer, internal, guard));
+        // A session may last up to an hour; the server's own timeouts end idle ones sooner.
+        tokio::spawn(proxy(outer, internal, guard, Duration::from_secs(3600)));
+    }
+
+    // Line 2 (S7 and EtherNet/IP): read from the plant, served from our own read-only copies.
+    let line = line::shared();
+    let mut s7_server: Option<mt_s7::S7Server> = None;
+    let mut enip_server: Option<Arc<mt_enip::EnipServerState>> = None;
+    if enabled("s7") || enabled("enip") {
+        tokio::spawn(line::run_poller(
+            line::Sources {
+                filler: args.addr("line-filler", "127.0.0.1:5102")?,
+                packer: args.addr("line-packer", "127.0.0.1:5103")?,
+                capper: args.addr("line-capper", "127.0.0.1:5144")?,
+            },
+            line.clone(),
+        ));
+    }
+    if enabled("s7") {
+        let public = args.addr("s7", "0.0.0.0:102")?;
+        let internal = args.addr("s7-internal", "127.0.0.1:11102")?;
+        s7_server = Some(s7::start(internal).await?);
+        let outer = TcpListener::bind(public)
+            .await
+            .with_context(|| format!("S7 proxy on {public}"))?;
+        let guard = Guard::new(
+            "s7",
+            Limits {
+                max_total: 48,
+                max_per_ip: 4,
+                max_new_per_minute: 30,
+            },
+        );
+        guards.push(("s7", guard.clone()));
+        tracing::info!("S7 admission proxy on {public} -> {internal}");
+        tokio::spawn(proxy(outer, internal, guard, Duration::from_secs(30 * 60)));
+    }
+    if enabled("enip") {
+        let public = args.addr("enip", "0.0.0.0:44818")?;
+        let internal = args.addr("enip-internal", "127.0.0.1:14818")?;
+        let advertised: std::net::Ipv4Addr = args
+            .get("enip-ip", "0.0.0.0")
+            .parse()
+            .context("--enip-ip")?;
+        enip_server = Some(enip::start(internal).await?);
+        let outer = TcpListener::bind(public)
+            .await
+            .with_context(|| format!("EtherNet/IP proxy on {public}"))?;
+        let udp = tokio::net::UdpSocket::bind(public)
+            .await
+            .with_context(|| format!("EtherNet/IP UDP on {public}"))?;
+        let guard = Guard::new(
+            "enip",
+            Limits {
+                max_total: 48,
+                max_per_ip: 4,
+                max_new_per_minute: 30,
+            },
+        );
+        guards.push(("enip", guard.clone()));
+        tracing::info!("EtherNet/IP admission proxy on {public} -> {internal}, UDP ListIdentity");
+        tokio::spawn(proxy(outer, internal, guard, Duration::from_secs(30 * 60)));
+        tokio::spawn(enip::answer_list_identity(udp, advertised, public.port()));
     }
 
     let feeder = match args.0.get("mqtt") {
@@ -203,6 +277,13 @@ async fn run(args: Args) -> Result<()> {
         n += 1;
         if let Some(ua) = &ua {
             ua.update(&plant, reset_period);
+        }
+        let unix = plant::unix_secs() as u32;
+        if let Some(server) = &s7_server {
+            s7::update(server, &line, unix).await;
+        }
+        if let Some(state) = &enip_server {
+            enip::update(state, &line, unix).await;
         }
         if let Some(f) = &feeder
             && n % 2 == 0
@@ -249,13 +330,13 @@ async fn run(args: Args) -> Result<()> {
     }
 }
 
-/// Forward admitted public connections to the loopback OPC UA server.
-async fn proxy(listener: TcpListener, target: SocketAddr, guard: Arc<Guard>) {
+/// Forward admitted public connections to a loopback server, each for at most `lifetime`.
+async fn proxy(listener: TcpListener, target: SocketAddr, guard: Arc<Guard>, lifetime: Duration) {
     loop {
         let (mut client, peer) = match listener.accept().await {
             Ok(x) => x,
             Err(e) => {
-                tracing::warn!("opcua accept: {e}");
+                tracing::warn!("accept on {target}: {e}");
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 continue;
             }
@@ -273,9 +354,8 @@ async fn proxy(listener: TcpListener, target: SocketAddr, guard: Arc<Guard>) {
             };
             let _ = client.set_nodelay(true);
             let _ = server.set_nodelay(true);
-            // A session may last up to an hour; the server's own timeouts end idle ones sooner.
             let _ = tokio::time::timeout(
-                Duration::from_secs(3600),
+                lifetime,
                 tokio::io::copy_bidirectional(&mut client, &mut server),
             )
             .await;

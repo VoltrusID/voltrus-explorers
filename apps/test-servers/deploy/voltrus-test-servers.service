@@ -1,7 +1,8 @@
 # /etc/systemd/system/voltrus-test-servers.service on voltrus-vps (shared production host).
-# Public Modbus TCP (502) and OPC UA (4840) test servers plus the MQTT feeder; see ../README.md.
+# Public Modbus TCP (502), OPC UA (4840), S7 (102) and EtherNet/IP (44818 TCP+UDP) test servers
+# plus the MQTT feeder; see ../README.md.
 [Unit]
-Description=Voltrus public test servers (Modbus TCP 502, OPC UA 4840, MQTT feeder)
+Description=Voltrus public test servers (Modbus TCP 502, OPC UA 4840, S7 102, EtherNet/IP 44818, MQTT feeder)
 After=network-online.target voltrus-scada-plant.service voltrus-demo-mqtt.service
 Wants=network-online.target
 
@@ -12,7 +13,9 @@ ExecStart=/opt/voltrus-test-servers/voltrus-test-servers \
   --opcua 0.0.0.0:4840 --opcua-internal 127.0.0.1:14840 \
   --opcua-host demo-opcua.voltrus.id --opcua-port 4840 \
   --pki /var/lib/voltrus-test-servers/pki \
-  --mqtt 127.0.0.1:1893 --mqtt-user feeder --mqtt-password-file %d/mqtt-feeder
+  --mqtt 127.0.0.1:1893 --mqtt-user feeder --mqtt-password-file %d/mqtt-feeder \
+  --s7 0.0.0.0:102 --s7-internal 127.0.0.1:11102 \
+  --enip 0.0.0.0:44818 --enip-internal 127.0.0.1:14818 --enip-ip 43.156.56.242
 Restart=always
 RestartSec=5
 

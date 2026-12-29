@@ -50,6 +50,7 @@ pub(crate) const DTS_OCTET_STRING: u8 = 0x09;
 
 /// Item return code for success.
 pub(crate) const RC_SUCCESS: u8 = 0xFF;
+pub(crate) const RC_ACCESS_DENIED: u8 = 0x03;
 pub(crate) const RC_ADDRESS_OUT_OF_RANGE: u8 = 0x05;
 pub(crate) const RC_TRANSPORT_SIZE_NOT_SUPPORTED: u8 = 0x06;
 pub(crate) const RC_OBJECT_DOES_NOT_EXIST: u8 = 0x0A;
@@ -412,7 +413,7 @@ pub(crate) fn describe_header_error(code: u16) -> String {
 pub(crate) fn describe_return_code(code: u8) -> String {
     let text = match code {
         0x01 => "hardware fault",
-        0x03 => "access not allowed (on S7-1200/1500 enable PUT/GET and turn off optimized block access for the DB)",
+        RC_ACCESS_DENIED => "access not allowed (on S7-1200/1500 enable PUT/GET and turn off optimized block access for the DB)",
         RC_ADDRESS_OUT_OF_RANGE => "address out of range",
         RC_TRANSPORT_SIZE_NOT_SUPPORTED => "data type not supported",
         0x07 => "data type inconsistent with the item size",
