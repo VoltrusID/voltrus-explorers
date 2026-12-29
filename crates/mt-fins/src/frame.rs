@@ -83,6 +83,7 @@ pub mod end {
     pub const ADDRESS_RANGE_EXCEEDED: u16 = 0x1104;
     pub const PARAMETER_ERROR: u16 = 0x110C;
     pub const READ_ONLY: u16 = 0x2101;
+    pub const WRITE_PROTECTED: u16 = 0x2102;
 }
 
 pub fn end_code_text(code: u16) -> Option<&'static str> {

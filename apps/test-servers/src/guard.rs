@@ -132,9 +132,128 @@ impl Bucket {
     }
 }
 
+/// Answer budget for a public UDP port (FINS, BACnet). Requests are not connections, so the source
+/// address can be forged: every answer is charged to the address it goes to, in packets and bytes,
+/// and to a total budget. An answer over budget is not sent. The per-address budget keeps what
+/// anyone can aim at one victim negligible; the total keeps the port small whatever happens.
+pub struct UdpLimits {
+    /// Answers per second per address, and the burst.
+    pub per_ip_packets: (f64, f64),
+    /// Answer bytes per second per address, and the burst.
+    pub per_ip_bytes: (f64, f64),
+    /// Answers and bytes per second over all addresses (burst = one second's worth).
+    pub total_packets: f64,
+    pub total_bytes: f64,
+}
+
+#[derive(Clone, Copy)]
+struct Tokens {
+    packets: f64,
+    bytes: f64,
+    at: Instant,
+}
+
+pub struct UdpLimiter {
+    limits: UdpLimits,
+    per_ip: HashMap<IpAddr, Tokens>,
+    total: Tokens,
+}
+
+impl UdpLimiter {
+    pub fn new(limits: UdpLimits) -> Self {
+        let total = Tokens {
+            packets: limits.total_packets,
+            bytes: limits.total_bytes,
+            at: Instant::now(),
+        };
+        Self {
+            limits,
+            per_ip: HashMap::new(),
+            total,
+        }
+    }
+
+    /// May an answer of `len` bytes go to `ip` now? Charges the budgets when it may.
+    pub fn allow(&mut self, ip: IpAddr, len: usize, now: Instant) -> bool {
+        let l = &self.limits;
+        let refill = |t: &mut Tokens, (pr, pb): (f64, f64), (br, bb): (f64, f64)| {
+            let dt = now.saturating_duration_since(t.at).as_secs_f64();
+            t.packets = (t.packets + dt * pr).min(pb);
+            t.bytes = (t.bytes + dt * br).min(bb);
+            t.at = now;
+        };
+        refill(
+            &mut self.total,
+            (l.total_packets, l.total_packets),
+            (l.total_bytes, l.total_bytes),
+        );
+        if self.per_ip.len() >= 8192 {
+            // Forget addresses whose budget has refilled (they have been quiet).
+            let full = l.per_ip_packets.1 / l.per_ip_packets.0;
+            self.per_ip
+                .retain(|_, t| now.saturating_duration_since(t.at).as_secs_f64() < full);
+            if self.per_ip.len() >= 8192 {
+                return false;
+            }
+        }
+        let entry = self.per_ip.entry(ip).or_insert(Tokens {
+            packets: l.per_ip_packets.1,
+            bytes: l.per_ip_bytes.1,
+            at: now,
+        });
+        refill(entry, l.per_ip_packets, l.per_ip_bytes);
+        let len = len as f64;
+        if entry.packets < 1.0
+            || entry.bytes < len
+            || self.total.packets < 1.0
+            || self.total.bytes < len
+        {
+            return false;
+        }
+        entry.packets -= 1.0;
+        entry.bytes -= len;
+        self.total.packets -= 1.0;
+        self.total.bytes -= len;
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn udp_budget_per_address_and_total() {
+        let mut l = UdpLimiter::new(UdpLimits {
+            per_ip_packets: (2.0, 4.0),
+            per_ip_bytes: (1000.0, 1000.0),
+            total_packets: 6.0,
+            total_bytes: 100_000.0,
+        });
+        let t0 = Instant::now();
+        let a: IpAddr = "10.0.0.1".parse().unwrap();
+        let b: IpAddr = "10.0.0.2".parse().unwrap();
+        for _ in 0..4 {
+            assert!(l.allow(a, 10, t0));
+        }
+        assert!(!l.allow(a, 10, t0), "burst used up");
+        assert!(
+            l.allow(a, 10, t0 + Duration::from_millis(500)),
+            "refills at 2/s"
+        );
+        assert!(
+            !l.allow(b, 2000, t0 + Duration::from_millis(500)),
+            "bytes cap"
+        );
+        assert!(l.allow(b, 10, t0 + Duration::from_millis(500)));
+        // Total: 6 a second, 3 left now; a fresh address still has its own 4.
+        let c: IpAddr = "10.0.0.3".parse().unwrap();
+        let t1 = t0 + Duration::from_millis(500);
+        for _ in 0..3 {
+            assert!(l.allow(c, 10, t1));
+        }
+        assert!(!l.allow(c, 10, t1), "total cap");
+    }
 
     #[test]
     fn caps_per_address_and_total() {

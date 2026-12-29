@@ -85,6 +85,50 @@ mod e2e {
     }
 
     #[tokio::test]
+    async fn read_only_refuses_writes_and_remote_run_stop() {
+        let server = McServer::start_on("127.0.0.1".parse().unwrap(), 0, None).await.unwrap();
+        {
+            let mem = server.memory();
+            let mut m = mem.lock().unwrap();
+            m.read_only = true;
+            m.write_words(McAddress::new(McDevice::D, 5000), &[7]).unwrap();
+        }
+        for transport in [Transport::Tcp, Transport::Udp] {
+            for encoding in [Encoding::Binary, Encoding::Ascii] {
+                let c = client(server.port(), transport, FrameKind::E3, encoding).await;
+                let d = McAddress::new(McDevice::D, 5000);
+                assert_eq!(c.read_words(d, 1).await.unwrap(), vec![7]);
+                let err = c.write_words(d, &[1]).await.unwrap_err();
+                assert!(matches!(err, McError::EndCode { code: 0xC055 }), "{err}");
+                let err = c.write_bits(McAddress::new(McDevice::M, 0), &[true]).await.unwrap_err();
+                assert!(matches!(err, McError::EndCode { code: 0xC055 }), "{err}");
+                let err = c.remote_stop().await.unwrap_err();
+                assert!(matches!(err, McError::EndCode { code: 0xC05F }), "{err}");
+                assert!(c.remote_run(false).await.is_err());
+                assert_eq!(c.read_words(d, 1).await.unwrap(), vec![7]);
+                c.disconnect().await;
+            }
+        }
+        assert!(server.memory().lock().unwrap().running);
+    }
+
+    /// iQ-R device specification (subcommands 0002/0003), as iQ-R clients send it.
+    #[test]
+    fn iqr_subcommands_decode() {
+        // Binary: D5000 = 88 13 00 00, code A8 00; 3 points.
+        let body = [0x88, 0x13, 0x00, 0x00, 0xA8, 0x00, 0x03, 0x00];
+        let c = Command::decode(0x0401, 0x0002, &body, Encoding::Binary).unwrap();
+        assert_eq!(c, Command::ReadWords { head: McAddress::new(McDevice::D, 5000), count: 3 });
+        let c = Command::decode(0x0401, 0x0003, b"M***000000100002", Encoding::Ascii).unwrap();
+        assert_eq!(c, Command::ReadBits { head: McAddress::new(McDevice::M, 10), count: 2 });
+        let c = Command::decode(0x0401, 0x0002, b"X***0000001F0001", Encoding::Ascii).unwrap();
+        assert_eq!(c, Command::ReadWords { head: McAddress::new(McDevice::X, 0x1F), count: 1 });
+        let body = [0x88, 0x13, 0x00, 0x00, 0xA8, 0x00, 0x01, 0x00, 0x2A, 0x00];
+        let c = Command::decode(0x1401, 0x0002, &body, Encoding::Binary).unwrap();
+        assert_eq!(c, Command::WriteWords { head: McAddress::new(McDevice::D, 5000), values: vec![42] });
+    }
+
+    #[tokio::test]
     async fn large_reads_are_split_into_batches() {
         let server = McServer::start(0, None).await.unwrap();
         let mem = server.memory();

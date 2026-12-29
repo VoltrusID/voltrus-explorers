@@ -1,7 +1,7 @@
 //! A simulated MELSEC CPU: answers 3E and 4E frames, binary and ASCII (detected per frame), over TCP and UDP.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -30,6 +30,9 @@ pub struct McMemory {
     pub running: bool,
     pub model: String,
     pub model_code: u16,
+    /// Refuse every write and remote RUN/STOP (a public, read-only CPU). Writes answer 0xC055 (online change
+    /// disabled), RUN/STOP 0xC05F (cannot be executed on this CPU); the owner still updates memory directly.
+    pub read_only: bool,
 }
 
 impl Default for McMemory {
@@ -41,7 +44,7 @@ impl Default for McMemory {
                 (d, vec![0u16; if d.is_bit() { n.div_ceil(16) } else { n } as usize])
             })
             .collect();
-        Self { areas, running: true, model: "Q03UDVCPU".into(), model_code: 0x0366 }
+        Self { areas, running: true, model: "Q03UDVCPU".into(), model_code: 0x0366, read_only: false }
     }
 }
 
@@ -123,6 +126,13 @@ impl McMemory {
     /// Execute one command; `Ok` holds the response data in the frame's encoding.
     pub fn execute(&mut self, c: &Command, enc: Encoding) -> Result<Vec<u8>, u16> {
         let mut out = Vec::new();
+        if self.read_only {
+            match c {
+                Command::WriteWords { .. } | Command::WriteBits { .. } => return Err(end::ONLINE_CHANGE_DISABLED),
+                Command::RemoteRun { .. } | Command::RemoteStop => return Err(end::NOT_EXECUTABLE),
+                _ => {}
+            }
+        }
         match c {
             Command::ReadWords { head, count } => put_words(&mut out, enc, &self.read_words(*head, *count as usize)?),
             Command::ReadBits { head, count } => put_bits(&mut out, enc, &self.read_bits(*head, *count as usize)?),
@@ -195,9 +205,14 @@ pub struct McServer {
 impl McServer {
     /// Listen on `0.0.0.0:port` (TCP and UDP). Port 0 picks a free port (the TCP one, then UDP binds the same number).
     pub async fn start(port: u16, on_event: Option<EventFn>) -> std::io::Result<Self> {
-        let tcp = TcpListener::bind(("0.0.0.0", port)).await?;
+        Self::start_on(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port, on_event).await
+    }
+
+    /// [`Self::start`] on the local address `bind` (loopback serves this computer only).
+    pub async fn start_on(bind: IpAddr, port: u16, on_event: Option<EventFn>) -> std::io::Result<Self> {
+        let tcp = TcpListener::bind((bind, port)).await?;
         let port = tcp.local_addr()?.port();
-        let udp = UdpSocket::bind(("0.0.0.0", port)).await?;
+        let udp = UdpSocket::bind((bind, port)).await?;
         let memory = Arc::new(Mutex::new(McMemory::default()));
 
         let sessions: Arc<Mutex<Vec<AbortHandle>>> = Arc::default();

@@ -66,13 +66,14 @@ pub(super) fn handle_packet(
     if data.len() < 4 || data[0] != 0x81 || usize::from(u16::from_be_bytes([data[2], data[3]])) != data.len() {
         return None;
     }
-    let nak = |code: u16| Some(Reply { to: src, frame: bvlc_result(code) });
+    let nak = |code: u16| if dev.read_only { None } else { Some(Reply { to: src, frame: bvlc_result(code) }) };
     let (origin, npdu, broadcast) = match data[1] {
         BVLC_ORIGINAL_UNICAST => (src, &data[4..], false),
         BVLC_ORIGINAL_BROADCAST => (src, &data[4..], true),
         // Forwarded-NPDU: 6-octet B/IP address of the originating device; replies go there (Annex J.2.5).
         BVLC_FORWARDED_NPDU => {
-            if data.len() < 10 {
+            // A public device never answers an address taken from the payload (it could be anyone's).
+            if data.len() < 10 || dev.read_only {
                 return None;
             }
             let ip = Ipv4Addr::new(data[4], data[5], data[6], data[7]);
@@ -111,6 +112,7 @@ pub(super) fn handle_packet(
         PDU_CONFIRMED_REQUEST if broadcast || global_broadcast => None,
         PDU_CONFIRMED_REQUEST => handle_confirmed(apdu, &peer, priority, &mut env),
         PDU_UNCONFIRMED_REQUEST => handle_unconfirmed(apdu, &peer, priority, dev),
+        PDU_SIMPLE_ACK | PDU_ERROR | PDU_REJECT | PDU_ABORT if dev.read_only => None,
         t @ (PDU_SIMPLE_ACK | PDU_ERROR | PDU_REJECT | PDU_ABORT) => {
             // Answers to our confirmed COV notifications.
             if let Some(&invoke_id) = apdu.get(1) {
@@ -138,7 +140,7 @@ fn handle_unconfirmed(apdu: &[u8], peer: &Peer, priority: u8, dev: DeviceInfo) -
     // Answer directly to the requester (its address is known from the datagram).
     let mut iam = vec![PDU_UNCONFIRMED_REQUEST << 4, UNCONF_I_AM];
     Val::Oid(ObjectIdentifier::new(ObjectType::Device, dev.id)).encode(&mut iam);
-    Val::Unsigned(MAX_APDU_ACCEPTED as u64).encode(&mut iam);
+    Val::Unsigned(dev.max_apdu as u64).encode(&mut iam);
     Val::Enum(SEGMENTATION_NONE).encode(&mut iam);
     Val::Unsigned(u64::from(dev.vendor_id)).encode(&mut iam);
     Some(Reply { to: peer.addr, frame: frame_to(peer, &iam, false, priority) })
@@ -190,6 +192,8 @@ fn handle_confirmed(apdu: &[u8], peer: &Peer, priority: u8, env: &mut Env) -> Op
     let resp = match service {
         SVC_READ_PROPERTY => read_property(data, env.dev, env.objects),
         SVC_READ_PROPERTY_MULTIPLE => read_property_multiple(data, env.dev, env.objects),
+        SVC_WRITE_PROPERTY if env.dev.read_only => Resp::Error(ERR_WRITE_ACCESS_DENIED),
+        SVC_SUBSCRIBE_COV if env.dev.read_only => Resp::Error(ERR_SERVICE_REQUEST_DENIED),
         SVC_WRITE_PROPERTY => write_property(data, env.dev, env.objects, env.on_write),
         SVC_SUBSCRIBE_COV => subscribe_cov(data, peer, env),
         _ => Resp::Reject(REJ_UNRECOGNIZED_SERVICE),
@@ -199,7 +203,7 @@ fn handle_confirmed(apdu: &[u8], peer: &Peer, priority: u8, env: &mut Env) -> Op
         Resp::ComplexAck(body) => {
             let ack = complex_ack_pdu(invoke_id, service, &body);
             // A response that exceeds the client's max-APDU cannot be sent (no segmentation support).
-            if ack.len() > client_max_apdu(apdu[1] & 0x0F).min(MAX_APDU_ACCEPTED) {
+            if ack.len() > client_max_apdu(apdu[1] & 0x0F).min(env.dev.max_apdu) {
                 abort_pdu(invoke_id, ABORT_SEGMENTATION_NOT_SUPPORTED)
             } else {
                 ack

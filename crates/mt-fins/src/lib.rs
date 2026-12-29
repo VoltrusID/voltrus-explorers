@@ -57,6 +57,30 @@ mod e2e {
     }
 
     #[tokio::test]
+    async fn read_only_refuses_writes_and_run_stop_on_loopback() {
+        let server = FinsServer::start_on("127.0.0.1".parse().unwrap(), 0, 10, None).await.unwrap();
+        {
+            let mem = server.memory();
+            let mut m = mem.lock().unwrap();
+            m.read_only = true;
+            m.write_words(FinsAddress::new(FinsArea::Dm, 0), &[42]).unwrap();
+        }
+        for transport in [Transport::Udp, Transport::Tcp] {
+            let c = client(server.port(), transport).await;
+            assert_eq!(c.read_words(FinsAddress::new(FinsArea::Dm, 0), 1).await.unwrap(), vec![42]);
+            let err = c.write_words(FinsAddress::new(FinsArea::Dm, 0), &[1]).await.unwrap_err();
+            assert!(err.to_string().contains("write-protected"), "{transport:?}: {err}");
+            let at = FinsAddress { area: FinsArea::Cio, word: 0, bit: Some(0) };
+            assert!(c.write_bits(at, &[true]).await.is_err());
+            assert!(c.stop().await.is_err());
+            assert!(c.run(RunMode::Run).await.is_err());
+            assert_eq!(c.controller_status().await.unwrap().mode, "RUN");
+            assert_eq!(c.read_words(FinsAddress::new(FinsArea::Dm, 0), 1).await.unwrap(), vec![42]);
+            c.disconnect().await;
+        }
+    }
+
+    #[tokio::test]
     async fn tcp_handshake_assigns_nodes() {
         let server = FinsServer::start(0, 10, None).await.unwrap();
         let c = client(server.port(), Transport::Tcp).await;
