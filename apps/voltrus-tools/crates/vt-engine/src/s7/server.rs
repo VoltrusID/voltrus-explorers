@@ -259,6 +259,7 @@ async fn start(
             bind,
             pdu_size: spec.pdu_size,
             traffic: Some(frames.clone()),
+            read_only: false,
         };
         match S7Server::start_with_options(spec.port, initial.clone(), options).await {
             Ok(server) => return Ok(Some(server)),

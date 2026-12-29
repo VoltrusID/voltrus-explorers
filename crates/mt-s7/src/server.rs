@@ -28,6 +28,9 @@ use tokio::task::{AbortHandle, JoinHandle};
 use crate::blocks::{self, SimBlock};
 use crate::control;
 use crate::framing::{ERR_BLOCK_NOT_FOUND, ERR_BLOCK_PROTECTED};
+
+/// Header error a CPU gives a protected function: "a password is needed".
+const ERR_PASSWORD_NEEDED: u16 = 0xD241;
 use crate::sim::SimSession;
 use crate::traffic::{self, TrafficSender};
 use crate::types::*;
@@ -240,11 +243,16 @@ pub struct S7ServerOptions {
     pub pdu_size: u16,
     /// Receives a description of every frame received and answered (after the handshake).
     pub traffic: Option<TrafficSender>,
+    /// Refuse every change a client asks for: Write Var items answer "access not allowed" (0x03)
+    /// and PLC stop/start and block delete answer "a password is needed" (0xD241), the way a CPU
+    /// with write protection does. Reads, SZL, block listing and upload still work. For public
+    /// read-only endpoints; the owner changes the image with [`S7Server::set_bytes`].
+    pub read_only: bool,
 }
 
 impl Default for S7ServerOptions {
     fn default() -> Self {
-        Self { bind: IpAddr::V4(Ipv4Addr::UNSPECIFIED), pdu_size: DEFAULT_PDU_SIZE, traffic: None }
+        Self { bind: IpAddr::V4(Ipv4Addr::UNSPECIFIED), pdu_size: DEFAULT_PDU_SIZE, traffic: None, read_only: false }
     }
 }
 
@@ -300,6 +308,7 @@ impl S7Server {
         let requests_c = Arc::clone(&requests);
         let pdu_size = options.pdu_size;
         let traffic = options.traffic;
+        let read_only = options.read_only;
         let handle = tokio::spawn(async move {
             let mut failures = 0u32;
             loop {
@@ -313,7 +322,7 @@ impl S7Server {
                         let served = Arc::clone(&requests_c);
                         let traffic = traffic.clone();
                         let task = tokio::spawn(async move {
-                            let _ = handle_client(stream, s, pdu_size, &served, traffic.as_ref()).await;
+                            let _ = handle_client(stream, s, pdu_size, read_only, &served, traffic.as_ref()).await;
                         });
                         if let Ok(mut open) = connections_c.lock() {
                             open.retain(|connection| !connection.is_finished());
@@ -356,6 +365,15 @@ impl S7Server {
     /// Requests answered so far, over every connection.
     pub fn requests_served(&self) -> u64 {
         self.requests.load(Ordering::Relaxed)
+    }
+
+    /// Overwrite raw bytes of an area at `offset`, creating the DB if needed. Not a client write:
+    /// it is not reported by [`apply_unless_written`](Self::apply_unless_written).
+    pub async fn set_bytes(&self, area: S7Area, db_number: u16, offset: usize, bytes: &[u8]) {
+        let db = if area == S7Area::DB { db_number } else { 0 };
+        let mut image = self.store.write().await;
+        image.memory.entry((area.code(), db)).or_default();
+        image.write(area.code(), db, offset, bytes);
     }
 
     /// Overwrite a single tag's value in the image.
@@ -497,6 +515,7 @@ async fn handle_client(
     mut stream: TcpStream,
     store: SharedImage,
     pdu_limit: u16,
+    read_only: bool,
     requests: &AtomicU64,
     traffic: Option<&TrafficSender>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -561,6 +580,10 @@ async fn handle_client(
         } else {
             match (msg_type, func) {
                 (S7_MSG_TYPE_JOB, S7_READ_VAR) => build_read_resp(pdu_ref, params, &store).await,
+                (S7_MSG_TYPE_JOB, S7_WRITE_VAR) if read_only => build_write_refused_resp(pdu_ref, params),
+                (S7_MSG_TYPE_JOB, S7_PLC_CONTROL | control::S7_PLC_STOP) if read_only => {
+                    ack_error(pdu_ref, ERR_PASSWORD_NEEDED)
+                }
                 (S7_MSG_TYPE_JOB, S7_WRITE_VAR) => build_write_resp(pdu_ref, params, data, &store).await,
                 (S7_MSG_TYPE_USER_DATA, _) => {
                     let list = sim_block_list(&store).await;
@@ -697,6 +720,17 @@ async fn build_read_resp(pdu_ref: u16, params: &[u8], store: &SharedImage) -> Ve
     let mut s7 = ack_header(pdu_ref, out_params.len() as u16, resp_data.len() as u16);
     s7.extend_from_slice(&out_params);
     s7.extend_from_slice(&resp_data);
+    s7
+}
+
+/// A Write Var on a read-only server: nothing is written and every item answers "access not
+/// allowed" (0x03), what a CPU answers for a protected DB.
+fn build_write_refused_resp(pdu_ref: u16, params: &[u8]) -> Vec<u8> {
+    let count = request_items(params).len();
+    let out_params = [S7_WRITE_VAR, count as u8];
+    let mut s7 = ack_header(pdu_ref, out_params.len() as u16, count as u16);
+    s7.extend_from_slice(&out_params);
+    s7.extend(std::iter::repeat_n(RC_ACCESS_DENIED, count));
     s7
 }
 
@@ -1356,5 +1390,29 @@ mod tests {
         assert!(error.contains("no answer"), "{error}");
         let error = client.read(&[tag]).await.unwrap_err().to_string();
         assert!(error.contains("reconnect"), "{error}");
+    }
+
+    /// A read-only server refuses every change but serves what its owner sets with `set_bytes`.
+    #[tokio::test]
+    async fn read_only_server_refuses_writes_and_control() {
+        let options = S7ServerOptions { bind: IpAddr::V4(Ipv4Addr::LOCALHOST), read_only: true, ..S7ServerOptions::default() };
+        let server = S7Server::start_with_options(0, Vec::new(), options).await.expect("bind");
+        server.set_bytes(S7Area::DB, 7, 4, &12.5f32.to_be_bytes()).await;
+
+        let client = S7Client::connect(cfg(server.port())).await.expect("connect");
+        let mut tag = S7Tag::parse_address("DB7.DBD4").unwrap();
+        tag.data_type = S7DataType::Real;
+        assert_eq!(client.read(std::slice::from_ref(&tag)).await.unwrap()[0], S7Value::Real(12.5));
+
+        let error = client.write(&tag, S7Value::Real(1.0)).await.unwrap_err().to_string();
+        assert!(error.contains("access not allowed"), "{error}");
+        let error = client.plc_stop().await.unwrap_err().to_string();
+        assert!(error.contains("password"), "{error}");
+        let error = client.delete_block(&BlockType::DB, 7).await.unwrap_err().to_string();
+        assert!(error.contains("password") || error.contains("D241"), "{error}");
+
+        assert_eq!(client.read(&[tag]).await.unwrap()[0], S7Value::Real(12.5), "nothing changed");
+        assert!(server.is_running().await, "still in RUN");
+        assert!(server.apply_unless_written(&[]).await.is_empty(), "no client writes recorded");
     }
 }

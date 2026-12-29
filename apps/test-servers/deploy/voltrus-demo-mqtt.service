@@ -1,0 +1,36 @@
+# /etc/systemd/system/voltrus-demo-mqtt.service on voltrus-vps: the public MQTT test broker.
+# A separate mosquitto from voltrus-edge and the tenant brokers; never touches 8883.
+[Unit]
+Description=Voltrus public MQTT test broker (1883, wss via tunnel)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/sbin/mosquitto -c /etc/voltrus-test-servers/mqtt/mosquitto.conf
+ExecReload=/bin/kill -HUP $MAINPID
+User=mosquitto
+Group=mosquitto
+Restart=always
+RestartSec=3
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+MemoryHigh=40M
+MemoryMax=48M
+CPUQuota=25%
+TasksMax=16
+LimitNOFILE=1024
+
+[Install]
+WantedBy=multi-user.target

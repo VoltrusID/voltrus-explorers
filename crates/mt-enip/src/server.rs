@@ -46,6 +46,12 @@ pub struct EnipServerState {
     io_socket: Option<Arc<UdpSocket>>,
     next_conn_id: AtomicU32,
     tcp_port: u16,
+    /// Refuse the output assembly's Set_Attribute_Single too (tags refuse writes through their own
+    /// `read_only`), so a public endpoint takes no write at all. Off by default.
+    pub read_only: std::sync::atomic::AtomicBool,
+    /// What the Program Name object (class 0x64, Rockwell KB 23341) answers; pycomm3 and other
+    /// Logix drivers read it when they connect.
+    pub program_name: parking_lot::Mutex<String>,
 }
 
 impl EnipServerState {
@@ -133,6 +139,8 @@ pub async fn start_enip_server(
         io_socket,
         next_conn_id: AtomicU32::new(0x2000_0001),
         tcp_port: listener.local_addr()?.port(),
+        read_only: std::sync::atomic::AtomicBool::new(false),
+        program_name: parking_lot::Mutex::new("ENIP_Sim".into()),
     });
 
     let (log_tx, log_rx) = mpsc::unbounded_channel();
@@ -813,6 +821,7 @@ async fn route_cip_inner(
             handle_assembly(service, instance, rest, data, state).await
         }
         Some(0x4F) | Some(0x4E) => handle_energy(service, class.unwrap(), instance, rest),
+        Some(0x64) => handle_program_name(service, instance, state),
         Some(_) => err_reply(service, 0x05, &[]),
         None => match service {
             CIP_READ_TAG | CIP_READ_TAG_FRAGMENTED => handle_read_tag(cip, pw, service, state, log_tx).await,
@@ -1665,13 +1674,32 @@ async fn handle_assembly(
             }
             reply
         }
-        (CIP_SET_ATTRIBUTE_SINGLE, Some(3)) if input => err_reply(service, 0x0E, &[]),
+        (CIP_SET_ATTRIBUTE_SINGLE, Some(3)) if input || state.read_only.load(Ordering::Relaxed) => {
+            err_reply(service, 0x0E, &[])
+        }
         (CIP_SET_ATTRIBUTE_SINGLE, Some(3)) => {
             *state.output_assembly.lock().await = data.to_vec();
             ok_reply(service)
         }
         (CIP_SET_ATTRIBUTE_SINGLE, Some(4)) => err_reply(service, 0x0E, &[]),
         (CIP_GET_ATTRIBUTE_SINGLE | CIP_SET_ATTRIBUTE_SINGLE, _) => err_reply(service, 0x14, &[]),
+        _ => err_reply(service, 0x08, &[]),
+    }
+}
+
+/// Program Name object (class 0x64), instance 1, Get_Attributes_All: the controller's program
+/// name as a STRING (UINT length + characters).
+fn handle_program_name(service: u8, instance: Option<u32>, state: &Arc<EnipServerState>) -> Vec<u8> {
+    match (service, instance) {
+        (CIP_GET_ATTRIBUTES_ALL, Some(1)) => {
+            let name = state.program_name.lock().clone();
+            let bytes = &name.as_bytes()[..name.len().min(82)];
+            let mut reply = ok_reply(service);
+            reply.extend_from_slice(&(bytes.len() as u16).to_le_bytes());
+            reply.extend_from_slice(bytes);
+            reply
+        }
+        (CIP_GET_ATTRIBUTES_ALL, _) => err_reply(service, 0x05, &[]),
         _ => err_reply(service, 0x08, &[]),
     }
 }
@@ -2248,5 +2276,28 @@ mod tests {
         // Template without offset/size is malformed
         let r = fx.call(&build_generic_cip_request(CIP_READ_TAG, 0x6C, 1, None, &[])).await;
         assert_eq!(r[2], 0x13);
+    }
+
+    #[tokio::test]
+    async fn program_name_answers_get_attributes_all() {
+        let fx = Fx::new().await;
+        let r = fx.call(&build_generic_cip_request(CIP_GET_ATTRIBUTES_ALL, 0x64, 1, None, &[])).await;
+        assert_eq!(r, h("81 00 00 00 08 00 45 4e 49 50 5f 53 69 6d"));
+        *fx.state.program_name.lock() = "Line2".into();
+        let r = fx.call(&build_generic_cip_request(CIP_GET_ATTRIBUTES_ALL, 0x64, 1, None, &[])).await;
+        assert_eq!(&r[4..], &h("05 00 4c 69 6e 65 32")[..]);
+        let r = fx.call(&build_generic_cip_request(CIP_GET_ATTRIBUTES_ALL, 0x64, 2, None, &[])).await;
+        assert_eq!(r[2], 0x05);
+    }
+
+    #[tokio::test]
+    async fn a_read_only_target_refuses_the_output_assembly() {
+        let fx = Fx::new().await;
+        let set = build_set_attribute_single_request(ASSEMBLY_CLASS_ID, OUTPUT_ASSEMBLY, 3, &[1, 2, 3, 4]);
+        assert_eq!(fx.call(&set).await, h("90 00 00 00"));
+        fx.state.read_only.store(true, Ordering::Relaxed);
+        let set = build_set_attribute_single_request(ASSEMBLY_CLASS_ID, OUTPUT_ASSEMBLY, 3, &[9, 9, 9, 9]);
+        assert_eq!(fx.call(&set).await, h("90 00 0e 00"));
+        assert_eq!(*fx.state.output_assembly.lock().await, vec![1, 2, 3, 4]);
     }
 }
