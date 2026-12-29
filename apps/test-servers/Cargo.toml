@@ -1,0 +1,25 @@
+[package]
+name = "voltrus-test-servers"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Public Modbus TCP, OPC UA and MQTT test servers fed by the Voltrus demo plant"
+publish = false
+
+[[bin]]
+name = "voltrus-test-servers"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { workspace = true }
+anyhow = { workspace = true }
+serde_json = { workspace = true }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+# Client only: reads the demo plant. The public Modbus server is the small MBAP loop in modbus.rs,
+# which keeps read-only and sandbox areas apart and enforces the public limits.
+tokio-modbus = { version = "0.16", default-features = false, features = ["tcp"] }
+async-opcua = { version = "0.18", features = ["server", "generated-address-space"] }
+# Plain TCP to the local broker only: no TLS stack.
+rumqttc = { version = "0.25", default-features = false }

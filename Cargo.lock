@@ -10679,6 +10679,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "voltrus-test-servers"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-opcua",
+ "rumqttc",
+ "serde_json",
+ "tokio",
+ "tokio-modbus",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "voltrus_hmi"
 version = "2.0.0"
 dependencies = [

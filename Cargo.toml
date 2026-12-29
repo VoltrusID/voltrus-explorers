@@ -47,6 +47,8 @@ members = [
     "apps/mc-fins-explorer/src-tauri",
     # OEE Line edge reader: PLC signals to Voltrus OEE Line (CLI, no UI).
     "apps/oee-edge",
+    # Public Modbus/OPC UA/MQTT test servers (voltrus.id/test-servers), a CLI service.
+    "apps/test-servers",
     # Voltrus PLC: ST compiler, runtime, LSP, gRPC/relay agents and the IDE/HMI apps.
     "crates/mt-plc-types",
     "crates/mt-stc",

@@ -1,0 +1,7 @@
+# /etc/voltrus-test-servers/mqtt/acl
+# Anonymous clients (lines before any "user"):
+topic read voltrus/demo/#
+topic readwrite sandbox/#
+
+user feeder
+topic write voltrus/demo/#
