@@ -4070,3 +4070,37 @@ fn a_signed_in_account_row_offers_delete_account(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// The account by keyboard: the palette's account commands open Settings with the account row and
+/// do what its buttons do (sign in, delete account), so a person who can't use a pointer gets there.
+#[gpui::test]
+fn the_palette_signs_in_and_opens_account_deletion(cx: &mut TestAppContext) {
+    use crate::model::licence::Sheet;
+    use crate::model::palette::Command;
+    use vt_store::account::WebOutcome;
+
+    let (model, cx, _account, sheet) = signing_in(cx);
+    dismiss(&model, cx);
+    cx.update(|window, cx| model.update(cx, |model, cx| model.run(Command::SignIn, window, cx)));
+    cx.run_until_parked();
+    assert_eq!(sheet.started.borrow().len(), 1, "sign-in started");
+    model.read_with(cx, |model, _| {
+        assert_eq!(model.licensing.sheet, Some(Sheet::Settings));
+    });
+    sheet.answer(0, WebOutcome::Callback(FakeAccount::redirect("s1")));
+    wait(cx, "signed in", |cx| signed_in_as(&model, cx).is_some());
+
+    dismiss(&model, cx);
+    cx.update(|window, cx| {
+        model.update(cx, |model, cx| {
+            model.run(Command::DeleteAccount, window, cx)
+        });
+    });
+    cx.run_until_parked();
+    let expected = model.read_with(cx, |model, _| {
+        assert_eq!(model.licensing.sheet, Some(Sheet::Settings));
+        model.licensing.pro_config.delete_account_url()
+    });
+    assert_eq!(cx.opened_url(), Some(expected));
+    assert!(shown(cx, "licence-delete-account"));
+}
