@@ -4034,3 +4034,39 @@ fn a_slow_sign_in_without_the_pro_sheet_offers_the_browser_in_a_toast(cx: &mut T
     assert_eq!(cx.opened_url(), Some(FakeAccount::authorize_url("s3")));
     assert_eq!(busy(&model, cx), None);
 }
+
+/// "Delete account…" (App Review 5.1.1(v)): only on the account row of a signed-in copy, and it
+/// opens the console's deletion page for the configured console in the browser.
+#[gpui::test]
+fn a_signed_in_account_row_offers_delete_account(cx: &mut TestAppContext) {
+    use vt_store::account::WebOutcome;
+
+    let (model, cx, _account, sheet) = signing_in(cx);
+    assert!(shown(cx, "licence-sign-in"));
+    assert!(
+        !shown(cx, "licence-delete-account"),
+        "nothing to delete while signed out"
+    );
+
+    click(cx, "licence-sign-in".into());
+    sheet.answer(0, WebOutcome::Callback(FakeAccount::redirect("s1")));
+    wait(cx, "signed in", |cx| signed_in_as(&model, cx).is_some());
+    assert!(shown(cx, "licence-delete-account"));
+    assert!(shown(cx, "licence-delete-account-note"));
+
+    click(cx, "licence-delete-account".into());
+    let expected = model.read_with(cx, |model, _| {
+        model.licensing.pro_config.delete_account_url()
+    });
+    assert!(expected.ends_with("/app/settings?delete=1"), "{expected}");
+    assert_eq!(cx.opened_url(), Some(expected));
+    model.read_with(cx, |model, _| {
+        let (notice, failed) = model.licensing.notice.clone().expect("a notice");
+        assert!(notice.contains("console.voltrus.id"), "{notice}");
+        assert!(!failed);
+        assert!(
+            model.licensing.user.is_some(),
+            "still signed in until the console deletes it"
+        );
+    });
+}

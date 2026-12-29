@@ -1622,6 +1622,21 @@ impl AppModel {
         );
     }
 
+    /// "Delete account…": open the console page that deletes the Voltrus
+    /// account (App Review 5.1.1(v)). The console confirms it with an emailed
+    /// code; this copy learns of it when the session stops answering.
+    pub fn delete_account(&mut self, cx: &mut Context<Self>) {
+        if self.licensing.user.is_none() {
+            return;
+        }
+        cx.open_url(&self.licensing.pro_config.delete_account_url());
+        self.licensing.notice = Some((
+            "Confirm the deletion on console.voltrus.id in your browser.".into(),
+            false,
+        ));
+        cx.notify();
+    }
+
     /// Sign out of Voltrus here (the grant is revoked best effort). Pro from
     /// the account stops; a legacy unlock or StoreKit's own entitlement stay.
     pub fn sign_out(&mut self, cx: &mut Context<Self>) {
