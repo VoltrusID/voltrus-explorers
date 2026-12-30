@@ -90,6 +90,28 @@ pub enum InterfaceConfig {
     },
     /// A bus of a Linux machine over the network, through its socketcand server.
     Socketcand { address: String, bus: String },
+    /// Frames published by an MQTT broker, as SavvyCAN's MQTT connection has them.
+    Mqtt {
+        /// Host name or address (port 1883, or 8883 with `tls`, unless given).
+        address: String,
+        #[serde(default)]
+        tls: bool,
+        /// Frames arrive on `topic/<identifier>` and go out on `topic/s/<identifier>`.
+        topic: String,
+        #[serde(default)]
+        user: String,
+        #[serde(default)]
+        password: String,
+    },
+    /// A pico-flexray board on USB: one channel of a FlexRay bus, listening only.
+    Flexray {
+        /// Serial number; `None` takes the first board found.
+        #[serde(default)]
+        device: Option<String>,
+        /// 0 for FR1, 1 for FR2.
+        #[serde(default)]
+        channel: u8,
+    },
     /// A Linux SocketCAN interface (`can0`, `vcan0`), already configured and up.
     Socketcan { ifname: String },
     /// The in-process virtual bus.
@@ -121,6 +143,8 @@ impl InterfaceConfig {
             }
             InterfaceConfig::Gvret { port, bus, .. } => format!("GVRET {port} bus {}", bus + 1),
             InterfaceConfig::Socketcand { address, bus } => format!("socketcand {address} {bus}"),
+            InterfaceConfig::Mqtt { address, topic, .. } => format!("MQTT {address} {topic}"),
+            InterfaceConfig::Flexray { channel, .. } => format!("FlexRay channel FR{}", channel + 1),
             InterfaceConfig::Socketcan { ifname } => format!("SocketCAN {ifname}"),
             InterfaceConfig::Virtual => "virtual bus".into(),
         }
@@ -134,6 +158,8 @@ impl InterfaceConfig {
             InterfaceConfig::Pcan { .. } => "pcan0".into(),
             InterfaceConfig::Gvret { bus, .. } => format!("can{bus}"),
             InterfaceConfig::Socketcand { bus, .. } => bus.clone(),
+            InterfaceConfig::Mqtt { .. } => "can0".into(),
+            InterfaceConfig::Flexray { channel, .. } => format!("fr{channel}"),
             InterfaceConfig::Socketcan { ifname } => ifname.clone(),
             InterfaceConfig::Virtual => "vcan0".into(),
         }
@@ -166,6 +192,9 @@ pub struct CanSender {
 impl CanSender {
     pub async fn send(&self, frame: CanFrame) -> Result<(), CanError> {
         frame.validate()?;
+        if frame.flexray.is_some() {
+            return Err(CanError::Unsupported("this is a FlexRay frame; it cannot go out on a CAN bus".into()));
+        }
         if frame.fd && !self.fd {
             return Err(CanError::Unsupported(
                 "this connection is classic CAN, so it cannot send CAN FD frames. Reconnect with a CAN FD data rate (on an adapter that does CAN FD), or send a classic frame.".into(),
@@ -372,6 +401,8 @@ pub async fn open(cfg: &InterfaceConfig, vbus: &VirtualBus) -> Result<CanHandle,
             crate::netcan::open_gvret(port, *tcp, crate::netcan::Gvret { bus: *bus, bitrate: *bitrate, listen_only: *listen_only }).await
         }
         InterfaceConfig::Socketcand { address, bus } => crate::netcan::open_socketcand(address, bus).await,
+        InterfaceConfig::Mqtt { address, tls, topic, user, password } => crate::mqttcan::open(address, *tls, topic, user, password).await,
+        InterfaceConfig::Flexray { device, channel } => crate::flexray::open(device.as_deref(), *channel, cfg.describe()).await,
         #[cfg(target_os = "linux")]
         InterfaceConfig::Socketcan { ifname } => crate::socketcan::open(ifname, cfg.describe()),
         #[cfg(not(target_os = "linux"))]
@@ -422,7 +453,7 @@ fn listening_at(cfg: &InterfaceConfig, rate: u32) -> Option<InterfaceConfig> {
             *bitrate = rate;
             *listen_only = true;
         }
-        InterfaceConfig::Gvret { .. } | InterfaceConfig::Socketcand { .. } | InterfaceConfig::Socketcan { .. } | InterfaceConfig::Virtual => return None,
+        InterfaceConfig::Gvret { .. } | InterfaceConfig::Socketcand { .. } | InterfaceConfig::Mqtt { .. } | InterfaceConfig::Flexray { .. } | InterfaceConfig::Socketcan { .. } | InterfaceConfig::Virtual => return None,
     }
     Some(c)
 }

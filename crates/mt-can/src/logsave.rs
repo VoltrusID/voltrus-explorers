@@ -42,12 +42,23 @@ pub fn save<'a>(out: &mut impl Write, format: SaveFormat, recs: impl Iterator<It
         let hex: Vec<String> = f.data.iter().map(|b| format!("{b:02X}")).collect();
         let tx = r.dir == Direction::Tx;
         let dir = if tx { "Tx" } else { "Rx" };
+        if f.flexray.is_some() && matches!(format, SaveFormat::Csv | SaveFormat::Asc | SaveFormat::Trc) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "FlexRay frames can only be saved as candump or GVRET CSV"));
+        }
         let timed = || TimedFrame { ts_us: r.ts_us, dir: r.dir, frame: f.clone() };
         match format {
             SaveFormat::Candump => writeln!(out, "{}", candump_line(&timed(), if r.iface.is_empty() { "can0" } else { &r.iface }))?,
             SaveFormat::Csv => writeln!(out, "{}", csv_row(&timed(), t0))?,
             SaveFormat::Gvret => {
                 let mut cells = hex;
+                if let Some(x) = f.flexray {
+                    // The cycle count goes before the data, as SavvyCAN writes it.
+                    cells.insert(0, format!("{:02X}", x.cycle));
+                    let (len, flags) = (cells.len(), ["", "+NULL"][x.null as usize].to_string() + ["", "+CRCERR"][x.crc_error as usize]);
+                    cells.resize(len.max(8), "00".into());
+                    writeln!(out, "{},{:08X},false,{dir},{bus},{len},{},FR{flags}", r.ts_us, f.id, cells.join(","))?;
+                    continue;
+                }
                 cells.resize(cells.len().max(8), "00".into());
                 let flags = match (f.fd, f.brs, f.esi) {
                     (false, ..) => "",

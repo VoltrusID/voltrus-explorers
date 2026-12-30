@@ -1,10 +1,10 @@
-//! Binary logs: Vector BLF, and pcap / pcapng captures of a SocketCAN interface (Wireshark, tcpdump).
+//! Binary logs: Vector BLF, CANserver, CANdo, Tesla Autopilot records, and pcap / pcapng captures of a SocketCAN interface (Wireshark, tcpdump).
 
 use std::io::Read;
 
 use crate::error::CanError;
 use crate::frame::{CanFrame, Direction, FD_LENGTHS};
-use crate::log::{LogFormat, LogRecord, ParsedLog, days_from_civil};
+use crate::log::{LogFormat, LogRecord, Marker, ParsedLog, days_from_civil};
 
 /// Reads `b` when it is one of the binary formats; `None` when it is not (then it is text).
 pub(crate) fn parse(b: &[u8]) -> Option<Result<ParsedLog, CanError>> {
@@ -17,6 +17,16 @@ pub(crate) fn parse(b: &[u8]) -> Option<Result<ParsedLog, CanError>> {
     }
     if magic == [0x0A, 0x0D, 0x0D, 0x0A] {
         return Some(Out::new(LogFormat::Pcap).read(b, pcapng));
+    }
+    if b.starts_with(CANSERVER_2) || b.starts_with(CANSERVER_3) {
+        return Some(Out::new(LogFormat::CanServer).read(b, canserver));
+    }
+    // These two have no mark of their own: every record has to make sense.
+    if is_tesla_ap(b) {
+        return Some(Out::new(LogFormat::TeslaAp).read(b, tesla_ap));
+    }
+    if is_cando(b) {
+        return Some(Out::new(LogFormat::Cando).read(b, cando));
     }
     None
 }
@@ -61,6 +71,111 @@ fn u32_le(b: &[u8], at: usize) -> Option<u32> {
 
 fn u64_le(b: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_le_bytes(b.get(at..at + 8)?.try_into().ok()?))
+}
+
+// ── CANserver ──
+
+const CANSERVER_2: &[u8] = b"CANSERVER_v2_CANSERVER";
+const CANSERVER_3: &[u8] = b"CANSERVER_v3_CANSERVER";
+
+fn canserver(out: &mut Out, b: &[u8]) -> Result<bool, String> {
+    let (mut at, mut v3, mut base) = (0, false, 0u64);
+    while let Some(&kind) = b.get(at) {
+        // Files put together have a heading in the middle.
+        if b[at..].starts_with(CANSERVER_2) || b[at..].starts_with(CANSERVER_3) {
+            v3 = b[at..].starts_with(CANSERVER_3);
+            at += CANSERVER_2.len();
+            continue;
+        }
+        at += 1;
+        match (v3, kind) {
+            // A mark the user made: length and text.
+            (false, 0xCD) | (true, 0xD0) => {
+                let Some(n) = b.get(at).map(|n| *n as usize) else { return Ok(false) };
+                let Some(text) = b.get(at + 1..at + 1 + n) else { return Ok(false) };
+                let ts = out.0.records.last().map_or(base, |r| r.ts_us);
+                out.0.markers.push(Marker { ts, text: String::from_utf8_lossy(text).trim_matches(['\0', ' ', '\n', '\r']).to_string() });
+                at += 1 + n;
+            }
+            (false, 0xCE) | (true, 0xA0) => {
+                let Some(t) = u64_le(b, at) else { return Ok(false) };
+                base = t;
+                at += 8;
+            }
+            (false, 0xCF) | (true, 0xB0..=0xBF) => {
+                let Some(h) = b.get(at..at + 5) else { return Ok(false) };
+                let (after, id) = if v3 {
+                    ((kind & 0x0F) as u64 | (h[0] as u64) << 4 | (h[1] as u64) << 12 | ((h[2] >> 3) as u64) << 20, ((h[2] & 7) as u32) << 8 | h[3] as u32)
+                } else {
+                    (u16::from_le_bytes([h[0], h[1]]) as u64 * 1000, u16::from_le_bytes([h[2], h[3]]) as u32)
+                };
+                let Some(data) = b.get(at + 5..at + 5 + (h[4] & 0x0F).min(8) as usize) else { return Ok(false) };
+                out.push(base + after, Some((h[4] >> 4) as u32), Direction::Rx, CanFrame::new(id, data));
+                at += 5 + data.len();
+            }
+            _ => {}
+        }
+    }
+    Ok(true)
+}
+
+// ── CANdo ──
+
+/// Seconds (6 bits) and milliseconds (10 bits), identifier and length, 8 data bytes filled up with FF.
+const CANDO: usize = 12;
+
+fn cando_head(r: &[u8]) -> (u64, u64, u32, usize) {
+    ((r[0] >> 2) as u64, ((r[0] & 3) as u64) << 8 | r[1] as u64, ((r[3] & 0x0F) as u32) << 8 | r[2] as u32, (r[3] >> 4) as usize)
+}
+
+fn is_cando(b: &[u8]) -> bool {
+    let (recs, rest) = b.as_chunks::<CANDO>();
+    let frame = |r: &&[u8; CANDO]| r[2..4] != [0xFF, 0xFF];
+    rest.is_empty()
+        && recs.iter().any(|r| frame(&r))
+        && recs.iter().filter(frame).all(|r| {
+            let (s, ms, id, len) = cando_head(r);
+            s < 60 && ms < 1000 && id <= 0x7FF && len <= 8 && r[4 + len..].iter().all(|x| *x == 0xFF)
+        })
+        // Text can look like this too, when it is short.
+        && std::str::from_utf8(b).is_err()
+}
+
+fn cando(out: &mut Out, b: &[u8]) -> Result<bool, String> {
+    let (mut minutes, mut last) = (0u64, 0u64);
+    for r in b.as_chunks::<CANDO>().0.iter().filter(|r| r[2..4] != [0xFF, 0xFF]) {
+        let (s, ms, id, len) = cando_head(r);
+        let t = (s * 1000 + ms) * 1000;
+        if t < last {
+            minutes += 1;
+        }
+        last = t;
+        out.push(minutes * 60_000_000 + t, None, Direction::Rx, CanFrame::new(id, &r[4..4 + len]));
+    }
+    Ok(true)
+}
+
+// ── Tesla Autopilot ──
+
+/// Seconds (8), nanoseconds (4), padding (4), identifier (2), length and bus (1), data (8), padding (1).
+const TESLA_AP: usize = 28;
+
+fn is_tesla_ap(b: &[u8]) -> bool {
+    let (recs, _) = b.as_chunks::<TESLA_AP>();
+    !recs.is_empty()
+        && recs.iter().all(|r| {
+            let secs = u64_le(r, 0).unwrap_or(u64::MAX);
+            secs < 1 << 34 && u32_le(r, 8).is_some_and(|n| n < 1_000_000_000) && u16_le(r, 16).is_some_and(|i| i <= 0x7FF) && r[18] >> 4 <= 8 && r[18] & 0x0F <= 6
+        })
+}
+
+fn tesla_ap(out: &mut Out, b: &[u8]) -> Result<bool, String> {
+    let (recs, rest) = b.as_chunks::<TESLA_AP>();
+    for r in recs {
+        let ts = u64_le(r, 0).unwrap_or(0) * 1_000_000 + u32_le(r, 8).unwrap_or(0) as u64 / 1000;
+        out.push(ts, Some((r[18] & 0x0F) as u32), Direction::Rx, CanFrame::new(u16_le(r, 16).unwrap_or(0) as u32, &r[19..19 + (r[18] >> 4) as usize]));
+    }
+    Ok(rest.is_empty())
 }
 
 // ── Vector BLF ──
@@ -442,5 +557,47 @@ mod tests {
             g.extend(block(6, &[&[0, 0, 0, 0][..], &t, &n, &n, p].concat()));
         }
         check(&g);
+    }
+
+    #[test]
+    fn canserver_both_versions() {
+        let mut b = CANSERVER_2.to_vec();
+        b.push(0xCE);
+        b.extend(1_700_000_000_000_000u64.to_le_bytes());
+        b.extend([0xCF, 5, 0, 0x1A, 2, 0x12, 0xAA, 0xBB]);
+        b.extend([0xCD, 3, b'l', b'o', b'w']);
+        b.extend(CANSERVER_3);
+        b.push(0xA0);
+        b.extend(1_700_000_001_000_000u64.to_le_bytes());
+        // 0x23456 µs later, identifier 0x7E8, bus 0, one byte.
+        b.extend([0xB6, 0x45, 0x23, 0x07, 0xE8, 0x01, 0x09]);
+        let p = parse_log_bytes(&b).unwrap();
+        assert_eq!((p.format, p.records.len(), p.bad_lines), (LogFormat::CanServer, 2, 0));
+        assert_eq!((p.records[0].ts_us, p.records[0].frame.id, p.records[0].iface.as_str()), (1_700_000_000_005_000, 0x21A, "can1"));
+        assert_eq!((p.records[1].ts_us, p.records[1].frame.id, p.records[1].frame.data.clone()), (1_700_000_001_000_000 + 0x23456, 0x7E8, vec![9]));
+        assert_eq!((p.markers[0].text.as_str(), p.markers[0].ts), ("low", 1_700_000_000_005_000));
+        b.pop();
+        assert!(parse_log_bytes(&b).unwrap().truncated_last_line);
+    }
+
+    #[test]
+    fn cando_and_tesla_ap() {
+        let mut b = vec![0xEC, 0, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0];
+        // 59.500 s, then 0.010 s: a new minute.
+        b.extend([59 << 2 | 1, 0xF4, 0x1A, 0x22, 0xAA, 0xBB, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
+        b.extend([0, 10, 0x34, 0x81, 1, 2, 3, 4, 5, 6, 7, 8]);
+        let p = parse_log_bytes(&b).unwrap();
+        assert_eq!((p.format, p.records.len()), (LogFormat::Cando, 2));
+        assert_eq!((p.records[0].ts_us, p.records[0].frame.id, p.records[0].frame.data.clone()), (59_500_000, 0x21A, vec![0xAA, 0xBB]));
+        assert_eq!((p.records[1].ts_us, p.records[1].frame.id, p.records[1].frame.data.len()), (60_010_000, 0x134, 8));
+
+        let mut r = 1_600_000_000u64.to_le_bytes().to_vec();
+        r.extend(2_500_000u32.to_le_bytes());
+        r.extend([0; 4]);
+        r.extend([0x1A, 0x02, 0x31, 7, 8, 9, 0, 0, 0, 0, 0, 0]);
+        let p = parse_log_bytes(&r).unwrap();
+        assert_eq!((p.format, p.records[0].ts_us, p.records[0].iface.as_str(), p.records[0].frame.data.clone()), (LogFormat::TeslaAp, 1_600_000_000_002_500, "can1", vec![7, 8, 9]));
+        // Text of the right length stays text.
+        assert_eq!(parse_log_bytes(b"123#DEADBEEF123#DEADBEEF"[..12].as_ref()).unwrap().format, LogFormat::Candump);
     }
 }

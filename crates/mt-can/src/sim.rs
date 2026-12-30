@@ -454,7 +454,7 @@ async fn run(
     let started = tokio::time::Instant::now();
     let mut last = started;
     let mut pages = Pages::default();
-    let mut held = Held::new();
+    let mut held = Held::default();
     let mut timer = tokio::time::interval(tick);
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // Boot-up message of the CANopen node.
@@ -645,8 +645,93 @@ fn build(dbc: &Dbc, name: &str, s: &SimState, pages: &mut Pages) -> Option<CanFr
     CanFrame::with_ext(msg.id, msg.extended, &data).ok()
 }
 
-/// Frames of long answers that wait for the tester's flow control, by the identifier it comes on.
-type Held = std::collections::HashMap<u32, Vec<CanFrame>>;
+/// Frames of long answers that wait for the tester's flow control, by the identifier it comes on; and the state of the
+/// battery unit's boot loader.
+#[derive(Default)]
+struct Held {
+    frames: std::collections::HashMap<u32, Vec<CanFrame>>,
+    /// A long request to the battery unit: its length, and what came so far.
+    request: (usize, Vec<u8>),
+    loader: Loader,
+}
+
+/// The battery unit can take new software, to try an upload on. The key is the seed plus one.
+#[derive(Default)]
+struct Loader {
+    programming: bool,
+    unlocked: bool,
+    erased: bool,
+    /// Bytes the running download still expects, and the number of the next block.
+    expects: Option<(usize, u8)>,
+    /// What was written, and the checksum of what runs since the last restart.
+    memory: Vec<u8>,
+    running: Option<u32>,
+}
+
+const SEED: u32 = 0x1A2B_3C4D;
+/// Data in a block of the simulated unit.
+const BLOCK: usize = 512;
+
+impl Loader {
+    /// Answers the requests of an upload; `None` for the others.
+    fn reply(&mut self, request: &[u8]) -> Option<Vec<u8>> {
+        let no = |code: u8| Some(vec![0x7F, request[0], code]);
+        match *request {
+            [0x10, 2] => {
+                self.programming = true;
+                Some(vec![0x50, 2, 0, 50, 1, 0xF4])
+            }
+            [0x11, 1] => {
+                let running = if self.memory.is_empty() { self.running } else { Some(crate::flash::crc32(&self.memory)) };
+                *self = Loader { running, ..Loader::default() };
+                Some(vec![0x51, 1])
+            }
+            [0x22, 0xF1, 0x89] if self.running.is_some() => Some([&b"\x62\xF1\x89"[..], format!("CRC {:08X}", self.running.unwrap_or(0)).as_bytes()].concat()),
+            [0x27, 1 | 2, ..] if !self.programming => no(0x7F),
+            [0x27, 1] => Some([&[0x67, 1][..], &if self.unlocked { 0 } else { SEED }.to_be_bytes()].concat()),
+            [0x27, 2, ref key @ ..] => {
+                self.unlocked = *key == (SEED + 1).to_be_bytes();
+                if self.unlocked { Some(vec![0x67, 2]) } else { no(0x35) }
+            }
+            [0x31 | 0x34, ..] if !self.unlocked => no(0x33),
+            [0x31, 1, 0xFF, 0, ..] => {
+                (self.erased, self.memory) = (true, Vec::new());
+                Some(vec![0x71, 1, 0xFF, 0, 0])
+            }
+            [0x31, 1, 2, 2, ..] => Some(vec![0x71, 1, 2, 2, 0]),
+            [0x34, ..] if !self.erased => no(0x22),
+            [0x34, 0, lens, ref rest @ ..] => {
+                let (a, s) = ((lens & 15) as usize, (lens >> 4) as usize);
+                if rest.len() != a + s || s > 4 {
+                    return no(0x13);
+                }
+                self.expects = Some((rest[a..].iter().fold(0, |v, b| v << 8 | *b as usize), 1));
+                Some([&[0x74, 0x20][..], &(BLOCK as u16 + 2).to_be_bytes()].concat())
+            }
+            [0x36, n, ref data @ ..] => {
+                let Some((left, next)) = self.expects else { return no(0x24) };
+                // The one before again: its answer was lost.
+                if n == next.wrapping_sub(1) && !self.memory.is_empty() && next != 1 {
+                    return Some(vec![0x76, n]);
+                }
+                if n != next {
+                    return no(0x73);
+                }
+                if data.len() > left || data.len() > BLOCK {
+                    return no(0x71);
+                }
+                self.memory.extend(data);
+                self.expects = Some((left - data.len(), next.wrapping_add(1)));
+                Some(vec![0x76, n])
+            }
+            [0x37] => match self.expects.take() {
+                Some((0, _)) => Some(vec![0x77]),
+                _ => no(0x24),
+            },
+            _ => None,
+        }
+    }
+}
 
 /// Answers OBD-II and UDS requests and CANopen SDO uploads, and takes commands.
 async fn handle_rx(dbc: &Dbc, f: &CanFrame, state: &Arc<Mutex<SimState>>, held: &mut Held) -> Vec<CanFrame> {
@@ -654,16 +739,33 @@ async fn handle_rx(dbc: &Dbc, f: &CanFrame, state: &Arc<Mutex<SimState>>, held: 
         return Vec::new();
     }
     if !f.extended && matches!(f.id, 0x7DF | 0x7E0 | BATTERY_UNIT) {
-        if f.data.first() == Some(&0x30) {
-            return held.remove(&f.id).unwrap_or_default();
-        }
-        let n = f.data.first().map_or(0, |n| *n as usize);
-        if let Some(request) = f.data.get(1..1 + n).filter(|r| !r.is_empty() && n < 8) {
+        let pci = f.data.first().map_or(0, |n| *n as usize);
+        let request = match (pci >> 4, &f.data[..]) {
+            (3, _) => return held.frames.remove(&f.id).unwrap_or_default(),
+            (0, d) => d.get(1..1 + pci).map(<[u8]>::to_vec),
+            // The battery unit takes long requests.
+            (1, [_, low, rest @ ..]) if f.id == BATTERY_UNIT => {
+                held.request = ((pci & 15) << 8 | *low as usize, rest.to_vec());
+                return CanFrame::new(BATTERY_UNIT + 8, &[0x30, 0, 0, 0x55, 0x55, 0x55, 0x55, 0x55]).into_iter().collect();
+            }
+            (2, [_, rest @ ..]) if f.id == BATTERY_UNIT && held.request.0 > 0 => {
+                held.request.1.extend(rest);
+                if held.request.1.len() < held.request.0 {
+                    return Vec::new();
+                }
+                let (n, mut r) = std::mem::take(&mut held.request);
+                r.truncate(n);
+                Some(r)
+            }
+            _ => None,
+        };
+        if let Some(request) = request.filter(|r| !r.is_empty()) {
             let s = state.lock().await.clone();
-            let (unit, reply) = if f.id == BATTERY_UNIT { (BATTERY_UNIT, battery_reply(&s, request)) } else { (0x7E0, engine_reply(&s, request)) };
+            let (unit, reply) =
+                if f.id == BATTERY_UNIT { (BATTERY_UNIT, held.loader.reply(&request).or_else(|| battery_reply(&s, &request))) } else { (0x7E0, engine_reply(&s, &request)) };
             if let Some(payload) = reply {
                 let mut frames = isotp(unit + 8, &payload);
-                held.insert(unit, frames.split_off(1));
+                held.frames.insert(unit, frames.split_off(1));
                 return frames;
             }
         }

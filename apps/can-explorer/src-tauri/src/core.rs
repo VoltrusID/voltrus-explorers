@@ -56,6 +56,8 @@ pub struct FrameView {
     pub esi: bool,
     pub dlc: u8,
     pub data: Vec<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flexray: Option<mt_can::frame::FlexRay>,
     /// DBC message name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub msg: Option<String>,
@@ -85,6 +87,7 @@ fn view(f: &TimedFrame, dbc: Option<&DbcSet>, layer: Layer, protocol: &mut Decod
         esi: f.frame.esi,
         dlc: f.frame.dlc(),
         data: f.frame.data.clone(),
+        flexray: f.frame.flexray,
         msg,
         sigs,
         label: protocol.describe(&f.frame, layer),
@@ -251,7 +254,7 @@ impl FrameIn {
 
     pub fn frame(&self) -> Result<CanFrame, String> {
         let data = mt_can::frame::parse_hex_bytes(&self.data).map_err(es)?;
-        let f = CanFrame { id: self.id, extended: self.ext, rtr: self.rtr, fd: self.fd, brs: self.brs, esi: false, data, rtr_len: self.rtr_len };
+        let f = CanFrame { id: self.id, extended: self.ext, rtr: self.rtr, fd: self.fd, brs: self.brs, esi: false, data, rtr_len: self.rtr_len, flexray: None };
         f.validate().map_err(es)?;
         Ok(f)
     }
@@ -746,7 +749,7 @@ impl Core {
             InterfaceConfig::Virtual => (Some(500_000), Some(2_000_000)),
             InterfaceConfig::Socketcan { ifname } => socketcan_bitrates(ifname),
             InterfaceConfig::Gvret { bitrate, .. } => (Some(*bitrate).filter(|b| *b > 0), None),
-            InterfaceConfig::Socketcand { .. } => (None, None),
+            InterfaceConfig::Socketcand { .. } | InterfaceConfig::Mqtt { .. } | InterfaceConfig::Flexray { .. } => (None, None),
         };
         let can_send = !matches!(
             cfg,
@@ -754,6 +757,7 @@ impl Core {
                 | InterfaceConfig::GsUsb { listen_only: true, .. }
                 | InterfaceConfig::Pcan { listen_only: true, .. }
                 | InterfaceConfig::Gvret { listen_only: true, .. }
+                | InterfaceConfig::Flexray { .. }
         );
         let rates = Rates { nominal: bitrate, data: data_bitrate };
         let (obd, tap) = can_send.then(|| obd::Client::new(handle.sender())).unzip();
@@ -1008,7 +1012,7 @@ impl Core {
         let data = encode_message_values(m, &values, None).map_err(es)?;
         // The DBC's frame format (VFrameFormat, CANFD_BRS); anything over 8 bytes is FD regardless.
         let fd = m.fd || data.len() > 8;
-        let frame = CanFrame { id: m.id, extended: m.extended, rtr: false, fd, brs: fd && m.brs, esi: false, data, rtr_len: 0 };
+        let frame = CanFrame { id: m.id, extended: m.extended, rtr: false, fd, brs: fd && m.brs, esi: false, data, rtr_len: 0, flexray: None };
         frame.validate().map_err(es)?;
         Ok(view(&TimedFrame { ts_us: now_us(), dir: Direction::Tx, frame }, Some(d), s.layer, &mut Decoder::new()))
     }
@@ -1918,6 +1922,8 @@ fn same_bus(a: &InterfaceConfig, b: &InterfaceConfig) -> bool {
         (Pcan { channel: a, .. }, Pcan { channel: b, .. }) => a == b,
         (Gvret { port: a, bus: x, .. }, Gvret { port: b, bus: y, .. }) => a.trim() == b.trim() && x == y,
         (Socketcand { address: a, bus: x }, Socketcand { address: b, bus: y }) => a.trim() == b.trim() && x == y,
+        (Mqtt { address: a, topic: x, .. }, Mqtt { address: b, topic: y, .. }) => a.trim() == b.trim() && x.trim() == y.trim(),
+        (Flexray { .. }, Flexray { .. }) => true,
         (Socketcan { ifname: a }, Socketcan { ifname: b }) => a == b,
         (Virtual, Virtual) => true,
         _ => false,

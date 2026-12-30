@@ -10,7 +10,7 @@
 //! ```
 
 use crate::error::CanError;
-use crate::frame::{CanFrame, Direction, TimedFrame, hex_bytes, parse_hex_bytes};
+use crate::frame::{CanFrame, Direction, FlexRay, TimedFrame, hex_bytes, parse_hex_bytes};
 
 /// One candump line (without a newline).
 pub fn candump_line(f: &TimedFrame, iface: &str) -> String {
@@ -26,6 +26,10 @@ pub fn candump_frame(f: &CanFrame) -> String {
         return if f.rtr_len > 0 { format!("{id}#R{}", f.rtr_len) } else { format!("{id}#R") };
     }
     let data: String = f.data.iter().map(|b| format!("{b:02X}")).collect();
+    if let Some(x) = f.flexray {
+        // Not candump's: `#FR`, flags (1 = null frame, 2 = checksum error), cycle, data.
+        return format!("{id}#FR{}{:02X}{data}", x.null as u8 | (x.crc_error as u8) << 1, x.cycle);
+    }
     if f.fd {
         // The flags nibble is the kernel's: 1 = bit rate switch, 2 = error state indicator.
         let flags = f.brs as u8 | (f.esi as u8) << 1;
@@ -49,6 +53,11 @@ pub fn parse_frame(text: &str) -> Result<CanFrame, CanError> {
     let extended = id_s.len() > 3;
     if rest.contains('_') {
         return Err(bad("a raw DLC (_9 to _F, candump's len8_dlc) cannot be sent; leave it out"));
+    }
+    if let Some(x) = rest.strip_prefix("FR") {
+        let digits = |r: std::ops::Range<usize>| x.get(r).and_then(|d| u8::from_str_radix(d, 16).ok()).ok_or_else(|| bad("a FlexRay frame needs flags and cycle after #FR"));
+        let (flags, cycle) = (digits(0..1)?, digits(1..3)?);
+        return CanFrame::flexray(id, FlexRay { cycle, null: flags & 1 != 0, crc_error: flags & 2 != 0 }, &parse_hex_bytes(&x[3..])?);
     }
     if let Some(fd) = rest.strip_prefix('#') {
         let mut chars = fd.chars();
@@ -126,6 +135,26 @@ pub enum LogFormat {
     Ixxat,
     /// Cabana (openpilot) CSV.
     Cabana,
+    /// Kvaser CanKing text.
+    Kvaser,
+    /// Vehicle Spy CSV (Intrepid).
+    VehicleSpy,
+    /// IXXAT canAnalyser text trace.
+    IxxatTrace,
+    /// CANHacker text trace.
+    CanHacker,
+    /// CANopen Magic CSV.
+    CanopenMagic,
+    /// Number, time, identifier, length and data between tabs, with `;` comments.
+    TabTrace,
+    /// What an SLCAN (Lawicel) adapter sends, or identifier and data run together.
+    Lawicel,
+    /// CANdo (binary).
+    Cando,
+    /// CANserver, a Tesla logger (binary).
+    CanServer,
+    /// Records of a Tesla Autopilot computer (binary).
+    TeslaAp,
     /// Vector BLF (binary).
     Blf,
     /// Wireshark pcap and pcapng captures of a SocketCAN interface (binary).
@@ -148,6 +177,16 @@ impl LogFormat {
             LogFormat::Microchip => "Microchip CAN BUS Analyzer",
             LogFormat::Ixxat => "IXXAT CSV",
             LogFormat::Cabana => "Cabana CSV",
+            LogFormat::Kvaser => "Kvaser CanKing",
+            LogFormat::VehicleSpy => "Vehicle Spy CSV",
+            LogFormat::IxxatTrace => "IXXAT trace",
+            LogFormat::CanHacker => "CANHacker",
+            LogFormat::CanopenMagic => "CANopen Magic CSV",
+            LogFormat::TabTrace => "tab-separated trace",
+            LogFormat::Lawicel => "SLCAN (Lawicel)",
+            LogFormat::Cando => "CANdo",
+            LogFormat::CanServer => "CANserver",
+            LogFormat::TeslaAp => "Tesla Autopilot log",
             LogFormat::Blf => "Vector BLF",
             LogFormat::Pcap => "Wireshark capture",
         }
@@ -376,6 +415,9 @@ fn is_comment(line: &str) -> bool {
 }
 
 fn detect_format(text: &str) -> LogFormat {
+    if let Some(f) = crate::logfmt::detect_head(text) {
+        return f;
+    }
     for (n, raw) in text.lines().take(40).enumerate() {
         let l = clean_line(raw, n == 0);
         if l.is_empty() {
