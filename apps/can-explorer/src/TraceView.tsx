@@ -129,7 +129,7 @@ export default function TraceView({ frames, filter, paused, onPause, onClear, on
   );
 }
 
-const COLS = "112px 44px 84px 40px minmax(160px, 1.2fr) minmax(120px, 1fr)";
+const COLS = "112px 68px 84px 40px minmax(160px, 1.2fr) minmax(120px, 1fr)";
 
 /** One frame. Memoized: while the trace follows new frames, rows that stay in view are not re-rendered. */
 const TraceLine = memo(function TraceLine({ f, top, time, selected, onSelect }: { f: FrameView; top: number; time: string; selected: boolean; onSelect: (f: FrameView) => void }) {

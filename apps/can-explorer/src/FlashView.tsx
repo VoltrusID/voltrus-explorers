@@ -117,7 +117,7 @@ export default function FlashView({ route, busy, onBusy, requirePro, addLog }: P
       <div style={row}>
         {running ? <Button variant="danger" icon={<Square size={14} strokeWidth={1.75} />} onClick={() => void invoke("flash_stop")}>Stop</Button>
           : <Button variant="danger" icon={<Upload size={14} strokeWidth={1.75} />} disabled={!file || !sure || busy} onClick={() => void start()}>Write into the unit <ProBadge /></Button>}
-        {running && <progress aria-label="Upload" value={progress} max={1} style={{ flex: 1 }} />}
+        {running && <div role="progressbar" aria-label="Upload" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(progress * 100)} style={{ flex: 1, height: 8, borderRadius: 4, background: "var(--border)", overflow: "hidden" }}><div style={{ width: `${progress * 100}%`, height: "100%", background: "var(--accent)" }} /></div>}
         {running && <span className="mono" style={{ fontSize: "var(--fs-sm)" }}>{Math.floor(progress * 100)}%</span>}
         {!running && <Button variant="ghost" size="sm" onClick={() => set(EMPTY_PLAN)}>Reset settings</Button>}
       </div>

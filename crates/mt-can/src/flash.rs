@@ -113,7 +113,16 @@ fn s_record(text: &str) -> Result<Vec<Segment>, String> {
                 ended = true;
                 continue;
             }
-            _ => continue, // a heading or a count
+            // Some tools end with the number of data records instead.
+            b'5' | b'6' => {
+                let count = b[1..b.len() - 1].iter().fold(0usize, |a, x| a << 8 | *x as usize);
+                if count != out.len() {
+                    return Err(format!("The S-record file says it has {count} data records, but {} are there.", out.len()));
+                }
+                ended = true;
+                continue;
+            }
+            _ => continue, // a heading
         };
         let body = &b[1..b.len() - 1];
         if body.len() < wide {
@@ -408,6 +417,9 @@ mod tests {
         let (kind, s) = read_file(srec.as_bytes(), 0).unwrap();
         assert_eq!((kind, s), ("Motorola S-record", vec![Segment { address: 0x1000, data: vec![0xAA, 0xBB] }, Segment { address: 0x8000_0000, data: vec![0xCC, 0xDD] }]));
         assert!(read_file(srec.replace("BB85", "BC85").as_bytes(), 0).is_err());
+        assert!(read_file(srec.replace("S9030000FC\n", "").as_bytes(), 0).unwrap_err().contains("cut off"));
+        assert!(read_file(srec.replace("S9030000FC", "S5030002FA").as_bytes(), 0).is_ok());
+        assert!(read_file(srec.replace("S9030000FC", "S5030003F9").as_bytes(), 0).unwrap_err().contains("says it has 3"));
 
         let (kind, s) = read_file(&[0xFF, 0, 1], 0x4000).unwrap();
         assert_eq!((kind, s), ("Binary", vec![Segment { address: 0x4000, data: vec![0xFF, 0, 1] }]));
