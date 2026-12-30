@@ -356,6 +356,106 @@ pub async fn open(cfg: &InterfaceConfig, vbus: &VirtualBus) -> Result<CanHandle,
     }
 }
 
+// ---- finding the bit rate ------------------------------------------------------------------------
+
+/// How long each bit rate is listened to.
+const FIND_WINDOW: Duration = Duration::from_millis(1200);
+
+/// What [`find_bitrate`] heard.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BitrateSearch {
+    /// The first rate at which frames were read.
+    pub bitrate: Option<u32>,
+    /// The adapter reported errors at some rate: there may be traffic that none of the rates fits.
+    pub errors: bool,
+    /// The rates listened to, in order.
+    pub tried: Vec<u32>,
+}
+
+/// Opens the adapter at one bit rate after another, always listen-only, until frames arrive. It never sends or
+/// acknowledges anything: an adapter without a working listen-only mode is refused. `progress` gets each rate
+/// before it is tried; rates the adapter does not have are skipped.
+pub async fn find_bitrate(cfg: &InterfaceConfig, rates: &[u32], progress: impl Fn(u32)) -> Result<BitrateSearch, CanError> {
+    search(cfg, rates, FIND_WINDOW, progress, |c| async move { open(&c, &VirtualBus::new()).await }).await
+}
+
+/// `cfg` as classic CAN, listen-only, at `rate`; `None` for buses whose rate is not ours to set.
+fn listening_at(cfg: &InterfaceConfig, rate: u32) -> Option<InterfaceConfig> {
+    let mut c = cfg.clone();
+    match &mut c {
+        InterfaceConfig::Slcan { bitrate, data_bitrate, listen_only, .. } | InterfaceConfig::GsUsb { bitrate, data_bitrate, listen_only, .. } => {
+            *bitrate = rate;
+            *data_bitrate = None;
+            *listen_only = true;
+        }
+        InterfaceConfig::Pcan { bitrate, listen_only, .. } => {
+            *bitrate = rate;
+            *listen_only = true;
+        }
+        InterfaceConfig::Socketcan { .. } | InterfaceConfig::Virtual => return None,
+    }
+    Some(c)
+}
+
+async fn search<F, Fut>(cfg: &InterfaceConfig, rates: &[u32], window: Duration, progress: impl Fn(u32), open: F) -> Result<BitrateSearch, CanError>
+where
+    F: Fn(InterfaceConfig) -> Fut,
+    Fut: Future<Output = Result<CanHandle, CanError>>,
+{
+    let mut out = BitrateSearch { bitrate: None, errors: false, tried: Vec::new() };
+    let mut unsupported = None;
+    for &rate in rates {
+        let c = listening_at(cfg, rate)
+            .ok_or_else(|| CanError::Unsupported("the bit rate can only be searched for on a USB adapter".into()))?;
+        progress(rate);
+        let mut handle = match open(c).await {
+            Ok(h) => h,
+            // This rate, or listen-only itself; the latter then fails every rate and is reported below.
+            Err(e @ CanError::Unsupported(_)) => {
+                unsupported = Some(e);
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        out.tried.push(rate);
+        let mut events = handle.take_events().ok_or(CanError::Closed)?;
+        let end = Instant::now() + window;
+        let mut frames = 0;
+        let mut closed = None;
+        // Two frames settle it; one alone is believed only once the window is over.
+        while frames < 2 {
+            match tokio::time::timeout_at(end, events.recv()).await {
+                Err(_) => break,
+                Ok(Some(BusEvent::Frame(f))) if f.dir == Direction::Rx => frames += 1,
+                Ok(Some(BusEvent::Error(_) | BusEvent::Errors { .. })) => out.errors = true,
+                Ok(Some(BusEvent::Status(s))) if s.state != crate::frame::BusState::ErrorActive => out.errors = true,
+                Ok(Some(BusEvent::Closed(reason))) => {
+                    closed = Some(reason);
+                    break;
+                }
+                Ok(Some(_)) => {}
+                Ok(None) => {
+                    closed = Some(None);
+                    break;
+                }
+            }
+        }
+        handle.close().await;
+        if frames > 0 {
+            out.bitrate = Some(rate);
+            return Ok(out);
+        }
+        if let Some(reason) = closed {
+            return Err(CanError::Adapter(reason.unwrap_or_else(|| "the adapter closed during the search".into())));
+        }
+    }
+    match unsupported {
+        Some(e) if out.tried.is_empty() => Err(e),
+        _ => Ok(out),
+    }
+}
+
 // ---- virtual bus ---------------------------------------------------------------------------------
 
 /// An in-process bus. Every attached node sees the frames the others send.
@@ -499,9 +599,18 @@ async fn slcan_setup<S: AsyncRead + AsyncWrite + Unpin>(
     write_cmd(serial, "C\r").await?;
     drain(serial, DRAIN_LIMIT).await;
     write_cmd(serial, "V\r").await?;
-    let Some((fw, version)) = read_version(serial, VERSION_TIMEOUT).await? else {
+    let mut prompt = false;
+    let Some((fw, version)) = read_version(serial, VERSION_TIMEOUT, &mut prompt).await? else {
+        // Only something that answered with the `>` prompt of an ELM327 is asked for its name; `ATI` stays
+        // between the app and the adapter and sends nothing on the bus.
+        if prompt && let Some(name) = read_elm_name(serial).await? {
+            return Err(CanError::Unsupported(format!(
+                "the adapter on {port} is an OBD-II dongle ({name}), not a raw CAN adapter. It speaks ELM327 commands, which CAN Explorer does not support. \
+                 Use an SLCAN adapter (CANable, CANUSB, USBtin) or a gs_usb adapter (candleLight, CANtact) instead."
+            )));
+        }
         return Err(CanError::Adapter(format!(
-            "no SLCAN adapter answered on {port}. Check that this is the adapter's port. If the adapter runs candleLight firmware (it then shows up as a USB device, not a serial port), choose gs_usb instead."
+            "no SLCAN adapter answered on {port}. Check that this is the adapter's port. If the adapter runs candleLight firmware (it then shows up as a USB device, not a serial port), choose gs_usb instead. OBD-II dongles (ELM327 and similar) are not supported."
         )));
     };
     // Settings this firmware does not have are refused before anything is sent.
@@ -546,7 +655,8 @@ async fn write_cmd<S: AsyncWrite + Unpin>(serial: &mut S, cmd: &str) -> Result<(
 
 /// Reads lines until one is a version answer, or the time is up. Other lines (frames still in
 /// flight, a GPS or modem talking on the wrong port) are skipped.
-async fn read_version<S: AsyncRead + Unpin>(serial: &mut S, limit: Duration) -> Result<Option<(Firmware, String)>, CanError> {
+/// `prompt` is set when a `>` arrives right after a line end, the way an ELM327 ends every answer.
+async fn read_version<S: AsyncRead + Unpin>(serial: &mut S, limit: Duration, prompt: &mut bool) -> Result<Option<(Firmware, String)>, CanError> {
     let deadline = Instant::now() + limit;
     let mut line: Vec<u8> = Vec::new();
     let mut buf = [0u8; 256];
@@ -566,6 +676,7 @@ async fn read_version<S: AsyncRead + Unpin>(serial: &mut S, limit: Duration) -> 
                             return Ok(Some((fw, text.trim().to_string())));
                         }
                     } else if line.len() < 200 {
+                        *prompt |= b == b'>' && line.is_empty();
                         line.push(b);
                     } else {
                         line.clear();
@@ -579,6 +690,30 @@ async fn read_version<S: AsyncRead + Unpin>(serial: &mut S, limit: Duration) -> 
             return Ok(None);
         }
     }
+}
+
+/// Asks a device with an ELM327 prompt who it is (`ATI`). `None` when the answer is not one of that family.
+async fn read_elm_name<S: AsyncRead + AsyncWrite + Unpin>(serial: &mut S) -> Result<Option<String>, CanError> {
+    write_cmd(serial, "ATI\r").await?;
+    let deadline = Instant::now() + VERSION_TIMEOUT;
+    let mut text = Vec::new();
+    let mut buf = [0u8; 256];
+    while text.len() < 1024 && !text.contains(&b'>') {
+        match tokio::time::timeout_at(deadline, serial.read(&mut buf)).await {
+            Err(_) | Ok(Ok(0)) => break,
+            Ok(Ok(n)) => text.extend_from_slice(&buf[..n]),
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::TimedOut => {}
+            Ok(Err(e)) => return Err(e.into()),
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+    }
+    let text = String::from_utf8_lossy(&text).into_owned();
+    Ok(text.split(['\r', '\n', '>']).map(str::trim).find(|l| {
+        let l = l.to_ascii_uppercase();
+        ["ELM327", "OBDLINK", "STN1", "STN2", "VLINK"].iter().any(|k| l.contains(k))
+    }).map(|l| l.chars().filter(|c| !c.is_control()).take(40).collect()))
 }
 
 /// What a Lawicel-style adapter still owes an answer for, in the order it answers.
@@ -844,6 +979,10 @@ mod tests {
         Dead,
         /// Something else talking on the port (a GPS).
         Chatty,
+        /// An ELM327 OBD-II dongle: echoes, answers `?` to what it does not know, ends with a prompt.
+        Elm,
+        /// Another device with a `>` prompt.
+        Shell,
     }
 
     type Lines = Arc<StdMutex<Vec<String>>>;
@@ -876,6 +1015,10 @@ mod tests {
                     let ack = kind == Emu::Lawicel;
                     let c = line.chars().next().unwrap_or(' ');
                     let reply: &[u8] = match (kind, c) {
+                        (Emu::Elm, 'A') => b"ATI\rELM327 v1.5\r\r>",
+                        (Emu::Elm, 'C') => b"C\r?\r\r>",
+                        (Emu::Elm, _) => b"V\r?\r\r>",
+                        (Emu::Shell, _) => b"\r\nunknown command\r\n>",
                         (Emu::Dead | Emu::Chatty, _) => b"",
                         (Emu::Lawicel, 'V') => b"V1013\r",
                         (Emu::Canable, 'V') => b"bd4f1a2 https://github.com/normaldotcom/canable-fw.git\r",
@@ -1018,6 +1161,58 @@ mod tests {
             assert!(t0.elapsed() < Duration::from_millis(1700), "{:?}", t0.elapsed());
             assert_eq!(got(&lines), ["C", "V"]);
         }
+    }
+
+    #[tokio::test]
+    async fn an_obd_dongle_is_named() {
+        let (r, lines) = open_emu(Emu::Elm, 500_000, None, false).await;
+        let e = r.err().unwrap().to_string();
+        assert!(e.contains("OBD-II dongle (ELM327 v1.5)") && e.contains("CANable"), "{e}");
+        assert_eq!(got(&lines), ["C", "V", "ATI"], "only its name is asked for");
+        // A prompt alone does not make an ELM327.
+        let (r, _) = open_emu(Emu::Shell, 500_000, None, false).await;
+        assert!(r.err().unwrap().to_string().contains("no SLCAN adapter answered"));
+    }
+
+    /// Opens a pretend adapter on a bus running at `actual`: frames at that rate, errors at others.
+    async fn pretend(c: InterfaceConfig, actual: Option<u32>) -> Result<CanHandle, CanError> {
+        let InterfaceConfig::GsUsb { bitrate, data_bitrate: None, listen_only: true, .. } = c else { panic!("not listen-only classic CAN: {c:?}") };
+        if bitrate == 800_000 {
+            return Err(CanError::Unsupported("no such rate".into()));
+        }
+        let (mut d, make) = channels("t".into(), false);
+        Ok(make(tokio::spawn(async move {
+            if let Some(a) = actual {
+                for i in 0..3 {
+                    let _ = d.events.send(if a == bitrate {
+                        BusEvent::Frame(TimedFrame { ts_us: i, dir: Direction::Rx, frame: CanFrame::new(1, &[]).unwrap() })
+                    } else {
+                        BusEvent::Error("bit stuffing error".into())
+                    });
+                }
+            }
+            let _ = (&mut d.stop).await;
+            let _ = d.events.send(BusEvent::Closed(None));
+        })))
+    }
+
+    #[tokio::test]
+    async fn finds_the_bit_rate_by_listening() {
+        let cfg = InterfaceConfig::GsUsb { device: None, channel: 0, bitrate: 1, data_bitrate: Some(2_000_000), listen_only: false };
+        let rates = [500_000, 800_000, 250_000, 125_000];
+        let w = Duration::from_millis(60);
+        let seen = StdMutex::new(Vec::new());
+        let r = search(&cfg, &rates, w, |r| seen.lock().unwrap().push(r), |c| pretend(c, Some(250_000))).await.unwrap();
+        assert_eq!(r, BitrateSearch { bitrate: Some(250_000), errors: true, tried: vec![500_000, 250_000] });
+        assert_eq!(*seen.lock().unwrap(), [500_000, 800_000, 250_000]);
+        let r = search(&cfg, &rates, w, |_| {}, |c| pretend(c, None)).await.unwrap();
+        assert_eq!(r, BitrateSearch { bitrate: None, errors: false, tried: vec![500_000, 250_000, 125_000] });
+        let r = search(&cfg, &rates, w, |_| {}, |c| pretend(c, Some(33_333))).await.unwrap();
+        assert!(r.bitrate.is_none() && r.errors);
+        // No listen-only mode: refused, not searched some other way.
+        let e = search(&cfg, &rates, w, |_| {}, |_| async { Err(CanError::Unsupported("no listen-only mode".into())) }).await.unwrap_err();
+        assert!(e.to_string().contains("no listen-only mode"));
+        assert!(find_bitrate(&InterfaceConfig::Virtual, &rates, |_| {}).await.is_err());
     }
 
     #[tokio::test]

@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { foldMonitor, type MonitorRow } from "../can";
+import { foldMonitor, IFACE_BITRATES, quietChecks, searchFailure, searchRates, type MonitorRow } from "../can";
 import type { DbcView, FrameView } from "../types";
 
 // The shared UI package reads `window` when it loads; these tests render to a string under Node.
@@ -29,6 +29,27 @@ describe("monitor view", () => {
     const dropped = renderToStaticMarkup(<MonitorView rows={[...rows.values()]} filter="zz" onClear={() => {}} trending={new Set()} onToggleTrend={() => {}} evicted={1234} />);
     expect(dropped).toContain("1,234 IDs not shown");
     expect(dropped).toContain("Not an identifier: zz");
+  });
+});
+
+describe("silent bus", () => {
+  it("says what to check, for the interface in use", () => {
+    const quiet = quietChecks({ kind: "gsusb", bitrate: 250000, listenOnly: true });
+    const html = renderToStaticMarkup(<MonitorView rows={[]} filter="" onClear={() => {}} trending={new Set()} onToggleTrend={() => {}} quiet={quiet} />);
+    expect(html).toContain("Connected, but the bus is silent");
+    expect(html).toContain("250 kbit/s");
+    expect(html).toContain("Listen only is on");
+    expect(html).toContain("gateway");
+    expect(quietChecks({ kind: "socketcan", bitrate: 500000, listenOnly: false }).join(" ")).not.toMatch(/500 kbit|Listen only/);
+  });
+  it("searches only rates the interface offers, common ones first", () => {
+    for (const kind of ["slcan", "gsusb", "pcan"] as const) {
+      const rates = searchRates(kind);
+      expect(rates.slice(0, 3)).toEqual([500000, 250000, 125000]);
+      expect([...rates].sort((a, b) => a - b)).toEqual(IFACE_BITRATES[kind].map((b) => b.rate).sort((a, b) => a - b));
+    }
+    expect(searchFailure({ errors: false, tried: [1, 2, 3] })).toContain("No traffic heard at 3 bit rates");
+    expect(searchFailure({ errors: true, tried: [1] })).toContain("saw errors");
   });
 });
 

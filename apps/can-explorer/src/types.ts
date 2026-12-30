@@ -59,6 +59,14 @@ export type InterfaceConfig =
   | { kind: "socketcan"; ifname: string }
   | { kind: "virtual" };
 
+/** Result of `can_find_bitrate`: the adapter listened at each rate without sending or acknowledging. */
+export interface BitrateSearch {
+  bitrate: number | null;
+  /** Errors were seen at some rate: there may be traffic none of the rates fits. */
+  errors: boolean;
+  tried: number[];
+}
+
 /** A PEAK PCAN channel (Windows, through PCANBasic.dll). */
 export interface PcanChannel {
   /** PCAN-Basic channel handle, e.g. 0x51 for PCAN-USB 1. */

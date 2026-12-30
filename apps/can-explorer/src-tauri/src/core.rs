@@ -434,6 +434,13 @@ impl Core {
         Ok(ConnInfo { description, log_name, can_send })
     }
 
+    /// Listens at each of `rates` until frames arrive (never sending or acknowledging); see [`mt_can::bus::find_bitrate`].
+    pub async fn find_bitrate(&self, cfg: InterfaceConfig, rates: Vec<u32>) -> Result<mt_can::bus::BitrateSearch, String> {
+        self.disconnect().await;
+        let emit = self.emit.clone();
+        mt_can::bus::find_bitrate(&cfg, &rates, |rate| emit("can-find", json!({ "bitrate": rate }))).await.map_err(es)
+    }
+
     pub async fn disconnect(&self) {
         self.stop_all_periodic().await;
         self.stop_replay(Some("disconnected")).await;
