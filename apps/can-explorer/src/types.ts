@@ -50,12 +50,14 @@ export interface PortInfo {
   likelyCan: boolean;
 }
 
-export type InterfaceKind = "slcan" | "gsusb" | "pcan" | "socketcan" | "virtual";
+export type InterfaceKind = "slcan" | "gsusb" | "pcan" | "gvret" | "socketcand" | "socketcan" | "virtual";
 
 export type InterfaceConfig =
   | { kind: "slcan"; port: string; bitrate: number; dataBitrate: number | null; serialBaud: number; listenOnly: boolean }
   | { kind: "gsusb"; device: string | null; channel: number; bitrate: number; dataBitrate: number | null; listenOnly: boolean }
   | { kind: "pcan"; channel: number; bitrate: number; listenOnly: boolean }
+  | { kind: "gvret"; port: string; tcp: boolean; bus: number; bitrate: number; listenOnly: boolean }
+  | { kind: "socketcand"; address: string; bus: string }
   | { kind: "socketcan"; ifname: string }
   | { kind: "virtual" };
 
@@ -95,6 +97,8 @@ export interface DbcSignalView {
   max: number;
   unit: string;
   multiplex: string | null;
+  /** Multiplexing as the DBC line has it (`M`, `m3`), for editing. */
+  mux?: string | null;
   comment: string;
   values: [number, string][];
 }
@@ -111,6 +115,8 @@ export interface DbcMessageView {
   brs: boolean;
   comment: string;
   signals: DbcSignalView[];
+  /** Number of the file it is in. */
+  file?: number;
 }
 
 export interface DbcView {
@@ -119,6 +125,7 @@ export interface DbcView {
   nodes: string[];
   messages: DbcMessageView[];
   skipped: number;
+  files?: { name: string; messages: number; hidden: number; dirty: boolean }[];
 }
 
 export type Layer = "none" | "j1939" | "canopen" | "obd2";

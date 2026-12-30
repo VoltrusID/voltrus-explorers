@@ -8,6 +8,8 @@ import {
 } from "./analyze";
 import { fmtNum, idText, periodText } from "./can";
 import { ActivityChart, ValueChart, type Mark } from "./charts";
+import { toEdit, withField, type MessageEdit } from "./dbcEdit";
+import MessageEditor from "./MessageEditor";
 import { TRACE_FILE_FILTER } from "./replay";
 import type { DbcView, TraceInfo } from "./types";
 import { card, hint, row, th, type AddLog, type RequirePro } from "./ui";
@@ -17,6 +19,7 @@ interface Props {
   /** The opened trace file, if any. */
   file: TraceInfo | null;
   dbc: DbcView | null;
+  setDbc: (v: DbcView | null) => void;
   requirePro: RequirePro;
   addLog: AddLog;
   onOpenFile: () => void;
@@ -28,7 +31,7 @@ const col: React.CSSProperties = { display: "flex", flexDirection: "column", gap
 const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
 export default function AnalyzeView(p: Props) {
-  const { connected, file, dbc, requirePro, addLog, onOpenFile } = p;
+  const { connected, file, dbc, setDbc, requirePro, addLog, onOpenFile } = p;
   const [tool, setTool] = useState<Tool>("compare");
   const [source, setSource] = useState<Source>(file ? "trace" : "live");
   useEffect(() => { setSource(file ? "trace" : "live"); }, [file]);
@@ -53,7 +56,18 @@ export default function AnalyzeView(p: Props) {
     setTool("message");
   }, []);
   const fail = useCallback((e: unknown) => setError(String(e)), []);
-  const shared = { marks, source, dbc, fail, openMessage, requirePro };
+  const [adding, setAdding] = useState<{ file: number; old: number | null; message: MessageEdit } | null>(null);
+  /** Opens the editor with a found field as a new signal, in the message it belongs to if the DBC has it. */
+  const toDbc = useCallback(async (id: number, ext: boolean, field: FieldSpec, bytes: number) => {
+    const known = dbc?.messages.find((m) => m.id === id && m.ext === ext);
+    if (known) { setAdding({ file: known.file ?? 0, old: keyNum(id, ext), message: withField(toEdit(known), field) }); return; }
+    try {
+      const v = dbc ?? (await invoke<DbcView>("dbc_new"));
+      if (!dbc) setDbc(v);
+      setAdding({ file: (v.files?.length ?? 1) - 1, old: null, message: withField({ id, ext, name: `MSG_${idText(id, ext)}`, size: bytes, transmitter: "", comment: "", signals: [] }, field) });
+    } catch (e) { fail(e); }
+  }, [dbc, setDbc, fail]);
+  const shared = { toDbc, marks, source, dbc, fail, openMessage, requirePro };
   const noSource = (source === "live" && !connected) || (source === "trace" && !file);
 
   return (
@@ -84,6 +98,7 @@ export default function AnalyzeView(p: Props) {
           : tool === "smooth" ? <Smooth {...shared} />
             : tool === "message" ? <Message {...shared} message={message} />
               : <ActivityMap {...shared} />}
+      {adding && <MessageEditor {...adding} onClose={() => setAdding(null)} onDone={(v) => { setDbc(v); setAdding(null); addLog("info", "Added to the DBC. Save the file in the Signals tab."); }} />}
       <SaveDialog open={saving} onClose={() => setSaving(false)} source={source} requirePro={requirePro} addLog={addLog} />
     </div>
   );
@@ -298,7 +313,8 @@ function bestSign(d: IdDiff): string {
 
 // ── Finders ──
 
-interface ToolProps { marks: Mark[]; source: Source; dbc: DbcView | null; fail: (e: unknown) => void; openMessage: (id: number, ext: boolean, from?: Source) => void; requirePro: RequirePro }
+type ToDbc = (id: number, ext: boolean, field: FieldSpec, bytes: number) => void;
+interface ToolProps { toDbc: ToDbc; marks: Mark[]; source: Source; dbc: DbcView | null; fail: (e: unknown) => void; openMessage: (id: number, ext: boolean, from?: Source) => void; requirePro: RequirePro }
 
 /** Runs a command and keeps its answer; an answer that comes after a newer question is dropped. */
 function useAnswer<T>(fail: (e: unknown) => void, source: Source) {
@@ -322,7 +338,7 @@ function useAnswer<T>(fail: (e: unknown) => void, source: Source) {
 }
 
 /** The chart of one field, with what to do next. */
-function FieldChart({ source, id, ext, field, marks, fail, openMessage }: { marks: Mark[]; source: Source; id: number; ext: boolean; field: FieldSpec; fail: (e: unknown) => void; openMessage: ToolProps["openMessage"] }) {
+function FieldChart({ source, id, ext, field, marks, toDbc, fail, openMessage }: { toDbc: ToDbc; marks: Mark[]; source: Source; id: number; ext: boolean; field: FieldSpec; fail: (e: unknown) => void; openMessage: ToolProps["openMessage"] }) {
   const { data, ask } = useAnswer<Point[]>(fail, source);
   const [copied, setCopied] = useState(false);
   const { startBit, length, motorola, signed } = field;
@@ -337,6 +353,7 @@ function FieldChart({ source, id, ext, field, marks, fail, openMessage }: { mark
         <strong className="mono">{idText(id, ext)}</strong><span style={hint}>{fieldText(field)}</span>
         <span style={{ flex: 1 }} />
         <Button size="sm" onClick={() => { void navigator.clipboard.writeText(dbcSnippet(id, ext, bytes, field)).then(() => setCopied(true), fail); }}>{copied ? "Copied" : "Copy as DBC"}</Button>
+        <Button size="sm" onClick={() => toDbc(id, ext, field, bytes)}>Add to DBC</Button>
         <Button size="sm" onClick={() => openMessage(id, ext)}>Open message</Button>
       </div>
       {data && data.length > 0 ? <ValueChart marks={marks} points={data} t0={data[0][0]} label={`${idText(id, ext)} ${fieldText(field)}`} /> : <div style={{ height: 140 }} />}
@@ -363,7 +380,7 @@ function LiveBar({ source, fail }: { source: Source; fail: (e: unknown) => void 
   );
 }
 
-function Toggles({ marks, source, dbc, fail, openMessage, requirePro, t0 }: ToolProps & { t0?: number }) {
+function Toggles({ toDbc, marks, source, dbc, fail, openMessage, requirePro, t0 }: ToolProps & { t0?: number }) {
   const [times, setTimes] = useState("3");
   const { data, busy, ask } = useAnswer<ToggleBit[]>(fail, source);
   const [sel, setSel] = useState<ToggleBit | null>(null);
@@ -406,14 +423,14 @@ function Toggles({ marks, source, dbc, fail, openMessage, requirePro, t0 }: Tool
               </tbody>
             </table>
           </div>
-          {sel && <FieldChart marks={marks} source={source} id={sel.id} ext={sel.ext} field={{ startBit: sel.bit, length: 1, motorola: false, signed: false }} fail={fail} openMessage={openMessage} />}
+          {sel && <FieldChart toDbc={toDbc} marks={marks} source={source} id={sel.id} ext={sel.ext} field={{ startBit: sel.bit, length: 1, motorola: false, signed: false }} fail={fail} openMessage={openMessage} />}
         </>
       )}
     </div>
   );
 }
 
-function Smooth({ marks, source, dbc, fail, openMessage, requirePro }: ToolProps) {
+function Smooth({ toDbc, marks, source, dbc, fail, openMessage, requirePro }: ToolProps) {
   const [minBits, setMinBits] = useState(8);
   const [maxBits, setMaxBits] = useState(16);
   const [step, setStep] = useState(8);
@@ -462,7 +479,7 @@ function Smooth({ marks, source, dbc, fail, openMessage, requirePro }: ToolProps
               </tbody>
             </table>
           </div>
-          {sel && <FieldChart marks={marks} source={source} id={sel.id} ext={sel.ext} field={sel} fail={fail} openMessage={openMessage} />}
+          {sel && <FieldChart toDbc={toDbc} marks={marks} source={source} id={sel.id} ext={sel.ext} field={sel} fail={fail} openMessage={openMessage} />}
         </>
       )}
     </div>

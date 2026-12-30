@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 use mt_can::analysis::{self, Activity, Comparison, FieldSpec, IdDetails, SmoothSearch, SmoothSignal, ToggleBit};
 use mt_can::bus::rate_text;
-use mt_can::dbc::{Dbc, DbcWarning, PhysValue, encode_message_values};
+use mt_can::dbc::{Dbc, DbcWarning, Message, PhysValue, SignalValue, encode_message_values};
+use mt_can::dbcedit::{self, MessageEdit};
 use mt_can::frame::{TimedFrame, now_us};
 use mt_can::fuzz::{FuzzPlan, Fuzzer};
 use mt_can::log::{LogRecord, Marker, ParsedLog, candump_line, marker_line, parse_log, parse_log_bytes};
@@ -68,7 +69,7 @@ pub struct FrameView {
 }
 
 /// `protocol` keeps ISO-TP / J1939 transport state between the frames of one stream.
-fn view(f: &TimedFrame, dbc: Option<&Dbc>, layer: Layer, protocol: &mut Decoder) -> FrameView {
+fn view(f: &TimedFrame, dbc: Option<&DbcSet>, layer: Layer, protocol: &mut Decoder) -> FrameView {
     let (msg, sigs) = match dbc.and_then(|d| d.decode(&f.frame)) {
         Some((m, v)) => (Some(m.name.clone()), v.into_iter().map(|s| (s.name, s.value, s.unit, s.label.or(s.text))).collect()),
         None => (None, Vec::new()),
@@ -128,6 +129,8 @@ pub struct DbcSignalView {
     pub max: f64,
     pub unit: String,
     pub multiplex: Option<String>,
+    /// Multiplexing as the SG_ line has it, for editing.
+    pub mux: Option<String>,
     pub comment: String,
     pub values: Vec<(i64, String)>,
 }
@@ -145,6 +148,18 @@ pub struct DbcMessageView {
     pub brs: bool,
     pub comment: String,
     pub signals: Vec<DbcSignalView>,
+    /// Number of the file it is in.
+    pub file: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbcFileView {
+    pub name: String,
+    pub messages: usize,
+    /// Messages another file, loaded before, already describes.
+    pub hidden: usize,
+    pub dirty: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -159,6 +174,7 @@ pub struct DbcView {
     pub warnings: Vec<DbcWarning>,
     /// J1939 database: frames match messages by PGN.
     pub j1939: bool,
+    pub files: Vec<DbcFileView>,
 }
 
 fn dbc_view(name: &str, d: &Dbc) -> DbcView {
@@ -169,6 +185,7 @@ fn dbc_view(name: &str, d: &Dbc) -> DbcView {
         skipped: d.skipped,
         warnings: d.warnings.clone(),
         j1939: d.j1939,
+        files: Vec::new(),
         messages: d
             .messages
             .iter()
@@ -182,6 +199,7 @@ fn dbc_view(name: &str, d: &Dbc) -> DbcView {
                 fd: m.fd,
                 brs: m.brs,
                 comment: m.comment.clone(),
+                file: 0,
                 signals: m
                     .signals
                     .iter()
@@ -197,6 +215,7 @@ fn dbc_view(name: &str, d: &Dbc) -> DbcView {
                         max: s.max,
                         unit: s.unit.clone(),
                         multiplex: s.mux_label(),
+                        mux: s.mux_label_plain(),
                         comment: s.comment.clone(),
                         values: s.values.clone(),
                     })
@@ -347,6 +366,8 @@ struct Kept {
     obd: Option<obd::Tap>,
     /// Received frames for the rules that are running.
     rules: Option<tokio::sync::mpsc::Sender<CanFrame>>,
+    /// Received frames for the bridge.
+    bridge: Option<tokio::sync::mpsc::Sender<CanFrame>>,
     /// Moments marked on the open bus, and in the opened trace.
     live_markers: Vec<Marker>,
     trace_markers: Vec<Marker>,
@@ -379,6 +400,11 @@ impl Kept {
             } else {
                 self.capture = None;
             }
+        }
+        if f.dir == Direction::Rx
+            && let Some(tx) = &self.bridge
+        {
+            let _ = tx.try_send(f.frame.clone());
         }
         if self.live.len() >= LIVE_MAX {
             self.live.pop_front();
@@ -496,6 +522,30 @@ pub struct FuzzRequest {
     pub confirmed: bool,
 }
 
+/// A second bus, and which frames go across.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BridgeRequest {
+    pub config: InterfaceConfig,
+    /// From the open bus to the second one, and back.
+    pub there: bool,
+    pub back: bool,
+    /// Identifiers (keys, bit 31 for 29-bit) that go across, or that do not when `block` is set. Empty: all go.
+    pub keys: Vec<u32>,
+    pub block: bool,
+}
+
+impl BridgeRequest {
+    fn passes(&self, f: &CanFrame) -> bool {
+        self.keys.is_empty() || self.keys.contains(&f.key()) != self.block
+    }
+}
+
+struct BridgeRun {
+    task: JoinHandle<()>,
+    second: CanHandle,
+}
+
 /// Fuzzed frames kept to look back at.
 const FUZZ_KEEP: usize = 200;
 
@@ -510,9 +560,57 @@ struct Bus {
     log_name: String,
 }
 
+/// One loaded DBC file, with its text so that it can be changed and saved.
+struct DbcFile {
+    name: String,
+    text: String,
+    dbc: Dbc,
+    /// Changed since it was opened or saved.
+    dirty: bool,
+}
+
+/// The loaded DBC files. A frame is decoded by the first one that describes it.
+struct DbcSet(Vec<DbcFile>);
+
+impl DbcSet {
+    fn decode(&self, f: &CanFrame) -> Option<(&Message, Vec<SignalValue>)> {
+        // An exact identifier in any file goes before a J1939 match by parameter group.
+        let exact = self.0.iter().find(|d| d.dbc.message(f.id, f.extended).is_some());
+        exact.and_then(|d| d.dbc.decode(f)).or_else(|| self.0.iter().find_map(|d| d.dbc.decode(f)))
+    }
+
+    fn message_by_name(&self, name: &str) -> Option<&Message> {
+        self.0.iter().find_map(|d| d.dbc.message_by_name(name))
+    }
+
+    /// All files as one, for the screen: of messages with the same identifier or name only the one that is used.
+    fn view(&self) -> DbcView {
+        let mut out = DbcView { name: String::new(), version: String::new(), nodes: Vec::new(), messages: Vec::new(), skipped: 0, warnings: Vec::new(), j1939: false, files: Vec::new() };
+        let (mut ids, mut names) = (std::collections::HashSet::new(), std::collections::HashSet::new());
+        for (i, f) in self.0.iter().enumerate() {
+            let v = dbc_view(&f.name, &f.dbc);
+            let mut hidden = 0;
+            for mut m in v.messages {
+                m.file = i;
+                if ids.insert((m.id, m.ext)) && names.insert(m.name.clone()) { out.messages.push(m) } else { hidden += 1 }
+            }
+            out.name = if i == 0 { v.name } else { format!("{} + {}", out.name, v.name) };
+            if i == 0 {
+                out.version = v.version;
+            }
+            out.nodes.extend(v.nodes.into_iter().filter(|n| !out.nodes.contains(n)).collect::<Vec<_>>());
+            out.skipped += v.skipped;
+            out.warnings.extend(v.warnings);
+            out.j1939 |= v.j1939;
+            out.files.push(DbcFileView { name: f.name.clone(), messages: f.dbc.messages.len(), hidden, dirty: f.dirty });
+        }
+        out
+    }
+}
+
 #[derive(Default)]
 struct Shared {
-    dbc: Option<(String, Dbc)>,
+    dbc: Option<DbcSet>,
     layer: Layer,
 }
 
@@ -573,6 +671,9 @@ pub struct Core {
     uds_poll: Mutex<Option<JoinHandle<()>>>,
     rules_task: Mutex<Option<JoinHandle<()>>>,
     fuzz_task: Mutex<Option<JoinHandle<()>>>,
+    bridge: Mutex<Option<BridgeRun>>,
+    /// What the open bus was opened with.
+    config: StdMutex<Option<InterfaceConfig>>,
     /// Counts up to stop the search that is running.
     uds_search: Arc<std::sync::atomic::AtomicU32>,
     sim: Mutex<Option<Simulator>>,
@@ -594,6 +695,8 @@ impl Core {
             uds_poll: Mutex::new(None),
             rules_task: Mutex::new(None),
             fuzz_task: Mutex::new(None),
+            bridge: Mutex::new(None),
+            config: StdMutex::new(None),
             uds_search: Arc::default(),
             sim: Mutex::new(None),
         }
@@ -639,12 +742,15 @@ impl Core {
             InterfaceConfig::Pcan { bitrate, .. } => (Some(*bitrate), None),
             InterfaceConfig::Virtual => (Some(500_000), Some(2_000_000)),
             InterfaceConfig::Socketcan { ifname } => socketcan_bitrates(ifname),
+            InterfaceConfig::Gvret { bitrate, .. } => (Some(*bitrate).filter(|b| *b > 0), None),
+            InterfaceConfig::Socketcand { .. } => (None, None),
         };
         let can_send = !matches!(
             cfg,
             InterfaceConfig::Slcan { listen_only: true, .. }
                 | InterfaceConfig::GsUsb { listen_only: true, .. }
                 | InterfaceConfig::Pcan { listen_only: true, .. }
+                | InterfaceConfig::Gvret { listen_only: true, .. }
         );
         let rates = Rates { nominal: bitrate, data: data_bitrate };
         let (obd, tap) = can_send.then(|| obd::Client::new(handle.sender())).unzip();
@@ -666,6 +772,7 @@ impl Core {
             _ => String::new(),
         };
         self.log("info", format!("Opened {description}{rate}"));
+        *self.config.lock().unwrap_or_else(|p| p.into_inner()) = Some(cfg);
         Ok(ConnInfo { description, log_name, can_send })
     }
 
@@ -683,6 +790,7 @@ impl Core {
         self.uds_stop().await;
         self.rules_stop().await;
         self.fuzz_stop().await;
+        self.bridge_stop().await;
         if let Some(b) = self.bus.lock().await.take() {
             b.handle.close().await;
             // The reader ends on `Closed`; give it a moment to flush its last batch.
@@ -794,17 +902,80 @@ impl Core {
 
     // ── DBC ──
 
+    /// Loads a file in place of the ones that are loaded.
     pub async fn dbc_load(&self, name: String, text: String) -> Result<DbcView, String> {
+        self.dbc_open(name, text, false).await
+    }
+
+    /// Loads a file, next to the loaded ones with `add`.
+    pub async fn dbc_open(&self, name: String, text: String, add: bool) -> Result<DbcView, String> {
         let d = mt_can::Dbc::parse(&text).map_err(es)?;
-        let v = dbc_view(&name, &d);
         self.log("info", format!("Loaded {name}: {} messages, {} signals", d.messages.len(), d.signal_count()));
         for w in &d.warnings {
             let at = if w.line > 0 { format!(" line {}", w.line) } else { String::new() };
             let src = if w.source.is_empty() { String::new() } else { format!(": {}", w.source) };
             self.log("error", format!("DBC{at}: {}{src}", w.message));
         }
-        self.shared.write().await.dbc = Some((name, d));
-        Ok(v)
+        let mut s = self.shared.write().await;
+        let set = s.dbc.get_or_insert_with(|| DbcSet(Vec::new()));
+        let file = DbcFile { name, text, dbc: d, dirty: false };
+        if add {
+            set.0.push(file);
+        } else {
+            // Files with changes that were not saved stay, after the new one.
+            set.0.retain(|f| f.dirty);
+            set.0.insert(0, file);
+        }
+        Ok(set.view())
+    }
+
+    /// Starts an empty file next to the loaded ones.
+    pub async fn dbc_new(&self) -> Result<DbcView, String> {
+        let n = self.shared.read().await.dbc.as_ref().map_or(0, |d| d.0.len()) + 1;
+        self.dbc_open(format!("new-{n}.dbc"), dbcedit::NEW_FILE.into(), true).await
+    }
+
+    /// Unloads one file; `None` when no other is left.
+    pub async fn dbc_unload(&self, file: usize) -> Option<DbcView> {
+        let mut s = self.shared.write().await;
+        let set = s.dbc.as_mut()?;
+        if file < set.0.len() {
+            set.0.remove(file);
+        }
+        if set.0.is_empty() {
+            s.dbc = None;
+        }
+        s.dbc.as_ref().map(DbcSet::view)
+    }
+
+    /// Writes a message into a file: a new one, one in place of the message with key `old`, or none, which removes it.
+    pub async fn dbc_change(&self, file: usize, old: Option<u32>, message: Option<MessageEdit>) -> Result<DbcView, String> {
+        let mut s = self.shared.write().await;
+        let set = s.dbc.as_mut().ok_or("No DBC file is loaded.")?;
+        let f = set.0.get_mut(file).ok_or("The DBC file is not loaded any more.")?;
+        let text = dbcedit::change(&f.text, old, message.as_ref())?;
+        f.dbc = Dbc::parse(&text).map_err(es)?;
+        f.text = text;
+        f.dirty = true;
+        Ok(set.view())
+    }
+
+    /// One file on its own, with the messages another file hides.
+    pub async fn dbc_file(&self, file: usize) -> Result<DbcView, String> {
+        let s = self.shared.read().await;
+        let f = s.dbc.as_ref().and_then(|d| d.0.get(file)).ok_or("The DBC file is not loaded any more.")?;
+        Ok(dbc_view(&f.name, &f.dbc))
+    }
+
+    /// Writes a file to disk as it is now.
+    pub async fn dbc_save(&self, file: usize, path: String) -> Result<DbcView, String> {
+        let mut s = self.shared.write().await;
+        let set = s.dbc.as_mut().ok_or("No DBC file is loaded.")?;
+        let f = set.0.get_mut(file).ok_or("The DBC file is not loaded any more.")?;
+        std::fs::write(&path, dbc_bytes(&f.text)).map_err(|e| format!("Cannot write {path}: {e}"))?;
+        f.name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_string();
+        f.dirty = false;
+        Ok(set.view())
     }
 
     pub async fn dbc_load_sim(&self) -> Result<DbcView, String> {
@@ -823,7 +994,7 @@ impl Core {
     /// Values are numbers, or text for exact integers of signals wider than 53 bits.
     pub async fn dbc_encode(&self, message: String, values: HashMap<String, PhysValue>) -> Result<FrameView, String> {
         let s = self.shared.read().await;
-        let (_, d) = s.dbc.as_ref().ok_or("No DBC file is loaded.")?;
+        let d = s.dbc.as_ref().ok_or("No DBC file is loaded.")?;
         let m = d.message_by_name(&message).ok_or_else(|| format!("{message} is not in the DBC file."))?;
         let data = encode_message_values(m, &values, None).map_err(es)?;
         // The DBC's frame format (VFrameFormat, CANFD_BRS); anything over 8 bytes is FD regardless.
@@ -842,7 +1013,7 @@ impl Core {
     pub async fn decode_frames(&self, text: String) -> Result<Vec<FrameView>, String> {
         let log = parse_log(&text).map_err(es)?;
         let s = self.shared.read().await;
-        let dbc = s.dbc.as_ref().map(|(_, d)| d);
+        let dbc = s.dbc.as_ref();
         let mut protocol = Decoder::new();
         Ok(log.records.iter().map(|r| view(&timed(r), dbc, s.layer, &mut protocol)).collect())
     }
@@ -884,7 +1055,7 @@ impl Core {
         let t = self.trace.lock().await;
         let (_, recs) = t.as_ref().ok_or("No trace file is open.")?;
         let s = self.shared.read().await;
-        let dbc = s.dbc.as_ref().map(|(_, d)| d);
+        let dbc = s.dbc.as_ref();
         let end = start.saturating_add(count.min(TRACE_PAGE_MAX)).min(recs.len());
         let mut protocol = Decoder::new();
         Ok(recs[start.min(end)..end].iter().map(|r| view(&timed(r), dbc, s.layer, &mut protocol)).collect())
@@ -923,7 +1094,7 @@ impl Core {
             }
         }
         let s = self.shared.read().await;
-        let dbc = s.dbc.as_ref().map(|(_, d)| d);
+        let dbc = s.dbc.as_ref();
         Ok(order
             .into_iter()
             .filter_map(|k| by_key.remove(&k))
@@ -1153,6 +1324,71 @@ impl Core {
     pub async fn fuzz_stop(&self) {
         if let Some(t) = self.fuzz_task.lock().await.take() {
             t.abort();
+        }
+    }
+
+    // ── Bridge ──
+
+    /// Opens a second bus and passes frames between it and the open one until [`Core::bridge_stop`]. A frame that was
+    /// passed on is not passed back: only received frames go across. `can-bridge` tells the counts.
+    pub async fn bridge_start(&self, req: BridgeRequest) -> Result<String, String> {
+        if !req.there && !req.back {
+            return Err("Pick at least one direction.".into());
+        }
+        let here = self.config.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        // The same adapter or bus on both sides would pass each frame to itself for ever.
+        if here.is_some_and(|h| same_bus(&h, &req.config)) {
+            return Err("The second bus is the one that is already open. Pick another adapter.".into());
+        }
+        let first = self.sender().await?;
+        self.bridge_stop().await;
+        let mut second = mt_can::open(&req.config, &self.vbus).await.map_err(es)?;
+        let mut events = second.take_events().ok_or("bus has no event stream")?;
+        let to_second = second.sender();
+        let description = second.description.clone();
+        let (send, mut frames) = tokio::sync::mpsc::channel(8192);
+        self.kept().bridge = Some(send);
+        let emit = self.emit.clone();
+        let task = tokio::spawn(async move {
+            let (mut there, mut back, mut failed) = (0u64, 0u64, 0u64);
+            let mut problem: Option<String> = None;
+            let mut tell = tokio::time::interval(Duration::from_millis(500));
+            let end = loop {
+                let (sent, count) = tokio::select! {
+                    f = frames.recv() => match f {
+                        Some(f) if req.there && req.passes(&f) => (to_second.send(f).await, &mut there),
+                        Some(_) => continue,
+                        None => break None,
+                    },
+                    e = events.recv() => match e {
+                        Some(BusEvent::Frame(f)) if f.dir == Direction::Rx && req.back && req.passes(&f.frame) => (first.send(f.frame).await, &mut back),
+                        Some(BusEvent::Closed(reason)) => break Some(reason.unwrap_or_else(|| "The second bus was closed.".into())),
+                        Some(BusEvent::Error(e) | BusEvent::Errors { latest: e, .. }) => { problem = Some(e); continue }
+                        Some(_) => continue,
+                        None => break Some("The second bus was closed.".into()),
+                    },
+                    _ = tell.tick() => {
+                        emit("can-bridge", json!({ "there": there, "back": back, "failed": failed, "problem": problem }));
+                        continue;
+                    }
+                };
+                match sent {
+                    Ok(()) => *count += 1,
+                    Err(e) => { failed += 1; problem = Some(e.to_string()); }
+                }
+            };
+            emit("can-bridge", json!({ "there": there, "back": back, "failed": failed, "problem": end, "stopped": true }));
+        });
+        self.log("info", format!("Bridge to {description} started"));
+        *self.bridge.lock().await = Some(BridgeRun { task, second });
+        Ok(description)
+    }
+
+    pub async fn bridge_stop(&self) {
+        self.kept().bridge = None;
+        if let Some(b) = self.bridge.lock().await.take() {
+            b.task.abort();
+            b.second.close().await;
         }
     }
 
@@ -1653,6 +1889,28 @@ fn timed(r: &LogRecord) -> TimedFrame {
     TimedFrame { ts_us: r.ts_us, dir: r.dir, frame: r.frame.clone() }
 }
 
+/// The bytes of a DBC file: Windows-1252 as other DBC tools read it, or UTF-8 when it has characters that has not.
+fn dbc_bytes(text: &str) -> Vec<u8> {
+    let latin = |c: char| (c.is_ascii() || ('\u{A0}'..='\u{FF}').contains(&c)).then_some(c as u32 as u8);
+    text.chars().map(latin).collect::<Option<Vec<u8>>>().unwrap_or_else(|| text.as_bytes().to_vec())
+}
+
+/// Whether two configurations open the same bus (whatever the rate).
+fn same_bus(a: &InterfaceConfig, b: &InterfaceConfig) -> bool {
+    use InterfaceConfig::*;
+    match (a, b) {
+        (Slcan { port: a, .. }, Slcan { port: b, .. }) => a == b,
+        // "The first adapter found" can be any of them.
+        (GsUsb { device: a, channel: x, .. }, GsUsb { device: b, channel: y, .. }) => x == y && (a == b || a.is_none() || b.is_none()),
+        (Pcan { channel: a, .. }, Pcan { channel: b, .. }) => a == b,
+        (Gvret { port: a, bus: x, .. }, Gvret { port: b, bus: y, .. }) => a.trim() == b.trim() && x == y,
+        (Socketcand { address: a, bus: x }, Socketcand { address: b, bus: y }) => a.trim() == b.trim() && x == y,
+        (Socketcan { ifname: a }, Socketcan { ifname: b }) => a == b,
+        (Virtual, Virtual) => true,
+        _ => false,
+    }
+}
+
 /// Nominal and data bit rates of a SocketCAN interface, from `ip -details -json link show`.
 fn socketcan_bitrates(ifname: &str) -> (Option<u32>, Option<u32>) {
     let Ok(out) = std::process::Command::new("ip").args(["-details", "-json", "link", "show", ifname]).output() else {
@@ -1892,7 +2150,7 @@ async fn reader(
                 if let Some((frames, dropped)) = batch.take() {
                     let frames = {
                         let s = shared.read().await;
-                        let dbc = s.dbc.as_ref().map(|(_, d)| d);
+                        let dbc = s.dbc.as_ref();
                         frames.iter().map(|f| view(f, dbc, s.layer, &mut protocol)).collect::<Vec<_>>()
                     };
                     emit("can-frames", json!({ "frames": frames, "dropped": dropped }));
@@ -1926,7 +2184,7 @@ async fn reader(
     if let Some((frames, dropped)) = batch.take() {
         let frames = {
             let s = shared.read().await;
-            let dbc = s.dbc.as_ref().map(|(_, d)| d);
+            let dbc = s.dbc.as_ref();
             frames.iter().map(|f| view(f, dbc, s.layer, &mut protocol)).collect::<Vec<_>>()
         };
         emit("can-frames", json!({ "frames": frames, "dropped": dropped }));
@@ -2195,6 +2453,92 @@ mod tests {
         let end = events_named(&got, "can-fuzz").pop().unwrap();
         assert_eq!((end["sent"].as_u64(), end["stopped"].as_bool(), end["last"].as_array().unwrap().len()), (Some(16), Some(true), 16));
         core.disconnect().await;
+    }
+
+    /// The virtual bus bridged to a socketcand server on this computer.
+    #[tokio::test]
+    async fn bridge_passes_frames_both_ways() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let server = tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 512];
+            s.write_all(b"< hi >").await.unwrap();
+            for _ in 0..2 {
+                let _ = s.read(&mut buf).await.unwrap();
+                s.write_all(b"< ok >").await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            s.write_all(b"< frame 300 1.0 01 >< frame 301 1.0 02 >").await.unwrap();
+            let mut all = String::new();
+            while let Ok(n) = s.read(&mut buf).await
+                && n > 0
+            {
+                all.push_str(&String::from_utf8_lossy(&buf[..n]));
+            }
+            all
+        });
+        let (emit, got) = sink();
+        let core = Core::new(emit);
+        let mut other = core.vbus.attach();
+        let mut ev = other.take_events().unwrap();
+        core.connect(InterfaceConfig::Virtual).await.unwrap();
+        let req = BridgeRequest { config: InterfaceConfig::Socketcand { address, bus: "can0".into() }, there: true, back: true, keys: vec![0x301], block: true };
+        assert!(core.bridge_start(BridgeRequest { config: InterfaceConfig::Virtual, ..req.clone() }).await.unwrap_err().contains("already open"));
+        assert!(core.bridge_start(BridgeRequest { there: false, back: false, ..req.clone() }).await.is_err());
+        core.bridge_start(req).await.unwrap();
+        other.send(CanFrame::new(0x100, &[0xAA]).unwrap()).await.unwrap();
+        other.send(CanFrame::new(0x301, &[0xBB]).unwrap()).await.unwrap();
+        let mut ids = Vec::new();
+        while let Ok(Some(e)) = tokio::time::timeout(Duration::from_millis(600), ev.recv()).await {
+            if let BusEvent::Frame(f) = e
+                && f.dir == Direction::Rx
+            {
+                ids.push(f.frame.id);
+            }
+        }
+        assert_eq!(ids, vec![0x300], "301 is blocked, and nothing comes back as an echo");
+        let last = events_named(&got, "can-bridge").pop().unwrap();
+        assert_eq!((last["there"].as_u64(), last["back"].as_u64(), last["failed"].as_u64()), (Some(1), Some(1), Some(0)));
+        core.disconnect().await;
+        assert_eq!(server.await.unwrap(), "< send 100 1 AA >");
+    }
+
+    #[tokio::test]
+    async fn several_dbc_files_and_editing() {
+        let (emit, _got) = sink();
+        let core = Core::new(emit);
+        let file = |id: u32, name: &str, sig: &str| format!("BO_ {id} {name}: 8 X\n SG_ {sig} : 0|8@1+ (1,0) [0|0] \"\" X\n");
+        core.dbc_load("a.dbc".into(), file(256, "Engine", "Rpm")).await.unwrap();
+        let v = core.dbc_open("b.dbc".into(), file(256, "Other", "Hidden") + &file(512, "Brake", "Pressed"), true).await.unwrap();
+        assert_eq!((v.name.as_str(), v.messages.len(), v.files[1].hidden, v.messages[1].file), ("a.dbc + b.dbc", 2, 1, 1));
+        let names = |f: Vec<FrameView>| f.into_iter().map(|f| f.msg.unwrap_or_default()).collect::<Vec<_>>();
+        let log = "(1.0) can0 100#01\n(1.1) can0 200#02\n(1.2) can0 300#03\n";
+        assert_eq!(names(core.decode_frames(log.into()).await.unwrap()), ["Engine", "Brake", ""]);
+        let v = core.dbc_new().await.unwrap();
+        assert_eq!(v.files.len(), 3);
+        let sig = dbcedit::SignalEdit { was: None, name: "Door".into(), start_bit: 0, length: 1, motorola: false, value_type: "unsigned".into(), factor: 1.0, offset: 0.0, min: 0.0, max: 1.0, unit: "".into(), multiplex: None, comment: "".into(), values: vec![] };
+        let m = MessageEdit { id: 0x300, ext: false, name: "Doors".into(), size: 8, transmitter: "".into(), comment: "".into(), signals: vec![sig] };
+        let v = core.dbc_change(2, None, Some(m)).await.unwrap();
+        assert!(v.files[2].dirty && !v.files[0].dirty);
+        assert_eq!(names(core.decode_frames(log.into()).await.unwrap())[2], "Doors");
+        // Opening another file never throws unsaved changes away.
+        let v = core.dbc_load("c.dbc".into(), file(1, "C", "X")).await.unwrap();
+        assert_eq!(v.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["c.dbc", "new-3.dbc"]);
+        core.dbc_unload(0).await;
+        core.dbc_open("a.dbc".into(), file(256, "Engine", "Rpm"), true).await.unwrap();
+        core.dbc_open("b.dbc".into(), file(256, "Other", "Hidden"), true).await.unwrap();
+        let path = temp_path("doors.dbc");
+        let v = core.dbc_save(0, path.clone()).await.unwrap();
+        assert_eq!((v.files[0].name.as_str(), v.files[0].dirty), ("doors.dbc", false));
+        core.dbc_unload(0).await;
+        assert_eq!(core.dbc_file(1).await.unwrap().messages[0].name, "Other", "also what the first file hides");
+        assert!(Dbc::parse(&std::fs::read_to_string(path).unwrap()).unwrap().message(0x300, false).is_some());
+        assert_eq!((dbc_bytes("°C"), dbc_bytes("Ω")), (vec![0xB0, b'C'], "Ω".as_bytes().to_vec()));
+        assert_eq!(core.dbc_unload(0).await.unwrap().messages[0].name, "Other");
+        core.dbc_unload(0).await;
+        assert!(core.dbc_unload(0).await.is_none());
     }
 
     #[tokio::test]

@@ -4,8 +4,10 @@
 //! - [`slcan`]: the SLCAN (Lawicel) ASCII protocol of USB-CAN adapters (CANable, CANUSB, USBtin)
 //! - [`gsusb`]: gs_usb / candleLight USB adapters, driven from user space (no driver needed on macOS)
 //! - [`pcan`]: PEAK PCAN adapters on Windows, through PEAK's PCANBasic.dll (loaded at runtime, not shipped)
+//! - `netcan`: GVRET devices on USB or Wi-Fi, and socketcand servers
 //! - [`bus`]: opening an SLCAN or gs_usb adapter, a Linux SocketCAN interface or the in-process virtual bus
 //! - [`dbc`]: DBC parsing, signal decoding and encoding
+//! - [`dbcedit`]: changing messages in a DBC file
 //! - [`log`]: trace files: reading, with [`logfmt`] (other tools' text logs) and [`binlog`] (Vector BLF, Wireshark),
 //!   and writing ([`logsave`])
 //! - [`analysis`]: finding signals in recordings: compare two, statistics of an identifier, smooth and on/off signals
@@ -19,6 +21,7 @@ pub mod analysis;
 mod binlog;
 pub mod bus;
 pub mod dbc;
+pub mod dbcedit;
 pub mod error;
 pub mod frame;
 pub mod fuzz;
@@ -26,6 +29,7 @@ pub mod gsusb;
 pub mod log;
 mod logfmt;
 pub mod logsave;
+mod netcan;
 pub mod obd;
 pub mod pcan;
 pub mod protocols;

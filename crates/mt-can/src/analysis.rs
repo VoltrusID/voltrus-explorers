@@ -354,6 +354,11 @@ pub struct FieldSpec {
 }
 
 impl FieldSpec {
+    /// The bits it covers, in DBC numbering.
+    pub fn bits(self) -> impl Iterator<Item = u32> {
+        crate::dbc::bit_positions(&self.signal()).collect::<Vec<_>>().into_iter()
+    }
+
     fn signal(self) -> Signal {
         Signal {
             name: String::new(),
