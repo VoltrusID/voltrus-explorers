@@ -6,8 +6,10 @@ sandbox that takes writes and resets every five minutes. S7, EtherNet/IP, MC (SL
 endpoints show the demo's packaging line (line 2) instead, and a BACnet/IP device shows the demo
 data hall (chiller, CRAC/AHU, racks), all read-only with no sandbox. DNP3 and IEC 60870-5-104
 stations show the plant's intake substation (breakers, measurements, counters), an MTConnect agent
-a machining centre, and a Sparkplug B edge node publishes the plant on the MQTT broker. Documented
-for users at https://voltrus.id/test-servers/.
+a machining centre, and a Sparkplug B edge node publishes the plant on the MQTT broker. A HART-IP
+gateway serves four simulated field devices, an IEC 61850 (MMS) server the substation, and the OPC
+UA server also has Alarms & Conditions and Historical Access. Documented for users at
+https://voltrus.id/test-servers/.
 
 | Protocol | Endpoint | Notes |
 |---|---|---|
@@ -24,6 +26,9 @@ for users at https://voltrus.id/test-servers/.
 | IEC 60870-5-104 | `demo-iec104.voltrus.id:2404`, TCP | common address 1; plant breakers refuse commands, sandbox breaker and set point take them |
 | MTConnect | `http://demo-mtconnect.voltrus.id:5050` | device `VMC`; `/probe`, `/current`, `/sample`, `/assets` |
 | Sparkplug B | on the MQTT broker above, `spBv1.0/VoltrusDemo/#` | edge node `WTP-Gateway`; NCMD rebirth, DCMD to device `Sandbox` |
+| HART-IP | `demo-hart.voltrus.id:5094`, TCP and UDP | HART-IP v1; gateway at polling address 0, field devices 1-4 (pressure, temperature, flow, valve positioner) |
+| IEC 61850 (MMS) | `demo-iec61850.voltrus.id:10102`, TCP | **port 10102, not 102** (102 is the S7 server); IED `VoltrusSS01`, LDs `CTRL`, `MEAS`, `PROT`; reports; sandbox breaker CB-99 (SBO enhanced) |
+| OPC UA Alarms & Conditions, Historical Access | the OPC UA endpoint above | folder `Alarms` (7 conditions: Acknowledge, Confirm, ConditionRefresh); 14 historized tags, 24 h at 10 s |
 
 One binary (`voltrus-test-servers`, this crate) serves Modbus and OPC UA and feeds MQTT; a separate
 mosquitto instance (`deploy/mosquitto.conf`) is the broker. Nothing a visitor writes reaches the
@@ -40,6 +45,85 @@ DNP3, IEC 104 and MTConnect are admission proxies too, with a byte budget per co
 Explorers' DNP3 outstation (`mt-dnp3`, 127.0.0.1:12000), IEC 104 station (`mt-iec104`,
 127.0.0.1:12404) and MTConnect agent simulator (`mt-mtconnect`, 127.0.0.1:15050). The Sparkplug edge
 node (`mt-sparkplug`) connects to the broker's loopback listener with the feeder user.
+HART-IP is answered by the binary itself (`src/hart.rs`): TCP through the connection guard, UDP
+within an answer budget. IEC 61850 is the `iec61850-server` crate (an independent Rust
+implementation of IEC 61850-8-1 MMS) on 127.0.0.1:11850 behind an admission proxy with a byte
+budget. The OPC UA Alarms & Conditions and history live in `src/opcua_ac.rs`.
+
+## HART-IP (gateway and four field devices)
+
+HART-IP version 1 (HCF_SPEC-085) on TCP and UDP 5094. Session Initiate (primary or secondary
+master; inactivity timer 1-600 s, otherwise "set to nearest possible value"), Keep Alive, Session
+Close and token-passing PDUs (message ID 3). Requests may skip Session Initiate. A request to an
+address with no device gets a NAK message. Values come from the demo plant (read-only); HART 7
+identities, manufacturer code 0x00FA and expanded device types 0xF1A0-0xF1A4 (made up, not
+registered with FieldComm Group).
+
+| Polling address | Tag | Device | PV | SV | TV |
+|---|---|---|---|---|---|
+| 0 | VT-GW01 | HART-IP gateway (I/O system, protocol bridge) | | | |
+| 1 | PT-501 | pressure transmitter, distribution header | pressure, bar (0-10) | sensor temperature, °C | |
+| 2 | TT-110 | temperature transmitter, TX-1 | top oil, °C (0-150) | winding, °C | terminal, °C |
+| 3 | FT-101 | magnetic flowmeter, raw water intake | flow, m³/h (0-3000) | totalizer, m³ | |
+| 4 | FV-320 | valve positioner, filter effluent valve | position, % (0-100) | set point, % | supply pressure, bar |
+
+A device answers its short-frame polling address and its long address (from command 0), and through
+the gateway (command 77, card 0, channel = polling address - 1). Commands: 0, 1, 2, 3, 7, 8, 9
+(device variables 0-7 and 244-249, with status and time stamp), 11, 12, 13, 14, 15, 16, 20, 21, 38,
+48, 50, 54; gateway also 74, 75, 84 and 77. Loop current follows the PV over its range. Writes 17
+(message), 18 (tag, descriptor, date) and 22 (long tag) change a sandbox copy that resets every
+five minutes (and set "configuration changed" until command 38); every other write, burst mode and
+loop test answer response code 7 (in write protect mode); anything else answers 64 (not
+implemented).
+
+## IEC 61850 (MMS) server: substation SS-01
+
+TCP **10102** (MMS's usual port 102 is taken by the S7 server on this host). IED `VoltrusSS01`, the
+same intake substation as DNP3 and IEC 104, Edition 2 naming. No GOOSE, no files.
+
+| LD | Logical nodes | Data set / reports |
+|---|---|---|
+| `CTRL` | LLN0, LPHD1, XCBR1-7 (CB-01, CB-02, CB-11, CB-12, CB-21, CB-22, CB-23; `Pos` status only, `Loc`, `OpCnt`, `BlkOpn`, `BlkCls`), XSWI1-3 (DS-01, DS-02 closed; ES-01 earth switch open), CSWI99 + XCBR99 (sandbox breaker CB-99) | `LLN0$dsBreakers` (all `Pos`); `urcbBreakers01-04`, `brcbBreakers01-02` |
+| `MEAS` | LLN0, MMXU1 (TX-1 400 V main: `TotW`, `TotVAr`, `TotPF`, `Hz`, `PhV`, `A`), MMXU2 (20 kV incomer: `PhV`, `A`), MMTR1 (`TotWh`, kWh), STMP1/2 (TX-1 oil / winding °C) | `LLN0$dsMeas`; `urcbMeas01-04` (data change past a deadband, integrity 10 s) |
+| `PROT` | LLN0, PTOC1 (CB-12 overcurrent: `Str`, `Op`), PTRC1 (`Tr`, `Op`) | `LLN0$dsProt`; `urcbProt01-04`, `brcbProt01-02` |
+
+`CSWI99.Pos` is select-before-operate with enhanced security (SelectWithValue, Operate,
+CommandTermination; Cancel): it moves `XCBR99.Pos` through the intermediate position, counts
+`XCBR99.OpCnt`, and CB-99 opens again every five minutes. The plant breakers are status only
+(`ctlModel` 0). No functional constraint is writable except the report control blocks (RP/BR);
+clients may define up to 4 data sets of their own per association (32 in all).
+
+## OPC UA Alarms & Conditions and Historical Access
+
+On the same OPC UA endpoint. Folder `Alarms` (`ns=2;s=Alarms`, an event notifier with
+HistoryRead; condition events also go to the Server object):
+
+| Condition (`ns=2;s=Alarms.<name>`) | Type | Source | Goes active |
+|---|---|---|---|
+| `FilterHeadloss1`, `2`, `3` | ExclusiveLevelAlarmType, High 2.3 m | `WTP.filterN_headloss` | as each filter clogs, until it is backwashed (tens of minutes apart) |
+| `P101B_Trip` | OffNormalAlarmType | `WTP.p101b_fault` | when P-101B trips, about every five minutes |
+| `ClearwellLevel` | ExclusiveLevelAlarmType, Low 35 % / High 85 % | `WTP.clearwell_level` | rarely |
+| `ChlorineResidual` | ExclusiveLevelAlarmType, Low 0.5 / High 2.0 mg/L | `WTP.chlorine_residual` | rarely |
+| `DemoCycle` | OffNormalAlarmType | `Alarms` | 60 s every 4 minutes |
+
+Events carry the AlarmConditionType fields (ConditionId, ConditionName, Retain, ActiveState,
+AckedState, ConfirmedState, EnabledState, Severity, LastSeverity, Comment, ClientUserId, Quality,
+and HighLimit/LowLimit/LimitState for the level alarms). Methods (call them on the condition with
+the ns=0 method ids): `Acknowledge` (i=9111) and `Confirm` (i=9113) with the EventId of one of the
+condition's last events and a comment, `AddComment` (i=9029), `ConditionRefresh` (i=3875) and
+`ConditionRefresh2` (i=12912). Conditions are shared by everyone: an acknowledgement holds until
+the condition goes active again, and `Enable`/`Disable` answer BadUserAccessDenied. ConditionRefresh
+sends RefreshStart, the retained conditions and RefreshEnd to every event subscription on the
+Server object (the stack has no way to address one subscription).
+
+History: `WTP.intake_flow`, `raw_turbidity`, `clarifier_turbidity`, `filter1_headloss`,
+`filter2_headloss`, `filter3_headloss`, `filtered_flow`, `clearwell_level`, `chlorine_residual`,
+`treated_ph`, `distribution_pressure`, `output_flow`, `power_kw` and `p101b_fault` (Historizing
+true, AccessLevel HistoryRead) are sampled every 10 s and kept 24 h (from the last server
+restart). HistoryRead: raw (bounds, up to 2000 values a call with continuation points), at time
+(linear interpolation, stepped for `p101b_fault`), processed (Interpolative, Average, Minimum,
+Maximum, Range, Count, Start, End; up to 1000 intervals). Event history: the last 500 condition
+events, on the Server object and on `Alarms`.
 
 ## DNP3 and IEC 60870-5-104 points (intake substation SS-01)
 
@@ -293,6 +377,7 @@ Namespace `urn:voltrus:demo` (index 2; prefer `nsu=urn:voltrus:demo;s=…`).
   → sum (Doubles) and `Sandbox.Reset()`.
 - Events: a BaseEventType on the Server object (i=2253) whenever intake pump P-101B trips
   (severity 700) or clears (300), roughly every five minutes.
+- `Alarms`: Alarms & Conditions and history, see above.
 
 ## MQTT topics
 
@@ -324,6 +409,13 @@ QoS 0, nothing retained (`retain_available false`: a retained publish disconnect
   30 min per connection; per connection 2 KB/s from the client (bursts of 8 KB) and 32 KB/s to it.
 - MTConnect: 64 connections in total, 4 per address, 60 new per address per minute; 30 min per
   connection (streams included); per connection 4 KB/s up and 64 KB/s down (bursts of 128 KB).
+- HART-IP: TCP 48 connections in total, 4 per address, 30 new per address per minute, 20
+  requests/s per connection (bursts of 40), 30 min per connection, messages up to 1 KB; UDP answers
+  per address 20/s (bursts of 40) and 4 KB/s, in total 400/s and 128 KB/s.
+- IEC 61850: 24 connections in total, 3 per address, 20 new per address per minute; 30 min per
+  connection, associations idle for 5 minutes are closed; per connection 4 KB/s up and 64 KB/s
+  down (bursts of 256 KB).
+- OPC UA history: 20 nodes per HistoryRead (4 for events), 10 continuation points per session.
 - MQTT: 200 connections per listener, 8 KB packets, 100 queued messages per client, no retained
   messages, no persistence. Sparkplug commands: 5 a second in total, one rebirth per 5 s.
 - systemd: `voltrus-test-servers` MemoryMax 96M, CPUQuota 30%; `voltrus-demo-mqtt` MemoryMax 48M,
@@ -337,7 +429,8 @@ cargo run -p voltrus-test-servers -- --modbus 127.0.0.1:1502 --opcua 127.0.0.1:4
 ```
 
 Add `--s7 127.0.0.1:1102 --enip 127.0.0.1:44818 --mc 127.0.0.1:5000 --fins 127.0.0.1:9600
---bacnet 127.0.0.1:47808 --dnp3 127.0.0.1:20000 --iec104 127.0.0.1:2404 --mtconnect 127.0.0.1:5050`
+--bacnet 127.0.0.1:47808 --dnp3 127.0.0.1:20000 --iec104 127.0.0.1:2404 --mtconnect 127.0.0.1:5050
+--hart 127.0.0.1:5094 --iec61850 127.0.0.1:10102`
 (Sparkplug runs when `--mqtt` points at a broker; `--sparkplug-bdseq FILE` keeps bdSeq) (and `--line-filler/--line-packer/--line-capper`
 for a plant simulator on other ports) to try S7 and EtherNet/IP locally. Without a plant at
 `--plant` the values come from a built-in simulation (register 104 = 0,

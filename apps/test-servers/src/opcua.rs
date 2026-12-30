@@ -9,6 +9,8 @@
 //!   `Sandbox.Counter` (Int32), `Sandbox.Text` (String), writable by anyone and reset every
 //!   sandbox period; methods `Sandbox.Add(a, b) -> sum` and `Sandbox.Reset()`.
 //! - Events: a BaseEventType on the Server object each time intake pump P-101B trips or clears.
+//! - `Alarms` (folder, event notifier): Alarms & Conditions, see opcua_ac.rs. The tags listed in
+//!   `opcua_ac::HISTORIZED` are historized (AccessLevel HistoryRead, Historizing true).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -19,9 +21,9 @@ use opcua::nodes::{BaseEventType, Event};
 use opcua::server::address_space::{
     AccessLevel, MethodBuilder, NodeType, ObjectBuilder, VariableBuilder,
 };
-use opcua::server::diagnostics::NamespaceMetadata;
+use opcua::server::diagnostics::{DiagnosticsNodeManagerBuilder, NamespaceMetadata};
 use opcua::server::node_manager::memory::{
-    InMemoryNodeManagerBuilder, SimpleNodeManager, SimpleNodeManagerBuilder,
+    CoreNodeManagerBuilder, InMemoryNodeManagerBuilder, SimpleNodeManager, SimpleNodeManagerBuilder,
 };
 use opcua::server::{ANONYMOUS_USER_TOKEN_ID, ServerBuilder, ServerHandle, ServerUserToken};
 use opcua::types::{
@@ -30,6 +32,7 @@ use opcua::types::{
     QualifiedName, Range, StatusCode, UAString, VariableTypeId, Variant,
 };
 
+use crate::opcua_ac::{self, Ext, Role, WrapBuilder};
 use crate::plant::{self, AREAS, Shared, TAGS};
 
 pub const NAMESPACE: &str = "urn:voltrus:demo";
@@ -46,6 +49,7 @@ pub struct Opcua {
     handle: ServerHandle,
     manager: Arc<SimpleNodeManager>,
     ns: u16,
+    ext: Arc<Ext>,
 }
 
 type MakeValue = fn() -> Variant;
@@ -100,6 +104,10 @@ pub async fn start(cfg: Config, listener: tokio::net::TcpListener) -> Result<Arc
         limits.operational.max_nodes_per_write = 20;
         limits.operational.max_nodes_per_browse = 200;
         limits.operational.max_monitored_items_per_call = 200;
+        limits.operational.max_nodes_per_history_read_data = 20;
+        limits.operational.max_nodes_per_history_read_events = 4;
+        limits.operational.max_nodes_per_history_update = 0;
+        limits.max_history_continuation_points = 10;
     }
     let tokens = [ANONYMOUS_USER_TOKEN_ID, USER_TOKEN];
     let endpoints = [
@@ -123,27 +131,45 @@ pub async fn start(cfg: Config, listener: tokio::net::TcpListener) -> Result<Arc
     for (id, policy, mode) in endpoints {
         builder = builder.add_endpoint(id, ("/", policy, mode, &tokens[..]));
     }
+    // The core node manager is wrapped to answer the condition methods (ConditionRefresh,
+    // Acknowledge, ...) and event history on the Server object; the demo one for history reads.
+    let ext = Ext::new();
+    let demo_out = Arc::new(std::sync::OnceLock::new());
     let (server, handle) = builder
-        .with_node_manager(InMemoryNodeManagerBuilder::new(
-            SimpleNodeManagerBuilder::new(
-                NamespaceMetadata {
-                    namespace_uri: NAMESPACE.to_owned(),
-                    ..Default::default()
-                },
-                "demo",
-            ),
-        ))
+        .without_node_managers()
+        .with_node_manager(WrapBuilder {
+            inner: Box::new(InMemoryNodeManagerBuilder::new(CoreNodeManagerBuilder)),
+            ext: ext.clone(),
+            role: Role::Core,
+            out: Arc::new(std::sync::OnceLock::new()),
+        })
+        .with_node_manager(DiagnosticsNodeManagerBuilder)
+        .with_node_manager(WrapBuilder {
+            inner: Box::new(InMemoryNodeManagerBuilder::new(
+                SimpleNodeManagerBuilder::new(
+                    NamespaceMetadata {
+                        namespace_uri: NAMESPACE.to_owned(),
+                        ..Default::default()
+                    },
+                    "demo",
+                ),
+            )),
+            ext: ext.clone(),
+            role: Role::Demo,
+            out: demo_out.clone(),
+        })
         .build()
         .map_err(|e| anyhow!("cannot build the OPC UA server: {e}"))?;
-    let manager: Arc<SimpleNodeManager> = handle
-        .node_managers()
-        .get_by_name::<SimpleNodeManager>("demo")
+    let manager: Arc<SimpleNodeManager> = demo_out
+        .get()
+        .cloned()
+        .and_then(|m| m.into_any_arc().downcast::<SimpleNodeManager>().ok())
         .ok_or_else(|| anyhow!("no node manager"))?;
     let ns = handle
         .get_namespace_index(NAMESPACE)
         .ok_or_else(|| anyhow!("no demo namespace"))?;
 
-    build_address_space(&manager, ns);
+    build_address_space(&manager, ns, &ext);
     let add_id = NodeId::new(ns, "Sandbox.Add");
     manager
         .inner()
@@ -165,6 +191,7 @@ pub async fn start(cfg: Config, listener: tokio::net::TcpListener) -> Result<Arc
         handle: handle.clone(),
         manager: manager.clone(),
         ns,
+        ext,
     });
     {
         let o = opcua.clone();
@@ -194,7 +221,7 @@ fn read_write() -> AccessLevel {
     AccessLevel::CURRENT_READ | AccessLevel::CURRENT_WRITE
 }
 
-fn build_address_space(manager: &SimpleNodeManager, ns: u16) {
+fn build_address_space(manager: &SimpleNodeManager, ns: u16, ext: &Ext) {
     let address_space = manager.address_space().clone();
     let mut space = address_space.write();
     let objects: NodeId = ObjectId::ObjectsFolder.into();
@@ -220,12 +247,19 @@ fn build_address_space(manager: &SimpleNodeManager, ns: u16) {
             } else {
                 (DataTypeId::Double, Variant::Double(0.0))
             };
+            let historized = opcua_ac::HISTORIZED.contains(&tag.key);
+            let access = if historized {
+                read_only() | AccessLevel::HISTORY_READ
+            } else {
+                read_only()
+            };
             VariableBuilder::new(&tag_id, name(tag.key), tag.name)
                 .description(tag.name)
                 .data_type(data_type)
                 .value(value)
-                .access_level(read_only())
-                .user_access_level(read_only())
+                .access_level(access)
+                .user_access_level(access)
+                .historizing(historized)
                 .minimum_sampling_interval(1000.0)
                 .has_type_definition(if tag.digital {
                     VariableTypeId::BaseDataVariableType
@@ -359,6 +393,8 @@ fn build_address_space(manager: &SimpleNodeManager, ns: u16) {
         .executable(true)
         .user_executable(true)
         .insert(&mut *space);
+
+    opcua_ac::add_nodes(ext, &mut space, ns);
 }
 
 impl Opcua {
@@ -426,6 +462,8 @@ impl Opcua {
             NodeId::new(self.ns, "Status.PlantLive"),
             Variant::Boolean(live),
         ));
+        self.ext.sample(&values);
+        updates.extend(self.ext.evaluate(&values, self.handle.subscriptions()));
         self.set(updates);
     }
 

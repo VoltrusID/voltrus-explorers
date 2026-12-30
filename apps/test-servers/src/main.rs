@@ -4,7 +4,9 @@
 //! and FINS endpoints showing the line's Mitsubishi labeller and Omron capper, and a BACnet/IP
 //! device showing the data hall (chiller, CRAC/AHU, racks), all read-only. DNP3 and IEC 60870-5-104
 //! stations show the plant's intake substation, an MTConnect agent a machining centre, and a
-//! Sparkplug B edge node on the MQTT broker publishes the plant.
+//! Sparkplug B edge node on the MQTT broker publishes the plant. A HART-IP gateway serves four
+//! field devices and an IEC 61850 (MMS) server the substation; the OPC UA server also has Alarms &
+//! Conditions and Historical Access.
 //! Built for a shared host: small, capped and never forwarding a visitor's write anywhere.
 //!
 //! Options (all optional):
@@ -40,21 +42,27 @@
 //!   --mtconnect ADDR          public MTConnect HTTP (proxy)     [0.0.0.0:5050]
 //!   --mtconnect-internal ADDR loopback MTConnect agent          [127.0.0.1:15050]
 //!   --sparkplug-bdseq FILE    Sparkplug bdSeq file (with --mqtt) [sparkplug.bdseq]
+//!   --hart ADDR               public HART-IP, TCP and UDP       [0.0.0.0:5094]
+//!   --iec61850 ADDR           public IEC 61850 MMS (proxy)      [0.0.0.0:10102]
+//!   --iec61850-internal ADDR  loopback IEC 61850 server         [127.0.0.1:11850]
 //!   --disable LIST            comma list of modbus,opcua,mqtt,s7,enip,mc,fins,bacnet,dnp3,
-//!                             iec104,mtconnect,sparkplug to skip
+//!                             iec104,mtconnect,sparkplug,hart,iec61850 to skip
 
 mod bacnet;
 mod dnp3;
 mod enip;
 mod fins;
 mod guard;
+mod hart;
 mod iec104;
+mod iec61850;
 mod line;
 mod mc;
 mod modbus;
 mod mqtt;
 mod mtconnect;
 mod opcua;
+mod opcua_ac;
 mod plant;
 mod s7;
 mod sites;
@@ -341,9 +349,9 @@ async fn run(args: Args) -> Result<()> {
         bacnet_dev = Some(dev);
     }
 
-    // DNP3 and IEC 104: the intake substation, one model for both.
+    // DNP3, IEC 104 and IEC 61850: the intake substation, one model for all.
     let substation = utility::shared();
-    if enabled("dnp3") || enabled("iec104") {
+    if enabled("dnp3") || enabled("iec104") || enabled("iec61850") || enabled("hart") {
         tokio::spawn(utility::run(plant.clone(), substation.clone()));
     }
     // Requests to these stations are small; answers (an integrity poll, a GI) a few KB.
@@ -434,6 +442,62 @@ async fn run(args: Args) -> Result<()> {
         ));
     }
 
+    let mut hart_server: Option<Arc<hart::Hart>> = None;
+    if enabled("hart") {
+        let public = args.addr("hart", "0.0.0.0:5094")?;
+        let listener = TcpListener::bind(public)
+            .await
+            .with_context(|| format!("HART-IP TCP on {public}"))?;
+        let udp = tokio::net::UdpSocket::bind(public)
+            .await
+            .with_context(|| format!("HART-IP UDP on {public}"))?;
+        let guard = Guard::new(
+            "hart",
+            Limits {
+                max_total: 48,
+                max_per_ip: 4,
+                max_new_per_minute: 30,
+            },
+        );
+        guards.push(("hart", guard.clone()));
+        let server = hart::Hart::new(plant.clone(), substation.clone());
+        tracing::info!("{}", hart::describe(public));
+        tokio::spawn(hart::serve_tcp(listener, guard, server.clone()));
+        tokio::spawn(hart::serve_udp(udp, server.clone()));
+        hart_server = Some(server);
+    }
+    let mut iec61850_server: Option<Arc<iec61850::Iec61850>> = None;
+    if enabled("iec61850") {
+        let public = args.addr("iec61850", "0.0.0.0:10102")?;
+        let internal = args.addr("iec61850-internal", "127.0.0.1:11850")?;
+        iec61850_server = Some(iec61850::start(internal, VERSION).await?);
+        let outer = TcpListener::bind(public)
+            .await
+            .with_context(|| format!("IEC 61850 proxy on {public}"))?;
+        let guard = Guard::new(
+            "iec61850",
+            Limits {
+                max_total: 24,
+                max_per_ip: 3,
+                max_new_per_minute: 20,
+            },
+        );
+        guards.push(("iec61850", guard.clone()));
+        tracing::info!("IEC 61850 MMS admission proxy on {public} -> {internal}");
+        // Requests are small; the model directory and type descriptions a client reads at
+        // connect are tens of KB.
+        tokio::spawn(proxy_throttled(
+            outer,
+            internal,
+            guard,
+            Duration::from_secs(30 * 60),
+            Some(Throttle {
+                up: (4096.0, 16384.0),
+                down: (65536.0, 262_144.0),
+            }),
+        ));
+    }
+
     let mqtt_password = match args.0.get("mqtt-password-file") {
         Some(path) => std::fs::read_to_string(path)
             .with_context(|| format!("reading {path}"))?
@@ -510,6 +574,9 @@ async fn run(args: Args) -> Result<()> {
         if let Some(station) = &iec104_station {
             iec104::update(station, &substation);
         }
+        if let Some(ied) = &iec61850_server {
+            ied.update(&substation);
+        }
         if let Some(f) = &feeder
             && n % 2 == 0
         {
@@ -527,6 +594,12 @@ async fn run(args: Args) -> Result<()> {
             }
             if let Some(station) = &iec104_station {
                 iec104::reset_sandbox(station);
+            }
+            if let Some(h) = &hart_server {
+                h.reset_sandbox();
+            }
+            if let Some(ied) = &iec61850_server {
+                ied.reset_sandbox();
             }
             tracing::debug!("sandbox reset");
         }

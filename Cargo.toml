@@ -94,3 +94,5 @@ tauri-plugin-fs = "2"
 [patch.crates-io]
 rumqttd = { path = "vendor/rumqttd" }
 rumqttc = { path = "vendor/rumqttc" }
+# async-opcua-nodes 0.18.0 (MPL-2.0), two fixes in event filter validation (see vendor/README.md).
+async-opcua-nodes = { path = "vendor/async-opcua-nodes" }

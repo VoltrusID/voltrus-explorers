@@ -70,6 +70,17 @@ impression is "it works".
 - Tools' Sparkplug view (MQTT Explorer too): `demo-mqtt.voltrus.id:1883`, subscription
   `spBv1.0/VoltrusDemo/#`, with a "Request rebirth" action (NCMD) and DCMD writes to `Sandbox` only.
 
+## HART-IP, IEC 61850, OPC UA A&C and history (added with test-servers 0.5.0)
+
+- Tools' HART-IP client (when there is one): `demo-hart.voltrus.id:5094` TCP, poll addresses 0-4,
+  the device tags from README.md, commands 3 and 9 on a timer.
+- Any IEC 61850 client in the Explorers: `demo-iec61850.voltrus.id:10102` (not 102), browse
+  `VoltrusSS01`, enable `MEAS/LLN0.RP.urcbMeas01` with GI; the control panel pre-filled with
+  `CTRL/CSWI99.Pos` (SBO enhanced). Plant breakers have no control action.
+- OPC-UA Explorer: an "Alarms" view preset subscribing to the Server object with the
+  AlarmConditionType fields (Acknowledge on the DemoCycle alarm works every 4 minutes) and a
+  history preset for `WTP.clearwell_level` over the last hour.
+
 ## Guard rails
 
 - Every preset names the host in the UI ("public test server, shared with everyone"), so nobody
