@@ -621,9 +621,9 @@ function App() {
             { value: "slcan" as const, label: "SLCAN (CANable, CANUSB, USBtin)" },
             { value: "gsusb" as const, label: "gs_usb (candleLight)" },
             ...(IS_WINDOWS ? [{ value: "pcan" as const, label: "PCAN (beta)" }] : []),
-            { value: "gvret" as const, label: "GVRET (ESP32RET, Macchina)" },
+            { value: "gvret" as const, label: "GVRET, beta (ESP32RET, Macchina)" },
             ...(IS_WINDOWS ? [] : [{ value: "socketcan" as const, label: "SocketCAN (Linux)" }]),
-            { value: "socketcand" as const, label: "socketcand (network)" },
+            { value: "socketcand" as const, label: "socketcand, beta (network)" },
             { value: "virtual" as const, label: "Virtual bus (in the app)" },
           ]} />
         {form.kind === "slcan" && (
@@ -755,7 +755,7 @@ function App() {
             <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: "var(--fs-sm)" }}>
               <input type="checkbox" checked={form.listenOnly} disabled={connected} onChange={(e) => set({ listenOnly: e.target.checked })} /> Listen only (no ACK, no sending)
             </label>
-            <span style={hint}>Devices with GVRET firmware, as SavvyCAN uses them: ESP32RET boards, Macchina M2 and A0. An ESP32 can take a few seconds to answer. On Wi-Fi, join the device's network first; its address is then usually 192.168.4.1. Not yet tested on every device; tell us how yours does.</span>
+            <span style={hint}>Devices with GVRET firmware, as SavvyCAN uses them: ESP32RET boards, Macchina M2 and A0. An ESP32 can take a few seconds to answer. On Wi-Fi, join the device's network first; its address is then usually 192.168.4.1. Beta: checked against the firmware's source and a simulated device, not yet on real ones. Tell us how yours does.</span>
           </>
         )}
         {form.kind === "socketcand" && (

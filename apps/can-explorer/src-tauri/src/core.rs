@@ -546,6 +546,9 @@ struct BridgeRun {
     second: CanHandle,
 }
 
+/// How long the bus is listened to before control units are searched for: longer than the usual heartbeat of a second.
+const LISTEN_FIRST: Duration = Duration::from_millis(1300);
+
 /// Fuzzed frames kept to look back at.
 const FUZZ_KEEP: usize = 200;
 
@@ -932,7 +935,13 @@ impl Core {
     /// Starts an empty file next to the loaded ones.
     pub async fn dbc_new(&self) -> Result<DbcView, String> {
         let n = self.shared.read().await.dbc.as_ref().map_or(0, |d| d.0.len()) + 1;
-        self.dbc_open(format!("new-{n}.dbc"), dbcedit::NEW_FILE.into(), true).await
+        let mut s = self.shared.write().await;
+        let mut dbc = Dbc::parse(dbcedit::NEW_FILE).map_err(es)?;
+        // It has no messages because it is new.
+        dbc.warnings.clear();
+        let set = s.dbc.get_or_insert_with(|| DbcSet(Vec::new()));
+        set.0.push(DbcFile { name: format!("new-{n}.dbc"), text: dbcedit::NEW_FILE.into(), dbc, dirty: false });
+        Ok(set.view())
     }
 
     /// Unloads one file; `None` when no other is left.
@@ -1404,10 +1413,14 @@ impl Core {
 
     pub async fn uds_find(&self, ext: bool) -> Result<Vec<Route>, String> {
         let c = self.obd().await?;
-        // Identifiers of 700-7FF that are in use on this bus for something else.
-        let busy = self.kept().live.iter().filter(|r| r.dir == Direction::Rx && r.frame.extended == ext).map(|r| r.frame.id).collect();
+        self.obd_stop().await;
         let (go_on, emit) = (self.uds_go_on(), self.emit.clone());
         let mut c = c.lock().await;
+        // Identifiers in use on this bus for something else are those heard while nothing is asked. What came before
+        // does not count: a unit that answered an earlier question is one to find.
+        let from = now_us();
+        tokio::time::sleep(LISTEN_FIRST).await;
+        let busy = self.kept().live.iter().filter(|r| r.ts_us >= from && r.dir == Direction::Rx && r.frame.extended == ext).map(|r| r.frame.id).collect();
         uds::find_units(&mut c, ext, &busy, |p| {
             emit("can-uds-progress", json!({ "done": p }));
             go_on()
@@ -2386,6 +2399,20 @@ mod tests {
         core.sim_stop().await;
     }
 
+    /// On a simulated clock: the search waits 50 ms at each of 255 identifiers.
+    #[tokio::test(start_paused = true)]
+    async fn uds_finds_units_that_answered_before() {
+        let (emit, _got) = sink();
+        let core = Core::new(emit);
+        core.sim_start(None).await.unwrap();
+        core.connect(InterfaceConfig::Virtual).await.unwrap();
+        assert_eq!(core.obd_scan().await.unwrap().car.ecus.len(), 1);
+        let units = core.uds_find(false).await.unwrap();
+        // The heartbeat of the CANopen node on 711 is not taken for a unit.
+        assert_eq!(units.iter().map(|u| u.rx).collect::<Vec<_>>(), vec![0x7E8, 0x7EC]);
+        core.sim_stop().await;
+    }
+
     #[tokio::test]
     async fn uds_reads_and_custom_values() {
         let (emit, got) = sink();
@@ -2517,7 +2544,7 @@ mod tests {
         let log = "(1.0) can0 100#01\n(1.1) can0 200#02\n(1.2) can0 300#03\n";
         assert_eq!(names(core.decode_frames(log.into()).await.unwrap()), ["Engine", "Brake", ""]);
         let v = core.dbc_new().await.unwrap();
-        assert_eq!(v.files.len(), 3);
+        assert_eq!((v.files.len(), v.warnings.len()), (3, 0));
         let sig = dbcedit::SignalEdit { was: None, name: "Door".into(), start_bit: 0, length: 1, motorola: false, value_type: "unsigned".into(), factor: 1.0, offset: 0.0, min: 0.0, max: 1.0, unit: "".into(), multiplex: None, comment: "".into(), values: vec![] };
         let m = MessageEdit { id: 0x300, ext: false, name: "Doors".into(), size: 8, transmitter: "".into(), comment: "".into(), signals: vec![sig] };
         let v = core.dbc_change(2, None, Some(m)).await.unwrap();

@@ -90,7 +90,7 @@ export default function AnalyzeView(p: Props) {
         )}
       </div>
       {error && <Callout tone="danger">{error}</Callout>}
-      {tool === "compare" ? <Compare parts={parts} partsFrom={file ? "trace" : "live"} connected={connected} dbc={dbc} requirePro={requirePro} addLog={addLog} fail={fail} setError={setError} openMessage={openMessage} />
+      {tool === "compare" ? <Compare fileKey={file ? `${file.name}:${file.firstTs}` : ""} parts={parts} partsFrom={file ? "trace" : "live"} connected={connected} dbc={dbc} requirePro={requirePro} addLog={addLog} fail={fail} setError={setError} openMessage={openMessage} />
         : noSource ? (
           <EmptyState title={source === "live" ? "Not connected" : "No file open"} description="Open a log file, or connect to a bus to analyze its live frames."
             action={<Button variant="primary" onClick={onOpenFile}>Open log</Button>} />
@@ -111,8 +111,8 @@ const SIDES: { side: Side; title: string; what: string }[] = [
   { side: "b", title: "B: without it", what: "Everything else the same. More and longer recordings make better background." },
 ];
 
-function Compare({ parts, partsFrom, connected, dbc, requirePro, addLog, fail, setError, openMessage }: {
-  parts: Part[]; partsFrom: Source; connected: boolean; dbc: DbcView | null; requirePro: RequirePro; addLog: AddLog; fail: (e: unknown) => void; setError: (e: string | null) => void;
+function Compare({ fileKey, parts, partsFrom, connected, dbc, requirePro, addLog, fail, setError, openMessage }: {
+  fileKey: string; parts: Part[]; partsFrom: Source; connected: boolean; dbc: DbcView | null; requirePro: RequirePro; addLog: AddLog; fail: (e: unknown) => void; setError: (e: string | null) => void;
   openMessage: (id: number, ext: boolean, from?: Source) => void;
 }) {
   const [sides, setSides] = useState<SideInfo[] | null>(null);
@@ -150,6 +150,8 @@ function Compare({ parts, partsFrom, connected, dbc, requirePro, addLog, fail, s
     } finally { setBusy(false); }
   });
   const shown = useMemo(() => (result?.changed ?? []).filter((d) => !cleanOnly || d.bits.some((b) => b.change === "flips")), [result, cleanOnly]);
+  // A result belongs to the recordings before; a newly opened one starts with its own markers.
+  useEffect(() => { setResult(null); setSel(null); }, [fileKey]);
   const ready = sides !== null && sides.every((s) => s.frames > 0);
 
   return (
