@@ -91,9 +91,10 @@ export function saveCustom(list: CustomForm[], storage: Pick<Storage, "setItem">
 }
 
 /** Services that only read; the backend holds the same list and refuses the rest without a confirmation. */
+export const READ_SERVICES = [0x01, 0x02, 0x03, 0x06, 0x07, 0x09, 0x0a, 0x19, 0x1a, 0x21, 0x22, 0x23, 0x24, 0x2a, 0x3e];
 export function onlyReads(request: number[]): boolean {
   if (request[0] === 0x10) return [1, 3].includes((request[1] ?? 0) & 0x7f);
-  return [0x01, 0x02, 0x03, 0x06, 0x07, 0x09, 0x0a, 0x19, 0x1a, 0x21, 0x22, 0x23, 0x24, 0x2a, 0x3e].includes(request[0]);
+  return READ_SERVICES.includes(request[0]);
 }
 
 const SERVICES: Record<number, string> = {

@@ -1,8 +1,35 @@
 //! Text logs of other CAN tools, for [`crate::log::parse_log`]: GVRET (SavvyCAN's own CSV), plain `ID,Data` CSV,
-//! BUSMASTER, CANWise, CRTD (OVMS), CARBUS Analyzer, Microchip CAN BUS Analyzer, IXXAT canAnalyser CSV and Cabana CSV.
+//! BUSMASTER, CANWise, CRTD (OVMS), CARBUS Analyzer, Microchip CAN BUS Analyzer, IXXAT canAnalyser CSV and text traces,
+//! Cabana CSV, Kvaser CanKing, Vehicle Spy, CANHacker, CANopen Magic, tab-separated traces and raw SLCAN lines.
 
-use crate::frame::{CanFrame, Direction, FD_LENGTHS, MAX_STD_ID};
+use crate::frame::{CanFrame, Direction, FlexRay, FD_LENGTHS, MAX_STD_ID};
 use crate::log::{Entry, LogFormat, csv_fields, days_from_civil, parse_id, secs_to_us};
+
+/// Formats that are only known from a line further down than the first, or from the first line of a longer heading.
+pub(crate) fn detect_head(text: &str) -> Option<LogFormat> {
+    let first = text.lines().find(|l| !l.trim().is_empty())?.to_ascii_uppercase();
+    if first.contains("CANOPEN MAGIC") {
+        return Some(LogFormat::CanopenMagic);
+    }
+    if first.contains("CANHACKER") {
+        return Some(LogFormat::CanHacker);
+    }
+    if first.contains("IXXAT") && first.contains("TRACE") {
+        return Some(LogFormat::IxxatTrace);
+    }
+    // The commands that opened the adapter may come first.
+    let command = |l: &str| matches!(l.as_bytes(), [b'S' | b's' | b'O' | b'L' | b'C' | b'Z' | b'M' | b'V' | b'N' | b'Y', rest @ ..] if rest.len() <= 4 && rest.iter().all(u8::is_ascii_hexdigit));
+    if command(first.trim()) && text.lines().map(str::trim).find(|l| !l.is_empty() && !command(l)).is_some_and(|l| matches!(lawicel(l), Ok(Some(_)))) {
+        return Some(LogFormat::Lawicel);
+    }
+    // Vehicle Spy writes a page of settings above the table.
+    text.lines().take(200).any(vspy_header).then_some(LogFormat::VehicleSpy)
+}
+
+fn vspy_header(line: &str) -> bool {
+    let l = line.trim().to_ascii_uppercase();
+    l.starts_with("LINE,") && l.contains("TIME") && l.contains(",B1")
+}
 
 /// What the reader has to remember between the lines of a file.
 #[derive(Default)]
@@ -18,6 +45,8 @@ pub(crate) struct State {
     /// Added when a clock that wraps (every minute in CARBUS, at midnight in others) starts over.
     wrapped_us: u64,
     last_us: u64,
+    /// The header of a Vehicle Spy table has passed.
+    in_table: bool,
 }
 
 /// The format a line gives away, when it is one of the formats read here.
@@ -45,6 +74,18 @@ pub(crate) fn detect(line: &str) -> Option<LogFormat> {
     if l.starts_with("@ text @") {
         return Some(LogFormat::CarBus);
     }
+    if flat.starts_with("chnidentifierflg") {
+        return Some(LogFormat::Kvaser);
+    }
+    if flat.starts_with("timeiddlcdata") || canhacker_line(line) {
+        return Some(LogFormat::CanHacker);
+    }
+    if tab_clock(line).is_some() {
+        return Some(LogFormat::TabTrace);
+    }
+    if !matches!(lawicel(line), Err(_) | Ok(None)) {
+        return Some(LogFormat::Lawicel);
+    }
     if l.starts_with("can bus analyzer") || microchip_line(line) {
         return Some(LogFormat::Microchip);
     }
@@ -57,6 +98,57 @@ pub(crate) fn detect(line: &str) -> Option<LogFormat> {
         return Some(LogFormat::Crtd);
     }
     None
+}
+
+/// `31,872 2D1 8 00 01 ...`
+fn canhacker_line(line: &str) -> bool {
+    let t: Vec<&str> = line.split_whitespace().collect();
+    t.len() > 3
+        && t[0].contains([',', '.'])
+        && t[0].bytes().all(|b| b.is_ascii_digit() || b == b',' || b == b'.')
+        && matches!(t[1].len(), 3 | 8)
+        && t[1].bytes().all(|b| b.is_ascii_hexdigit())
+        && t[2].len() == 1
+        && t[2].parse::<usize>().is_ok_and(|n| n <= 8 && (t.len() >= n + 3 || t[3].eq_ignore_ascii_case("rtr")))
+        && (t[3].len() == 2 || t[3].eq_ignore_ascii_case("rtr"))
+}
+
+/// The time of a line of a tab-separated trace, `hh:mm:ss:ffff` in tenths of a millisecond.
+fn tab_clock(line: &str) -> Option<u64> {
+    let mut f = line.split('\t');
+    let t = f.nth(1)?;
+    f.nth(1)?;
+    let v: Vec<u64> = t.trim().split(':').map(|x| x.parse().ok()).collect::<Option<_>>()?;
+    let [h, m, s, frac] = v[..] else { return None };
+    Some(((h * 60 + m) * 60 + s) * 1_000_000 + frac * 100)
+}
+
+/// A line an SLCAN adapter sent, with its time when it has one (ms, starting over every minute); `None` for commands
+/// and answers. SavvyCAN's variant has three digits of identifier and then the data, with no type or length.
+fn lawicel(line: &str) -> Result<Option<(CanFrame, Option<u64>)>, String> {
+    use crate::slcan::{Reply, decode_line};
+    let l = line.trim();
+    if l.is_empty() || !l.is_ascii() {
+        return Ok(None);
+    }
+    if l.bytes().all(|b| b.is_ascii_hexdigit()) && l.len() % 2 == 1 && (5..=19).contains(&l.len()) && !l.starts_with(['b', 'B', 'd', 'D']) {
+        let (id, _) = parse_id(&l[..3], 16)?;
+        let data = crate::frame::parse_hex_bytes(&l[3..]).map_err(|e| e.to_string())?;
+        return data_frame(id, false, &data).map(|f| Some((f, None)));
+    }
+    match decode_line(l) {
+        Ok(Reply::Frame(f)) => {
+            let used = 2 + if f.extended { 8 } else { 3 } + f.data.len() * 2;
+            let ts = match &l[used..] {
+                "" => None,
+                t if t.len() == 4 => Some(u64::from_str_radix(t, 16).map_err(|_| format!("bad time \"{t}\""))? * 1000),
+                t => return Err(format!("\"{t}\" after the data")),
+            };
+            Ok(Some((f, ts)))
+        }
+        Ok(_) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 fn microchip_line(line: &str) -> bool {
@@ -177,6 +269,83 @@ impl State {
                 let data = crate::frame::parse_hex_bytes(f[3]).map_err(|e| e.to_string())?;
                 frame(Some(ts), f[2].parse().ok(), Direction::Rx, data_frame(id, id > MAX_STD_ID, &data)?)
             }
+            LogFormat::Kvaser => kvaser(line),
+            LogFormat::VehicleSpy => {
+                if vspy_header(line) {
+                    self.in_table = true;
+                    return Ok(Entry::Skip);
+                }
+                let f = csv_fields(line);
+                // A second heading, with the units, follows the first.
+                if !self.in_table || f[0].trim().parse::<u64>().is_err() {
+                    return Ok(Entry::Skip);
+                }
+                if f.len() <= 20 {
+                    return Err("too few columns".into());
+                }
+                let ts = secs_to_us(f[1].trim()).ok_or_else(|| format!("bad time \"{}\"", f[1]))?;
+                let yes = |i: usize| f[i].trim().to_ascii_uppercase().starts_with('T');
+                let (id, _) = parse_id(&f[9], 16)?;
+                let bytes: Vec<&str> = f[12..20].iter().map(|b| b.trim()).take_while(|b| !b.is_empty()).collect();
+                let extended = yes(11) || id > MAX_STD_ID;
+                let fr = if yes(10) { CanFrame::remote(id, extended, bytes.len() as u8).map_err(|e| e.to_string())? } else { data_frame(id, extended, &hex_list(bytes.iter().copied(), bytes.len())?)? };
+                frame(Some(ts), None, if yes(5) { Direction::Tx } else { Direction::Rx }, fr)
+            }
+            LogFormat::IxxatTrace => {
+                let f = csv_fields(line);
+                let Some(ts) = clock(&f[0]) else { return Ok(Entry::Skip) }; // the heading
+                if f.len() < 5 {
+                    return Err("too few columns".into());
+                }
+                let ts = self.unwrap(ts, 86_400_000_000);
+                let (id, _) = parse_id(&f[1], 16)?;
+                let extended = !f[2].trim().to_ascii_lowercase().starts_with('s') || id > MAX_STD_ID;
+                let toks: Vec<&str> = f[4].split_whitespace().collect();
+                frame(Some(ts), None, Direction::Rx, data_frame(id, extended, &hex_list(toks.iter().copied(), toks.len())?)?)
+            }
+            LogFormat::CanHacker => {
+                let t: Vec<&str> = line.split_whitespace().collect();
+                if !t[0].starts_with(|c: char| c.is_ascii_digit()) {
+                    return Ok(Entry::Skip);
+                }
+                if t.len() < 3 {
+                    return Err("too few columns".into());
+                }
+                let bad = || format!("bad time \"{}\"", t[0]);
+                // Seconds with a fraction, starting over every minute; a whole number is µs.
+                let ts = if t[0].contains([',', '.']) { let s = secs_to_us(&t[0].replace(',', ".")).ok_or_else(bad)?; self.unwrap(s, 60_000_000) } else { t[0].parse().map_err(|_| bad())? };
+                let (id, _) = parse_id(t[1], 16)?;
+                let extended = t[1].len() > 3 && t[1].len() != 4 || id > MAX_STD_ID;
+                let len = number(t[2], "length")?;
+                let fr = if t.get(3).is_some_and(|x| x.eq_ignore_ascii_case("rtr")) { CanFrame::remote(id, extended, len.min(8) as u8).map_err(|e| e.to_string())? } else { data_frame(id, extended, &hex_list(t[3..].iter().copied(), len)?)? };
+                frame(Some(ts), None, Direction::Rx, fr)
+            }
+            LogFormat::CanopenMagic => {
+                let f = csv_fields(line);
+                let Some(ts) = f.get(1).and_then(|t| t.trim().parse::<f64>().ok()).filter(|t| t.is_finite() && *t >= 0.0) else { return Ok(Entry::Skip) }; // the heading
+                if f.len() < 12 {
+                    return Err("too few columns".into());
+                }
+                let id = f[5].trim();
+                let (id, _) = if id.to_ascii_lowercase().starts_with("0x") { parse_id(id, 16)? } else { parse_id(id, 10)? };
+                let toks: Vec<&str> = f[11].split_whitespace().collect();
+                frame(Some((ts * 1000.0).round() as u64), None, Direction::Rx, data_frame(id, id > MAX_STD_ID, &hex_list(toks.iter().copied(), toks.len())?)?)
+            }
+            LogFormat::TabTrace => {
+                if line.starts_with(';') {
+                    return Ok(Entry::Skip);
+                }
+                let f: Vec<&str> = line.split('\t').collect();
+                let ts = tab_clock(line).ok_or("expected number, time, identifier, length and data")?;
+                let ts = self.unwrap(ts, 86_400_000_000);
+                let (id, _) = parse_id(f[2], 16)?;
+                let len = number(f[3], "length")?;
+                frame(Some(ts), None, Direction::Rx, data_frame(id, id > MAX_STD_ID, &hex_list(f.get(4).unwrap_or(&"").split_whitespace(), len)?)?)
+            }
+            LogFormat::Lawicel => match lawicel(line)? {
+                Some((f, ts)) => { let ts = ts.map(|t| self.unwrap(t, 60_000_000)); frame(ts, None, Direction::Rx, f) }
+                None => Ok(Entry::Skip),
+            },
             _ => Err("not a format read here".into()),
         }
     }
@@ -203,10 +372,13 @@ impl State {
         let bus = f[at].parse().ok();
         let len = number(f[at + 1], "length")?;
         let flags = if self.gvret_dir { f.get(at + 2 + len.max(8)).map(|s| s.to_ascii_uppercase()).unwrap_or_default() } else { String::new() };
-        if flags.starts_with("FR") {
-            return Ok(Entry::Skip); // FlexRay
-        }
         let data = hex_list(f[at + 2..].iter().copied(), len)?;
+        if flags.starts_with("FR") {
+            // FlexRay: the cycle count, then the data.
+            let (cycle, data) = data.split_first().ok_or("no cycle count")?;
+            let info = FlexRay { cycle: cycle & 63, null: flags.contains("+NULL"), crc_error: flags.contains("+CRCERR") };
+            return frame(ts, bus, dir, CanFrame::flexray(id, info, data).map_err(|e| e.to_string())?);
+        }
         let mut fr = data_frame(id, extended, &data)?;
         if flags.starts_with("FD") {
             fr.fd = true;
@@ -306,6 +478,36 @@ impl State {
     }
 }
 
+/// ` 0    000000AD   X     8  FF  FF  00  00  00  00  00  00     154.266550 R`, in hex or in decimal.
+fn kvaser(line: &str) -> Result<Entry, String> {
+    let mut t: Vec<&str> = line.split_whitespace().collect();
+    let Some(Ok(chn)) = t.first().map(|c| c.parse::<u32>()) else { return Ok(Entry::Skip) };
+    let flags = if t.get(2).is_some_and(|f| f.starts_with(|c: char| c.is_ascii_alphabetic())) { t.remove(2).to_ascii_uppercase() } else { String::new() };
+    if flags.contains('E') || t.get(1).is_some_and(|i| i.eq_ignore_ascii_case("errorframe")) {
+        return Ok(Entry::ErrorFrame);
+    }
+    if t.len() < 5 {
+        return Err("too few columns".into());
+    }
+    let len = number(t[2], "length")?;
+    let dir = if t[t.len() - 1].eq_ignore_ascii_case("t") { Direction::Tx } else { Direction::Rx };
+    let ts = secs_to_us(t[t.len() - 2]).ok_or_else(|| format!("bad time \"{}\"", t[t.len() - 2]))?;
+    let bytes = &t[3..t.len() - 2];
+    // Hex is padded with zeros, decimal with spaces.
+    let hex = t[1].len() == 8 || !bytes.is_empty() && bytes.iter().all(|b| b.len() == 2) && t[1].len() == 3 || t[1].bytes().any(|b| b.is_ascii_alphabetic());
+    let radix = if hex { 16 } else { 10 };
+    let (id, _) = parse_id(t[1], radix)?;
+    let extended = flags.contains('X') || id > MAX_STD_ID;
+    if flags.contains('R') {
+        return frame(Some(ts), Some(chn), dir, CanFrame::remote(id, extended, len.min(8) as u8).map_err(|e| e.to_string())?);
+    }
+    if bytes.len() < len {
+        return Err(format!("{len} data bytes expected, {} found", bytes.len()));
+    }
+    let data = bytes[..len].iter().map(|b| u8::from_str_radix(b, radix).map_err(|_| format!("bad data byte \"{b}\""))).collect::<Result<Vec<_>, _>>()?;
+    frame(Some(ts), Some(chn), dir, data_frame(id, extended, &data)?)
+}
+
 /// `RX 0000318 EFF 14FF1605 8 HEX 7D 7D ... 0033299735 07.05.2022 14:10:08.135 ...`: the counter after the data is µs.
 fn canwise(line: &str) -> Result<Entry, String> {
     let toks: Vec<&str> = line.split_whitespace().collect();
@@ -351,8 +553,9 @@ mod tests {
         );
         assert_eq!((p.records[0].ts_us, p.records[0].frame.id, p.records[0].frame.extended), (166_064_000, 0x21A, false));
         assert!(p.records[1].frame.extended && p.records[1].frame.data == [0x30, 0x31] && p.records[1].iface == "can1");
-        let v2 = "Time Stamp,ID,Extended,Dir,Bus,LEN,D1,D2,D3,D4,D5,D6,D7,D8\n1000000,7DF,false,Tx,0,3,02,01,0C,,,,,,\n1000500,123,false,Rx,0,2,AA,BB,00,00,00,00,00,00,FD+BRS\n1000600,124,false,Rx,0,12,1,2,3,4,5,6,7,8,9,A,B,C,FD\n1000700,3,false,Rx,0,2,AA,BB,00,00,00,00,00,00,FR\n";
-        let p = read(v2, LogFormat::Gvret, 3);
+        let v2 = "Time Stamp,ID,Extended,Dir,Bus,LEN,D1,D2,D3,D4,D5,D6,D7,D8\n1000000,7DF,false,Tx,0,3,02,01,0C,,,,,,\n1000500,123,false,Rx,0,2,AA,BB,00,00,00,00,00,00,FD+BRS\n1000600,124,false,Rx,0,12,1,2,3,4,5,6,7,8,9,A,B,C,FD\n1000700,3,false,Rx,0,2,2A,BB,00,00,00,00,00,00,FR\n";
+        let p = read(v2, LogFormat::Gvret, 4);
+        assert_eq!((p.records[3].frame.flexray, p.records[3].frame.data.clone()), (Some(FlexRay { cycle: 0x2A, null: false, crc_error: false }), vec![0xBB]));
         assert_eq!(p.records[0].dir, Direction::Tx);
         assert!(p.records[1].frame.fd && p.records[1].frame.brs && !p.records[1].frame.esi);
         assert!(p.records[2].frame.fd && !p.records[2].frame.brs && p.records[2].frame.data[11] == 0x0C);
@@ -407,5 +610,46 @@ mod tests {
         assert_eq!((p.records[0].ts_us, p.records[1].ts_us), (59_016_000, 60_010_000));
         let p = read("@ TEXT @ 3 @ 64 @ 0 @ 1 @ 2 @ 00:00:07.283 @\r# $LocalTime=16:39:55.817\r00,469067\t1\t00000030\t0A1\t1\t0A        \t0\t \r", LogFormat::CarBus, 1);
         assert_eq!(p.records[0].ts_us, 469_067);
+    }
+
+    #[test]
+    fn kvaser_hex_and_decimal() {
+        let head = "Chn Identifier Flg   DLC  D0...1...2...3...4...5...6..D7       Time     Dir\n";
+        let p = read(&format!("{head} 0    000000AD         8  FF  FF  00  00  00  00  00  10     154.266550 R\n 1    18DAF110   X     2  01  02                             154.300000 T\n"), LogFormat::Kvaser, 2);
+        assert_eq!((p.records[0].ts_us, p.records[0].frame.id, p.records[0].frame.data[7]), (154_266_550, 0xAD, 0x10));
+        assert!(p.records[1].frame.extended && p.records[1].dir == Direction::Tx && p.records[1].iface == "can1");
+        let p = read(&format!("{head} 0         173         3 255  12   0                         1.500000 R\n"), LogFormat::Kvaser, 1);
+        assert_eq!((p.records[0].frame.id, p.records[0].frame.data.clone()), (173, vec![255, 12, 0]));
+    }
+
+    #[test]
+    fn vehicle_spy() {
+        let head = "Vehicle Spy 3\nLog Session Name:,x\nLine,Abs Time(Sec),Rel Time (Sec),Status,Er,Tx,Description,Network,Node,Arb ID,Remote,Xtd,B1,B2,B3,B4,B5,B6,B7,B8,Value,Trigger,Signals\nLine,Abs Time,Rel Time,Status,Er,Tx,Description,Network,Node,Arb ID,Remote,Xtd,B1,B2,B3,B4,B5,B6,B7,B8,Value,Trigger,Signals\n";
+        let p = read(&format!("{head}1,0.0015,0,0,F,F,HS CAN $123,HS CAN,,123,F,F,01,FF,,,,,,,,,\n2,0.0025,0.001,0,F,T,x,HS CAN,,18FEF100,F,T,01,02,03,04,05,06,07,08,,,\n"), LogFormat::VehicleSpy, 2);
+        assert_eq!((p.records[0].ts_us, p.records[0].frame.id, p.records[0].frame.data.clone()), (1500, 0x123, vec![1, 255]));
+        assert!(p.records[1].frame.extended && p.records[1].dir == Direction::Tx && p.records[1].frame.data.len() == 8);
+    }
+
+    #[test]
+    fn ixxat_trace_canhacker_magic_tabs() {
+        let p = read("ASCII Trace IXXAT canAnalyser3\nDate: 1:5:2025\nStart time: 10:0:0\nStop time: 10:0:9\nOverruns: 0\nBaudrate: 500 kbit/s\n\"Time\",\"Identifier (hex)\",\"Format\",\"Flags\",\"Data (hex)\"\n\"0:1:2.345\",\"0000021A\",\"Std\",\"\",\"FE 36 \"\n\"0:1:2.346\",\"00000012\",\"Ext\",\"\",\"\"\n", LogFormat::IxxatTrace, 2);
+        assert_eq!((p.records[0].ts_us, p.records[0].frame.id, p.records[1].frame.extended), (62_345_000, 0x21A, true));
+        for head in ["Time   ID     DLC Data                    Comment\n", "CANHacker trace\n", ""] {
+            let p = read(&format!("{head}59,872 2D1    8 00 01 02 03 04 05 06 07 \n00,010 18FEF100 2 AA BB\n"), LogFormat::CanHacker, 2);
+            assert_eq!((p.records[0].ts_us, p.records[1].ts_us, p.records[1].frame.extended), (59_872_000, 60_010_000, true));
+        }
+        let p = read("\"CANopen Magic trace\"\n\"a\"\n\"b\"\n\n\"No\",\"Time (ms)\",\"\",\"\",\"\",\"ID\",\"\",\"\",\"\",\"\",\"\",\"Data\"\n\"1\",\"12.5\",\"\",\"\",\"\",\"0x181\",\"\",\"\",\"\",\"\",\"\",\"01 0A\"\n", LogFormat::CanopenMagic, 1);
+        assert_eq!((p.records[0].ts_us, p.records[0].frame.id, p.records[0].frame.data.clone()), (12_500, 0x181, vec![1, 10]));
+        let p = read("; a comment\n1\t10:00:01:0005\t123\t2\t01 FF\n2\t10:00:01:0010\t124\t0\n", LogFormat::TabTrace, 2);
+        assert_eq!((p.records[1].ts_us - p.records[0].ts_us, p.records[0].frame.data.clone()), (500, vec![1, 255]));
+    }
+
+    #[test]
+    fn slcan_lines() {
+        let p = read("S6\nO\nt21A2FE36EA5F\nT18FEF1001010002\nr7DF8\n", LogFormat::Lawicel, 3);
+        assert_eq!((p.records[0].frame.id, p.records[0].ts_us, p.records[1].ts_us), (0x21A, 59_999_000, 60_002_000));
+        assert!(p.records[1].frame.extended && p.records[2].frame.rtr);
+        let p = read("21AFE36\n4020102030405060708\n", LogFormat::Lawicel, 2);
+        assert_eq!((p.records[0].frame.data.clone(), p.records[1].frame.data.len()), (vec![0xFE, 0x36], 8));
     }
 }

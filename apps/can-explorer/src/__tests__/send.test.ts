@@ -9,7 +9,7 @@ import { EXAMPLE, loadScripts, QUEUE_MAX, Runner, saveScripts, WORKER_SOURCE, ty
 /** The worker's source in a bare context, with what it posts. */
 function worker() {
   const out: FromScript[] = [];
-  const g: Record<string, unknown> = { postMessage: (m: FromScript) => out.push(m), addEventListener: () => {}, setInterval, clearInterval, fetch: () => "internet", importScripts: () => {} };
+  const g: Record<string, unknown> = { postMessage: (m: FromScript) => out.push(m), addEventListener: () => {}, setInterval, clearInterval, setTimeout, clearTimeout, fetch: () => "internet", importScripts: () => {} };
   g.self = g;
   createContext(g);
   runInContext(WORKER_SOURCE, g);
@@ -40,12 +40,56 @@ describe("scripts", () => {
   });
   it("pads CAN FD frames, and reports mistakes instead of dying", () => {
     const w = worker();
-    w.tell({ start: `can.setFilter(0, 0, 0); can.sendFDFrame(0, 0x18FEF100, 9, [1], true); function gotCommFrame(b, id) { if (id === 1) can.sendFrame(1, 5, 1, [0]); if (id === 2) can.sendFrame(0, 5, 9, []); if (id === 3) isotp.setFilter(1, 1, 0); if (id === 4) host.log(typeof fetch + typeof importScripts); }` });
+    w.tell({ start: `can.setFilter(0, 0, 0); can.sendFDFrame(0, 0x18FEF100, 9, [1], true); function gotCommFrame(b, id) { if (id === 1) can.sendFrame(1, 5, 1, [0]); if (id === 2) can.sendFrame(0, 5, 9, []); if (id === 3) isotp.sendISOTP(0, 1, 5000, []); if (id === 4) host.log(typeof fetch + typeof importScripts); }` });
     expect(w.out[0].send).toEqual({ id: 0x18fef100, ext: true, fd: true, brs: true, data: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] });
     w.tell({ frames: [[1, []], [2, []], [3, []], [4, []]] });
-    expect(w.out.slice(1).map((m) => m.error ?? m.log)).toEqual([expect.stringContaining("use bus 0"), expect.stringContaining("at most 8"), expect.stringContaining("uds.request"), "undefinedundefined"]);
+    expect(w.out.slice(1).map((m) => m.error ?? m.log)).toEqual([expect.stringContaining("use bus 0"), expect.stringContaining("at most 8"), expect.stringContaining("4095"), "undefinedundefined"]);
     w.tell({ start: "function (" });
     expect(w.out[w.out.length - 1].error).toMatch(/SyntaxError/);
+  });
+  it("sends and joins long messages, as SavvyCAN's isotp and uds do", () => {
+    vi.useFakeTimers();
+    try {
+      const w = worker();
+      const sent = () => w.out.splice(0).filter((m) => m.send).map((m) => `${m.send!.id.toString(16)} ${m.send!.data.map((b) => b.toString(16).padStart(2, "0")).join("")}`);
+      w.tell({ start: `function setup() { uds.setFilter(0x7E8, 0x7F8, 0); isotp.setFilter(0x600, 0x7FF, 0); isotp.setPaddingByte(0);
+          uds.sendUDS(0, 0x7E4, 0x22, 2, 0xF18C, 0, 0); isotp.sendISOTP(0, 0x601, 20, [1,2,3,4,5,6,7,8,9]); }
+        function gotUDSMessage(bus, id, service, sub, len, data) { host.log([id.toString(16), service.toString(16), sub.toString(16), len, data.length].join()); }
+        function gotISOTPMessage(bus, id, len, data) { host.log(id.toString(16) + ":" + data.join()); }` });
+      expect(sent()).toEqual(["7e4 0322f18caaaaaaaa", "601 1014010203040506"]);
+      // Flow control: one frame, 5 ms apart; then all of them.
+      w.tell({ frames: [[0x600, [0x30, 1, 5]]] });
+      vi.advanceTimersByTime(50);
+      expect(sent()).toEqual(["601 2107080900000000"]);
+      w.tell({ frames: [[0x600, [0x30, 0, 0]]] });
+      vi.advanceTimersByTime(50);
+      expect(sent()).toEqual(["601 2200000000000000"]);
+      // A long answer is asked for with flow control and handed over whole; so are a refusal and a short message.
+      w.tell({ frames: [[0x7ec, [0x10, 10, 0x62, 0xf1, 0x8c, 1, 2, 3]], [0x123, [2, 1, 1]], [0x7ec, [0x21, 4, 5, 6, 7, 0, 0, 0]], [0x7ec, [3, 0x7f, 0x22, 0x31]], [0x600, [2, 9, 8, 0]]] });
+      expect(w.out.map((m) => m.log ?? m.send?.data.slice(0, 3))).toEqual([[0x30, 0, 3], "7ec,62,f1,10,10", "7ec,22,31,3,3", "600:9,8"]);
+      expect(w.out[0].send!.id).toBe(0x7e4);
+      // Without flow control the rest follows slowly.
+      const slow = worker();
+      slow.tell({ start: "isotp.setPaddingByte(0); isotp.sendISOTP(0, 0x601, 9, [1])" });
+      vi.advanceTimersByTime(600);
+      expect(slow.out.filter((m) => m.send).map((m) => `${m.send!.id.toString(16)} ${m.send!.data.map((b) => b.toString(16).padStart(2, "0")).join("")}`)).toEqual(["601 1009010000000000", "601 2100000000000000"]);
+    } finally { vi.useRealTimers(); }
+  });
+  it("sends risky UDS requests from a script only when allowed", () => {
+    const code = "uds.sendUDS(0, 0x7E4, 0x11, 1, 1, 0, 0)";
+    const w = worker();
+    w.tell({ start: code });
+    expect(w.out[0].error).toMatch(/11 can change a control unit/);
+    w.tell({ start: code, allow: true });
+    expect(w.out[1].send!.data.slice(0, 3)).toEqual([2, 0x11, 1]);
+  });
+  it("runs SavvyCAN's own example of all message types", () => {
+    const w = worker();
+    w.tell({ start: `function setup () { host.log("Example script 1.0"); host.setTickInterval(20000); can.sendFrame(0, 0x200, 4, [1,30,20,10]);
+      uds.sendUDS(0, 0x604, 0x3E, 1, 0, 0, 0); can.setFilter(0x100, 0x700, 0); uds.setFilter(0x600, 0x7F0, 0); }
+      function gotUDSMessage(bus, id, service, subFunc, len, data) { host.log("Sv: " + service.toString(16)); }` });
+    w.tell({ frames: [[0x60c, [2, 0x7e, 0]]] });
+    expect(w.out.map((m) => m.error ?? m.log ?? m.send?.id)).toEqual(["Example script 1.0", 0x200, 0x604, "Sv: 7e"]);
   });
   it("waits for UDS answers", async () => {
     const w = worker();

@@ -215,6 +215,7 @@ const MonitorLine = memo(function MonitorLine({ r, index, top, height, expanded,
         <span role="cell" className="mono" style={{ lineHeight: "30px" }}>{idText(r.id, r.ext)}</span>
         <span role="cell" style={{ height: 30, display: "flex", alignItems: "center", gap: 2, overflow: "hidden", whiteSpace: "nowrap" }}>
           {r.dir === "tx" ? <Badge tone="accent">TX</Badge> : null}
+          {r.flexray ? <Badge tone={r.flexray.crcError ? "danger" : "info"} title={`FlexRay slot, cycle ${r.flexray.cycle}${r.flexray.null ? ", null frame" : ""}${r.flexray.crcError ? ", checksum error" : ""}`}>FR {r.flexray.cycle}</Badge> : null}
           {r.fd ? <Badge tone="info" title={r.brs ? "CAN FD, bit rate switch: the data phase ran at the data rate" : "CAN FD, no bit rate switch"}>{r.brs ? "FD·BRS" : "FD"}</Badge> : null}
           {r.esi ? <Badge tone="warn" title="Error state indicator: the sender was error passive">ESI</Badge> : null}
           {r.rtr ? <Badge tone="warn">RTR</Badge> : null}

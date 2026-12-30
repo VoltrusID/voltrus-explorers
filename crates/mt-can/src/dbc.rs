@@ -250,6 +250,11 @@ impl Dbc {
         if frame.rtr {
             return None;
         }
+        // DBC files for FlexRay have the cycle count as the byte before the data, and often multiplex on it.
+        if let Some(x) = frame.flexray {
+            let msg = self.message_for(frame).filter(|_| !x.null && !x.crc_error)?;
+            return Some((msg, decode_message(msg, &[&[x.cycle][..], &frame.data].concat())));
+        }
         let msg = self.message_for(frame)?;
         Some((msg, decode_message(msg, &frame.data)))
     }

@@ -9,10 +9,11 @@ import {
   EMPTY_CUSTOM, foldUds, loadCustom, onlyReads, parseRoute, riskText, routeText, sameRoute, saveCustom, toCustom,
   type Custom, type CustomForm, type DataValue, type Fault, type Route, type UdsCell, type UdsEvent, type UdsReply,
 } from "./uds";
+import FlashView from "./FlashView";
 import { card, hint, row, th, type AddLog, type RequirePro } from "./ui";
 
 interface Props { visible: boolean; connected: boolean; canSend: boolean; requirePro: RequirePro; addLog: AddLog }
-type Part = "live" | "unit" | "raw";
+type Part = "live" | "unit" | "raw" | "flash";
 
 const hex4 = (n: number) => n.toString(16).toUpperCase().padStart(4, "0");
 const labelRow: React.CSSProperties = { display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" };
@@ -148,7 +149,7 @@ export default function UdsView({ visible, connected, canSend, requirePro, addLo
       </div>
       <div style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0, gap: 8 }}>
         <div style={row}>
-          <Segmented label="What" value={part} onChange={setPart} options={[{ value: "unit", label: "Read a unit" }, { value: "live", label: "Live values" }, { value: "raw", label: "Raw request" }]} />
+          <Segmented label="What" value={part} onChange={(p) => { if (busy !== "flash") setPart(p); }} options={[{ value: "unit", label: "Read a unit" }, { value: "live", label: "Live values" }, { value: "raw", label: "Raw request" }, { value: "flash", label: "Write software" }]} />
           <span style={{ flex: 1 }} />
           {route && part !== "live" && <Badge title="Asked on the first ID, answered on the second">{routeText(route)}</Badge>}
         </div>
@@ -190,6 +191,8 @@ export default function UdsView({ visible, connected, canSend, requirePro, addLo
               </span>
             )}
           </div>
+        ) : part === "flash" && route ? (
+          <FlashView route={route} busy={busy !== null} onBusy={(on) => { if (on) void stop(); setBusy(on ? "flash" : null); }} requirePro={requirePro} addLog={addLog} />
         ) : part === "raw" ? (
           <div style={{ ...card, flex: 1, minHeight: 0, overflow: "auto", display: "flex", flexDirection: "column", gap: 10 }}>
             <div style={labelRow}>

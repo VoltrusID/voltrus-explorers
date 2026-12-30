@@ -37,9 +37,33 @@ pub struct CanFrame {
     /// Requested length of a remote frame.
     #[serde(default)]
     pub rtr_len: u8,
+    /// Set on a FlexRay frame, which is not CAN: `id` is its slot, and `data` up to 254 bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flexray: Option<FlexRay>,
 }
 
+/// What a FlexRay frame has besides its slot and data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlexRay {
+    /// Cycle count, 0 to 63.
+    pub cycle: u8,
+    /// A null frame: the slot was there but its data means nothing.
+    pub null: bool,
+    /// The header or the frame failed its checksum.
+    pub crc_error: bool,
+}
+
+/// The most data a FlexRay frame carries.
+pub const FLEXRAY_MAX: usize = 254;
+
 impl CanFrame {
+    pub fn flexray(slot: u32, info: FlexRay, data: &[u8]) -> Result<Self, CanError> {
+        let f = CanFrame { id: slot, extended: false, rtr: false, fd: false, brs: false, esi: false, data: data.to_vec(), rtr_len: 0, flexray: Some(info) };
+        f.validate()?;
+        Ok(f)
+    }
+
     /// A classic data frame. The identifier is 29-bit when `id > 0x7FF`.
     pub fn new(id: u32, data: &[u8]) -> Result<Self, CanError> {
         let f = CanFrame {
@@ -51,6 +75,7 @@ impl CanFrame {
             esi: false,
             data: data.to_vec(),
             rtr_len: 0,
+            flexray: None,
         };
         f.validate()?;
         Ok(f)
@@ -58,24 +83,28 @@ impl CanFrame {
 
     /// A classic data frame with an explicit identifier length.
     pub fn with_ext(id: u32, extended: bool, data: &[u8]) -> Result<Self, CanError> {
-        let f = CanFrame { id, extended, rtr: false, fd: false, brs: false, esi: false, data: data.to_vec(), rtr_len: 0 };
+        let f = CanFrame { id, extended, rtr: false, fd: false, brs: false, esi: false, data: data.to_vec(), rtr_len: 0, flexray: None };
         f.validate()?;
         Ok(f)
     }
 
     pub fn remote(id: u32, extended: bool, len: u8) -> Result<Self, CanError> {
-        let f = CanFrame { id, extended, rtr: true, fd: false, brs: false, esi: false, data: Vec::new(), rtr_len: len };
+        let f = CanFrame { id, extended, rtr: true, fd: false, brs: false, esi: false, data: Vec::new(), rtr_len: len, flexray: None };
         f.validate()?;
         Ok(f)
     }
 
     pub fn fd(id: u32, extended: bool, brs: bool, data: &[u8]) -> Result<Self, CanError> {
-        let f = CanFrame { id, extended, rtr: false, fd: true, brs, esi: false, data: data.to_vec(), rtr_len: 0 };
+        let f = CanFrame { id, extended, rtr: false, fd: true, brs, esi: false, data: data.to_vec(), rtr_len: 0, flexray: None };
         f.validate()?;
         Ok(f)
     }
 
     pub fn validate(&self) -> Result<(), CanError> {
+        if let Some(x) = self.flexray {
+            let ok = (1..=MAX_STD_ID).contains(&self.id) && x.cycle < 64 && self.data.len() <= FLEXRAY_MAX && !(self.extended || self.rtr || self.fd || self.brs || self.esi);
+            return if ok { Ok(()) } else { Err(CanError::Frame("a FlexRay frame has a slot of 1 to 7FF, a cycle of 0 to 63 and up to 254 bytes".into())) };
+        }
         let max = if self.extended { MAX_EXT_ID } else { MAX_STD_ID };
         if self.id > max {
             return Err(CanError::Frame(format!(
@@ -115,6 +144,9 @@ impl CanFrame {
     pub fn dlc(&self) -> u8 {
         if self.rtr {
             return self.rtr_len;
+        }
+        if self.flexray.is_some() {
+            return self.data.len() as u8;
         }
         len_to_dlc(self.data.len()).unwrap_or(15)
     }

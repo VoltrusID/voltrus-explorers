@@ -245,13 +245,13 @@ fn from_kernel(f: &CanFdFrame, n: usize, ts_us: u64) -> Option<Kernel> {
     let id = if extended { f.can_id & CAN_EFF_MASK } else { f.can_id & CAN_SFF_MASK };
     let frame = if n == CANFD_MTU {
         let len = (f.len as usize).min(64);
-        CanFrame { id, extended, rtr: false, fd: true, brs: f.flags & CANFD_BRS != 0, esi: f.flags & CANFD_ESI != 0, data: f.data[..len].to_vec(), rtr_len: 0 }
+        CanFrame { id, extended, rtr: false, fd: true, brs: f.flags & CANFD_BRS != 0, esi: f.flags & CANFD_ESI != 0, data: f.data[..len].to_vec(), rtr_len: 0, flexray: None }
     } else if n == CAN_MTU {
         let len = (f.len as usize).min(8);
         if f.can_id & CAN_RTR_FLAG != 0 {
-            CanFrame { id, extended, rtr: true, fd: false, brs: false, esi: false, data: Vec::new(), rtr_len: len as u8 }
+            CanFrame { id, extended, rtr: true, fd: false, brs: false, esi: false, data: Vec::new(), rtr_len: len as u8, flexray: None }
         } else {
-            CanFrame { id, extended, rtr: false, fd: false, brs: false, esi: false, data: f.data[..len].to_vec(), rtr_len: 0 }
+            CanFrame { id, extended, rtr: false, fd: false, brs: false, esi: false, data: f.data[..len].to_vec(), rtr_len: 0, flexray: None }
         }
     } else {
         return Some(Kernel::Bad(format!("short read from the CAN socket ({n} bytes)")));

@@ -14,6 +14,8 @@ export interface FrameView {
   esi?: boolean;
   dlc: number;
   data: number[];
+  /** Set on FlexRay frames: `id` is the slot. */
+  flexray?: { cycle: number; null: boolean; crcError: boolean };
   msg?: string;
   /** `[name, value, unit, label]` */
   sigs?: [string, number, string, string | null][];
@@ -50,7 +52,7 @@ export interface PortInfo {
   likelyCan: boolean;
 }
 
-export type InterfaceKind = "slcan" | "gsusb" | "pcan" | "gvret" | "socketcand" | "socketcan" | "virtual";
+export type InterfaceKind = "slcan" | "gsusb" | "pcan" | "gvret" | "socketcand" | "mqtt" | "flexray" | "socketcan" | "virtual";
 
 export type InterfaceConfig =
   | { kind: "slcan"; port: string; bitrate: number; dataBitrate: number | null; serialBaud: number; listenOnly: boolean }
@@ -58,6 +60,8 @@ export type InterfaceConfig =
   | { kind: "pcan"; channel: number; bitrate: number; listenOnly: boolean }
   | { kind: "gvret"; port: string; tcp: boolean; bus: number; bitrate: number; listenOnly: boolean }
   | { kind: "socketcand"; address: string; bus: string }
+  | { kind: "mqtt"; address: string; tls: boolean; topic: string; user: string; password: string }
+  | { kind: "flexray"; device: string | null; channel: number }
   | { kind: "socketcan"; ifname: string }
   | { kind: "virtual" };
 

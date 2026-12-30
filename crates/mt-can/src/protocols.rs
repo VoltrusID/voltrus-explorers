@@ -171,6 +171,9 @@ impl Decoder {
     }
 
     pub fn describe(&mut self, frame: &CanFrame, layer: Layer) -> Option<String> {
+        if frame.flexray.is_some() {
+            return None;
+        }
         match layer {
             Layer::None => None,
             Layer::J1939 => self.j1939_label(frame),

@@ -255,6 +255,8 @@ pub struct Client {
     tx: CanSender,
     frames: mpsc::Receiver<CanFrame>,
     wanted: Arc<StdMutex<Option<Wanted>>>,
+    /// How long a unit has to start answering.
+    pub(crate) patience: Duration,
 }
 
 /// Stops the tap when a request ends, also when it is aborted half-way.
@@ -282,7 +284,7 @@ impl Client {
     pub fn new(tx: CanSender) -> (Client, Tap) {
         let (send, frames) = mpsc::channel(4096);
         let wanted = Arc::new(StdMutex::new(None));
-        (Client { tx, frames, wanted: wanted.clone() }, Tap { wanted, tx: send })
+        (Client { tx, frames, wanted: wanted.clone(), patience: P2 }, Tap { wanted, tx: send })
     }
 
     fn listen(&mut self, w: Wanted) -> Listening {
@@ -316,6 +318,11 @@ impl Client {
             return Ok(None);
         }
         Ok(self.answers(request, true, |_| Some((0, route.tx))).await?.pop().map(|a| a.1))
+    }
+
+    /// Sends a short request that gets no answer.
+    pub async fn tell(&mut self, route: Route, request: &[u8]) -> Result<(), CanError> {
+        self.tx.send(padded(route.tx, route.ext, [&[request.len() as u8][..], request].concat())?).await
     }
 
     /// Sends a request that takes several frames, at the pace the unit asks for; false when it does not react.
@@ -372,7 +379,7 @@ impl Client {
         let mut parts: BTreeMap<u8, Partial> = BTreeMap::new();
         // Units that asked for more time.
         let mut pending: Vec<u8> = Vec::new();
-        let mut until = Instant::now() + P2;
+        let mut until = Instant::now() + self.patience;
         loop {
             let f = match timeout_at(until, self.frames.recv()).await {
                 Err(_) => return Ok(out),
@@ -470,6 +477,8 @@ fn answers(request: &[u8], p: &[u8]) -> bool {
         && match request[0] {
             1 | 9 | 0x21 => same(1),
             0x22 | 0x2E | 0x2F => same(2),
+            // The number of the block.
+            0x36 => same(1),
             0x10 | 0x11 | 0x19 | 0x27 | 0x28 | 0x31 | 0x3E | 0x85 => p.get(1).map(|b| b & 0x7F) == request.get(1).map(|b| b & 0x7F),
             _ => true,
         }

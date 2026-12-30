@@ -279,13 +279,13 @@ pub fn decode_frame(b: &[u8]) -> Result<Incoming, CanError> {
     let fd = flags & FRAME_FLAG_FD != 0;
     let overflow = flags & FRAME_FLAG_OVERFLOW != 0;
     let frame = if can_id & CAN_RTR_FLAG != 0 && !fd {
-        CanFrame { id, extended, rtr: true, fd: false, brs: false, esi: false, data: Vec::new(), rtr_len: dlc.min(8) }
+        CanFrame { id, extended, rtr: true, fd: false, brs: false, esi: false, data: Vec::new(), rtr_len: dlc.min(8), flexray: None }
     } else {
         let len = if fd { dlc_to_len(dlc) } else { (dlc as usize).min(8) };
         if payload.len() < len {
             return Err(CanError::Adapter(format!("frame data shorter than its length ({} < {len})", payload.len())));
         }
-        CanFrame { id, extended, rtr: false, fd, brs: fd && flags & FRAME_FLAG_BRS != 0, esi: fd && flags & FRAME_FLAG_ESI != 0, data: payload[..len].to_vec(), rtr_len: 0 }
+        CanFrame { id, extended, rtr: false, fd, brs: fd && flags & FRAME_FLAG_BRS != 0, esi: fd && flags & FRAME_FLAG_ESI != 0, data: payload[..len].to_vec(), rtr_len: 0, flexray: None }
     };
     Ok(Incoming::Rx { frame, channel, overflow })
 }
