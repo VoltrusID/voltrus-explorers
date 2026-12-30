@@ -454,6 +454,7 @@ async fn run(
     let started = tokio::time::Instant::now();
     let mut last = started;
     let mut pages = Pages::default();
+    let mut held = Held::new();
     let mut timer = tokio::time::interval(tick);
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // Boot-up message of the CANopen node.
@@ -464,7 +465,7 @@ async fn run(
             ev = events.recv() => match ev {
                 Some(ev) if tap.as_ref().is_some_and(|tap| tap.send(ev.clone()).is_err()) => break,
                 Some(BusEvent::Frame(f)) => {
-                    for reply in handle_rx(&dbc, &f.frame, &state).await {
+                    for reply in handle_rx(&dbc, &f.frame, &state, &mut held).await {
                         let _ = tx.send(reply).await;
                     }
                 }
@@ -644,31 +645,90 @@ fn build(dbc: &Dbc, name: &str, s: &SimState, pages: &mut Pages) -> Option<CanFr
     CanFrame::with_ext(msg.id, msg.extended, &data).ok()
 }
 
-/// Answers OBD-II requests and CANopen SDO uploads, and takes commands.
-async fn handle_rx(dbc: &Dbc, f: &CanFrame, state: &Arc<Mutex<SimState>>) -> Vec<CanFrame> {
+/// Frames of long answers that wait for the tester's flow control, by the identifier it comes on.
+type Held = std::collections::HashMap<u32, Vec<CanFrame>>;
+
+/// Answers OBD-II and UDS requests and CANopen SDO uploads, and takes commands.
+async fn handle_rx(dbc: &Dbc, f: &CanFrame, state: &Arc<Mutex<SimState>>, held: &mut Held) -> Vec<CanFrame> {
     if f.rtr {
         return Vec::new();
     }
-    if !f.extended && matches!(f.id, 0x7DF | 0x7E0) {
-        let vin: Vec<u8> = [&[0x49, 2, 1][..], SIM_VIN].concat();
-        let frames = match f.data[..] {
-            // The VIN takes three frames: the first one now, the others after the tester's flow control.
-            [2, 9, 2, ..] => vec![[&[0x10, vin.len() as u8][..], &vin[..6]].concat()],
-            [0x30, ..] if f.id == 0x7E0 => vin[6..].chunks(7).zip(0x21..).map(|(c, n)| [&[n][..], c].concat()).collect(),
-            [2, 9, 0, ..] => vec![vec![6, 0x49, 0, 0x40, 0, 0, 0]],
-            [1, 3, ..] if state.lock().await.fault => vec![vec![4, 0x43, 1, 0x02, 0x17]], // P0217, engine over temperature
-            [1, sid @ (3 | 7 | 0x0A), ..] => vec![vec![2, sid + 0x40, 0]],
-            _ => Vec::new(),
-        };
-        if !frames.is_empty() {
-            return frames.into_iter().filter_map(|mut d| { d.resize(8, 0x55); CanFrame::new(0x7E8, &d).ok() }).collect();
+    if !f.extended && matches!(f.id, 0x7DF | 0x7E0 | BATTERY_UNIT) {
+        if f.data.first() == Some(&0x30) {
+            return held.remove(&f.id).unwrap_or_default();
+        }
+        let n = f.data.first().map_or(0, |n| *n as usize);
+        if let Some(request) = f.data.get(1..1 + n).filter(|r| !r.is_empty() && n < 8) {
+            let s = state.lock().await.clone();
+            let (unit, reply) = if f.id == BATTERY_UNIT { (BATTERY_UNIT, battery_reply(&s, request)) } else { (0x7E0, engine_reply(&s, request)) };
+            if let Some(payload) = reply {
+                let mut frames = isotp(unit + 8, &payload);
+                held.insert(unit, frames.split_off(1));
+                return frames;
+            }
         }
     }
     answer(dbc, f, state).await.into_iter().collect()
 }
 
+/// Splits an answer into ISO-TP frames.
+fn isotp(id: u32, p: &[u8]) -> Vec<CanFrame> {
+    let parts: Vec<Vec<u8>> = if p.len() <= 7 {
+        vec![[&[p.len() as u8][..], p].concat()]
+    } else {
+        let first = [&[0x10 | (p.len() >> 8) as u8, p.len() as u8][..], &p[..6]].concat();
+        std::iter::once(first).chain(p[6..].chunks(7).enumerate().map(|(i, c)| [&[0x20 | ((i + 1) & 15) as u8][..], c].concat())).collect()
+    };
+    parts
+        .into_iter()
+        .filter_map(|mut d| {
+            d.resize(8, 0x55);
+            CanFrame::new(id, &d).ok()
+        })
+        .collect()
+}
+
 /// VIN of the simulated machine.
 const SIM_VIN: &[u8; 17] = b"VLTRSGENSET000001";
+/// Where the battery management unit takes UDS requests; it answers on 0x7EC. It does not know OBD-II, as in many electric cars.
+pub const BATTERY_UNIT: u32 = 0x7E4;
+
+/// OBD-II besides the values: VIN and trouble codes.
+fn engine_reply(s: &SimState, request: &[u8]) -> Option<Vec<u8>> {
+    match *request {
+        [9, 2] => Some([&[0x49, 2, 1][..], SIM_VIN].concat()),
+        [9, 0] => Some(vec![0x49, 0, 0x40, 0, 0, 0]),
+        [3] if s.fault => Some(vec![0x43, 1, 0x02, 0x17]), // P0217, engine over temperature
+        [sid @ (3 | 7 | 0x0A)] => Some(vec![sid + 0x40, 0]),
+        [0x3E, 0] => Some(vec![0x7E, 0]),
+        _ => None,
+    }
+}
+
+fn battery_reply(s: &SimState, request: &[u8]) -> Option<Vec<u8>> {
+    let be = |v: f64| (v.round() as i32 as i16).to_be_bytes();
+    Some(match *request {
+        [0x3E, 0] => vec![0x7E, 0],
+        [0x10, session @ (1 | 3)] => vec![0x50, session, 0, 50, 1, 0xF4],
+        [0x22, 0xF1, 0x8C] => b"\x62\xF1\x8CBMS-SIM-0042".to_vec(),
+        [0x22, 0xF1, 0x95] => b"\x62\xF1\x951.4.2".to_vec(),
+        // Battery: state of charge (0.5 %), voltage (0.1 V), current (0.1 A, signed), temperature (offset 40).
+        [0x22, 0x01, 0x01] => {
+            let (v, i) = (be(s.pack_voltage * 10.0), be(s.pack_current * 10.0));
+            vec![0x62, 1, 1, (s.soc * 2.0) as u8, v[0], v[1], i[0], i[1], (s.pack_temp + 40.0).clamp(0.0, 255.0) as u8]
+        }
+        [0x22, ..] => vec![0x7F, 0x22, 0x31],
+        [0x19, 2, mask] => {
+            let mut p = vec![0x59, 2, 0xFF];
+            if s.fault && mask & 8 != 0 {
+                p.extend([0x0A, 0x7E, 0x00, 0x2F]); // P0A7E, battery pack over temperature
+            }
+            p
+        }
+        [sid, ..] => vec![0x7F, sid, 0x11],
+        [] => return None,
+    })
+}
 
 async fn answer(dbc: &Dbc, f: &CanFrame, state: &Arc<Mutex<SimState>>) -> Option<CanFrame> {
     if !f.extended && (f.id == 0x7DF || f.id == 0x7E0) && f.data.len() >= 3 && f.data[1] == 0x01 {

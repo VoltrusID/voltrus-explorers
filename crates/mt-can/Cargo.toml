@@ -24,4 +24,6 @@ libc = "0.2"
 nusb = { version = "0.2", features = ["tokio"] }
 
 [dev-dependencies]
+# Tests that wait out real timeouts run on a simulated clock.
+tokio = { workspace = true, features = ["test-util"] }
 serde_json = { workspace = true }

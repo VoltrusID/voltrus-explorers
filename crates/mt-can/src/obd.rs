@@ -2,6 +2,7 @@
 //! are services 01, 03, 07, 09 and 0A; nothing clears codes or changes the vehicle.
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -187,11 +188,6 @@ impl Addressing {
     }
 }
 
-/// Whether a frame can be an answer to a request, so that only those are handed to [`Client`].
-pub fn is_answer(f: &CanFrame) -> bool {
-    !f.rtr && (Addressing::Std.from(f).is_some() || Addressing::Ext.from(f).is_some())
-}
-
 /// The answer of one unit: the payload, or the code it refused with.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Answer {
@@ -203,15 +199,71 @@ pub struct Answer {
 const P2: Duration = Duration::from_millis(200);
 /// After "response pending" (P2* is 5 s).
 const P2_STAR: Duration = Duration::from_millis(5000);
-/// Time between two frames of a long answer.
+/// Time between two frames of a long answer, and for a unit to let a long request go on.
 const N_CR: Duration = Duration::from_millis(1000);
-/// No answer read here is longer (a multi-frame answer to a legal request is a few hundred bytes).
-const MAX_ANSWER: usize = 4095;
+/// The longest message ISO-TP carries with its short header.
+const MAX_MESSAGE: usize = 4095;
+/// "Wait" answers to a long request before it is given up.
+const MAX_WAITS: u32 = 10;
 
-/// Sends requests on an open bus and collects the answers. `frames` gets what the bus receives (see [`is_answer`]).
+/// Which received frames a request is interested in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wanted {
+    Obd(Addressing),
+    /// One identifier, and whether it is 29-bit.
+    Id(u32, bool),
+    Any,
+}
+
+impl Wanted {
+    fn takes(self, f: &CanFrame) -> bool {
+        !f.rtr
+            && match self {
+                Wanted::Obd(how) => how.from(f).is_some(),
+                Wanted::Id(id, extended) => f.id == id && f.extended == extended,
+                Wanted::Any => true,
+            }
+    }
+}
+
+/// Hands the frames a bus receives to a [`Client`], while it waits for some.
+pub struct Tap {
+    wanted: Arc<StdMutex<Option<Wanted>>>,
+    tx: mpsc::Sender<CanFrame>,
+}
+
+impl Tap {
+    pub fn offer(&self, f: &CanFrame) {
+        let wanted = *self.wanted.lock().unwrap_or_else(|p| p.into_inner());
+        if wanted.is_some_and(|w| w.takes(f)) {
+            let _ = self.tx.try_send(f.clone());
+        }
+    }
+}
+
+/// Where a request goes and where its answer comes from: a pair of identifiers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Route {
+    pub tx: u32,
+    pub rx: u32,
+    pub ext: bool,
+}
+
+/// Sends requests on an open bus and collects the answers, over ISO-TP (ISO 15765-2) with 11-bit or 29-bit identifiers.
 pub struct Client {
     tx: CanSender,
-    frames: mpsc::UnboundedReceiver<CanFrame>,
+    frames: mpsc::Receiver<CanFrame>,
+    wanted: Arc<StdMutex<Option<Wanted>>>,
+}
+
+/// Stops the tap when a request ends, also when it is aborted half-way.
+struct Listening(Arc<StdMutex<Option<Wanted>>>);
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
 }
 
 struct Partial {
@@ -220,25 +272,103 @@ struct Partial {
     next: u8,
 }
 
+fn padded(id: u32, extended: bool, mut d: Vec<u8>) -> Result<CanFrame, CanError> {
+    d.resize(8, 0);
+    CanFrame::with_ext(id, extended, &d)
+}
+
 impl Client {
-    pub fn new(tx: CanSender, frames: mpsc::UnboundedReceiver<CanFrame>) -> Client {
-        Client { tx, frames }
+    /// A client, and the tap to feed it every received frame through.
+    pub fn new(tx: CanSender) -> (Client, Tap) {
+        let (send, frames) = mpsc::channel(4096);
+        let wanted = Arc::new(StdMutex::new(None));
+        (Client { tx, frames, wanted: wanted.clone() }, Tap { wanted, tx: send })
     }
 
-    /// Asks one unit, or all of them with `None` (then waits the whole time, since any number may answer).
+    fn listen(&mut self, w: Wanted) -> Listening {
+        *self.wanted.lock().unwrap_or_else(|p| p.into_inner()) = Some(w);
+        // Leftovers of an earlier request that timed out.
+        while self.frames.try_recv().is_ok() {}
+        Listening(self.wanted.clone())
+    }
+
+    /// Asks one OBD-II unit, or all of them with `None` (then waits the whole time, since any number may answer).
     pub async fn ask(&mut self, how: Addressing, ecu: Option<u8>, request: &[u8]) -> Result<Vec<Answer>, CanError> {
         if request.is_empty() || request.len() > 7 {
             return Err(CanError::Frame("an OBD-II request has 1 to 7 bytes".into()));
         }
-        // Leftovers of an earlier request that timed out.
-        while self.frames.try_recv().is_ok() {}
-        let mut d = vec![request.len() as u8];
-        d.extend_from_slice(request);
-        d.resize(8, 0);
-        let extended = how == Addressing::Ext;
-        self.tx.send(CanFrame::with_ext(ecu.map_or(how.all(), |e| how.to(e)), extended, &d)?).await?;
+        let _on = self.listen(Wanted::Obd(how));
+        let ext = how == Addressing::Ext;
+        self.tx.send(padded(ecu.map_or(how.all(), |e| how.to(e)), ext, [&[request.len() as u8][..], request].concat())?).await?;
+        let all = self.answers(request, ecu.is_some(), |f| how.from(f).filter(|e| ecu.is_none_or(|x| x == *e)).map(|e| (e, how.to(e)))).await?;
+        Ok(all.into_iter().map(|(ecu, data)| Answer { ecu, data }).collect())
+    }
 
-        let mut out: Vec<Answer> = Vec::new();
+    /// Asks the unit at `route`; `None` when it does not answer. The request can be up to 4095 bytes long.
+    pub async fn request(&mut self, route: Route, request: &[u8]) -> Result<Option<Result<Vec<u8>, u8>>, CanError> {
+        if request.is_empty() || request.len() > MAX_MESSAGE {
+            return Err(CanError::Frame(format!("a request has 1 to {MAX_MESSAGE} bytes")));
+        }
+        let _on = self.listen(Wanted::Id(route.rx, route.ext));
+        if request.len() <= 7 {
+            self.tx.send(padded(route.tx, route.ext, [&[request.len() as u8][..], request].concat())?).await?;
+        } else if !self.send_long(route, request).await? {
+            return Ok(None);
+        }
+        Ok(self.answers(request, true, |_| Some((0, route.tx))).await?.pop().map(|a| a.1))
+    }
+
+    /// Sends a request that takes several frames, at the pace the unit asks for; false when it does not react.
+    async fn send_long(&mut self, r: Route, request: &[u8]) -> Result<bool, CanError> {
+        let n = request.len();
+        self.tx.send(padded(r.tx, r.ext, [&[0x10 | (n >> 8) as u8, n as u8][..], &request[..6]].concat())?).await?;
+        let mut rest = request[6..].chunks(7).zip((1..=15u8).chain(std::iter::once(0)).cycle()).peekable();
+        let mut waits = 0;
+        while rest.peek().is_some() {
+            let until = Instant::now() + N_CR;
+            let (block, gap) = loop {
+                let f = match timeout_at(until, self.frames.recv()).await {
+                    Err(_) => return Ok(false),
+                    Ok(None) => return Err(CanError::Closed),
+                    Ok(Some(f)) => f,
+                };
+                match f.data[..] {
+                    [0x30, block, gap, ..] => break (block, gap),
+                    [0x31, ..] if waits < MAX_WAITS => {
+                        waits += 1;
+                        break (0xFF, 0xFF);
+                    }
+                    [0x31 | 0x32, ..] => return Err(CanError::Unsupported("the control unit cannot take a request this long".into())),
+                    // Refused before it was complete.
+                    [_, 0x7F, sid, code, ..] if sid == request[0] => {
+                        return Err(CanError::Unsupported(format!("the control unit refused the request: {}", nrc_name(code))));
+                    }
+                    _ => {}
+                }
+            };
+            if (block, gap) == (0xFF, 0xFF) {
+                continue; // it said wait: the next flow control tells when to go on
+            }
+            let gap = match gap {
+                0..=0x7F => Duration::from_millis(gap as u64),
+                0xF1..=0xF9 => Duration::from_micros((gap - 0xF0) as u64 * 100),
+                _ => Duration::from_millis(127),
+            };
+            let block = if block == 0 { usize::MAX } else { block as usize };
+            for (part, seq) in rest.by_ref().take(block) {
+                self.tx.send(padded(r.tx, r.ext, [&[0x20 | seq][..], part].concat())?).await?;
+                if !gap.is_zero() {
+                    tokio::time::sleep(gap).await;
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// Collects answers to a request that was just sent. `from` gives the number of the unit a frame comes from and the
+    /// identifier it listens on. With `one`, returns after the first answer.
+    async fn answers(&mut self, request: &[u8], one: bool, from: impl Fn(&CanFrame) -> Option<(u8, u32)>) -> Result<Vec<(u8, Result<Vec<u8>, u8>)>, CanError> {
+        let mut out: Vec<(u8, Result<Vec<u8>, u8>)> = Vec::new();
         let mut parts: BTreeMap<u8, Partial> = BTreeMap::new();
         // Units that asked for more time.
         let mut pending: Vec<u8> = Vec::new();
@@ -249,7 +379,7 @@ impl Client {
                 Ok(None) => return Err(CanError::Closed),
                 Ok(Some(f)) => f,
             };
-            let Some(from) = how.from(&f).filter(|e| ecu.is_none_or(|x| x == *e)) else { continue };
+            let Some((unit, listens)) = from(&f) else { continue };
             let Some(&pci) = f.data.first() else { continue };
             let whole = match pci >> 4 {
                 0 => {
@@ -261,19 +391,19 @@ impl Client {
                 }
                 1 if f.data.len() == 8 => {
                     let total = ((pci & 15) as usize) << 8 | f.data[1] as usize;
-                    if !(8..=MAX_ANSWER).contains(&total) || !answers(request, &f.data[2..]) {
+                    if total < 8 || !answers(request, &f.data[2..]) {
                         continue;
                     }
-                    parts.insert(from, Partial { total, data: f.data[2..].to_vec(), next: 1 });
+                    parts.insert(unit, Partial { total, data: f.data[2..].to_vec(), next: 1 });
                     // Flow control: send the rest, all at once.
-                    self.tx.send(CanFrame::with_ext(how.to(from), extended, &[0x30, 0, 0, 0, 0, 0, 0, 0])?).await?;
+                    self.tx.send(padded(listens, f.extended, vec![0x30])?).await?;
                     until = until.max(Instant::now() + N_CR);
                     continue;
                 }
                 2 => {
-                    let Some(p) = parts.get_mut(&from) else { continue };
+                    let Some(p) = parts.get_mut(&unit) else { continue };
                     if pci & 15 != p.next {
-                        parts.remove(&from); // a frame got lost
+                        parts.remove(&unit); // a frame got lost
                         continue;
                     }
                     p.next = (p.next + 1) & 15;
@@ -282,7 +412,7 @@ impl Client {
                         until = until.max(Instant::now() + N_CR);
                         continue;
                     }
-                    let Some(mut p) = parts.remove(&from) else { continue };
+                    let Some(mut p) = parts.remove(&unit) else { continue };
                     p.data.truncate(p.total);
                     p.data
                 }
@@ -290,8 +420,8 @@ impl Client {
             };
             let data = match whole[..] {
                 [0x7F, sid, 0x78, ..] if sid == request[0] => {
-                    if !pending.contains(&from) {
-                        pending.push(from);
+                    if !pending.contains(&unit) {
+                        pending.push(unit);
                     }
                     until = Instant::now() + P2_STAR;
                     continue;
@@ -300,10 +430,10 @@ impl Client {
                 _ if answers(request, &whole) => Ok(whole),
                 _ => continue, // an answer to another tester
             };
-            pending.retain(|e| *e != from);
-            out.retain(|a| a.ecu != from);
-            out.push(Answer { ecu: from, data });
-            if ecu.is_some() {
+            pending.retain(|e| *e != unit);
+            out.retain(|a| a.0 != unit);
+            out.push((unit, data));
+            if one {
                 return Ok(out);
             }
             if pending.is_empty() && parts.is_empty() {
@@ -311,11 +441,38 @@ impl Client {
             }
         }
     }
+
+    /// Sends "tester present" to one identifier and returns the identifiers that react to it, waiting `wait`.
+    pub(crate) async fn knock(&mut self, tx: u32, ext: bool, wait: Duration) -> Result<Vec<u32>, CanError> {
+        let _on = self.listen(Wanted::Any);
+        self.tx.send(padded(tx, ext, vec![2, 0x3E, 0])?).await?;
+        let until = Instant::now() + wait;
+        let mut out = Vec::new();
+        loop {
+            match timeout_at(until, self.frames.recv()).await {
+                Err(_) => return Ok(out),
+                Ok(None) => return Err(CanError::Closed),
+                Ok(Some(f)) => {
+                    if f.extended == ext && matches!(f.data[..], [2, 0x7E, 0, ..] | [3, 0x7F, 0x3E, ..]) && !out.contains(&f.id) {
+                        out.push(f.id);
+                    }
+                }
+            }
+        }
+    }
 }
 
-/// Whether a payload answers the request: its service plus 0x40, and the same PID where the service has one.
+/// Whether a payload answers the request: its service plus 0x40, and the same PID, sub-function or data identifier
+/// where the service repeats it.
 fn answers(request: &[u8], p: &[u8]) -> bool {
-    p.first() == Some(&(request[0] + 0x40)) && (!matches!(request[0], 1 | 9) || p.get(1) == request.get(1))
+    let same = |n: usize| (1..=n).all(|i| request.get(i).is_none_or(|r| p.get(i) == Some(r)));
+    p.first() == Some(&request[0].wrapping_add(0x40))
+        && match request[0] {
+            1 | 9 | 0x21 => same(1),
+            0x22 | 0x2E | 0x2F => same(2),
+            0x10 | 0x11 | 0x19 | 0x27 | 0x28 | 0x31 | 0x3E | 0x85 => p.get(1).map(|b| b & 0x7F) == request.get(1).map(|b| b & 0x7F),
+            _ => true,
+        }
 }
 
 // ── What a car says about itself ──
@@ -441,27 +598,26 @@ pub async fn trouble_codes(c: &mut Client, how: Addressing) -> Result<TroubleCod
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::bus::{BusEvent, CanHandle, VirtualBus};
     use crate::frame::Direction;
     use crate::sim::{SimAction, Simulator};
 
-    fn client(bus: &VirtualBus) -> (Client, CanHandle) {
+    pub(crate) fn client(bus: &VirtualBus) -> (Client, CanHandle) {
         let mut h = bus.attach();
         let mut ev = h.take_events().unwrap();
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (c, tap) = Client::new(h.sender());
         tokio::spawn(async move {
             while let Some(e) = ev.recv().await {
                 if let BusEvent::Frame(f) = e
                     && f.dir == Direction::Rx
-                    && is_answer(&f.frame)
                 {
-                    let _ = tx.send(f.frame);
+                    tap.offer(&f.frame);
                 }
             }
         });
-        (Client::new(h.sender(), rx), h)
+        (c, h)
     }
 
     #[test]

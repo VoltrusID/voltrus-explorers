@@ -50,8 +50,8 @@ export function silence(heard: boolean): { title: string; checks: string[] } {
       checks: [
         "Your adapter, wiring and bit rate are right: frames are coming in.",
         "Switch the ignition fully on (an electric car to Ready) and check again.",
-        "Many electric cars do not answer standard OBD-II requests, or only a few. Their values need the maker's own requests.",
-        "You can still find signals in the traffic: use the Sniffer, or Compare in the Analyze tab.",
+        "Many electric cars do not answer standard OBD-II requests, or only a few. Open UDS above and press Find control units: it asks each unit directly.",
+        "You can also find signals in the traffic: use the Sniffer, or Compare in the Analyze tab.",
       ],
     };
   }

@@ -118,7 +118,7 @@ export default function SimDashboard({ addLog, onConnect, connectedToVirtual, bu
         <span style={hint}>
           J1939 engine ECU (SA 00): EEC1 every 20 ms, ET1, EFL/P1, HOURS and DM1. Generator controller 0x321 and 0x322 (Motorola byte order), pump drive 0x410
           (multiplexed), CANopen I/O node 0x11 (heartbeat 0x711, TPDO1 0x191, answers SDO reads of 1000, 1017 and 1018), and OBD-II answers on 0x7E8: the VIN, trouble codes and
-          PIDs 04, 05, 0C, 0D, 11 and 2F. With the CAN FD battery pack on, a BMS sends BatteryPackFD on 0x4A0 every 100 ms: a 64-byte
+          PIDs 04, 05, 0C, 0D, 11 and 2F. A battery unit on 0x7E4 answers UDS on 0x7EC (data 0101, F18C and F195). With the CAN FD battery pack on, a BMS sends BatteryPackFD on 0x4A0 every 100 ms: a 64-byte
           frame with bit rate switch carrying pack voltage, current, state of charge, temperatures and 16 of the 64 cell voltages (multiplexed, four
           pages). Pick J1939 or CANopen as the protocol to label them, and use the simulator's DBC to decode the signals.
         </span>

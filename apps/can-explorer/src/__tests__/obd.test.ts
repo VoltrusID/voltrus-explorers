@@ -25,7 +25,7 @@ describe("OBD-II values", () => {
     expect(defaultItems(scan([0x03]), known).size).toBe(0);
   });
   it("tells a silent car from a silent bus", () => {
-    expect(silence(true).checks.join(" ")).toMatch(/electric cars do not answer.*Sniffer/);
+    expect(silence(true).checks.join(" ")).toMatch(/electric cars do not answer.*UDS.*Sniffer/);
     expect(silence(true).checks.join(" ")).not.toMatch(/pin 6/);
     expect(silence(false).checks.join(" ")).toMatch(/pin 6.*500 kbit/);
   });
