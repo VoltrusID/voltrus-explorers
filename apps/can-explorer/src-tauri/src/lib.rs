@@ -4,6 +4,7 @@ mod smoke;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use mt_can::obd::{Addressing, Pid, TroubleCodes};
 use mt_can::protocols::Layer;
 use mt_can::sim::{SimAction, SimState};
 use mt_can::{InterfaceConfig, PortInfo};
@@ -12,7 +13,7 @@ use tauri::{Emitter, Manager};
 use mt_can::analysis::{Activity, Comparison, FieldSpec, IdDetails, SmoothSearch, SmoothSignal, ToggleBit};
 
 use crate::core::{
-    ConnInfo, Core, DbcView, FrameIn, FrameView, RecordInfo, ReplayInfo, ReplayRequest, SaveRequest, Side, SideInfo, Source, TraceIdView, TraceInfo,
+    ConnInfo, Core, DbcView, FrameIn, FrameView, ObdPoll, ObdScan, RecordInfo, ReplayInfo, ReplayRequest, SaveRequest, Side, SideInfo, Source, TraceIdView, TraceInfo,
 };
 
 type State<'a> = tauri::State<'a, Arc<Core>>;
@@ -172,6 +173,33 @@ fn compare_clear(core: State<'_>, side: Side) {
     core.side_clear(side);
 }
 
+/// The values OBD-II control units can be asked for.
+#[tauri::command]
+fn obd_pids() -> Vec<Pid> {
+    mt_can::obd::pids()
+}
+
+#[tauri::command]
+async fn obd_scan(core: State<'_>) -> Result<ObdScan, String> {
+    core.obd_scan().await
+}
+
+#[tauri::command]
+async fn obd_codes(core: State<'_>, addressing: Addressing) -> Result<TroubleCodes, String> {
+    core.obd_codes(addressing).await
+}
+
+#[tauri::command]
+async fn obd_start(core: State<'_>, poll: ObdPoll) -> Result<(), String> {
+    core.obd_start(poll).await
+}
+
+#[tauri::command]
+async fn obd_stop(core: State<'_>) -> Result<(), String> {
+    core.obd_stop().await;
+    Ok(())
+}
+
 #[tauri::command]
 fn live_clear(core: State<'_>) {
     core.live_clear();
@@ -293,6 +321,7 @@ pub fn run() {
             dbc_load, dbc_load_sim, dbc_sim_text, dbc_clear, dbc_encode, trace_decode,
             trace_open_path, trace_save, analyze_details, analyze_series, analyze_smooth, analyze_toggles, analyze_activity,
             compare_run, compare_sides, compare_add_file, compare_capture, compare_clear, live_clear, live_len,
+            obd_pids, obd_scan, obd_codes, obd_start, obd_stop,
             trace_open, trace_page, trace_ids, trace_close, record_start, record_stop,
             replay_start, replay_stop,
             sim_start, sim_stop, sim_state, sim_action,

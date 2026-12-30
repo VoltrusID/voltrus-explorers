@@ -10,6 +10,7 @@ const PRO_FEATURES = [
   "Live trends of decoded signals",
   "Recording every frame to a candump file",
   "Compare two recordings, and finders for on/off and smoothly changing signals",
+  "Live OBD-II values with charts",
   "Trace export as candump, CSV, GVRET, Vector ASC or PCAN TRC",
   "Replay of candump logs onto the bus, with speed and ID filter",
   "Bus simulator: a genset speaking J1939, CANopen and OBD-II",

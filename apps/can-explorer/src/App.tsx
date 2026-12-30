@@ -40,6 +40,7 @@ import { Cable, ChevronLeft, ChevronRight, Play, Plug, Plus, RefreshCw, RotateCc
 import appIcon from "../src-tauri/icons/128x128.png";
 import AnalyzeView from "./AnalyzeView";
 import MonitorView from "./MonitorView";
+import ObdView from "./ObdView";
 import ReplayView from "./ReplayView";
 import { REPLAY_INITIAL, TRACE_FILE_FILTER, applyReplayEvent, type ReplayEvent, type ReplayState } from "./replay";
 import SignalsView from "./SignalsView";
@@ -57,7 +58,7 @@ import {
 import type { BitrateSearch, ConnInfo, DbcView, FrameView, GsUsbDevice, Layer, PcanChannel, PortInfo, RecordEvent, Stats, TraceIdView, TraceInfo } from "./types";
 import { hint } from "./ui";
 
-type Tab = "monitor" | "sniffer" | "analyze" | "trace" | "transmit" | "signals" | "replay";
+type Tab = "monitor" | "sniffer" | "analyze" | "obd" | "trace" | "transmit" | "signals" | "replay";
 type Mode = "bus" | "simulator";
 
 const MAX_LOG = 2000;
@@ -880,6 +881,7 @@ function App() {
           { value: "transmit", label: "Transmit", count: txRunning.size || undefined },
           { value: "signals", label: "Signals" },
           { value: "analyze", label: "Analyze" },
+          { value: "obd", label: "OBD-II" },
           { value: "replay", label: "Replay" },
         ]}
       />
@@ -894,6 +896,7 @@ function App() {
           onToggleTrend={toggleTrend}
         />
       )}
+      <ObdView visible={tab === "obd"} connected={connected} canSend={canSend} requirePro={requirePro} addLog={addLog} />
       {tab === "sniffer" && <SnifferView rows={sniffRef} filter={filter} connected={connected} />}
       {tab === "analyze" && (
         <AnalyzeView connected={connected} file={imported?.info ?? null} dbc={dbc} requirePro={requirePro} addLog={addLog} onOpenFile={() => void importTrace()} />
@@ -1022,7 +1025,7 @@ function App() {
             label J1939, CANopen and OBD-II traffic, and send frames.
           </p>
           <p style={{ margin: "0 0 12px" }}>
-            Pro adds cyclic transmit, sending by signal values, live signal trends, trace recording, trace export, replay of logs, comparing recordings, the signal finders, the bus simulator and
+            Pro adds cyclic transmit, sending by signal values, live signal trends, trace recording, trace export, replay of logs, comparing recordings, the signal finders, live OBD-II values, the bus simulator and
             unlimited interface profiles.
           </p>
           <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, marginBottom: 12 }}>

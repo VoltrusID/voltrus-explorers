@@ -464,7 +464,7 @@ async fn run(
             ev = events.recv() => match ev {
                 Some(ev) if tap.as_ref().is_some_and(|tap| tap.send(ev.clone()).is_err()) => break,
                 Some(BusEvent::Frame(f)) => {
-                    if let Some(reply) = handle_rx(&dbc, &f.frame, &state).await {
+                    for reply in handle_rx(&dbc, &f.frame, &state).await {
                         let _ = tx.send(reply).await;
                     }
                 }
@@ -645,15 +645,38 @@ fn build(dbc: &Dbc, name: &str, s: &SimState, pages: &mut Pages) -> Option<CanFr
 }
 
 /// Answers OBD-II requests and CANopen SDO uploads, and takes commands.
-async fn handle_rx(dbc: &Dbc, f: &CanFrame, state: &Arc<Mutex<SimState>>) -> Option<CanFrame> {
+async fn handle_rx(dbc: &Dbc, f: &CanFrame, state: &Arc<Mutex<SimState>>) -> Vec<CanFrame> {
     if f.rtr {
-        return None;
+        return Vec::new();
     }
+    if !f.extended && matches!(f.id, 0x7DF | 0x7E0) {
+        let vin: Vec<u8> = [&[0x49, 2, 1][..], SIM_VIN].concat();
+        let frames = match f.data[..] {
+            // The VIN takes three frames: the first one now, the others after the tester's flow control.
+            [2, 9, 2, ..] => vec![[&[0x10, vin.len() as u8][..], &vin[..6]].concat()],
+            [0x30, ..] if f.id == 0x7E0 => vin[6..].chunks(7).zip(0x21..).map(|(c, n)| [&[n][..], c].concat()).collect(),
+            [2, 9, 0, ..] => vec![vec![6, 0x49, 0, 0x40, 0, 0, 0]],
+            [1, 3, ..] if state.lock().await.fault => vec![vec![4, 0x43, 1, 0x02, 0x17]], // P0217, engine over temperature
+            [1, sid @ (3 | 7 | 0x0A), ..] => vec![vec![2, sid + 0x40, 0]],
+            _ => Vec::new(),
+        };
+        if !frames.is_empty() {
+            return frames.into_iter().filter_map(|mut d| { d.resize(8, 0x55); CanFrame::new(0x7E8, &d).ok() }).collect();
+        }
+    }
+    answer(dbc, f, state).await.into_iter().collect()
+}
+
+/// VIN of the simulated machine.
+const SIM_VIN: &[u8; 17] = b"VLTRSGENSET000001";
+
+async fn answer(dbc: &Dbc, f: &CanFrame, state: &Arc<Mutex<SimState>>) -> Option<CanFrame> {
     if !f.extended && (f.id == 0x7DF || f.id == 0x7E0) && f.data.len() >= 3 && f.data[1] == 0x01 {
         let s = state.lock().await;
         let pid = f.data[2];
         let payload: Vec<u8> = match pid {
-            0x00 => vec![0x18, 0x18, 0x80, 0x02], // 04 05 0C 0D 11 2F supported
+            0x00 => vec![0x18, 0x18, 0x80, 0x01], // 04 05 0C 0D 11 supported, and 20
+            0x20 => vec![0, 0x02, 0, 0],          // 2F
             0x04 => vec![(s.throttle * 2.55).round() as u8],
             0x05 => vec![(s.coolant + 40.0).clamp(0.0, 255.0) as u8],
             0x0C => {

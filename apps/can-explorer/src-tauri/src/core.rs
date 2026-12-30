@@ -15,7 +15,8 @@ use mt_can::dbc::{Dbc, DbcWarning, PhysValue, encode_message_values};
 use mt_can::frame::{TimedFrame, now_us};
 use mt_can::log::{LogRecord, ParsedLog, candump_line, parse_log, parse_log_bytes};
 use mt_can::logsave::{self, SaveFormat};
-use mt_can::protocols::{Decoder, Layer};
+use mt_can::obd::{self, Addressing, Car, Pid, TroubleCodes};
+use mt_can::protocols::{Decoder, Layer, nrc_name};
 use mt_can::sim::{SIM_DBC, SimAction, SimState, Simulator};
 use mt_can::{BusEvent, CanFrame, CanHandle, CanSender, Direction, InterfaceConfig, PortInfo, VirtualBus};
 use serde::{Deserialize, Serialize};
@@ -333,6 +334,8 @@ struct Kept {
     b: SideData,
     /// The side that takes the frames of the bus at the moment.
     capture: Option<Side>,
+    /// Where possible answers to OBD-II requests go.
+    obd: Option<tokio::sync::mpsc::UnboundedSender<CanFrame>>,
 }
 
 impl Kept {
@@ -344,6 +347,12 @@ impl Kept {
     }
 
     fn push(&mut self, f: &TimedFrame) {
+        if f.dir == Direction::Rx
+            && obd::is_answer(&f.frame)
+            && let Some(tx) = &self.obd
+        {
+            let _ = tx.send(f.frame.clone());
+        }
         let r = LogRecord { ts_us: f.ts_us, iface: String::new(), dir: f.dir, frame: f.frame.clone() };
         if let Some(s) = self.capture {
             let d = self.side(s);
@@ -397,8 +406,30 @@ async fn read_log(path: &str) -> Result<ParsedLog, String> {
 /// Most frames [`Core::trace_page`] returns at once.
 pub const TRACE_PAGE_MAX: usize = 20_000;
 
+/// Values asked for over and over.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObdPoll {
+    pub addressing: Addressing,
+    /// Control unit and PID of each.
+    pub items: Vec<(u8, u8)>,
+    /// Requests per second, at most.
+    pub rate: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObdScan {
+    #[serde(flatten)]
+    pub car: Car,
+    /// Frames were received on this connection (before or during the scan).
+    pub heard: bool,
+}
+
 struct Bus {
     handle: CanHandle,
+    /// Asks OBD-II requests; none on a listen-only connection.
+    obd: Option<Arc<Mutex<obd::Client>>>,
     sender: CanSender,
     reader: JoinHandle<()>,
     bitrate: Option<u32>,
@@ -465,6 +496,7 @@ pub struct Core {
     replay: Mutex<Option<Replay>>,
     trace: Mutex<Option<(String, Arc<Vec<LogRecord>>)>>,
     kept: KeptSlot,
+    obd_poll: Mutex<Option<JoinHandle<()>>>,
     sim: Mutex<Option<Simulator>>,
 }
 
@@ -480,6 +512,7 @@ impl Core {
             replay: Mutex::new(None),
             trace: Mutex::new(None),
             kept: Arc::default(),
+            obd_poll: Mutex::new(None),
             sim: Mutex::new(None),
         }
     }
@@ -532,12 +565,18 @@ impl Core {
                 | InterfaceConfig::Pcan { listen_only: true, .. }
         );
         let rates = Rates { nominal: bitrate, data: data_bitrate };
-        self.kept().live.clear();
+        let (obd_tx, obd_rx) = tokio::sync::mpsc::unbounded_channel();
+        let obd = can_send.then(|| Arc::new(Mutex::new(obd::Client::new(handle.sender(), obd_rx))));
+        {
+            let mut k = self.kept();
+            k.live.clear();
+            k.obd = can_send.then_some(obd_tx);
+        }
         let reader = tokio::spawn(reader(events, self.emit.clone(), self.shared.clone(), self.recorder.clone(), self.kept.clone(), rates));
         let sender = handle.sender();
         let description = handle.description.clone();
         let log_name = cfg.log_name();
-        *self.bus.lock().await = Some(Bus { handle, sender, reader, bitrate, data_bitrate, log_name: log_name.clone() });
+        *self.bus.lock().await = Some(Bus { handle, obd, sender, reader, bitrate, data_bitrate, log_name: log_name.clone() });
         let rate = match (bitrate, data_bitrate) {
             (Some(b), Some(d)) => format!(" ({} / {} data)", rate_text(b), rate_text(d)),
             (Some(b), None) => format!(" ({})", rate_text(b)),
@@ -557,13 +596,16 @@ impl Core {
     pub async fn disconnect(&self) {
         self.stop_all_periodic().await;
         self.stop_replay(Some("disconnected")).await;
+        self.obd_stop().await;
         if let Some(b) = self.bus.lock().await.take() {
             b.handle.close().await;
             // The reader ends on `Closed`; give it a moment to flush its last batch.
             let _ = tokio::time::timeout(Duration::from_millis(200), b.reader).await;
         }
         finish_recording(&self.recorder, &self.emit, Some("disconnected"), None);
-        self.kept().capture = None;
+        let mut k = self.kept();
+        k.capture = None;
+        k.obd = None;
     }
 
     fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
@@ -813,6 +855,96 @@ impl Core {
 
     pub async fn trace_close(&self) {
         *self.trace.lock().await = None;
+    }
+
+    // ── OBD-II ──
+
+    async fn obd(&self) -> Result<Arc<Mutex<obd::Client>>, String> {
+        let bus = self.bus.lock().await;
+        let b = bus.as_ref().ok_or("Connect to a bus first.")?;
+        b.obd.clone().ok_or_else(|| "This connection only listens. OBD-II has to ask: connect again with Listen only off.".into())
+    }
+
+    pub async fn obd_scan(&self) -> Result<ObdScan, String> {
+        self.obd_stop().await;
+        let c = self.obd().await?;
+        let car = obd::scan(&mut *c.lock().await).await.map_err(es)?;
+        let heard = !car.ecus.is_empty() || self.kept().live.iter().any(|r| r.dir == Direction::Rx);
+        Ok(ObdScan { car, heard })
+    }
+
+    pub async fn obd_codes(&self, how: Addressing) -> Result<TroubleCodes, String> {
+        let c = self.obd().await?;
+        let mut c = c.lock().await;
+        obd::trouble_codes(&mut c, how).await.map_err(es)
+    }
+
+    /// Asks for the listed values in turn until [`Core::obd_stop`]. Each answer goes out as `can-obd`.
+    pub async fn obd_start(&self, poll: ObdPoll) -> Result<(), String> {
+        let known: HashMap<u8, Pid> = obd::pids().into_iter().map(|p| (p.pid, p)).collect();
+        let mut items: Vec<(u8, u8, u32)> = poll.items.iter().filter(|i| known.contains_key(&i.1)).map(|i| (i.0, i.1, 0)).collect();
+        if items.is_empty() {
+            return Err("Tick at least one value.".into());
+        }
+        let c = self.obd().await?;
+        self.obd_stop().await;
+        let emit = self.emit.clone();
+        let gap = Duration::from_secs_f64(1.0 / if poll.rate.is_finite() { poll.rate.clamp(1.0, 100.0) } else { 20.0 });
+        let task = tokio::spawn(async move {
+            let mut round = 0u32;
+            while !items.is_empty() {
+                let mut asked = false;
+                let mut refused = Vec::new();
+                for (ecu, pid, misses) in &mut items {
+                    // A value that stopped answering is still tried now and then, without holding up the others.
+                    if *misses >= 3 && !round.is_multiple_of(10) {
+                        continue;
+                    }
+                    asked = true;
+                    let start = tokio::time::Instant::now();
+                    let answer = c.lock().await.ask(poll.addressing, Some(*ecu), &[1, *pid]).await;
+                    let mut event = json!({ "ecu": ecu, "pid": pid, "ts": now_us() });
+                    match answer {
+                        Err(e) => {
+                            emit("can-obd", json!({ "stopped": true, "error": e.to_string() }));
+                            return;
+                        }
+                        Ok(a) => match a.into_iter().next().map(|a| a.data) {
+                            Some(Ok(p)) if let Some(v) = known[pid].decode(&p[2..]) => {
+                                *misses = 0;
+                                event["values"] = json!(v);
+                            }
+                            // Busy: ask again next round.
+                            Some(Err(0x21)) => continue,
+                            Some(Err(code)) => {
+                                event["refused"] = json!(nrc_name(code));
+                                refused.push((*ecu, *pid));
+                            }
+                            _ => {
+                                *misses += 1;
+                                event["misses"] = json!(misses);
+                            }
+                        },
+                    }
+                    emit("can-obd", event);
+                    tokio::time::sleep_until(start + gap).await;
+                }
+                items.retain(|i| !refused.contains(&(i.0, i.1)));
+                round = round.wrapping_add(1);
+                if !asked {
+                    tokio::time::sleep(gap).await;
+                }
+            }
+            emit("can-obd", json!({ "stopped": true, "error": "Every value was refused." }));
+        });
+        *self.obd_poll.lock().await = Some(task);
+        Ok(())
+    }
+
+    pub async fn obd_stop(&self) {
+        if let Some(t) = self.obd_poll.lock().await.take() {
+            t.abort();
+        }
     }
 
     // ── Analysis ──
@@ -1558,6 +1690,36 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("canx-core-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir.join(name).to_string_lossy().into_owned()
+    }
+
+    #[tokio::test]
+    async fn obd_scan_poll_and_codes() {
+        let (emit, got) = sink();
+        let core = Core::new(emit);
+        assert!(core.obd_scan().await.is_err(), "not connected");
+        core.connect(InterfaceConfig::Virtual).await.unwrap();
+        let empty = core.obd_scan().await.unwrap();
+        assert!(empty.car.ecus.is_empty() && !empty.heard);
+        core.sim_start(None).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let s = core.obd_scan().await.unwrap();
+        assert!(s.heard && s.car.ecus.len() == 1 && s.car.vin.is_some());
+        assert_eq!(serde_json::to_value(&s).unwrap()["addressing"], "std");
+        assert!(core.obd_codes(Addressing::Std).await.unwrap().codes.is_empty());
+        let poll = |items: Vec<(u8, u8)>| ObdPoll { addressing: Addressing::Std, items, rate: 100.0 };
+        assert!(core.obd_start(poll(vec![])).await.is_err());
+        // 0F is not answered by the simulator.
+        core.obd_start(poll(vec![(0, 0x05), (0, 0x0F)])).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        core.disconnect().await;
+        let seen = events_named(&got, "can-obd");
+        let answers = seen.iter().filter(|e| e["pid"] == 5 && e["values"][0].as_f64().is_some_and(|v| (0.0..120.0).contains(&v))).count();
+        let misses = seen.iter().filter(|e| e["pid"] == 0x0F && e["misses"].is_number()).count();
+        assert!(answers >= 10 && (3..=6).contains(&misses), "{answers} answers, {misses} misses");
+        let n = events_named(&got, "can-obd").len();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(events_named(&got, "can-obd").len(), n, "disconnecting stops it");
+        core.sim_stop().await;
     }
 
     /// Capture both states of a machine from the bus, compare them, and save a part of it.
