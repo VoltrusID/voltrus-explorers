@@ -66,7 +66,7 @@ pub struct Signal {
     /// Raw value to label.
     pub values: Vec<(i64, String)>,
     #[serde(skip)]
-    mux_idx: Option<usize>,
+    pub(crate) mux_idx: Option<usize>,
 }
 
 impl Signal {
@@ -337,7 +337,7 @@ pub fn decode_signal(s: &Signal, data: &[u8]) -> Option<SignalValue> {
     Some(SignalValue { name: s.name.clone(), raw, value, unit: s.unit.clone(), label, text })
 }
 
-fn sign_extend(bits: u64, len: u16) -> i64 {
+pub(crate) fn sign_extend(bits: u64, len: u16) -> i64 {
     if len == 0 || len >= 64 {
         return bits as i64;
     }
@@ -347,7 +347,7 @@ fn sign_extend(bits: u64, len: u16) -> i64 {
 
 /// Positions of the signal's bits in the frame, most significant first. Bit `p` is bit `p % 8` of
 /// byte `p / 8`.
-fn bit_positions(s: &Signal) -> impl Iterator<Item = u32> {
+pub(crate) fn bit_positions(s: &Signal) -> impl Iterator<Item = u32> {
     let len = s.length as u32;
     let start = s.start_bit as u32;
     let intel = s.byte_order == ByteOrder::Intel;
@@ -365,7 +365,7 @@ fn bit_positions(s: &Signal) -> impl Iterator<Item = u32> {
     })
 }
 
-fn extract(data: &[u8], s: &Signal) -> Option<u64> {
+pub(crate) fn extract(data: &[u8], s: &Signal) -> Option<u64> {
     if s.length == 0 || s.length > 64 {
         return None;
     }

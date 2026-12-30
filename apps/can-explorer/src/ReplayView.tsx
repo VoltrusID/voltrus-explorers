@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { Badge, Button, Callout, Field, ProBadge, openTextFile } from "@mactools/ui";
+import { Badge, Button, Callout, Field, ProBadge, pickOpenPath } from "@mactools/ui";
 import { FileUp, Play, Repeat, Square } from "lucide-react";
 import { TRACE_FILE_FILTER, type ReplayState } from "./replay";
 import type { ReplayInfo } from "./types";
@@ -19,8 +19,8 @@ export default function ReplayView({ connected, canSend, requirePro, addLog, sta
 
   const pick = async () => {
     try {
-      const f = await openTextFile(TRACE_FILE_FILTER);
-      if (f) update({ file: f, info: null, progress: null, error: null, stopped: null });
+      const path = await pickOpenPath(TRACE_FILE_FILTER);
+      if (path) update({ file: { path }, info: null, progress: null, error: null, stopped: null });
     } catch (e) {
       update({ error: String(e) });
     }
@@ -33,7 +33,7 @@ export default function ReplayView({ connected, canSend, requirePro, addLog, sta
     // Running before the call returns: a short replay can end (and say so) before the answer arrives.
     update({ error: null, stopped: null, progress: null, running: true });
     try {
-      const r = await invoke<ReplayInfo>("replay_start", { request: { text: file.text, speed, repeat, ids: idList } });
+      const r = await invoke<ReplayInfo>("replay_start", { request: { path: file.path, speed, repeat, ids: idList } });
       update({ info: r });
       addLog("info", `Replaying ${r.frames} frames (${r.durationS.toFixed(1)} s at ${speed}x) from ${file.path}`);
       for (const n of r.notes ?? []) addLog("info", n);
@@ -88,9 +88,8 @@ export default function ReplayView({ connected, canSend, requirePro, addLog, sta
         {stopped && !running && <Callout tone="warn">{stopped}</Callout>}
         {error && <Callout tone="danger">{error}</Callout>}
         <span style={hint}>
-          Frames go out with the timing they were recorded with, scaled by the speed; times that go backwards count as no wait. The log can be a
-          candump log (<span className="mono">(1699999999.123456) can0 123#DEADBEEF</span>, as the trace's candump export, recording and Linux candump -l write
-          it), candump's screen output, a Vector ASC or PCAN TRC trace, or this app's CSV export. Looped, a pass lasts at least 10 ms.
+          Frames go out with the timing they were recorded with, scaled by the speed; times that go backwards count as no wait. The log can be any format the
+          app opens: candump, Vector ASC and BLF, PCAN TRC, GVRET and other CSV, Wireshark captures and more. Looped, a pass lasts at least 10 ms.
           {!connected && " Connect to a bus first."}
         </span>
       </div>

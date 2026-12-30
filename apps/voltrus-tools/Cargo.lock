@@ -5252,6 +5252,7 @@ dependencies = [
 name = "mt-can"
 version = "2.0.0"
 dependencies = [
+ "flate2",
  "libc",
  "libloading",
  "nusb",

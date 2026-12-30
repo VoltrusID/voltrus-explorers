@@ -1,6 +1,7 @@
 //! Trace files: the candump log format (`candump -l`, read by `canplayer`, SavvyCAN and Wireshark's
 //! importers) and a CSV layout for spreadsheets, written here; [`parse_log`] also reads candump's screen
-//! output, Vector ASC and PCAN TRC traces.
+//! output, Vector ASC and PCAN TRC traces, and the logs of other tools in [`crate::logfmt`]. Binary files (Vector BLF,
+//! Wireshark captures) go through [`parse_log_bytes`].
 //!
 //! ```text
 //! (1699999999.123456) can0 123#DEADBEEF
@@ -109,6 +110,26 @@ pub enum LogFormat {
     Trc,
     /// CSV as this app exports it (also python-can's CSV).
     Csv,
+    /// GVRET CSV, SavvyCAN's native format.
+    Gvret,
+    /// `ID,Data Bytes` CSV without times.
+    IdData,
+    BusMaster,
+    CanWise,
+    /// CRTD, the format of OVMS.
+    Crtd,
+    /// CARBUS Analyzer (canhacker.com) text traces, versions 2 and 3.
+    CarBus,
+    /// Microchip CAN BUS Analyzer.
+    Microchip,
+    /// IXXAT canAnalyser CSV export.
+    Ixxat,
+    /// Cabana (openpilot) CSV.
+    Cabana,
+    /// Vector BLF (binary).
+    Blf,
+    /// Wireshark pcap and pcapng captures of a SocketCAN interface (binary).
+    Pcap,
 }
 
 impl LogFormat {
@@ -118,6 +139,17 @@ impl LogFormat {
             LogFormat::Asc => "Vector ASC",
             LogFormat::Trc => "PCAN TRC",
             LogFormat::Csv => "CSV",
+            LogFormat::Gvret => "GVRET CSV",
+            LogFormat::IdData => "ID and data CSV",
+            LogFormat::BusMaster => "BUSMASTER",
+            LogFormat::CanWise => "CANWise",
+            LogFormat::Crtd => "CRTD",
+            LogFormat::CarBus => "CARBUS Analyzer",
+            LogFormat::Microchip => "Microchip CAN BUS Analyzer",
+            LogFormat::Ixxat => "IXXAT CSV",
+            LogFormat::Cabana => "Cabana CSV",
+            LogFormat::Blf => "Vector BLF",
+            LogFormat::Pcap => "Wireshark capture",
         }
     }
 }
@@ -176,9 +208,30 @@ impl ParsedLog {
 /// How many bad lines [`ParsedLog::bad_examples`] keeps.
 const BAD_EXAMPLES: usize = 5;
 
-/// Reads a trace file: candump (log files and screen output), Vector ASC, PCAN TRC or CSV, detected from the content.
-/// Lines that cannot be read are skipped and counted; it fails only when no frame at all could be read.
+/// Reads a trace file of any format this crate knows, text or binary.
+pub fn parse_log_bytes(bytes: &[u8]) -> Result<ParsedLog, CanError> {
+    if let Some(r) = crate::binlog::parse(bytes) {
+        return r;
+    }
+    let text = match bytes {
+        [0xFF, 0xFE, rest @ ..] => char::decode_utf16(rest.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]]))).map(|c| c.unwrap_or('\u{FFFD}')).collect(),
+        [0xFE, 0xFF, rest @ ..] => char::decode_utf16(rest.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]]))).map(|c| c.unwrap_or('\u{FFFD}')).collect(),
+        _ => String::from_utf8_lossy(bytes),
+    };
+    parse_log(&text)
+}
+
+/// Reads a text trace: candump (log files and screen output), Vector ASC, PCAN TRC, CSV or another tool's log, detected
+/// from the content. Lines that cannot be read are skipped and counted; it fails only when no frame at all could be read.
 pub fn parse_log(text: &str) -> Result<ParsedLog, CanError> {
+    // CARBUS Analyzer ends lines with a lone carriage return, which `lines()` does not split.
+    let split;
+    let text = if text.trim_start().starts_with("@ TEXT @") {
+        split = text.replace("\r\n", "\n").replace('\r', "\n");
+        &split
+    } else {
+        text
+    };
     let format = detect_format(text);
     let mut out = ParsedLog {
         format,
@@ -194,6 +247,7 @@ pub fn parse_log(text: &str) -> Result<ParsedLog, CanError> {
     let mut asc = AscState::default();
     let mut trc = TrcState::default();
     let mut csv: Option<CsvLayout> = None;
+    let mut other = crate::logfmt::State::default();
     let line_count = text.lines().count();
     for (n, raw) in text.lines().enumerate() {
         let line = clean_line(raw, n == 0);
@@ -221,6 +275,7 @@ pub fn parse_log(text: &str) -> Result<ParsedLog, CanError> {
                     Some(l) => l.entry(line),
                 }
             }
+            _ => other.entry(format, line),
         };
         match result {
             Ok(Entry::Frame { ts, iface, dir, frame }) => {
@@ -270,7 +325,7 @@ pub fn parse_log(text: &str) -> Result<ParsedLog, CanError> {
 }
 
 /// One line of a trace file.
-enum Entry {
+pub(crate) enum Entry {
     Frame { ts: Option<u64>, iface: Option<String>, dir: Direction, frame: CanFrame },
     ErrorFrame,
     /// Headers, comments, events that are not frames.
@@ -290,6 +345,13 @@ fn detect_format(text: &str) -> LogFormat {
     for (n, raw) in text.lines().take(40).enumerate() {
         let l = clean_line(raw, n == 0);
         if l.is_empty() {
+            continue;
+        }
+        if let Some(f) = crate::logfmt::detect(l) {
+            return f;
+        }
+        // The Microchip and IXXAT files have lines of text above the table.
+        if l.starts_with("Microchip Technology") || l.starts_with("Start Time ") || l.starts_with("Bitrate ") || l.starts_with("Operating Mode ") || l.starts_with("Driver Version ") {
             continue;
         }
         let lower = l.to_ascii_lowercase();
@@ -349,7 +411,7 @@ fn frac_micros(frac: &str) -> Option<u64> {
 }
 
 /// Seconds as a decimal number (`12.345678`) to microseconds; negative or unreadable gives `None`.
-fn secs_to_us(s: &str) -> Option<u64> {
+pub(crate) fn secs_to_us(s: &str) -> Option<u64> {
     let v: f64 = s.trim().parse().ok()?;
     (v.is_finite() && (0.0..1.8e13).contains(&v)).then(|| (v * 1e6).round() as u64)
 }
@@ -361,7 +423,7 @@ fn ms_to_us(s: &str) -> Option<u64> {
 }
 
 /// Days since 1970-01-01 of a proleptic Gregorian date.
-fn days_from_civil(y: i64, m: u32, d: u32) -> Option<i64> {
+pub(crate) fn days_from_civil(y: i64, m: u32, d: u32) -> Option<i64> {
     if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
         return None;
     }
@@ -386,7 +448,7 @@ fn hex_tokens(toks: &[&str], len: usize) -> Result<Vec<u8>, String> {
 }
 
 /// An identifier in hex (or decimal), with an optional `0x` prefix and `x` suffix (29-bit, in ASC files).
-fn parse_id(s: &str, radix: u32) -> Result<(u32, bool), String> {
+pub(crate) fn parse_id(s: &str, radix: u32) -> Result<(u32, bool), String> {
     let s = s.trim();
     let (s, x) = match s.strip_suffix(['x', 'X']) {
         Some(r) => (r, true),
@@ -825,7 +887,7 @@ impl CsvLayout {
 }
 
 /// Splits one CSV line, with `"quoted, fields"` and `""` escapes.
-fn csv_fields(line: &str) -> Vec<String> {
+pub(crate) fn csv_fields(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut quoted = false;

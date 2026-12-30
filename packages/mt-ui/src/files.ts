@@ -54,6 +54,14 @@ export async function openTextFile(
 }
 
 /**
+ * Ask the user for a file, without reading it: for files the backend reads itself (binary or large ones).
+ * Resolves with the path, or `null` if the user cancelled the panel.
+ */
+export async function pickOpenPath(filter: FileFilter = CSV_FILTER): Promise<string | null> {
+  return (await open({ multiple: false, directory: false, filters: [filter] })) ?? null;
+}
+
+/**
  * Ask the user where to save a file, without writing anything.
  * Resolves with the chosen path, or `null` if the user cancelled the panel. Use it when the
  * writing happens later or in pieces (logging, capture); the panel grants the sandbox access.

@@ -9,7 +9,11 @@ use mt_can::sim::{SimAction, SimState};
 use mt_can::{InterfaceConfig, PortInfo};
 use tauri::{Emitter, Manager};
 
-use crate::core::{ConnInfo, Core, DbcView, FrameIn, FrameView, RecordInfo, ReplayInfo, ReplayRequest, TraceIdView, TraceInfo};
+use mt_can::analysis::{Activity, Comparison, FieldSpec, IdDetails, SmoothSearch, SmoothSignal, ToggleBit};
+
+use crate::core::{
+    ConnInfo, Core, DbcView, FrameIn, FrameView, RecordInfo, ReplayInfo, ReplayRequest, SaveRequest, Side, SideInfo, Source, TraceIdView, TraceInfo,
+};
 
 type State<'a> = tauri::State<'a, Arc<Core>>;
 
@@ -111,6 +115,76 @@ async fn trace_decode(core: State<'_>, text: String) -> Result<Vec<FrameView>, S
 #[tauri::command]
 async fn trace_open(core: State<'_>, name: String, text: String) -> Result<TraceInfo, String> {
     core.trace_open(name, text).await
+}
+
+#[tauri::command]
+async fn trace_open_path(core: State<'_>, path: String) -> Result<TraceInfo, String> {
+    core.trace_open_path(path).await
+}
+
+#[tauri::command]
+async fn analyze_details(core: State<'_>, source: Source, key: u32) -> Result<Option<IdDetails>, String> {
+    core.details(source, key).await
+}
+
+#[tauri::command]
+async fn analyze_series(core: State<'_>, source: Source, key: u32, field: FieldSpec) -> Result<Vec<(u64, f64)>, String> {
+    core.series(source, key, field).await
+}
+
+#[tauri::command]
+async fn analyze_smooth(core: State<'_>, source: Source, search: SmoothSearch) -> Result<Vec<SmoothSignal>, String> {
+    core.find_smooth(source, search).await
+}
+
+#[tauri::command]
+async fn analyze_toggles(core: State<'_>, source: Source, times: usize) -> Result<Vec<ToggleBit>, String> {
+    core.find_toggles(source, times).await
+}
+
+#[tauri::command]
+async fn analyze_activity(core: State<'_>, source: Source, bins: usize) -> Result<Activity, String> {
+    core.activity(source, bins).await
+}
+
+#[tauri::command]
+async fn compare_run(core: State<'_>) -> Result<Comparison, String> {
+    core.compare().await
+}
+
+#[tauri::command]
+fn compare_sides(core: State<'_>) -> [SideInfo; 2] {
+    core.sides()
+}
+
+#[tauri::command]
+async fn compare_add_file(core: State<'_>, side: Side, path: String) -> Result<Vec<String>, String> {
+    core.side_add_file(side, path).await
+}
+
+#[tauri::command]
+async fn compare_capture(core: State<'_>, side: Side, on: bool) -> Result<(), String> {
+    core.side_capture(side, on).await
+}
+
+#[tauri::command]
+fn compare_clear(core: State<'_>, side: Side) {
+    core.side_clear(side);
+}
+
+#[tauri::command]
+fn live_clear(core: State<'_>) {
+    core.live_clear();
+}
+
+#[tauri::command]
+fn live_len(core: State<'_>) -> usize {
+    core.live_len()
+}
+
+#[tauri::command]
+async fn trace_save(core: State<'_>, request: SaveRequest) -> Result<u64, String> {
+    core.save_frames(request).await
 }
 
 #[tauri::command]
@@ -217,6 +291,8 @@ pub fn run() {
             can_list_ports, can_list_gsusb, can_list_pcan, can_list_socketcan, can_connect, can_find_bitrate, can_disconnect, can_send, can_send_text,
             can_periodic_start, can_periodic_stop, can_set_layer,
             dbc_load, dbc_load_sim, dbc_sim_text, dbc_clear, dbc_encode, trace_decode,
+            trace_open_path, trace_save, analyze_details, analyze_series, analyze_smooth, analyze_toggles, analyze_activity,
+            compare_run, compare_sides, compare_add_file, compare_capture, compare_clear, live_clear, live_len,
             trace_open, trace_page, trace_ids, trace_close, record_start, record_stop,
             replay_start, replay_stop,
             sim_start, sim_stop, sim_state, sim_action,
