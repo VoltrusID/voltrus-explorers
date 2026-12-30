@@ -108,7 +108,7 @@ export default function TraceView({ frames, filter, paused, onPause, onClear, on
             {current ? (
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                 <strong style={{ fontSize: "var(--fs-sm)" }}>{current.msg ?? idText(current.id, current.ext)}</strong>
-                <span style={{ color: "var(--text-dim)" }}>{clockUs(current.ts)} · {current.dir.toUpperCase()} · {current.ext ? "29-bit" : "11-bit"}{current.fd ? ` · CAN FD${current.brs ? " BRS" : ""}${current.esi ? " ESI" : ""} · ${current.data.length} bytes` : ""}</span>
+                <span style={{ color: "var(--text-dim)" }}>{clockUs(current.ts)} · {current.dir.toUpperCase()} · {current.flexray ? `FlexRay, cycle ${current.flexray.cycle}${current.flexray.null ? ", null frame" : ""}${current.flexray.crcError ? ", checksum error" : ""} · ${current.data.length} bytes` : current.ext ? "29-bit" : "11-bit"}{current.fd ? ` · CAN FD${current.brs ? " BRS" : ""}${current.esi ? " ESI" : ""} · ${current.data.length} bytes` : ""}</span>
                 {current.label && <span>{current.label}</span>}
                 <span className="mono" style={{ wordBreak: "break-all" }}>{hex(current.data) || "(no data)"}</span>
                 {(current.sigs ?? []).map(([n, v, u, l]) => (
@@ -146,7 +146,7 @@ const TraceLine = memo(function TraceLine({ f, top, time, selected, onSelect }: 
       }}
     >
       <span>{time}</span>
-      <span style={{ color: f.dir === "tx" ? "var(--accent-text)" : "var(--text-muted)" }}>{f.dir.toUpperCase()}{f.fd ? " FD" : ""}</span>
+      <span style={{ color: f.dir === "tx" ? "var(--accent-text)" : "var(--text-muted)" }}>{f.dir.toUpperCase()}{f.flexray ? ` c${f.flexray.cycle}${f.flexray.null ? " N" : ""}${f.flexray.crcError ? " !" : ""}` : f.fd ? " FD" : ""}</span>
       <span>{idText(f.id, f.ext)}</span>
       <span>{f.rtr ? `R${f.dlc}` : f.dlc}</span>
       <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{hex(f.data)}</span>

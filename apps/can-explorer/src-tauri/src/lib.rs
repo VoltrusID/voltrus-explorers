@@ -15,7 +15,7 @@ use tauri::{Emitter, Manager};
 use mt_can::analysis::{Activity, Comparison, FieldSpec, IdDetails, SmoothSearch, SmoothSignal, ToggleBit};
 
 use crate::core::{
-    BridgeRequest, ConnInfo, Core, DbcView, FrameIn, FrameView, FuzzRequest, ObdPoll, ObdScan, Part, RecordInfo, ReplayInfo, ReplayRequest, RuleIn, SaveRequest, Side, SideInfo, Source, TraceIdView, TraceInfo, UdsReply,
+    BridgeRequest, ConnInfo, Core, DbcView, FlashFile, FrameIn, FrameView, FuzzRequest, ObdPoll, ObdScan, Part, RecordInfo, ReplayInfo, ReplayRequest, RuleIn, SaveRequest, Side, SideInfo, Source, TraceIdView, TraceInfo, UdsReply,
 };
 
 type State<'a> = tauri::State<'a, Arc<Core>>;
@@ -258,6 +258,28 @@ async fn uds_stop(core: State<'_>) -> Result<(), String> {
     Ok(())
 }
 
+/// The parts of a firmware file.
+#[tauri::command]
+async fn flash_file(core: State<'_>, path: String, address: String) -> Result<FlashFile, String> {
+    core.flash_file(&path, &address).await
+}
+
+/// Writes a firmware file into a control unit; ends when that is done. Steps go out as `can-flash`.
+#[tauri::command]
+async fn flash_start(core: State<'_>, path: String, address: String, plan: mt_can::flash::Plan, confirmed: bool) -> Result<(), String> {
+    core.flash_start(&path, &address, plan, confirmed).await
+}
+
+#[tauri::command]
+fn flash_key(core: State<'_>, key: String) -> Result<(), String> {
+    core.flash_key(&key)
+}
+
+#[tauri::command]
+fn flash_stop(core: State<'_>) {
+    core.flash_stop();
+}
+
 #[tauri::command]
 async fn rules_start(core: State<'_>, rules: Vec<RuleIn>) -> Result<(), String> {
     core.rules_start(rules).await
@@ -435,6 +457,7 @@ pub fn run() {
             compare_run, compare_sides, compare_add_file, compare_capture, compare_clear, live_clear, live_len,
             obd_pids, obd_scan, obd_codes, obd_start, obd_stop,
             uds_find, uds_read, uds_faults, uds_raw, uds_start, uds_stop,
+            flash_file, flash_start, flash_key, flash_stop,
             rules_start, rule_check, rules_stop, fuzz_start, fuzz_stop, bridge_start, bridge_stop, marker_add, analyze_parts, compare_add_part,
             trace_open, trace_page, trace_ids, trace_close, record_start, record_stop,
             replay_start, replay_stop,

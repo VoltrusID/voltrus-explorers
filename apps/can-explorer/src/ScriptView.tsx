@@ -56,7 +56,7 @@ export default function ScriptView({ visible, connected, canSend, requirePro }: 
           setRunning((r) => { const n = new Set(r); n.delete(s.key); return n; });
           setParams((m) => { const n = new Map(m); n.delete(s.key); return n; });
         },
-      }));
+      }, unlocked));
       setRunning((r) => new Set(r).add(s.key));
     } catch (e) { say(s.name, String(e), true); }
   };
@@ -92,7 +92,7 @@ export default function ScriptView({ visible, connected, canSend, requirePro }: 
         ) : <Button variant="ghost" disabled={!current || on} aria-label="Delete script" icon={<Trash2 size={14} strokeWidth={1.75} />} onClick={() => setDeleting(current?.key ?? null)} />}
       </div>
       <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: "var(--fs-sm)" }}>
-        <input type="checkbox" checked={allow} disabled={running.size > 0} onChange={(e) => setAllow(e.target.checked)} /> Let uds.request send requests that can change a control unit
+        <input type="checkbox" checked={allow} disabled={running.size > 0} onChange={(e) => setAllow(e.target.checked)} /> Let uds.request and uds.sendUDS send requests that can change a control unit
       </label>
       <div style={{ display: "flex", flex: 1, minHeight: 0, gap: 8 }}>
         <textarea className="vt-input vt-input--mono" aria-label="Code" spellCheck={false} value={current?.code ?? ""} readOnly={on} onChange={(e) => edit({ code: e.target.value })}
@@ -115,7 +115,8 @@ export default function ScriptView({ visible, connected, canSend, requirePro }: 
               <span style={hint}>
                 Functions you can write: setup(), tick(), gotCommFrame(bus, id, len, data). Functions you can use: host.log(text), host.setTickInterval(ms),
                 host.addParameter("name"), can.setFilter(id, mask, 0), can.sendFrame(0, id, len, data), can.sendFDFrame(0, id, len, data, brs), and
-                await uds.request(0x7E4, 0x7EC, [0x22, 0x01, 0x01]). Scripts for SavvyCAN that use host and can work unchanged. They have no access to files or the internet.
+                await uds.request(0x7E4, 0x7EC, [0x22, 0x01, 0x01]). Longer messages: isotp.setFilter, isotp.sendISOTP(0, id, len, data) with gotISOTPMessage(bus, id, len, data), and
+                uds.setFilter, uds.sendUDS(0, id, service, sublen, sub, len, data) with gotUDSMessage(bus, id, service, sub, len, data). Scripts for SavvyCAN work unchanged on bus 0. They have no access to files or the internet.
               </span>
             ) : log.map((l, i) => (
               <div key={i} className="mono" style={{ color: l.error ? "var(--danger-text, var(--danger))" : undefined, wordBreak: "break-word" }}>

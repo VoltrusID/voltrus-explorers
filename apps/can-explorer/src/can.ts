@@ -59,9 +59,10 @@ export function frameProblem(f: FrameIn): string | null {
 }
 
 /** cansend syntax: `123#DEADBEEF`, `123#R`, `123##1AABB` (CAN FD flags digit: 1 = bit rate switch, 2 = error state indicator). */
-export function cansendText(f: { id: number; ext: boolean; rtr: boolean; fd: boolean; brs: boolean; esi?: boolean; data: number[]; dlc?: number }): string {
+export function cansendText(f: { id: number; ext: boolean; rtr: boolean; fd: boolean; brs: boolean; esi?: boolean; data: number[]; dlc?: number; flexray?: FrameView["flexray"] }): string {
   const id = idText(f.id, f.ext);
   const d = f.data.map((b) => b.toString(16).toUpperCase().padStart(2, "0")).join("");
+  if (f.flexray) return `${id}#FR${(f.flexray.null ? 1 : 0) | (f.flexray.crcError ? 2 : 0)}${f.flexray.cycle.toString(16).toUpperCase().padStart(2, "0")}${d}`;
   if (f.rtr) return `${id}#R${f.dlc ? f.dlc : ""}`;
   if (f.fd) return `${id}##${(f.brs ? 1 : 0) | (f.esi ? 2 : 0)}${d}`;
   return `${id}#${d}`;
@@ -77,6 +78,7 @@ export interface MonitorRow {
   fd: boolean;
   brs: boolean;
   esi: boolean;
+  flexray?: FrameView["flexray"];
   rtr: boolean;
   dlc: number;
   count: number;
@@ -143,7 +145,7 @@ export function foldMonitor(rows: Map<string, MonitorRow>, frames: FrameView[], 
         }
       }
       rows.set(key, {
-        key, id: f.id, ext: f.ext, dir: f.dir, fd: f.fd, brs: f.brs, esi: !!f.esi, rtr: f.rtr, dlc: f.dlc, count: 1, firstTs: f.ts, lastTs: f.ts, periodMs: null,
+        key, id: f.id, ext: f.ext, dir: f.dir, fd: f.fd, brs: f.brs, esi: !!f.esi, flexray: f.flexray, rtr: f.rtr, dlc: f.dlc, count: 1, firstTs: f.ts, lastTs: f.ts, periodMs: null,
         data: f.data, changedAt: f.data.map(() => f.ts), lastChange: f.ts, winTs: f.ts, winN: 0, msg: f.msg, sigs: f.sigs, label: f.label,
       });
       continue;
@@ -156,7 +158,7 @@ export function foldMonitor(rows: Map<string, MonitorRow>, frames: FrameView[], 
     rows.delete(key);
     rows.set(key, {
       ...r, ...nextPeriod(r, f.ts), count: r.count + 1, lastTs: f.ts, data: f.data, changedAt, lastChange, dlc: f.dlc, fd: f.fd, brs: f.brs,
-      esi: !!f.esi, rtr: f.rtr, msg: f.msg, sigs: f.sigs, label: f.label,
+      esi: !!f.esi, flexray: f.flexray, rtr: f.rtr, msg: f.msg, sigs: f.sigs, label: f.label,
     });
   }
   return frames.length > 0;
@@ -449,6 +451,8 @@ export const QUIET_AFTER_S = 5;
 /** What to check when a connected bus stays silent, for the interface it was opened with. */
 export function quietChecks(f: Pick<IfaceForm, "kind" | "bitrate" | "listenOnly"> & { keepRate?: boolean }): string[] {
   const out: string[] = [];
+  if (f.kind === "mqtt") return ["Topic: the frames are expected on topic/identifier, one level below the one entered, as SavvyCAN and EVTV devices publish them.", "The sender: check that it is connected to the same broker and that its bus has traffic."];
+  if (f.kind === "flexray") return ["Channel: try the other one, FR1 or FR2.", "Wiring: BP and BM of the FlexRay pair on the board's connector, not swapped, and the car switched on. FlexRay always runs at 10 Mbit/s here."];
   if (f.kind === "socketcan") out.push("Bit rate: it is set on the interface (ip link) and must match the bus exactly.");
   else if (f.kind === "socketcand") out.push("Bit rate: it is set on the computer the adapter is plugged into, and must match the bus exactly.");
   else if (f.kind === "gvret" && f.keepRate) out.push("Bit rate: this connection uses the one the device is set to. It must match the bus exactly; to set it from here, untick Keep the device's bit rate.");
@@ -519,10 +523,16 @@ export interface IfaceForm {
   /** Bus of a GVRET device, from 0, and whether it keeps its own bit rate. */
   gvretBus: number;
   keepRate: boolean;
+  /** MQTT: topic above the frames, encryption and login. The password is never saved. */
+  topic: string;
+  tls: boolean;
+  user: string;
+  password: string;
 }
 
 export const IFACE_DEFAULTS: IfaceForm = {
   kind: "slcan", port: "", bitrate: 500000, dataBitrate: 0, serialBaud: 115200, listenOnly: false, ifname: "can0", gsDevice: "", channel: 0, pcanChannel: 0x51, address: "", tcp: false, gvretBus: 0, keepRate: false,
+  topic: "", tls: false, user: "", password: "",
 };
 
 export interface Profile extends IfaceForm {
@@ -536,6 +546,8 @@ export function configOf(f: IfaceForm): InterfaceConfig {
     return { kind: "gvret", port: f.tcp ? f.address.trim() : f.port, tcp: f.tcp, bus: f.gvretBus, bitrate: f.keepRate ? 0 : f.bitrate, listenOnly: f.listenOnly };
   }
   if (f.kind === "socketcand") return { kind: "socketcand", address: f.address.trim(), bus: f.ifname.trim() };
+  if (f.kind === "mqtt") return { kind: "mqtt", address: f.address.trim(), tls: f.tls, topic: f.topic.trim(), user: f.user.trim(), password: f.password };
+  if (f.kind === "flexray") return { kind: "flexray", device: null, channel: Math.min(f.channel, 1) };
   if (f.kind === "pcan") return { kind: "pcan", channel: f.pcanChannel, bitrate: f.bitrate, listenOnly: f.listenOnly };
   if (f.kind === "gsusb") {
     return { kind: "gsusb", device: f.gsDevice || null, channel: f.channel, bitrate: f.bitrate, dataBitrate: f.dataBitrate > 0 ? f.dataBitrate : null, listenOnly: f.listenOnly };
@@ -546,6 +558,10 @@ export function configOf(f: IfaceForm): InterfaceConfig {
 export function ifaceProblem(f: IfaceForm): string | null {
   if ((f.kind === "slcan" || (f.kind === "gvret" && !f.tcp)) && !f.port) return "Pick the adapter's serial port.";
   if ((f.kind === "socketcand" || (f.kind === "gvret" && f.tcp)) && !f.address.trim()) return "Enter the address, for example 192.168.4.1.";
+  if (f.kind === "mqtt") {
+    if (!f.address.trim()) return "Enter the address of the MQTT broker.";
+    if (!f.topic.trim() || /[+#]/.test(f.topic)) return "Enter the topic the frames are under, without + or #.";
+  }
   if (f.kind === "gvret" && f.gvretBus > 1 && (!f.keepRate || f.listenOnly)) return "Only the first two buses of a GVRET device can be set from here; tick Keep the device's bit rate for the others.";
   if (f.kind === "pcan" && !IFACE_BITRATES.pcan.some((b) => b.rate === f.bitrate)) return "PCAN has no preset for this bit rate; pick one of the listed ones.";
   if (f.kind === "slcan" || f.kind === "gsusb") {
@@ -563,7 +579,7 @@ export function normalizeProfile(raw: unknown): Profile | null {
   const r = raw as Record<string, unknown>;
   if (typeof r.name !== "string" || !r.name) return null;
   const d = IFACE_DEFAULTS;
-  const kind: InterfaceKind = r.kind === "socketcan" || r.kind === "virtual" || r.kind === "gsusb" || r.kind === "pcan" || r.kind === "gvret" || r.kind === "socketcand" ? r.kind : "slcan";
+  const kind: InterfaceKind = r.kind === "socketcan" || r.kind === "virtual" || r.kind === "gsusb" || r.kind === "pcan" || r.kind === "gvret" || r.kind === "socketcand" || r.kind === "mqtt" || r.kind === "flexray" ? r.kind : "slcan";
   const pick = (v: unknown, allowed: number[], def: number) => (typeof v === "number" && allowed.includes(v) ? v : def);
   return {
     name: r.name,
@@ -581,6 +597,10 @@ export function normalizeProfile(raw: unknown): Profile | null {
     tcp: r.tcp === true,
     gvretBus: typeof r.gvretBus === "number" && [0, 1, 2, 3, 4].includes(r.gvretBus) ? r.gvretBus : d.gvretBus,
     keepRate: r.keepRate === true,
+    topic: typeof r.topic === "string" ? r.topic : d.topic,
+    tls: r.tls === true,
+    user: typeof r.user === "string" ? r.user : d.user,
+    password: "",
   };
 }
 
@@ -596,7 +616,7 @@ export function loadProfiles(storage: Pick<Storage, "getItem"> = localStorage): 
 }
 
 export function saveProfiles(p: Profile[], storage: Pick<Store, "setItem"> = localStorage) {
-  storage.setItem(PROFILES_KEY, JSON.stringify(p));
+  storage.setItem(PROFILES_KEY, JSON.stringify(p.map(({ password: _, ...rest }) => rest)));
 }
 
 export function needsPro(profiles: Profile[], name: string, pro: boolean): boolean {
@@ -607,7 +627,8 @@ export const sameIface = (a: IfaceForm, b: IfaceForm) =>
   a.kind === b.kind && a.port === b.port && a.bitrate === b.bitrate && a.dataBitrate === b.dataBitrate &&
   a.serialBaud === b.serialBaud && a.listenOnly === b.listenOnly && a.ifname === b.ifname &&
   a.gsDevice === b.gsDevice && a.channel === b.channel && a.pcanChannel === b.pcanChannel &&
-  a.address === b.address && a.tcp === b.tcp && a.gvretBus === b.gvretBus && a.keepRate === b.keepRate;
+  a.address === b.address && a.tcp === b.tcp && a.gvretBus === b.gvretBus && a.keepRate === b.keepRate &&
+  a.topic === b.topic && a.tls === b.tls && a.user === b.user;
 
 // ── Transmit list ──
 

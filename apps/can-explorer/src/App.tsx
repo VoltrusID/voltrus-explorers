@@ -74,7 +74,7 @@ function importedRows(ids: TraceIdView[]): Map<string, MonitorRow> {
     const f = r.last;
     const key = keyOf(f.id, f.ext) + (f.dir === "tx" ? ":tx" : "");
     rows.set(key, {
-      key, id: f.id, ext: f.ext, dir: f.dir, fd: f.fd, brs: f.brs, esi: !!f.esi, rtr: f.rtr, dlc: f.dlc, count: r.count, firstTs: r.firstTs, lastTs: f.ts,
+      key, id: f.id, ext: f.ext, dir: f.dir, fd: f.fd, brs: f.brs, esi: !!f.esi, flexray: f.flexray, rtr: f.rtr, dlc: f.dlc, count: r.count, firstTs: r.firstTs, lastTs: f.ts,
       periodMs: r.periodMs, data: f.data, changedAt: r.changedAt, lastChange: Math.max(r.firstTs, ...r.changedAt), winTs: f.ts, winN: 0,
       msg: f.msg, sigs: f.sigs, label: f.label,
     });
@@ -624,6 +624,8 @@ function App() {
             { value: "gvret" as const, label: "GVRET, beta (ESP32RET, Macchina)" },
             ...(IS_WINDOWS ? [] : [{ value: "socketcan" as const, label: "SocketCAN (Linux)" }]),
             { value: "socketcand" as const, label: "socketcand, beta (network)" },
+            { value: "mqtt" as const, label: "MQTT, beta (broker)" },
+            { value: "flexray" as const, label: "FlexRay, beta (pico-flexray)" },
             { value: "virtual" as const, label: "Virtual bus (in the app)" },
           ]} />
         {form.kind === "slcan" && (
@@ -763,6 +765,26 @@ function App() {
             <Field label="Address of the server"><input className="vt-input vt-input--mono" value={form.address} disabled={connected} placeholder="192.168.1.20" onChange={(e) => set({ address: e.target.value })} /></Field>
             <Field label="Bus on the server"><input className="vt-input vt-input--mono" value={form.ifname} disabled={connected} placeholder="can0" onChange={(e) => set({ ifname: e.target.value })} /></Field>
             <span style={hint}>A CAN adapter on a Linux computer or Raspberry Pi, over the network. There, bring the bus up and run <span className="mono">socketcand -v -i can0</span>. Port 29536 unless you add another one after a colon. Classic CAN only; the connection is not encrypted, so keep it on your own network.</span>
+          </>
+        )}
+        {form.kind === "mqtt" && (
+          <>
+            <Field label="Address of the broker"><input className="vt-input vt-input--mono" value={form.address} disabled={connected} placeholder="192.168.1.20" onChange={(e) => set({ address: e.target.value })} /></Field>
+            <Field label="Topic"><input className="vt-input vt-input--mono" value={form.topic} disabled={connected} placeholder="mycar" onChange={(e) => set({ topic: e.target.value })} /></Field>
+            <Field label="User name (optional)"><input className="vt-input" value={form.user} disabled={connected} autoComplete="off" onChange={(e) => set({ user: e.target.value })} /></Field>
+            <Field label="Password"><input className="vt-input" type="password" value={form.password} disabled={connected} autoComplete="off" onChange={(e) => set({ password: e.target.value })} /></Field>
+            <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: "var(--fs-sm)" }}>
+              <input type="checkbox" checked={form.tls} disabled={connected} onChange={(e) => set({ tls: e.target.checked })} /> Encrypted (TLS)
+            </label>
+            <span style={hint}>Frames through an MQTT broker, in the form SavvyCAN uses: they arrive on topic/identifier and go out on topic/s/identifier. Port 1883, or 8883 with TLS, unless you add another one after a colon. The password is not saved with a profile. Beta: tested with a broker, not yet with a device.</span>
+          </>
+        )}
+        {form.kind === "flexray" && (
+          <>
+            <Field label="Channel">
+              <SheetSelect aria-label="Channel" sheetTitle="Channel" value={String(Math.min(form.channel, 1))} disabled={connected} options={[{ value: "0", label: "FR1" }, { value: "1", label: "FR2" }]} onChange={(v) => set({ channel: Number(v) })} />
+            </Field>
+            <span style={hint}>Listens to FlexRay with a pico-flexray board on USB. The ID column shows the slot; the cycle count stands beside it. DBC files made for FlexRay, with the cycle as the first byte, decode. The app only listens: it never sends on FlexRay, and it switches off the board's own frame replacement. Beta: built from the board's published record format, not yet tested with a real board.{IS_WINDOWS ? " On Windows, install the WinUSB driver for the board once with Zadig." : ""}</span>
           </>
         )}
         {form.kind === "socketcan" && (

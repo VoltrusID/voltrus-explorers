@@ -13,6 +13,7 @@ use mt_can::analysis::{self, Activity, Comparison, FieldSpec, IdDetails, SmoothS
 use mt_can::bus::rate_text;
 use mt_can::dbc::{Dbc, DbcWarning, Message, PhysValue, SignalValue, encode_message_values};
 use mt_can::dbcedit::{self, MessageEdit};
+use mt_can::flash;
 use mt_can::frame::{TimedFrame, now_us};
 use mt_can::fuzz::{FuzzPlan, Fuzzer};
 use mt_can::log::{LogRecord, Marker, ParsedLog, candump_line, marker_line, parse_log, parse_log_bytes};
@@ -663,6 +664,28 @@ struct Replay {
     total: usize,
 }
 
+/// What a firmware file holds.
+#[derive(Debug, Clone, Serialize)]
+pub struct FlashFile {
+    pub kind: &'static str,
+    pub parts: Vec<FlashPart>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FlashPart {
+    pub address: u32,
+    pub size: usize,
+    pub crc: u32,
+}
+
+async fn read_firmware(path: &str, address: &str) -> Result<(&'static str, Vec<flash::Segment>), String> {
+    let a = address.trim();
+    let a = a.strip_prefix("0x").or_else(|| a.strip_prefix("0X")).unwrap_or(a);
+    let address = if a.is_empty() { 0 } else { u32::from_str_radix(a, 16).map_err(|_| "The address is a hex number of up to 8 digits.")? };
+    let bytes = tokio::fs::read(path).await.map_err(|e| format!("{path}: {e}"))?;
+    flash::read_file(&bytes, address)
+}
+
 pub struct Core {
     emit: Emit,
     vbus: VirtualBus,
@@ -680,6 +703,9 @@ pub struct Core {
     bridge: Mutex<Option<BridgeRun>>,
     /// What the open bus was opened with.
     config: StdMutex<Option<InterfaceConfig>>,
+    /// Where the key goes that a running upload waits for.
+    flash_key: StdMutex<Option<tokio::sync::oneshot::Sender<Vec<u8>>>>,
+    flash_stop: Arc<std::sync::atomic::AtomicBool>,
     /// Counts up to stop the search that is running.
     uds_search: Arc<std::sync::atomic::AtomicU32>,
     sim: Mutex<Option<Simulator>>,
@@ -703,6 +729,8 @@ impl Core {
             fuzz_task: Mutex::new(None),
             bridge: Mutex::new(None),
             config: StdMutex::new(None),
+            flash_key: StdMutex::new(None),
+            flash_stop: Arc::default(),
             uds_search: Arc::default(),
             sim: Mutex::new(None),
         }
@@ -1525,6 +1553,51 @@ impl Core {
             }
         }));
         Ok(())
+    }
+
+    pub async fn flash_file(&self, path: &str, address: &str) -> Result<FlashFile, String> {
+        let (kind, parts) = read_firmware(path, address).await?;
+        Ok(FlashFile { kind, parts: parts.iter().map(|p| FlashPart { address: p.address, size: p.data.len(), crc: flash::crc32(&p.data) }).collect() })
+    }
+
+    /// Writes a firmware file into the unit at `plan.route`.
+    pub async fn flash_start(&self, path: &str, address: &str, plan: flash::Plan, confirmed: bool) -> Result<(), String> {
+        use std::sync::atomic::Ordering::SeqCst;
+        if !confirmed {
+            return Err("Writing software changes the control unit. Confirm it first.".into());
+        }
+        let (_, parts) = read_firmware(path, address).await?;
+        let c = self.obd().await?;
+        // Nothing else may talk to the unit meanwhile.
+        self.obd_stop().await;
+        self.uds_stop().await;
+        let mut c = c.try_lock().map_err(|_| "Another request is still running. Try again in a moment.")?;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        *self.flash_key.lock().unwrap_or_else(|p| p.into_inner()) = Some(tx);
+        self.flash_stop.store(false, SeqCst);
+        let r = flash::upload(&mut c, &plan, &parts, rx, |e| {
+            (self.emit)("can-flash", serde_json::to_value(&e).unwrap_or(Json::Null));
+            !self.flash_stop.load(SeqCst)
+        })
+        .await;
+        self.flash_key.lock().unwrap_or_else(|p| p.into_inner()).take();
+        r.map_err(es)
+    }
+
+    pub fn flash_key(&self, key: &str) -> Result<(), String> {
+        let key = mt_can::frame::parse_hex_bytes(key).map_err(es)?;
+        if key.is_empty() {
+            return Err("Enter the key in hex.".into());
+        }
+        let tx = self.flash_key.lock().unwrap_or_else(|p| p.into_inner()).take().ok_or("The unit is not waiting for a key.")?;
+        tx.send(key).map_err(|_| "The unit is not waiting for a key.".to_string())
+    }
+
+    /// Ends the upload after the block that is on its way.
+    pub fn flash_stop(&self) {
+        self.flash_stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        // Also when it waits for a key.
+        self.flash_key.lock().unwrap_or_else(|p| p.into_inner()).take();
     }
 
     /// Stops the values and any search.
@@ -2445,6 +2518,47 @@ mod tests {
         assert!(seen.iter().any(|e| e["key"] == "far" && e["problem"].as_str().unwrap().contains("bytes")));
         assert!(seen.iter().any(|e| e["key"] == "none" && e["problem"] == "request out of range"));
         core.sim_stop().await;
+    }
+
+    #[tokio::test]
+    async fn software_goes_into_the_simulated_unit() {
+        let (emit, got) = sink();
+        let core = Core::new(emit);
+        core.connect(InterfaceConfig::Virtual).await.unwrap();
+        core.sim_start(None).await.unwrap();
+        let path = temp_path("firmware.bin");
+        std::fs::write(&path, vec![0x5A; 1500]).unwrap();
+        let file = core.flash_file(&path, "0x8000").await.unwrap();
+        assert_eq!((file.kind, file.parts[0].address, file.parts[0].size), ("Binary", 0x8000, 1500));
+        let plan: flash::Plan = serde_json::from_value(json!({
+            "route": { "tx": 0x7E4, "rx": 0x7EC, "ext": false }, "session": 2, "security": 1, "before": ["31 01 FF 00"], "addressBytes": 4, "sizeBytes": 4, "firstBlock": 1, "reset": true
+        }))
+        .unwrap();
+        assert!(core.flash_start(&path, "8000", plan.clone(), false).await.unwrap_err().contains("Confirm"));
+        assert!(core.flash_key("01").is_err(), "nobody asked");
+        let enter_key = async {
+            loop {
+                if let Some(e) = events_named(&got, "can-flash").iter().find(|e| e["seed"].is_array()) {
+                    assert_eq!(e["seed"], json!([0x1A, 0x2B, 0x3C, 0x4D]));
+                    return core.flash_key("1A 2B 3C 4E").unwrap();
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let (r, ()) = tokio::join!(core.flash_start(&path, "8000", plan.clone(), true), enter_key);
+        r.unwrap();
+        assert_eq!(events_named(&got, "can-flash").iter().filter_map(|e| e["progress"]["done"].as_u64()).next_back(), Some(1500));
+        // Stopping while the key is awaited.
+        let stop = async {
+            while events_named(&got, "can-flash").iter().filter(|e| e["seed"].is_array()).count() < 2 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            core.flash_stop();
+        };
+        let (r, ()) = tokio::join!(core.flash_start(&path, "8000", plan, true), stop);
+        assert!(r.unwrap_err().contains("stopped"));
+        core.disconnect().await;
+        let _ = std::fs::remove_file(path);
     }
 
     #[tokio::test]
