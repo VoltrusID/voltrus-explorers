@@ -12,6 +12,7 @@
 //! - [`protocols`]: J1939, CANopen and OBD-II labels
 //! - [`obd`]: reading values, trouble codes and the VIN of a vehicle over OBD-II
 //! - [`uds`]: UDS diagnostics: finding control units, reading their data and trouble codes
+//! - [`rules`], [`fuzz`]: frames sent by triggers, and frames with changing identifiers and bits
 //! - [`sim`]: a simulated genset (J1939 engine, generator, pump drive, CANopen I/O node, OBD-II)
 
 pub mod analysis;
@@ -20,6 +21,7 @@ pub mod bus;
 pub mod dbc;
 pub mod error;
 pub mod frame;
+pub mod fuzz;
 pub mod gsusb;
 pub mod log;
 mod logfmt;
@@ -27,6 +29,7 @@ pub mod logsave;
 pub mod obd;
 pub mod pcan;
 pub mod protocols;
+pub mod rules;
 pub mod sim;
 pub mod slcan;
 pub mod uds;

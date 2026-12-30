@@ -39,6 +39,7 @@ import type { LogEntry } from "@mactools/ui";
 import { Cable, ChevronLeft, ChevronRight, Play, Plug, Plus, RefreshCw, RotateCcw, Square, Trash2, X } from "lucide-react";
 import appIcon from "../src-tauri/icons/128x128.png";
 import AnalyzeView from "./AnalyzeView";
+import MarkButton from "./MarkButton";
 import MonitorView from "./MonitorView";
 import DiagnosticsView from "./DiagnosticsView";
 import ReplayView from "./ReplayView";
@@ -48,7 +49,7 @@ import SimDashboard from "./SimView";
 import SnifferView from "./SnifferView";
 import { foldSniff, type SniffRow } from "./sniff";
 import TraceView from "./TraceView";
-import TransmitView from "./TransmitView";
+import SendTools from "./SendTools";
 import TrendPanel, { type TrendSeries } from "./TrendPanel";
 import {
   busStateBadge, dataRateOptions, mergeLatest, IFACE_DEFAULTS, TRACE_MAX, configOf, foldMonitor, ifaceProblem, keyOf, loadProfiles, loadTxList, needsPro,
@@ -811,6 +812,7 @@ function App() {
         </>
       )}
       <span style={{ flex: 1 }} />
+      <MarkButton addLog={addLog} />
       <input className="vt-input vt-input--mono" aria-label="Filter" placeholder={ID_FILTER_PLACEHOLDER} title={ID_FILTER_HELP} value={filter} onChange={(e) => setFilter(e.target.value)} style={{ width: 240 }} />
     </div>
   );
@@ -916,11 +918,11 @@ function App() {
           source={traceSource}
         />
       )}
-      {tab === "transmit" && (
-        connected ? (
-          <TransmitView pro={pro} items={txItems} setItems={setTxItems} running={txRunning} setRunning={setTxRunning} canSend={canSend} requirePro={requirePro} addLog={addLog} />
-        ) : <EmptyState title="Not connected" description="Connect to a bus to send frames." />
-      )}
+      <SendTools
+        visible={tab === "transmit"}
+        connected={connected}
+        transmit={{ pro, items: txItems, setItems: setTxItems, running: txRunning, setRunning: setTxRunning, canSend, requirePro, addLog }}
+      />
       {tab === "signals" && (
         <SignalsView dbc={dbc} latest={latest} canSend={canSend} connected={connected} requirePro={requirePro} addLog={addLog} onLoad={() => void loadDbc()} onLoadSim={() => void loadSimDbc()} />
       )}
@@ -1025,7 +1027,7 @@ function App() {
             label J1939, CANopen and OBD-II traffic, and send frames.
           </p>
           <p style={{ margin: "0 0 12px" }}>
-            Pro adds cyclic transmit, sending by signal values, live signal trends, trace recording, trace export, replay of logs, comparing recordings, the signal finders, live OBD-II and UDS values, the bus simulator and
+            Pro adds cyclic transmit, sending by signal values, live signal trends, trace recording, trace export, replay of logs, comparing recordings, the signal finders, sending by rules, scripts and fuzzing, live OBD-II and UDS values, the bus simulator and
             unlimited interface profiles.
           </p>
           <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, marginBottom: 12 }}>

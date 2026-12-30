@@ -13,11 +13,13 @@ use mt_can::analysis::{self, Activity, Comparison, FieldSpec, IdDetails, SmoothS
 use mt_can::bus::rate_text;
 use mt_can::dbc::{Dbc, DbcWarning, PhysValue, encode_message_values};
 use mt_can::frame::{TimedFrame, now_us};
-use mt_can::log::{LogRecord, ParsedLog, candump_line, parse_log, parse_log_bytes};
+use mt_can::fuzz::{FuzzPlan, Fuzzer};
+use mt_can::log::{LogRecord, Marker, ParsedLog, candump_line, marker_line, parse_log, parse_log_bytes};
 use mt_can::logsave::{self, SaveFormat};
 use mt_can::obd::{self, Addressing, Car, Pid, Route, TroubleCodes};
 use mt_can::protocols::{Decoder, Layer, nrc_name};
 use mt_can::uds::{self, Custom, DataValue, Fault};
+use mt_can::rules::{Engine, Rule, parse_changes, parse_triggers};
 use mt_can::sim::{SIM_DBC, SimAction, SimState, Simulator};
 use mt_can::{BusEvent, CanFrame, CanHandle, CanSender, Direction, InterfaceConfig, PortInfo, VirtualBus};
 use serde::{Deserialize, Serialize};
@@ -224,6 +226,10 @@ pub struct FrameIn {
 }
 
 impl FrameIn {
+    fn id_text(&self) -> String {
+        if self.ext { format!("{:08X}", self.id) } else { format!("{:03X}", self.id) }
+    }
+
     pub fn frame(&self) -> Result<CanFrame, String> {
         let data = mt_can::frame::parse_hex_bytes(&self.data).map_err(es)?;
         let f = CanFrame { id: self.id, extended: self.ext, rtr: self.rtr, fd: self.fd, brs: self.brs, esi: false, data, rtr_len: self.rtr_len };
@@ -270,6 +276,8 @@ pub struct TraceInfo {
     pub last_ts: u64,
     /// What was skipped or made up while reading the file.
     pub notes: Vec<String>,
+    /// Moments marked while it was recorded.
+    pub markers: Vec<Marker>,
 }
 
 /// One identifier of an opened trace, for the Monitor: its last frame, how many there were, and when each byte last changed.
@@ -337,6 +345,11 @@ struct Kept {
     capture: Option<Side>,
     /// Where the answers to diagnostic requests go.
     obd: Option<obd::Tap>,
+    /// Received frames for the rules that are running.
+    rules: Option<tokio::sync::mpsc::Sender<CanFrame>>,
+    /// Moments marked on the open bus, and in the opened trace.
+    live_markers: Vec<Marker>,
+    trace_markers: Vec<Marker>,
 }
 
 impl Kept {
@@ -352,6 +365,11 @@ impl Kept {
             && let Some(tap) = &self.obd
         {
             tap.offer(&f.frame);
+        }
+        if f.dir == Direction::Rx
+            && let Some(tx) = &self.rules
+        {
+            let _ = tx.try_send(f.frame.clone());
         }
         let r = LogRecord { ts_us: f.ts_us, iface: String::new(), dir: f.dir, frame: f.frame.clone() };
         if let Some(s) = self.capture {
@@ -434,6 +452,53 @@ pub struct ObdScan {
     pub heard: bool,
 }
 
+/// A stretch of a recording between two markers.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Part {
+    /// The marker it starts with; empty for the time before the first one.
+    pub text: String,
+    pub from_ts: u64,
+    /// Not included.
+    pub to_ts: u64,
+    pub frames: usize,
+}
+
+/// A frame sent by triggers, as typed.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleIn {
+    pub key: String,
+    pub frame: FrameIn,
+    pub triggers: String,
+    #[serde(default)]
+    pub changes: String,
+}
+
+impl RuleIn {
+    pub fn rule(&self) -> Result<Rule, String> {
+        let r = Rule { key: self.key.clone(), frame: self.frame.frame()?, triggers: parse_triggers(&self.triggers)?, changes: parse_changes(&self.changes)? };
+        r.check()?;
+        Ok(r)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FuzzRequest {
+    pub plan: FuzzPlan,
+    /// Time between two bursts, and frames in each.
+    pub delay_ms: f64,
+    pub burst: u32,
+    /// Stop after this many frames.
+    pub count: Option<u64>,
+    /// The user accepted that anything can happen.
+    pub confirmed: bool,
+}
+
+/// Fuzzed frames kept to look back at.
+const FUZZ_KEEP: usize = 200;
+
 struct Bus {
     handle: CanHandle,
     /// Asks OBD-II requests; none on a listen-only connection.
@@ -506,6 +571,8 @@ pub struct Core {
     kept: KeptSlot,
     obd_poll: Mutex<Option<JoinHandle<()>>>,
     uds_poll: Mutex<Option<JoinHandle<()>>>,
+    rules_task: Mutex<Option<JoinHandle<()>>>,
+    fuzz_task: Mutex<Option<JoinHandle<()>>>,
     /// Counts up to stop the search that is running.
     uds_search: Arc<std::sync::atomic::AtomicU32>,
     sim: Mutex<Option<Simulator>>,
@@ -525,6 +592,8 @@ impl Core {
             kept: Arc::default(),
             obd_poll: Mutex::new(None),
             uds_poll: Mutex::new(None),
+            rules_task: Mutex::new(None),
+            fuzz_task: Mutex::new(None),
             uds_search: Arc::default(),
             sim: Mutex::new(None),
         }
@@ -583,6 +652,7 @@ impl Core {
         {
             let mut k = self.kept();
             k.live.clear();
+            k.live_markers.clear();
             k.obd = tap;
         }
         let reader = tokio::spawn(reader(events, self.emit.clone(), self.shared.clone(), self.recorder.clone(), self.kept.clone(), rates));
@@ -611,6 +681,8 @@ impl Core {
         self.stop_replay(Some("disconnected")).await;
         self.obd_stop().await;
         self.uds_stop().await;
+        self.rules_stop().await;
+        self.fuzz_stop().await;
         if let Some(b) = self.bus.lock().await.take() {
             b.handle.close().await;
             // The reader ends on `Closed`; give it a moment to flush its last batch.
@@ -800,7 +872,9 @@ impl Core {
             first_ts: log.records.first().map(|r| r.ts_us).unwrap_or(0),
             last_ts: log.records.last().map(|r| r.ts_us).unwrap_or(0),
             notes,
+            markers: log.markers.clone(),
         };
+        self.kept().trace_markers = log.markers;
         *self.trace.lock().await = Some((name, Arc::new(log.records)));
         Ok(info)
     }
@@ -957,6 +1031,127 @@ impl Core {
 
     pub async fn obd_stop(&self) {
         if let Some(t) = self.obd_poll.lock().await.take() {
+            t.abort();
+        }
+    }
+
+    // ── Rules and fuzzing ──
+
+    /// Runs the rules until [`Core::rules_stop`] or until all of them have used up their times. The counts go out as
+    /// `can-rules`.
+    pub async fn rules_start(&self, rules: Vec<RuleIn>) -> Result<(), String> {
+        let rules = rules.iter().map(|r| r.rule().map_err(|e| format!("{}: {e}", r.frame.id_text()))).collect::<Result<Vec<_>, _>>()?;
+        if rules.is_empty() {
+            return Err("Switch on at least one rule.".into());
+        }
+        let tx = self.sender().await?;
+        self.rules_stop().await;
+        let (send, mut frames) = tokio::sync::mpsc::channel(4096);
+        self.kept().rules = Some(send);
+        let emit = self.emit.clone();
+        *self.rules_task.lock().await = Some(tokio::spawn(async move {
+            let start = tokio::time::Instant::now();
+            let now = || start.elapsed().as_secs_f64() * 1000.0;
+            let mut engine = Engine::new(rules, 0.0);
+            let mut told = tokio::time::Instant::now();
+            let end = loop {
+                // Wakes at least four times a second to report.
+                let wait = engine.next_due().map_or(250.0, |d| (d - now()).clamp(0.0, 250.0));
+                tokio::select! {
+                    f = frames.recv() => match f {
+                        Some(f) => engine.received(&f, now()),
+                        None => break json!({ "stopped": true }),
+                    },
+                    _ = tokio::time::sleep(Duration::from_secs_f64(wait / 1000.0)) => {}
+                }
+                let mut failed = None;
+                for f in engine.poll(now()) {
+                    if let Err(e) = tx.send(f).await {
+                        failed = Some(e.to_string());
+                        break;
+                    }
+                }
+                if let Some(e) = failed {
+                    break json!({ "stopped": true, "error": e, "counts": engine.counts() });
+                }
+                if engine.finished() {
+                    break json!({ "stopped": true, "counts": engine.counts() });
+                }
+                if told.elapsed() >= Duration::from_millis(250) {
+                    told = tokio::time::Instant::now();
+                    emit("can-rules", json!({ "counts": engine.counts() }));
+                }
+            };
+            emit("can-rules", end);
+        }));
+        Ok(())
+    }
+
+    pub async fn rules_stop(&self) {
+        self.kept().rules = None;
+        if let Some(t) = self.rules_task.lock().await.take() {
+            t.abort();
+        }
+    }
+
+    /// Sends frames with changing identifiers and bits until [`Core::fuzz_stop`], the count, or everything was tried.
+    /// Returns how many that is, when it ends by itself. `can-fuzz` tells the latest frames.
+    pub async fn fuzz_start(&self, req: FuzzRequest) -> Result<Option<u64>, String> {
+        if !req.confirmed {
+            return Err("Confirm first that nothing can be hurt or damaged.".into());
+        }
+        let mut fuzz = Fuzzer::new(req.plan).map_err(es)?;
+        if !(req.delay_ms.is_finite() && (1.0..=60_000.0).contains(&req.delay_ms)) || !(1..=50).contains(&req.burst) {
+            return Err("The delay is 1 to 60000 ms, and a burst 1 to 50 frames.".into());
+        }
+        let tx = self.sender().await?;
+        self.fuzz_stop().await;
+        let total = match (fuzz.total(), req.count) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        let emit = self.emit.clone();
+        *self.fuzz_task.lock().await = Some(tokio::spawn(async move {
+            let mut last: VecDeque<Json> = VecDeque::new();
+            let mut timer = tokio::time::interval(Duration::from_secs_f64(req.delay_ms / 1000.0));
+            timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut told = tokio::time::Instant::now();
+            let (mut error, mut done) = (None, false);
+            while !done && error.is_none() {
+                timer.tick().await;
+                for _ in 0..req.burst {
+                    if total.is_some_and(|t| fuzz.made >= t) {
+                        done = true;
+                        break;
+                    }
+                    let sent = match fuzz.next_frame() {
+                        Ok(f) => tx.send(f.clone()).await.map(|_| f),
+                        Err(e) => Err(e),
+                    };
+                    match sent {
+                        Ok(f) => {
+                            if last.len() >= FUZZ_KEEP {
+                                last.pop_front();
+                            }
+                            last.push_back(json!({ "n": fuzz.made, "id": f.id, "ext": f.extended, "data": f.data }));
+                        }
+                        Err(e) => {
+                            error = Some(e.to_string());
+                            break;
+                        }
+                    }
+                }
+                if told.elapsed() >= Duration::from_millis(250) || done || error.is_some() {
+                    told = tokio::time::Instant::now();
+                    emit("can-fuzz", json!({ "sent": fuzz.made, "last": last, "stopped": done || error.is_some(), "error": error }));
+                }
+            }
+        }));
+        Ok(total)
+    }
+
+    pub async fn fuzz_stop(&self) {
+        if let Some(t) = self.fuzz_task.lock().await.take() {
             t.abort();
         }
     }
@@ -1177,7 +1372,66 @@ impl Core {
 
     /// Forgets the live frames kept so far, so that an analysis starts from now.
     pub fn live_clear(&self) {
-        self.kept().live.clear();
+        let mut k = self.kept();
+        k.live.clear();
+        k.live_markers.clear();
+    }
+
+    /// Marks this moment on the open bus, also in the recording when one runs.
+    pub async fn marker_add(&self, text: String) -> Result<Marker, String> {
+        if self.bus.lock().await.is_none() {
+            return Err("Connect to a bus first.".into());
+        }
+        let m = Marker { ts: now_us(), text: text.trim().replace(['\n', '\r'], " ") };
+        self.kept().live_markers.push(m.clone());
+        if let Some(r) = self.recorder.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
+            writeln!(r.out, "{}", marker_line(&m)).map_err(|e| format!("The marker could not be written to the recording: {e}"))?;
+        }
+        Ok(m)
+    }
+
+    pub fn markers(&self, s: Source) -> Vec<Marker> {
+        match s {
+            Source::Trace => self.kept().trace_markers.clone(),
+            Source::Live => self.kept().live_markers.clone(),
+            Source::A | Source::B => Vec::new(),
+        }
+    }
+
+    /// The recording cut at its markers; empty when it has none.
+    pub async fn parts(&self, s: Source) -> Result<Vec<Part>, String> {
+        let marks = self.markers(s);
+        if marks.is_empty() {
+            return Ok(Vec::new());
+        }
+        let frames = self.source(s).await?;
+        let (first, last) = (frames[0].ts_us, frames[frames.len() - 1].ts_us + 1);
+        let mut parts = vec![Part { text: String::new(), from_ts: first.min(marks[0].ts), to_ts: marks[0].ts, frames: 0 }];
+        for (i, m) in marks.iter().enumerate() {
+            parts.push(Part { text: m.text.clone(), from_ts: m.ts, to_ts: marks.get(i + 1).map_or(last.max(m.ts), |n| n.ts), frames: 0 });
+        }
+        for r in frames.iter() {
+            // The last part that starts at or before the frame.
+            let i = parts.partition_point(|p| p.from_ts <= r.ts_us);
+            parts[i.saturating_sub(1)].frames += 1;
+        }
+        parts.retain(|p| p.frames > 0);
+        Ok(parts)
+    }
+
+    /// Adds a stretch of a recording to a side to compare. Returns how many frames.
+    pub async fn side_add_part(&self, side: Side, source: Source, name: String, from_ts: u64, to_ts: u64) -> Result<usize, String> {
+        let frames = self.source(source).await?;
+        let new: Vec<LogRecord> = frames.iter().filter(|r| (from_ts..to_ts).contains(&r.ts_us)).cloned().collect();
+        if new.is_empty() {
+            return Err(format!("There are no frames in \"{name}\"."));
+        }
+        let n = new.len();
+        let mut k = self.kept();
+        let d = k.side(side);
+        d.names.push(name);
+        Arc::make_mut(&mut d.frames).extend(new);
+        Ok(n)
     }
 
     /// How many live frames are kept.
@@ -1196,6 +1450,7 @@ impl Core {
     /// Writes frames of a source to a file: all of them, a stretch of time, or some identifiers. Returns how many.
     pub async fn save_frames(&self, req: SaveRequest) -> Result<u64, String> {
         let frames = self.source(req.source).await?;
+        let markers = self.markers(req.source);
         tokio::task::spawn_blocking(move || {
             let t0 = frames[0].ts_us;
             let keep = |r: &&LogRecord| {
@@ -1208,6 +1463,17 @@ impl Core {
             let at = |e: std::io::Error| format!("Cannot write {}: {e}", req.path);
             let mut out = BufWriter::new(File::create(&req.path).map_err(at)?);
             let n = logsave::save(&mut out, req.format, frames.iter().filter(keep)).map_err(at)?;
+            let (from, to) = (t0 as f64 + req.from_s.unwrap_or(0.0) * 1e6, req.to_s.map_or(f64::MAX, |s| t0 as f64 + s * 1e6));
+            let mut marks = markers.iter().filter(|m| (from..=to).contains(&(m.ts as f64))).peekable();
+            match req.format {
+                SaveFormat::Candump => marks.try_for_each(|m| writeln!(out, "{}", marker_line(m))).map_err(at)?,
+                // As SavvyCAN writes its log notes.
+                SaveFormat::Gvret if marks.peek().is_some() => {
+                    writeln!(out, "# ## Markers").map_err(at)?;
+                    marks.try_for_each(|m| writeln!(out, "# - {:.6} s: {}", m.ts as f64 / 1e6, m.text)).map_err(at)?;
+                }
+                _ => {}
+            }
             out.flush().map_err(at)?;
             Ok(n)
         })
@@ -1888,6 +2154,88 @@ mod tests {
         assert!(seen.iter().any(|e| e["key"] == "far" && e["problem"].as_str().unwrap().contains("bytes")));
         assert!(seen.iter().any(|e| e["key"] == "none" && e["problem"] == "request out of range"));
         core.sim_stop().await;
+    }
+
+    #[tokio::test]
+    async fn rules_answer_and_fuzzing_ends() {
+        let (emit, got) = sink();
+        let core = Core::new(emit);
+        let mut other = core.vbus.attach();
+        let mut ev = other.take_events().unwrap();
+        core.connect(InterfaceConfig::Virtual).await.unwrap();
+        let rule = |triggers: &str, changes: &str| RuleIn {
+            key: triggers.into(),
+            frame: FrameIn { id: 0x321, ext: false, rtr: false, fd: false, brs: false, data: "00 00".into(), rtr_len: 0 },
+            triggers: triggers.into(),
+            changes: changes.into(),
+        };
+        assert!(core.rules_start(vec![rule("nonsense", "")]).await.unwrap_err().starts_with("321: "));
+        core.rules_start(vec![rule("id0x100 3x", "D0=D0+1,D1=ID:0x100:D0")]).await.unwrap();
+        for i in 0..3u8 {
+            other.send(CanFrame::new(0x100, &[0xA0 + i]).unwrap()).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        let mut answers = Vec::new();
+        while let Ok(Some(e)) = tokio::time::timeout(Duration::from_millis(200), ev.recv()).await {
+            if let BusEvent::Frame(f) = e
+                && f.frame.id == 0x321
+            {
+                answers.push(f.frame.data);
+            }
+        }
+        assert_eq!(answers, vec![vec![1, 0xA0], vec![2, 0xA1], vec![3, 0xA2]]);
+        let end = events_named(&got, "can-rules").pop().unwrap();
+        assert_eq!((end["stopped"].as_bool(), end["counts"]["id0x100 3x"].as_u64()), (Some(true), Some(3)));
+
+        let plan = FuzzPlan { from: 0x400, to: 0x403, ext: false, ids: vec![], random_ids: false, data: vec![0], mask: vec![3], bits: mt_can::fuzz::Bits::Count, seed: 1 };
+        let req = FuzzRequest { plan, delay_ms: 1.0, burst: 4, count: None, confirmed: false };
+        assert!(core.fuzz_start(req.clone()).await.is_err(), "needs a confirmation");
+        assert_eq!(core.fuzz_start(FuzzRequest { confirmed: true, ..req }).await.unwrap(), Some(16));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let end = events_named(&got, "can-fuzz").pop().unwrap();
+        assert_eq!((end["sent"].as_u64(), end["stopped"].as_bool(), end["last"].as_array().unwrap().len()), (Some(16), Some(true), 16));
+        core.disconnect().await;
+    }
+
+    #[tokio::test]
+    async fn markers_split_a_recording() {
+        let (emit, _got) = sink();
+        let core = Core::new(emit);
+        assert!(core.marker_add("x".into()).await.is_err());
+        let other = core.vbus.attach();
+        core.connect(InterfaceConfig::Virtual).await.unwrap();
+        let path = temp_path("marked.log");
+        core.record_start(path.clone()).await.unwrap();
+        for (mark, brake) in [("", 0u8), ("on", 1), ("off", 0), ("on", 1)] {
+            if !mark.is_empty() {
+                core.marker_add(mark.into()).await.unwrap();
+            }
+            for _ in 0..10 {
+                other.send(CanFrame::new(0x165, &[brake]).unwrap()).await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        core.record_stop().await;
+        let info = core.trace_open_path(path).await.unwrap();
+        assert_eq!((info.frames, info.markers.len()), (40, 3));
+        assert_eq!(core.parts(Source::Live).await.unwrap().len(), 4);
+        let parts = core.parts(Source::Trace).await.unwrap();
+        assert_eq!(parts.iter().map(|p| (p.text.as_str(), p.frames)).collect::<Vec<_>>(), vec![("", 10), ("on", 10), ("off", 10), ("on", 10)]);
+        for p in &parts {
+            let side = if p.text == "on" { Side::A } else { Side::B };
+            core.side_add_part(side, Source::Trace, p.text.clone(), p.from_ts, p.to_ts).await.unwrap();
+        }
+        let c = core.compare().await.unwrap();
+        assert_eq!((c.frames_a, c.frames_b, c.changed[0].bits[0].change), (20, 20, analysis::BitChange::Flips));
+        // Markers go along into saved files, also in SavvyCAN's way.
+        for format in [SaveFormat::Candump, SaveFormat::Gvret] {
+            let path = temp_path("again.log");
+            core.save_frames(SaveRequest { source: Source::Trace, path: path.clone(), format, from_s: None, to_s: None, keys: vec![] }).await.unwrap();
+            let text = std::fs::read(&path).unwrap();
+            let p = parse_log_bytes(&text).unwrap();
+            assert_eq!((p.markers.clone(), p.bad_lines), (info.markers.clone(), 0));
+        }
+        core.disconnect().await;
     }
 
     /// Capture both states of a machine from the bus, compare them, and save a part of it.

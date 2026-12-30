@@ -15,6 +15,9 @@ function useWidth() {
   return [ref, width] as const;
 }
 
+/** A marked moment. */
+export interface Mark { ts: number; text: string }
+
 const text: React.CSSProperties = { fontSize: "var(--fs-xs)", fill: "var(--text-dim)" };
 const tip: React.CSSProperties = {
   position: "absolute", top: 0, pointerEvents: "none", background: "var(--card)", border: "1px solid var(--border)", borderRadius: "var(--radius-sm)",
@@ -23,8 +26,8 @@ const tip: React.CSSProperties = {
 const LEFT = 56, RIGHT = 8, TOP = 8;
 
 /** One value over time. It holds between frames, so the line has steps. `t0` is the time shown as 0. */
-export function ValueChart({ points, height = 140, t0, label, range, axis = true }: {
-  points: Point[]; height?: number; t0: number; label: string; range?: [number, number]; axis?: boolean;
+export function ValueChart({ points, height = 140, t0, label, range, axis = true, marks = [] }: {
+  points: Point[]; height?: number; t0: number; label: string; range?: [number, number]; axis?: boolean; marks?: Mark[];
 }) {
   const [ref, width] = useWidth();
   const [at, setAt] = useState<number | null>(null);
@@ -57,6 +60,9 @@ export function ValueChart({ points, height = 140, t0, label, range, axis = true
         {axis && [0, 0.5, 1].map((k) => (
           <text key={k} x={LEFT + w * k} y={height - 4} textAnchor={k === 0 ? "start" : k === 1 ? "end" : "middle"} style={text}>{((from + span * k - t0) / 1e6).toFixed(1)} s</text>
         ))}
+        {marks.filter((m) => m.ts >= from && m.ts <= from + span).map((m, i) => (
+          <g key={i}><title>{m.text}</title><line x1={x(m.ts)} x2={x(m.ts)} y1={TOP} y2={TOP + h} stroke="var(--text-muted)" strokeDasharray="3 3" />{axis && <text x={x(m.ts) + 3} y={TOP + 10} style={text}>{m.text.slice(0, 14)}</text>}</g>
+        ))}
         <path d={path} fill="none" stroke="var(--accent-text)" strokeWidth={2} strokeLinejoin="round" />
         {p && <line x1={x(p[0])} x2={x(p[0])} y1={TOP} y2={TOP + h} stroke="var(--text-muted)" />}
         {p && <circle cx={x(p[0])} cy={y(p[1])} r={4} fill="var(--accent-text)" stroke="var(--card)" strokeWidth={2} />}
@@ -70,7 +76,7 @@ const ROW = 14;
 const LABEL = 84;
 
 /** Frames per identifier over time: the stronger the green, the more frames in that slice. */
-export function ActivityChart({ rows, seconds, onPick }: { rows: { label: string; bins: number[] }[]; seconds: number; onPick: (index: number) => void }) {
+export function ActivityChart({ rows, seconds, marks = [], onPick }: { rows: { label: string; bins: number[] }[]; seconds: number; marks?: { at: number; text: string }[]; onPick: (index: number) => void }) {
   const [ref, width] = useWidth();
   const canvas = useRef<HTMLCanvasElement>(null);
   const [at, setAt] = useState<{ row: number; bin: number; x: number; y: number } | null>(null);
@@ -110,6 +116,7 @@ export function ActivityChart({ rows, seconds, onPick }: { rows: { label: string
           setAt(rows[rowAt] && bin >= 0 && bin < bins ? { row: rowAt, bin, x: x + LABEL, y } : null);
         }}
         onClick={() => at && onPick(at.row)} />
+      {marks.map((m, i) => <span key={i} title={m.text} style={{ position: "absolute", left: LABEL + (m.at / Math.max(seconds, 1e-6)) * w, top: 0, height: h, borderLeft: "2px dashed var(--text)" }} />)}
       {at && (
         <span className="mono" style={{ ...tip, top: at.y + 14, ...(at.x > width / 2 ? { right: width - at.x + 8 } : { left: at.x + 8 }) }}>
           {rows[at.row]?.label}: {rows[at.row]?.bins[at.bin]} frames at {((at.bin / bins) * seconds).toFixed(1)} s

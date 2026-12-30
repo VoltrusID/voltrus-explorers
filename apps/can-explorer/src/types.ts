@@ -182,6 +182,8 @@ export interface TraceInfo {
   firstTs: number;
   lastTs: number;
   notes: string[];
+  /** Moments marked while it was recorded. */
+  markers?: { ts: number; text: string }[];
 }
 
 /** One identifier of an opened trace (`trace_ids`), for the Monitor. */

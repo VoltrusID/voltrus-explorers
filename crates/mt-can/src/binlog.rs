@@ -25,7 +25,7 @@ struct Out(ParsedLog);
 
 impl Out {
     fn new(format: LogFormat) -> Out {
-        Out(ParsedLog { format, records: Vec::new(), bad_lines: 0, bad_examples: Vec::new(), error_frames: 0, synthesized_times: 0, truncated_last_line: false })
+        Out(ParsedLog { format, records: Vec::new(), bad_lines: 0, bad_examples: Vec::new(), error_frames: 0, synthesized_times: 0, truncated_last_line: false, markers: Vec::new() })
     }
 
     /// `f` returns false when the file ends in the middle of something.

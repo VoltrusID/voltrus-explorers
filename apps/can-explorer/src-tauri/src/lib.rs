@@ -4,6 +4,7 @@ mod smoke;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use mt_can::log::Marker;
 use mt_can::obd::{Addressing, Pid, Route, TroubleCodes};
 use mt_can::uds::{Custom, DataValue, Fault};
 use mt_can::protocols::Layer;
@@ -14,7 +15,7 @@ use tauri::{Emitter, Manager};
 use mt_can::analysis::{Activity, Comparison, FieldSpec, IdDetails, SmoothSearch, SmoothSignal, ToggleBit};
 
 use crate::core::{
-    ConnInfo, Core, DbcView, FrameIn, FrameView, ObdPoll, ObdScan, RecordInfo, ReplayInfo, ReplayRequest, SaveRequest, Side, SideInfo, Source, TraceIdView, TraceInfo, UdsReply,
+    ConnInfo, Core, DbcView, FrameIn, FrameView, FuzzRequest, ObdPoll, ObdScan, Part, RecordInfo, ReplayInfo, ReplayRequest, RuleIn, SaveRequest, Side, SideInfo, Source, TraceIdView, TraceInfo, UdsReply,
 };
 
 type State<'a> = tauri::State<'a, Arc<Core>>;
@@ -233,6 +234,49 @@ async fn uds_stop(core: State<'_>) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn rules_start(core: State<'_>, rules: Vec<RuleIn>) -> Result<(), String> {
+    core.rules_start(rules).await
+}
+
+/// What is wrong with a rule, if anything.
+#[tauri::command]
+fn rule_check(rule: RuleIn) -> Option<String> {
+    rule.rule().err()
+}
+
+#[tauri::command]
+async fn rules_stop(core: State<'_>) -> Result<(), String> {
+    core.rules_stop().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn fuzz_start(core: State<'_>, request: FuzzRequest) -> Result<Option<u64>, String> {
+    core.fuzz_start(request).await
+}
+
+#[tauri::command]
+async fn fuzz_stop(core: State<'_>) -> Result<(), String> {
+    core.fuzz_stop().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn marker_add(core: State<'_>, text: String) -> Result<Marker, String> {
+    core.marker_add(text).await
+}
+
+#[tauri::command]
+async fn analyze_parts(core: State<'_>, source: Source) -> Result<Vec<Part>, String> {
+    core.parts(source).await
+}
+
+#[tauri::command]
+async fn compare_add_part(core: State<'_>, side: Side, source: Source, name: String, from_ts: u64, to_ts: u64) -> Result<usize, String> {
+    core.side_add_part(side, source, name, from_ts, to_ts).await
+}
+
+#[tauri::command]
 fn live_clear(core: State<'_>) {
     core.live_clear();
 }
@@ -355,6 +399,7 @@ pub fn run() {
             compare_run, compare_sides, compare_add_file, compare_capture, compare_clear, live_clear, live_len,
             obd_pids, obd_scan, obd_codes, obd_start, obd_stop,
             uds_find, uds_read, uds_faults, uds_raw, uds_start, uds_stop,
+            rules_start, rule_check, rules_stop, fuzz_start, fuzz_stop, marker_add, analyze_parts, compare_add_part,
             trace_open, trace_page, trace_ids, trace_close, record_start, record_stop,
             replay_start, replay_stop,
             sim_start, sim_stop, sim_state, sim_action,

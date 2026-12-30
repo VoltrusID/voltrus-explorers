@@ -3,11 +3,11 @@ import { Badge, Button, Callout, Dialog, EmptyState, Field, ProBadge, Segmented,
 import { Circle, FileDown, FileUp, Search, Square, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  KIND_TEXT, bitText, changeText, comparisonCsv, dbcSnippet, fieldText, hex2, keyNum, messageName, signalAt,
-  type Activity, type Comparison, type FieldSpec, type IdDetails, type IdDiff, type Point, type Side, type SideInfo, type SmoothSignal, type Source, type ToggleBit,
+  KIND_TEXT, bitText, changeText, comparisonCsv, dbcSnippet, fieldText, groupParts, hex2, keyNum, messageName, signalAt, trimPart,
+  type Activity, type Comparison, type FieldSpec, type IdDetails, type IdDiff, type Part, type Point, type Side, type SideInfo, type SmoothSignal, type Source, type ToggleBit,
 } from "./analyze";
 import { fmtNum, idText, periodText } from "./can";
-import { ActivityChart, ValueChart } from "./charts";
+import { ActivityChart, ValueChart, type Mark } from "./charts";
 import { TRACE_FILE_FILTER } from "./replay";
 import type { DbcView, TraceInfo } from "./types";
 import { card, hint, row, th, type AddLog, type RequirePro } from "./ui";
@@ -32,6 +32,17 @@ export default function AnalyzeView(p: Props) {
   const [tool, setTool] = useState<Tool>("compare");
   const [source, setSource] = useState<Source>(file ? "trace" : "live");
   useEffect(() => { setSource(file ? "trace" : "live"); }, [file]);
+  const [parts, setParts] = useState<Part[]>([]);
+  // A marker can come at any moment on a live bus.
+  useEffect(() => {
+    let on = true;
+    const from = source === "trace" || source === "live" ? source : file ? "trace" : "live";
+    const read = () => { invoke<Part[]>("analyze_parts", { source: from }).then((x) => on && setParts(x ?? []), () => on && setParts([])); };
+    read();
+    const t = from === "live" && connected ? setInterval(read, 2000) : undefined;
+    return () => { on = false; clearInterval(t); };
+  }, [source, file, connected]);
+  const marks = useMemo<Mark[]>(() => parts.filter((x) => x.text !== "").map((x) => ({ ts: x.fromTs, text: x.text })), [parts]);
   const [message, setMessage] = useState<{ id: number; ext: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -42,7 +53,7 @@ export default function AnalyzeView(p: Props) {
     setTool("message");
   }, []);
   const fail = useCallback((e: unknown) => setError(String(e)), []);
-  const shared = { source, dbc, fail, openMessage, requirePro };
+  const shared = { marks, source, dbc, fail, openMessage, requirePro };
   const noSource = (source === "live" && !connected) || (source === "trace" && !file);
 
   return (
@@ -65,7 +76,7 @@ export default function AnalyzeView(p: Props) {
         )}
       </div>
       {error && <Callout tone="danger">{error}</Callout>}
-      {tool === "compare" ? <Compare connected={connected} dbc={dbc} requirePro={requirePro} addLog={addLog} fail={fail} setError={setError} openMessage={openMessage} />
+      {tool === "compare" ? <Compare parts={parts} partsFrom={file ? "trace" : "live"} connected={connected} dbc={dbc} requirePro={requirePro} addLog={addLog} fail={fail} setError={setError} openMessage={openMessage} />
         : noSource ? (
           <EmptyState title={source === "live" ? "Not connected" : "No file open"} description="Open a log file, or connect to a bus to analyze its live frames."
             action={<Button variant="primary" onClick={onOpenFile}>Open log</Button>} />
@@ -85,8 +96,8 @@ const SIDES: { side: Side; title: string; what: string }[] = [
   { side: "b", title: "B: without it", what: "Everything else the same. More and longer recordings make better background." },
 ];
 
-function Compare({ connected, dbc, requirePro, addLog, fail, setError, openMessage }: {
-  connected: boolean; dbc: DbcView | null; requirePro: RequirePro; addLog: AddLog; fail: (e: unknown) => void; setError: (e: string | null) => void;
+function Compare({ parts, partsFrom, connected, dbc, requirePro, addLog, fail, setError, openMessage }: {
+  parts: Part[]; partsFrom: Source; connected: boolean; dbc: DbcView | null; requirePro: RequirePro; addLog: AddLog; fail: (e: unknown) => void; setError: (e: string | null) => void;
   openMessage: (id: number, ext: boolean, from?: Source) => void;
 }) {
   const [sides, setSides] = useState<SideInfo[] | null>(null);
@@ -158,10 +169,24 @@ function Compare({ connected, dbc, requirePro, addLog, fail, setError, openMessa
           <Button variant="primary" disabled={!ready || busy} onClick={() => void run()}>Compare <ProBadge /></Button>
         </div>
       </div>
+      {!result && parts.length > 1 && (
+        <MarkedParts parts={parts} onUse={(choice) => void act(async () => {
+          for (const side of ["a", "b"] as const) await invoke("compare_clear", { side });
+          for (const g of groupParts(parts)) {
+            const side = choice.get(g.text);
+            if (!side) continue;
+            for (const x of g.parts) {
+              const { fromTs, toTs } = trimPart(x, 0.5);
+              await invoke("compare_add_part", { side, source: partsFrom, name: g.text || "Before the first marker", fromTs, toTs });
+            }
+          }
+        })} />
+      )}
       {!result ? (
         <span style={hint}>
           Record the bus twice: once while the thing you look for happens, once without it. The comparison lists the identifiers and bits that tell the two apart, best
           candidates first. Captured by hand, start each side a moment after the change and stop a moment before the next one.
+          Or record once and press Mark at every change: the parts between the markers can then be put on the two sides here.
         </span>
       ) : (
         <>
@@ -243,6 +268,28 @@ function Compare({ connected, dbc, requirePro, addLog, fail, setError, openMessa
   );
 }
 
+/** Puts the parts between the markers of one recording on the two sides. */
+function MarkedParts({ parts, onUse }: { parts: Part[]; onUse: (choice: Map<string, Side>) => void }) {
+  const groups = useMemo(() => groupParts(parts), [parts]);
+  const [choice, setChoice] = useState<Map<string, Side>>(new Map());
+  const both = [...choice.values()].includes("a") && [...choice.values()].includes("b");
+  return (
+    <div style={{ ...card, display: "flex", flexDirection: "column", gap: 6 }}>
+      <strong style={{ fontSize: "var(--fs-sm)" }}>This recording has markers: put its parts on the two sides</strong>
+      {groups.map((g) => (
+        <div key={g.text} style={row}>
+          <Segmented label={`Side for ${g.text || "the start"}`} size="sm" value={choice.get(g.text) ?? "skip"}
+            onChange={(v) => setChoice((c) => { const n = new Map(c); if (v === "skip") n.delete(g.text); else n.set(g.text, v as Side); return n; })}
+            options={[{ value: "a", label: "A" }, { value: "b", label: "B" }, { value: "skip", label: "Leave out" }]} />
+          <span style={{ fontSize: "var(--fs-sm)" }}>{g.text || "Before the first marker"}</span>
+          <span style={hint}>{g.parts.length > 1 ? `${g.parts.length} times, ` : ""}{g.seconds.toFixed(1)} s, {g.frames.toLocaleString()} frames</span>
+        </div>
+      ))}
+      <div style={row}><Button size="sm" variant="primary" disabled={!both} onClick={() => onUse(choice)}>Use these parts</Button><span style={hint}>Half a second is cut off around each marker, and what is on the sides now is replaced.</span></div>
+    </div>
+  );
+}
+
 function bestSign(d: IdDiff): string {
   const order = { flips: 0, movesInA: 1, leans: 2, movesInB: 3 };
   const b = [...d.bits].sort((x, y) => order[x.change] - order[y.change] || Math.abs(y.onA - y.onB) - Math.abs(x.onA - x.onB))[0];
@@ -251,7 +298,7 @@ function bestSign(d: IdDiff): string {
 
 // ── Finders ──
 
-interface ToolProps { source: Source; dbc: DbcView | null; fail: (e: unknown) => void; openMessage: (id: number, ext: boolean, from?: Source) => void; requirePro: RequirePro }
+interface ToolProps { marks: Mark[]; source: Source; dbc: DbcView | null; fail: (e: unknown) => void; openMessage: (id: number, ext: boolean, from?: Source) => void; requirePro: RequirePro }
 
 /** Runs a command and keeps its answer; an answer that comes after a newer question is dropped. */
 function useAnswer<T>(fail: (e: unknown) => void, source: Source) {
@@ -275,7 +322,7 @@ function useAnswer<T>(fail: (e: unknown) => void, source: Source) {
 }
 
 /** The chart of one field, with what to do next. */
-function FieldChart({ source, id, ext, field, fail, openMessage }: { source: Source; id: number; ext: boolean; field: FieldSpec; fail: (e: unknown) => void; openMessage: ToolProps["openMessage"] }) {
+function FieldChart({ source, id, ext, field, marks, fail, openMessage }: { marks: Mark[]; source: Source; id: number; ext: boolean; field: FieldSpec; fail: (e: unknown) => void; openMessage: ToolProps["openMessage"] }) {
   const { data, ask } = useAnswer<Point[]>(fail, source);
   const [copied, setCopied] = useState(false);
   const { startBit, length, motorola, signed } = field;
@@ -292,7 +339,7 @@ function FieldChart({ source, id, ext, field, fail, openMessage }: { source: Sou
         <Button size="sm" onClick={() => { void navigator.clipboard.writeText(dbcSnippet(id, ext, bytes, field)).then(() => setCopied(true), fail); }}>{copied ? "Copied" : "Copy as DBC"}</Button>
         <Button size="sm" onClick={() => openMessage(id, ext)}>Open message</Button>
       </div>
-      {data && data.length > 0 ? <ValueChart points={data} t0={data[0][0]} label={`${idText(id, ext)} ${fieldText(field)}`} /> : <div style={{ height: 140 }} />}
+      {data && data.length > 0 ? <ValueChart marks={marks} points={data} t0={data[0][0]} label={`${idText(id, ext)} ${fieldText(field)}`} /> : <div style={{ height: 140 }} />}
     </div>
   );
 }
@@ -316,7 +363,7 @@ function LiveBar({ source, fail }: { source: Source; fail: (e: unknown) => void 
   );
 }
 
-function Toggles({ source, dbc, fail, openMessage, requirePro, t0 }: ToolProps & { t0?: number }) {
+function Toggles({ marks, source, dbc, fail, openMessage, requirePro, t0 }: ToolProps & { t0?: number }) {
   const [times, setTimes] = useState("3");
   const { data, busy, ask } = useAnswer<ToggleBit[]>(fail, source);
   const [sel, setSel] = useState<ToggleBit | null>(null);
@@ -359,14 +406,14 @@ function Toggles({ source, dbc, fail, openMessage, requirePro, t0 }: ToolProps &
               </tbody>
             </table>
           </div>
-          {sel && <FieldChart source={source} id={sel.id} ext={sel.ext} field={{ startBit: sel.bit, length: 1, motorola: false, signed: false }} fail={fail} openMessage={openMessage} />}
+          {sel && <FieldChart marks={marks} source={source} id={sel.id} ext={sel.ext} field={{ startBit: sel.bit, length: 1, motorola: false, signed: false }} fail={fail} openMessage={openMessage} />}
         </>
       )}
     </div>
   );
 }
 
-function Smooth({ source, dbc, fail, openMessage, requirePro }: ToolProps) {
+function Smooth({ marks, source, dbc, fail, openMessage, requirePro }: ToolProps) {
   const [minBits, setMinBits] = useState(8);
   const [maxBits, setMaxBits] = useState(16);
   const [step, setStep] = useState(8);
@@ -415,7 +462,7 @@ function Smooth({ source, dbc, fail, openMessage, requirePro }: ToolProps) {
               </tbody>
             </table>
           </div>
-          {sel && <FieldChart source={source} id={sel.id} ext={sel.ext} field={sel} fail={fail} openMessage={openMessage} />}
+          {sel && <FieldChart marks={marks} source={source} id={sel.id} ext={sel.ext} field={sel} fail={fail} openMessage={openMessage} />}
         </>
       )}
     </div>
@@ -424,7 +471,7 @@ function Smooth({ source, dbc, fail, openMessage, requirePro }: ToolProps) {
 
 // ── One message ──
 
-function Message({ source, dbc, fail, message }: ToolProps & { message: { id: number; ext: boolean } | null }) {
+function Message({ marks, source, dbc, fail, message }: ToolProps & { message: { id: number; ext: boolean } | null }) {
   const [ids, setIds] = useState<Activity["rows"]>([]);
   const [sel, setSel] = useState<number | null>(message ? keyNum(message.id, message.ext) : null);
   const { data, ask } = useAnswer<IdDetails>(fail, source);
@@ -466,7 +513,7 @@ function Message({ source, dbc, fail, message }: ToolProps & { message: { id: nu
                   {b.distinct === 1 ? hex2(b.min) : `${hex2(b.min)} to ${hex2(b.max)}, ${b.distinct} values`}
                 </span>
               </div>
-              {b.kind === "steady" ? <span style={hint}>Always {hex2(b.min)}</span> : <ValueChart points={b.series} t0={d.firstTs} height={72} range={[0, 255]} axis={i === d.bytes.length - 1} label={`Byte ${i}`} />}
+              {b.kind === "steady" ? <span style={hint}>Always {hex2(b.min)}</span> : <ValueChart marks={marks} points={b.series} t0={d.firstTs} height={72} range={[0, 255]} axis={i === d.bytes.length - 1} label={`Byte ${i}`} />}
             </div>
           ))}
           <span style={hint}>The squares are bits 7 to 0: the stronger the green, the more often the bit changes. Hover one for numbers. Charts of long recordings keep the peaks.</span>
@@ -491,7 +538,7 @@ function BitHeat({ flips, on, names }: { flips: number[]; on: number[]; names: (
   );
 }
 
-function ActivityMap({ source, dbc, fail, openMessage }: ToolProps) {
+function ActivityMap({ marks, source, dbc, fail, openMessage }: ToolProps) {
   const { data, ask } = useAnswer<Activity>(fail, source);
   const load = useCallback(() => void ask("analyze_activity", { source, bins: 300 }), [ask, source]);
   useEffect(load, [load]);
@@ -506,7 +553,7 @@ function ActivityMap({ source, dbc, fail, openMessage }: ToolProps) {
         <span style={hint}>Each row is one identifier over time; stronger green means more frames, against its own busiest moment. Gaps and bursts are messages sent on an event. Click a row to open it.</span>
       </div>
       <div style={{ ...scrollCard, flex: 1 }}>
-        <ActivityChart rows={rows} seconds={seconds} onPick={(i) => { const r = data.rows[i]; if (r) openMessage(r.id, r.ext); }} />
+        <ActivityChart rows={rows} seconds={seconds} marks={marks.map((m) => ({ at: (m.ts - data.firstTs) / 1e6, text: m.text })).filter((m) => m.at >= 0 && m.at <= seconds)} onPick={(i) => { const r = data.rows[i]; if (r) openMessage(r.id, r.ext); }} />
       </div>
       {dbc === null ? null : <span style={hint}>Names from {dbc.name} show in the Message view.</span>}
     </div>
