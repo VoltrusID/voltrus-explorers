@@ -2,6 +2,13 @@
 # Anonymous clients (lines before any "user"):
 topic read voltrus/demo/#
 topic readwrite sandbox/#
+# Sparkplug B: read everything, command only the demo edge node (rebirth, Sandbox writes), and a
+# free group for visitors' own edge nodes.
+topic read spBv1.0/#
+topic write spBv1.0/VoltrusDemo/NCMD/WTP-Gateway
+topic write spBv1.0/VoltrusDemo/DCMD/WTP-Gateway/+
+topic readwrite spBv1.0/Sandbox/#
 
 user feeder
 topic write voltrus/demo/#
+topic readwrite spBv1.0/VoltrusDemo/#

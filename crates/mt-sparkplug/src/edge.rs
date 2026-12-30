@@ -128,7 +128,8 @@ impl SpValue {
         }
     }
 
-    fn as_f64(&self) -> Option<f64> {
+    /// The value as a number (booleans and strings: `None`).
+    pub fn as_f64(&self) -> Option<f64> {
         Some(match self {
             SpValue::Int8(v) => f64::from(*v),
             SpValue::Int16(v) => f64::from(*v),

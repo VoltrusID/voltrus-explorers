@@ -21,6 +21,7 @@
 //! # }
 //! ```
 
+#[cfg(feature = "client")]
 pub mod client;
 pub mod error;
 pub mod multipart;
@@ -30,6 +31,7 @@ pub mod types;
 mod util;
 mod xml;
 
+#[cfg(feature = "client")]
 pub use client::{
     AgentClient, AgentConfig, ResyncReason, SampleQuery, SampleStream, StreamEvent, StreamOptions,
     StreamTransport,

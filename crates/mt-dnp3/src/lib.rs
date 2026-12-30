@@ -52,7 +52,7 @@ pub use client::{
     Dnp3Client, PollResponse, SequenceTracker, TrafficRecord, TrafficTap, build_link_reset_frame,
     event_scan, read_points, write_point,
 };
-pub use control::{ControlEcho, ControlObject, ControlRequest, ControlStatus, Crob, crob_code};
+pub use control::{ControlEcho, ControlObject, ControlRequest, ControlStatus, Crob, crob_code, echo_control_objects};
 pub use datalink::{ControlByte, Dnp3Frame, crc16, describe_frame};
 pub use application::{Iin, describe_asdu, function_name};
 pub use objects::{Dnp3PointValue, common_group_variations, flag_names, group_variation_name, parse_points};

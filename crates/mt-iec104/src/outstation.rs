@@ -200,6 +200,11 @@ pub struct OutstationConfig {
     /// Spontaneous events kept while no connection is started.
     #[serde(default = "default_capacity")]
     pub event_capacity: usize,
+    /// Apply clock synchronisation commands (C_CS_NA_1) to the station clock. Off for a station
+    /// shared by many controlling stations: the command is confirmed but the clock stays on
+    /// system time, so one client cannot shift the time tags everyone else sees.
+    #[serde(default = "default_true")]
+    pub accept_clock_sync: bool,
 }
 
 fn default_bind() -> String {
@@ -236,6 +241,7 @@ impl Default for OutstationConfig {
             end_of_init: true,
             cyclic_ms: 0,
             event_capacity: default_capacity(),
+            accept_clock_sync: true,
         }
     }
 }
@@ -962,6 +968,10 @@ fn handle_request(
             let Some(time) = obj.time.and_then(|t| t.to_unix_ms(0)) else {
                 return vec![mirror(req, cause::ACTIVATION_CON, true)];
             };
+            if !config.accept_clock_sync {
+                shared.log("clock synchronisation confirmed, station clock left on system time");
+                return vec![mirror(req, cause::ACTIVATION_CON, false)];
+            }
             lock(&shared.db).clock_offset_ms = time - now_unix_ms();
             shared.log(format!(
                 "clock set to {}",

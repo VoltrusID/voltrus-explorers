@@ -1,9 +1,10 @@
 # /etc/systemd/system/voltrus-test-servers.service on voltrus-vps (shared production host).
 # Public Modbus TCP (502), OPC UA (4840), S7 (102), EtherNet/IP (44818 TCP+UDP), MC/SLMP (5000,
-# 5007 TCP), FINS (9600 UDP+TCP) and BACnet/IP (47808 UDP) test servers plus the MQTT feeder; see
+# 5007 TCP), FINS (9600 UDP+TCP), BACnet/IP (47808 UDP), DNP3 (20000 TCP), IEC 104 (2404 TCP) and
+# MTConnect (5050 TCP) test servers plus the MQTT feeder and the Sparkplug B edge node; see
 # ../README.md.
 [Unit]
-Description=Voltrus public test servers (Modbus 502, OPC UA 4840, S7 102, EtherNet/IP 44818, MC 5000/5007, FINS 9600, BACnet 47808, MQTT feeder)
+Description=Voltrus public test servers (Modbus 502, OPC UA 4840, S7 102, EtherNet/IP 44818, MC 5000/5007, FINS 9600, BACnet 47808, DNP3 20000, IEC 104 2404, MTConnect 5050, MQTT feeder, Sparkplug B)
 After=network-online.target voltrus-scada-plant.service voltrus-demo-mqtt.service
 Wants=network-online.target
 
@@ -19,7 +20,11 @@ ExecStart=/opt/voltrus-test-servers/voltrus-test-servers \
   --enip 0.0.0.0:44818 --enip-internal 127.0.0.1:14818 --enip-ip 43.156.56.242 \
   --mc 0.0.0.0:5000,0.0.0.0:5007 --mc-internal 127.0.0.1:15000 \
   --fins 0.0.0.0:9600 --fins-internal 127.0.0.1:19600 \
-  --bacnet 0.0.0.0:47808
+  --bacnet 0.0.0.0:47808 \
+  --dnp3 0.0.0.0:20000 --dnp3-internal 127.0.0.1:12000 \
+  --iec104 0.0.0.0:2404 --iec104-internal 127.0.0.1:12404 \
+  --mtconnect 0.0.0.0:5050 --mtconnect-internal 127.0.0.1:15050 \
+  --sparkplug-bdseq /var/lib/voltrus-test-servers/sparkplug.bdseq
 Restart=always
 RestartSec=5
 

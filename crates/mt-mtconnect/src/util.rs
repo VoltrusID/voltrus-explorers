@@ -3,6 +3,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Percent-encode `s` for use in a URL query component (RFC 3986 unreserved bytes kept).
+#[cfg(feature = "client")]
 pub(crate) fn percent_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
@@ -106,6 +107,7 @@ mod tests {
         assert_eq!(iso_from_micros(-1), "1969-12-31T23:59:59.999999Z");
     }
 
+    #[cfg(feature = "client")]
     #[test]
     fn percent_round_trip() {
         let s = "//Axes//Linear[@id=\"x pos\"]";

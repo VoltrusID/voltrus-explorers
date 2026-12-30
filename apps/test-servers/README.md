@@ -4,8 +4,10 @@ Public Modbus TCP, OPC UA and MQTT endpoints anyone can point a client at: live 
 Voltrus demo water treatment plant (the one behind https://demo.voltrus.id), read-only, plus a
 sandbox that takes writes and resets every five minutes. S7, EtherNet/IP, MC (SLMP) and FINS
 endpoints show the demo's packaging line (line 2) instead, and a BACnet/IP device shows the demo
-data hall (chiller, CRAC/AHU, racks), all read-only with no sandbox. Documented for users at
-https://voltrus.id/test-servers/.
+data hall (chiller, CRAC/AHU, racks), all read-only with no sandbox. DNP3 and IEC 60870-5-104
+stations show the plant's intake substation (breakers, measurements, counters), an MTConnect agent
+a machining centre, and a Sparkplug B edge node publishes the plant on the MQTT broker. Documented
+for users at https://voltrus.id/test-servers/.
 
 | Protocol | Endpoint | Notes |
 |---|---|---|
@@ -18,6 +20,10 @@ https://voltrus.id/test-servers/.
 | MC protocol (SLMP) | `demo-mc.voltrus.id:5000` (also 5007), TCP | 3E or 4E frame, binary or ASCII; network 0, station 0xFF; read-only |
 | Omron FINS | `demo-fins.voltrus.id:9600`, UDP and TCP | PLC node 1 (DA1), any client node; read-only |
 | BACnet/IP | `demo-bacnet.voltrus.id:47808`, UDP | device 3101, unicast Who-Is and reads; read-only |
+| DNP3 | `demo-dnp3.voltrus.id:20000`, TCP | outstation 10, any master address; controls act on a sandbox |
+| IEC 60870-5-104 | `demo-iec104.voltrus.id:2404`, TCP | common address 1; plant breakers refuse commands, sandbox breaker and set point take them |
+| MTConnect | `http://demo-mtconnect.voltrus.id:5050` | device `VMC`; `/probe`, `/current`, `/sample`, `/assets` |
+| Sparkplug B | on the MQTT broker above, `spBv1.0/VoltrusDemo/#` | edge node `WTP-Gateway`; NCMD rebirth, DCMD to device `Sandbox` |
 
 One binary (`voltrus-test-servers`, this crate) serves Modbus and OPC UA and feeds MQTT; a separate
 mosquitto instance (`deploy/mosquitto.conf`) is the broker. Nothing a visitor writes reaches the
@@ -30,6 +36,66 @@ read-only mode) that this binary updates once a second. MC and FINS/TCP work the
 (`mt-melsec` and `mt-fins` read-only on 127.0.0.1:15000 and :19600). FINS/UDP and BACnet/IP are
 answered by the binary itself (FINS against the same read-only memory, BACnet by `mt-bacnet`'s
 read-only `Responder`), within answer budgets, because UDP source addresses can be forged.
+DNP3, IEC 104 and MTConnect are admission proxies too, with a byte budget per connection, to the
+Explorers' DNP3 outstation (`mt-dnp3`, 127.0.0.1:12000), IEC 104 station (`mt-iec104`,
+127.0.0.1:12404) and MTConnect agent simulator (`mt-mtconnect`, 127.0.0.1:15050). The Sparkplug edge
+node (`mt-sparkplug`) connects to the broker's loopback listener with the feeder user.
+
+## DNP3 and IEC 60870-5-104 points (intake substation SS-01)
+
+The plant's 20 kV / 400 V intake substation, the same values on both protocols (source of truth:
+`src/utility.rs`). Pump motor breakers follow the pumps; CB-12 trips when P-101B trips (about every
+five minutes, for a minute or two). Load, voltage and power factor are the plant's electrical tags;
+currents, kvar, the 20 kV voltage and transformer temperatures are derived; frequency is simulated.
+
+| DNP3 | IEC 104 IOA | Point |
+|---|---|---|
+| BI 0–6 (g1v2) | 1001–1007 M_DP (double point, closed = ON) | breakers CB-01 20 kV incomer, CB-02 TX-1 400 V main, CB-11/12 intake pumps P-101A/B, CB-21/22/23 high-lift pumps P-501A/B/C |
+| BI 7–13 | 1101–1107 M_SP | CB-12 protection trip, TX-1 winding temperature alarm, TX-1 Buchholz alarm, protection relay healthy, station in remote, backwash pump running, values from the demo plant |
+| AI 0–14 (g30v5 float) | 2001–2015 M_ME_NC (short float) | incomer kW, kvar, PF, A; 20 kV bus kV; 400 V bus V; Hz; TX-1 oil and winding °C; intake flow, output flow (m³/h); distribution pressure (bar); clearwell level (%); chlorine residual (mg/L); P-501A VFD speed (Hz) |
+| Counters 0–3 (g20v1) | 3001–3004 M_IT (counter interrogation) | energy import (kWh), treated water delivered (m³), CB-12 trip count, seconds since start |
+
+Analog values move only past a deadband (2 kW, 1 A, 0.02 kV, 0.005 Hz, 0.2 °C, 5 m³/h, …; see
+`ANALOGS`), so an event or a spontaneous report is a real change.
+
+DNP3: outstation address 10, any master address. Class 0 reads, class 1/2/3 event scans
+(analog = class 1, counter = 2, binary = 3; one event buffer shared by all visitors, 400 events),
+integrity polls, time sync, freeze, restarts. CROBs (g12v1) and analog output blocks (g41) are
+accepted (select-before-operate or direct operate) and act only on a sandbox of output status
+points, BO 0–7 (g10) and AO 0–1 (g40), reset every five minutes; the inputs never change.
+
+IEC 104: common address 1, standard sizes (COT 2, CA 2, IOA 3 octets). General interrogation,
+counter interrogation, read, test command; spontaneous changes with CP56Time2a (M_DP_TB_1,
+M_SP_TB_1, M_ME_TF_1). Commands: C_DC_NA_1 to the plant breakers (5001–5007) answer a negative
+activation confirmation. Sandbox: breaker CB-99 (C_DC_NA_1 5901, select before execute, feedback
+M_DP 1901, travels through the intermediate state) and set point C_SE_NC_1 6901 (feedback M_ME_NC
+2901), both terminated after 0.8 s and reset every five minutes. Clock synchronisation is confirmed
+but never moves the station clock (it stays on system time for everyone).
+
+## MTConnect agent (machining centre)
+
+One device, `VMC` (uuid `voltrus-sim-vmc-3axis`), a 3-axis vertical machining centre: availability,
+controller mode, execution (READY / ACTIVE), program O1001 and line, PART_COUNT, X/Y/Z positions,
+spindle speed (ROTARY_VELOCITY) and load, path feed rate, conditions, and three cutting tool assets.
+It runs 24 s cycles with 3 s between them; PART_COUNT goes up at the end of each cycle (from 0 when
+the server restarts). MTConnect 2.0 documents, `bufferSize` 4096. GET only: `/probe`, `/current`,
+`/sample` (`from`, `count`, `path`; `interval` streams multipart), `/assets`, `/asset/<id>`; other
+methods answer 405. The SHDR adapter port is not opened.
+
+## Sparkplug B (on the MQTT broker)
+
+Group `VoltrusDemo`, edge node `WTP-Gateway`, on `demo-mqtt.voltrus.id:1883` (and the WebSocket
+listener). Devices `Intake`, `Clarification`, `Filtration`, `Disinfection`, `Distribution`,
+`Electrical` carry the plant tags of that area (metric name = tag key, Double or Boolean); `Status`
+carries Heartbeat, PlantLive and SandboxResetIn; `Sandbox` carries Setpoint (Double), Enabled
+(Boolean), Counter (Int32) and Text (String).
+
+NBIRTH (bdSeq, `Node Control/Rebirth`, properties) and DBIRTHs at connect, DDATA every 2 s with
+the changed metrics by alias, NDEATH as the MQTT Will. Anyone may publish NCMD
+`Node Control/Rebirth` = true to `spBv1.0/VoltrusDemo/NCMD/WTP-Gateway` (births again, at most once
+every 5 s) and DCMD to `spBv1.0/VoltrusDemo/DCMD/WTP-Gateway/Sandbox` (reflected in the next DDATA,
+reset every five minutes). DCMD to the plant devices is ignored. Commands are handled at most 5 a
+second in total. `spBv1.0/Sandbox/#` is open for anyone's own Sparkplug tests.
 
 ## Modbus TCP map
 
@@ -254,8 +320,12 @@ QoS 0, nothing retained (`retain_available false`: a retained publish disconnect
 - BACnet/IP: answers per address 10/s (bursts of 20) and 4 KB/s, in total 200/s and 64 KB/s; one
   I-Am per address every 2 s; answers at most 480 octets, only ever to the sender; Forwarded-NPDU
   and BBMD functions are ignored.
+- DNP3 and IEC 104: 48 connections each in total, 4 per address, 30 new per address per minute;
+  30 min per connection; per connection 2 KB/s from the client (bursts of 8 KB) and 32 KB/s to it.
+- MTConnect: 64 connections in total, 4 per address, 60 new per address per minute; 30 min per
+  connection (streams included); per connection 4 KB/s up and 64 KB/s down (bursts of 128 KB).
 - MQTT: 200 connections per listener, 8 KB packets, 100 queued messages per client, no retained
-  messages, no persistence.
+  messages, no persistence. Sparkplug commands: 5 a second in total, one rebirth per 5 s.
 - systemd: `voltrus-test-servers` MemoryMax 96M, CPUQuota 30%; `voltrus-demo-mqtt` MemoryMax 48M,
   CPUQuota 25%.
 
@@ -267,7 +337,8 @@ cargo run -p voltrus-test-servers -- --modbus 127.0.0.1:1502 --opcua 127.0.0.1:4
 ```
 
 Add `--s7 127.0.0.1:1102 --enip 127.0.0.1:44818 --mc 127.0.0.1:5000 --fins 127.0.0.1:9600
---bacnet 127.0.0.1:47808` (and `--line-filler/--line-packer/--line-capper`
+--bacnet 127.0.0.1:47808 --dnp3 127.0.0.1:20000 --iec104 127.0.0.1:2404 --mtconnect 127.0.0.1:5050`
+(Sparkplug runs when `--mqtt` points at a broker; `--sparkplug-bdseq FILE` keeps bdSeq) (and `--line-filler/--line-packer/--line-capper`
 for a plant simulator on other ports) to try S7 and EtherNet/IP locally. Without a plant at
 `--plant` the values come from a built-in simulation (register 104 = 0,
 `Status.PlantLive` = false). Options are listed at the top of `src/main.rs`.
@@ -280,7 +351,9 @@ scp target/x86_64-unknown-linux-musl/release/voltrus-test-servers voltrus-vps:/t
 ssh voltrus-vps 'sudo install -m 0755 /tmp/voltrus-test-servers /opt/voltrus-test-servers/ && sudo systemctl restart voltrus-test-servers'
 ```
 
-`deploy/` holds the two systemd units, the mosquitto config and ACL. The feeder password is in
+`deploy/` holds the two systemd units, the mosquitto config and ACL (the ACL lets anonymous
+clients read `spBv1.0/#`, publish the demo node's NCMD/DCMD and use `spBv1.0/Sandbox/#`; reload
+mosquitto with `systemctl reload voltrus-demo-mqtt` after a change). The feeder password is in
 `/etc/voltrus-test-servers/mqtt-feeder.password` (root, 0600, passed with LoadCredential) and
 hashed in `/etc/voltrus-test-servers/mqtt/passwd`. MQTT over WebSocket reaches mosquitto's
 loopback listener (127.0.0.1:9002) through the host's cloudflared tunnel

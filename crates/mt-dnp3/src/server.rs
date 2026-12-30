@@ -13,7 +13,8 @@ use crate::application::{
     split_request,
 };
 use crate::control::{
-    ControlObject, ControlRequest, ControlStatus, build_control_response_multi, parse_all_control_objects,
+    ControlObject, ControlRequest, ControlStatus, build_control_response_multi, echo_control_objects,
+    parse_all_control_objects,
 };
 use crate::client::{TrafficRecord, TrafficTap};
 use crate::datalink::{ControlByte, Dnp3Frame};
@@ -887,7 +888,12 @@ fn handle_control(
             })
             .collect(),
     };
-    build_control_response_multi(request_seq, &current_iin(st), &echoes)
+    // Echo the request as it came (its qualifiers too), with the statuses filled in.
+    let statuses: Vec<ControlStatus> = echoes.iter().map(|(_, s)| *s).collect();
+    match echo_control_objects(objects, &statuses) {
+        Some(echo) => build_response(request_seq, &current_iin(st), &echo),
+        None => build_control_response_multi(request_seq, &current_iin(st), &echoes),
+    }
 }
 
 /// Apply a validated control object to the simulated point and buffer the resulting event:
