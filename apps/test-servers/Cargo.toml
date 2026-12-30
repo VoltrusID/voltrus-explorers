@@ -1,10 +1,10 @@
 [package]
 name = "voltrus-test-servers"
-version = "0.3.0"
+version = "0.4.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Public Modbus TCP, OPC UA, MQTT, S7, EtherNet/IP, MC (SLMP), FINS and BACnet/IP test servers fed by the Voltrus demo plant"
+description = "Public Modbus TCP, OPC UA, MQTT, Sparkplug B, S7, EtherNet/IP, MC (SLMP), FINS, BACnet/IP, DNP3, IEC 60870-5-104 and MTConnect test servers fed by the Voltrus demo plant"
 publish = false
 
 [[bin]]
@@ -30,3 +30,10 @@ mt-enip = { path = "../../crates/mt-enip" }
 mt-melsec = { path = "../../crates/mt-melsec" }
 mt-fins = { path = "../../crates/mt-fins" }
 mt-bacnet = { path = "../../crates/mt-bacnet" }
+# The Explorers' DNP3 outstation, IEC 104 station and MTConnect agent simulator, and the Sparkplug
+# edge node; no TLS stacks (Sparkplug runs on the loopback broker listener, MTConnect without its
+# HTTP client).
+mt-dnp3 = { path = "../../crates/mt-dnp3" }
+mt-iec104 = { path = "../../crates/mt-iec104" }
+mt-mtconnect = { path = "../../crates/mt-mtconnect", default-features = false }
+mt-sparkplug = { path = "../../crates/mt-sparkplug", default-features = false }

@@ -5,9 +5,9 @@
 
 use std::time::Duration;
 
-use rumqttc::{
-    AsyncClient, Event, Incoming, LastWill, MqttOptions, QoS, TlsConfiguration, Transport,
-};
+use rumqttc::{AsyncClient, Event, Incoming, LastWill, MqttOptions, QoS};
+#[cfg(feature = "tls")]
+use rumqttc::{TlsConfiguration, Transport};
 use tokio::sync::mpsc;
 
 use crate::SparkplugError;
@@ -97,6 +97,13 @@ impl EdgeLink {
         if let Some(user) = &cfg.username {
             opts.set_credentials(user, cfg.password.clone().unwrap_or_default());
         }
+        #[cfg(not(feature = "tls"))]
+        if cfg.tls {
+            return Err(SparkplugError::Transport(
+                "this build has no TLS support".into(),
+            ));
+        }
+        #[cfg(feature = "tls")]
         if cfg.tls {
             let transport = match cfg.ca_pem.as_deref().filter(|s| !s.trim().is_empty()) {
                 Some(ca) => Transport::tls_with_config(TlsConfiguration::Simple {

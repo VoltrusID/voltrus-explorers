@@ -2,7 +2,9 @@
 //! Voltrus demo plant (read-only) plus a sandbox anyone may write that resets on a timer, and S7
 //! and EtherNet/IP endpoints showing the plant's packaging line (read-only, no sandbox), MC (SLMP)
 //! and FINS endpoints showing the line's Mitsubishi labeller and Omron capper, and a BACnet/IP
-//! device showing the data hall (chiller, CRAC/AHU, racks), all read-only.
+//! device showing the data hall (chiller, CRAC/AHU, racks), all read-only. DNP3 and IEC 60870-5-104
+//! stations show the plant's intake substation, an MTConnect agent a machining centre, and a
+//! Sparkplug B edge node on the MQTT broker publishes the plant.
 //! Built for a shared host: small, capped and never forwarding a visitor's write anywhere.
 //!
 //! Options (all optional):
@@ -31,20 +33,33 @@
 //!   --fins ADDR               public FINS/TCP (proxy) and FINS/UDP [0.0.0.0:9600]
 //!   --fins-internal ADDR      loopback FINS server              [127.0.0.1:19600]
 //!   --bacnet ADDR             public BACnet/IP (UDP)            [0.0.0.0:47808]
-//!   --disable LIST            comma list of modbus,opcua,mqtt,s7,enip,mc,fins,bacnet to skip
+//!   --dnp3 ADDR               public DNP3 TCP listener (proxy)  [0.0.0.0:20000]
+//!   --dnp3-internal ADDR      loopback DNP3 outstation          [127.0.0.1:12000]
+//!   --iec104 ADDR             public IEC 104 listener (proxy)   [0.0.0.0:2404]
+//!   --iec104-internal ADDR    loopback IEC 104 station          [127.0.0.1:12404]
+//!   --mtconnect ADDR          public MTConnect HTTP (proxy)     [0.0.0.0:5050]
+//!   --mtconnect-internal ADDR loopback MTConnect agent          [127.0.0.1:15050]
+//!   --sparkplug-bdseq FILE    Sparkplug bdSeq file (with --mqtt) [sparkplug.bdseq]
+//!   --disable LIST            comma list of modbus,opcua,mqtt,s7,enip,mc,fins,bacnet,dnp3,
+//!                             iec104,mtconnect,sparkplug to skip
 
 mod bacnet;
+mod dnp3;
 mod enip;
 mod fins;
 mod guard;
+mod iec104;
 mod line;
 mod mc;
 mod modbus;
 mod mqtt;
+mod mtconnect;
 mod opcua;
 mod plant;
 mod s7;
 mod sites;
+mod sparkplug;
+mod utility;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -326,24 +341,135 @@ async fn run(args: Args) -> Result<()> {
         bacnet_dev = Some(dev);
     }
 
+    // DNP3 and IEC 104: the intake substation, one model for both.
+    let substation = utility::shared();
+    if enabled("dnp3") || enabled("iec104") {
+        tokio::spawn(utility::run(plant.clone(), substation.clone()));
+    }
+    // Requests to these stations are small; answers (an integrity poll, a GI) a few KB.
+    let station_budget = Throttle {
+        up: (2048.0, 8192.0),
+        down: (32768.0, 65536.0),
+    };
+    let mut dnp3_state: Option<dnp3::State> = None;
+    if enabled("dnp3") {
+        let public = args.addr("dnp3", "0.0.0.0:20000")?;
+        let internal = args.addr("dnp3-internal", "127.0.0.1:12000")?;
+        dnp3_state = Some(dnp3::start(internal).await?);
+        let outer = TcpListener::bind(public)
+            .await
+            .with_context(|| format!("DNP3 proxy on {public}"))?;
+        let guard = Guard::new(
+            "dnp3",
+            Limits {
+                max_total: 48,
+                max_per_ip: 4,
+                max_new_per_minute: 30,
+            },
+        );
+        guards.push(("dnp3", guard.clone()));
+        tracing::info!("DNP3 admission proxy on {public} -> {internal}");
+        tokio::spawn(proxy_throttled(
+            outer,
+            internal,
+            guard,
+            Duration::from_secs(30 * 60),
+            Some(station_budget),
+        ));
+    }
+    let mut iec104_station: Option<iec104::Station> = None;
+    if enabled("iec104") {
+        let public = args.addr("iec104", "0.0.0.0:2404")?;
+        let internal = args.addr("iec104-internal", "127.0.0.1:12404")?;
+        iec104_station = Some(iec104::start(internal).await?);
+        let outer = TcpListener::bind(public)
+            .await
+            .with_context(|| format!("IEC 104 proxy on {public}"))?;
+        let guard = Guard::new(
+            "iec104",
+            Limits {
+                max_total: 48,
+                max_per_ip: 4,
+                max_new_per_minute: 30,
+            },
+        );
+        guards.push(("iec104", guard.clone()));
+        tracing::info!("IEC 104 admission proxy on {public} -> {internal}");
+        tokio::spawn(proxy_throttled(
+            outer,
+            internal,
+            guard,
+            Duration::from_secs(30 * 60),
+            Some(station_budget),
+        ));
+    }
+    let mut _mtconnect_agent: Option<mt_mtconnect::AgentSimulator> = None;
+    if enabled("mtconnect") {
+        let public = args.addr("mtconnect", "0.0.0.0:5050")?;
+        let internal = args.addr("mtconnect-internal", "127.0.0.1:15050")?;
+        _mtconnect_agent = Some(mtconnect::start(internal).await?);
+        let outer = TcpListener::bind(public)
+            .await
+            .with_context(|| format!("MTConnect proxy on {public}"))?;
+        let guard = Guard::new(
+            "mtconnect",
+            Limits {
+                max_total: 64,
+                max_per_ip: 4,
+                max_new_per_minute: 60,
+            },
+        );
+        guards.push(("mtconnect", guard.clone()));
+        tracing::info!("MTConnect admission proxy on {public} -> {internal}");
+        // HTTP requests are tiny; a /probe is ~6 KB, a full /sample ~25 KB.
+        tokio::spawn(proxy_throttled(
+            outer,
+            internal,
+            guard,
+            Duration::from_secs(30 * 60),
+            Some(Throttle {
+                up: (4096.0, 16384.0),
+                down: (65536.0, 131072.0),
+            }),
+        ));
+    }
+
+    let mqtt_password = match args.0.get("mqtt-password-file") {
+        Some(path) => std::fs::read_to_string(path)
+            .with_context(|| format!("reading {path}"))?
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_owned(),
+        None => String::new(),
+    };
+    if let Some(addr) = args.0.get("mqtt")
+        && enabled("sparkplug")
+    {
+        let addr: SocketAddr = addr.parse().context("--mqtt")?;
+        sparkplug::start(
+            sparkplug::Config {
+                host: addr.ip().to_string(),
+                port: addr.port(),
+                user: args.get("mqtt-user", "feeder"),
+                password: mqtt_password.clone(),
+                bd_seq_path: PathBuf::from(args.get("sparkplug-bdseq", "sparkplug.bdseq")),
+                reset_period,
+                version: VERSION,
+            },
+            plant.clone(),
+        );
+    }
+
     let feeder = match args.0.get("mqtt") {
         Some(addr) if enabled("mqtt") => {
             let addr: SocketAddr = addr.parse().context("--mqtt")?;
-            let password = match args.0.get("mqtt-password-file") {
-                Some(path) => std::fs::read_to_string(path)
-                    .with_context(|| format!("reading {path}"))?
-                    .lines()
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .to_owned(),
-                None => String::new(),
-            };
             Some(mqtt::start(&mqtt::Config {
                 host: addr.ip().to_string(),
                 port: addr.port(),
                 user: args.get("mqtt-user", "feeder"),
-                password,
+                password: mqtt_password,
             }))
         }
         _ => None,
@@ -378,6 +504,12 @@ async fn run(args: Args) -> Result<()> {
         if let Some(dev) = &bacnet_dev {
             bacnet::update(dev, &sites);
         }
+        if let Some(state) = &dnp3_state {
+            dnp3::update(state, &substation);
+        }
+        if let Some(station) = &iec104_station {
+            iec104::update(station, &substation);
+        }
         if let Some(f) = &feeder
             && n % 2 == 0
         {
@@ -389,6 +521,12 @@ async fn run(args: Args) -> Result<()> {
             sandbox.lock().unwrap().reset();
             if let Some(ua) = &ua {
                 ua.reset_sandbox();
+            }
+            if let Some(state) = &dnp3_state {
+                dnp3::reset_outputs(state);
+            }
+            if let Some(station) = &iec104_station {
+                iec104::reset_sandbox(station);
             }
             tracing::debug!("sandbox reset");
         }
@@ -423,8 +561,58 @@ async fn run(args: Args) -> Result<()> {
     }
 }
 
+/// Byte budgets of one proxied connection, (bytes per second, burst), each way: `up` from the
+/// client, `down` to it. A connection over budget is slowed, not cut.
+#[derive(Clone, Copy)]
+struct Throttle {
+    up: (f64, f64),
+    down: (f64, f64),
+}
+
+/// Copy `from` to `to` within a byte budget.
+async fn throttled_copy<R, W>(
+    mut from: R,
+    mut to: W,
+    (rate, burst): (f64, f64),
+) -> std::io::Result<()>
+where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut buf = vec![0u8; 4096];
+    let mut tokens = burst;
+    let mut last = std::time::Instant::now();
+    loop {
+        let n = from.read(&mut buf).await?;
+        if n == 0 {
+            let _ = to.shutdown().await;
+            return Ok(());
+        }
+        let now = std::time::Instant::now();
+        tokens = (tokens + now.duration_since(last).as_secs_f64() * rate).min(burst);
+        last = now;
+        tokens -= n as f64;
+        if tokens < 0.0 {
+            tokio::time::sleep(Duration::from_secs_f64(-tokens / rate)).await;
+        }
+        to.write_all(&buf[..n]).await?;
+    }
+}
+
 /// Forward admitted public connections to a loopback server, each for at most `lifetime`.
 async fn proxy(listener: TcpListener, target: SocketAddr, guard: Arc<Guard>, lifetime: Duration) {
+    proxy_throttled(listener, target, guard, lifetime, None).await
+}
+
+/// [`proxy`], with byte budgets per connection when `throttle` is given.
+async fn proxy_throttled(
+    listener: TcpListener,
+    target: SocketAddr,
+    guard: Arc<Guard>,
+    lifetime: Duration,
+    throttle: Option<Throttle>,
+) {
     loop {
         let (mut client, peer) = match listener.accept().await {
             Ok(x) => x,
@@ -447,11 +635,27 @@ async fn proxy(listener: TcpListener, target: SocketAddr, guard: Arc<Guard>, lif
             };
             let _ = client.set_nodelay(true);
             let _ = server.set_nodelay(true);
-            let _ = tokio::time::timeout(
-                lifetime,
-                tokio::io::copy_bidirectional(&mut client, &mut server),
-            )
-            .await;
+            match throttle {
+                None => {
+                    let _ = tokio::time::timeout(
+                        lifetime,
+                        tokio::io::copy_bidirectional(&mut client, &mut server),
+                    )
+                    .await;
+                }
+                Some(t) => {
+                    let (cr, cw) = client.split();
+                    let (sr, sw) = server.split();
+                    // Either direction ending closes the connection.
+                    let _ = tokio::time::timeout(lifetime, async {
+                        tokio::select! {
+                            _ = throttled_copy(cr, sw, t.up) => {}
+                            _ = throttled_copy(sr, cw, t.down) => {}
+                        }
+                    })
+                    .await;
+                }
+            }
         });
     }
 }

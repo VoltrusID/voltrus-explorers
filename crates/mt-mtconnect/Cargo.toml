@@ -12,7 +12,12 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = "0.1"
 quick-xml = "0.39"
-reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
-url = "2"
+reqwest = { version = "0.13", default-features = false, features = ["rustls"], optional = true }
+url = { version = "2", optional = true }
+
+[features]
+# The agent client (HTTP over reqwest). The simulator alone (the public test servers) turns it off.
+default = ["client"]
+client = ["dep:reqwest", "dep:url"]
 
 [dev-dependencies]

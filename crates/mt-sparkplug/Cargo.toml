@@ -6,10 +6,15 @@ edition.workspace = true
 [dependencies]
 mt-plc-types = { path = "../mt-plc-types" }
 prost = "0.13"
-rumqttc = "0.25"
+# TLS (rustls) is on by default; a plain-TCP user (the public test servers) turns it off.
+rumqttc = { version = "0.25", default-features = false }
 tokio = { workspace = true }
 thiserror = { workspace = true }
 tracing = "0.1"
+
+[features]
+default = ["tls"]
+tls = ["rumqttc/use-rustls"]
 
 [build-dependencies]
 prost-build = "0.13"

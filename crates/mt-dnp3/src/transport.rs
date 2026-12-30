@@ -1,7 +1,8 @@
 #![allow(dead_code)]
 #![allow(clippy::ptr_arg)]
 
-/// DNP3 transport header (1 byte: FIR | FIN | SEQUENCE).
+/// DNP3 transport header (1 byte: FIN bit 7, FIR bit 6, SEQUENCE bits 0-5; IEEE 1815 8.2.1).
+/// Note the order is the reverse of the application control octet (FIR bit 7, FIN bit 6).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TransportHeader {
     pub fir: bool,
@@ -11,15 +12,15 @@ pub struct TransportHeader {
 
 impl TransportHeader {
     pub fn to_byte(&self) -> u8 {
-        let fir = if self.fir { 0x80 } else { 0x00 };
-        let fin = if self.fin { 0x40 } else { 0x00 };
+        let fin = if self.fin { 0x80 } else { 0x00 };
+        let fir = if self.fir { 0x40 } else { 0x00 };
         fir | fin | (self.sequence & 0x3F)
     }
 
     pub fn from_byte(byte: u8) -> Self {
         Self {
-            fir: byte & 0x80 != 0,
-            fin: byte & 0x40 != 0,
+            fin: byte & 0x80 != 0,
+            fir: byte & 0x40 != 0,
             sequence: byte & 0x3F,
         }
     }
@@ -254,9 +255,15 @@ mod tests {
 
     #[test]
     fn test_transport_header_decode() {
+        // FIR only (first of several segments): bit 6.
         let header = TransportHeader::from_byte(0x43);
-        assert!(!header.fir);
-        assert!(header.fin);
+        assert!(header.fir);
+        assert!(!header.fin);
         assert_eq!(header.sequence, 3);
+        // FIN only (last segment): bit 7.
+        let last = TransportHeader::from_byte(0x85);
+        assert!(!last.fir);
+        assert!(last.fin);
+        assert_eq!(TransportHeader { fir: true, fin: false, sequence: 1 }.to_byte(), 0x41);
     }
 }

@@ -326,6 +326,40 @@ pub fn build_control_response_multi(
     build_response(sequence, iin, &encode_control_objects(echoes))
 }
 
+/// The object bytes of a control request echoed with one status per object, in request order:
+/// the request's own headers, qualifiers and prefixes, byte for byte, with only each object's
+/// status octet replaced (IEEE 1815 requires the echo to match the request). `None` when the
+/// request cannot be walked or `statuses` does not have one entry per object.
+pub fn echo_control_objects(objects: &[u8], statuses: &[ControlStatus]) -> Option<Vec<u8>> {
+    let mut out = objects.to_vec();
+    let mut pos = 0;
+    let mut n = 0;
+    while pos < out.len() {
+        let (group, variation, qualifier) = (*out.get(pos)?, *out.get(pos + 1)?, *out.get(pos + 2)?);
+        let (count, index_width, header) = match qualifier {
+            PREFIX8_COUNT8 => (usize::from(*out.get(pos + 3)?), 1, 4),
+            PREFIX16_COUNT16 => (usize::from(u16::from_le_bytes([*out.get(pos + 3)?, *out.get(pos + 4)?])), 2, 5),
+            _ => return None,
+        };
+        let size = match (group, variation) {
+            (12, 1) => 11,
+            (41, 1) => 5,
+            (41, 2) => 3,
+            (41, 3) => 5,
+            (41, 4) => 9,
+            _ => return None,
+        };
+        pos += header;
+        for _ in 0..count {
+            let status = pos + index_width + size - 1;
+            *out.get_mut(status)? = statuses.get(n)?.as_u8();
+            n += 1;
+            pos += index_width + size;
+        }
+    }
+    (n == statuses.len()).then_some(out)
+}
+
 /// A control object read back from a request or response.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ControlEcho {
@@ -495,6 +529,18 @@ mod tests {
         assert!(Crob::pulse(true).drives_on());
         assert!(Crob { code: crob_code::LATCH_ON, ..Crob::pulse(true) }.drives_on());
         assert!(!Crob { code: crob_code::LATCH_OFF, ..Crob::pulse(true) }.drives_on());
+    }
+
+    #[test]
+    fn the_echo_keeps_the_request_qualifier() {
+        // A master that sends index 0 with the 2-byte prefix (0x28) gets 0x28 back.
+        let mut request = vec![12, 1, 0x28, 1, 0, 0, 0];
+        request.extend_from_slice(&[crob_code::LATCH_ON, 1, 0xE8, 3, 0, 0, 0xE8, 3, 0, 0, 0]);
+        let echo = echo_control_objects(&request, &[ControlStatus::NoSelect]).unwrap();
+        assert_eq!(echo[..request.len() - 1], request[..request.len() - 1]);
+        assert_eq!(*echo.last().unwrap(), ControlStatus::NoSelect.as_u8());
+        assert!(echo_control_objects(&request, &[]).is_none());
+        assert!(echo_control_objects(&request[..9], &[ControlStatus::Success]).is_none());
     }
 
     #[test]

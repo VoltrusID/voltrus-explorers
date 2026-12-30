@@ -56,6 +56,20 @@ impression is "it works".
   works).
 - Both are read-only: the presets should not offer a write action against them.
 
+## DNP3, IEC 104, MTConnect and Sparkplug B (added with test-servers 0.4.0)
+
+- DNP3 Explorer and Tools' DNP3 client: a preset "Voltrus live demo (substation)" for
+  `demo-dnp3.voltrus.id:20000`, master 1, outstation 10, with the BI/AI/counter names from
+  README.md and an integrity poll plus a class 1-3 scan every few seconds. Controls only against
+  the sandbox outputs (BO 0-7, AO 0-1).
+- IEC 104 Explorer and Tools' IEC 104 client: `demo-iec104.voltrus.id:2404`, CA 1, GI on connect,
+  IOA names from README.md; the command panel pre-filled with the sandbox breaker (C_DC 5901,
+  select before execute) and set point (C_SE_NC 6901).
+- CNC Explorer and Tools' MTConnect client: agent URL `http://demo-mtconnect.voltrus.id:5050`,
+  device `VMC`, streaming `/sample?interval=1000`.
+- Tools' Sparkplug view (MQTT Explorer too): `demo-mqtt.voltrus.id:1883`, subscription
+  `spBv1.0/VoltrusDemo/#`, with a "Request rebirth" action (NCMD) and DCMD writes to `Sandbox` only.
+
 ## Guard rails
 
 - Every preset names the host in the UI ("public test server, shared with everyone"), so nobody
