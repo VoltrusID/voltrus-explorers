@@ -17,12 +17,14 @@ interface Props {
   onToggleTrend: (key: string, label: string) => void;
   /** Identifiers dropped to keep the table within `MONITOR_MAX_IDS`. */
   evicted?: number;
+  /** What to check, once a connected bus has been silent for a while. */
+  quiet?: string[] | null;
 }
 
 const COLS = "24px 92px 96px 40px minmax(180px, 1fr) 84px 84px minmax(140px, 30%)";
 const NO_TRENDS = new Set<string>();
 
-export default function MonitorView({ rows, filter, onClear, trending, onToggleTrend, evicted = 0 }: Props) {
+export default function MonitorView({ rows, filter, onClear, trending, onToggleTrend, evicted = 0, quiet = null }: Props) {
   const [sort, setSort] = useState<MonitorSort>("id");
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [showAscii, setShowAscii] = useState(false);
@@ -59,6 +61,20 @@ export default function MonitorView({ rows, filter, onClear, trending, onToggleT
   trendRef.current = onToggleTrend;
   const toggleTrend = useCallback((k: string, label: string) => trendRef.current(k, label), []);
 
+  if (rows.length === 0 && quiet) {
+    return (
+      <EmptyState
+        icon={<Activity size={20} strokeWidth={1.75} />}
+        title="Connected, but the bus is silent"
+        description="The adapter answers, but no frame has arrived yet. What to check:"
+        action={
+          <ul style={{ margin: 0, paddingLeft: 18, maxWidth: 560, textAlign: "left", display: "grid", gap: 6, fontSize: "var(--fs-sm)", color: "var(--text-dim)" }}>
+            {quiet.map((q) => <li key={q}>{q}</li>)}
+          </ul>
+        }
+      />
+    );
+  }
   if (rows.length === 0) {
     return (
       <EmptyState

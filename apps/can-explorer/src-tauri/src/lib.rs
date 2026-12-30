@@ -40,6 +40,11 @@ async fn can_connect(core: State<'_>, config: InterfaceConfig) -> Result<ConnInf
 }
 
 #[tauri::command]
+async fn can_find_bitrate(core: State<'_>, config: InterfaceConfig, rates: Vec<u32>) -> Result<mt_can::bus::BitrateSearch, String> {
+    core.find_bitrate(config, rates).await
+}
+
+#[tauri::command]
 async fn can_disconnect(core: State<'_>) -> Result<(), String> {
     core.disconnect().await;
     Ok(())
@@ -209,7 +214,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            can_list_ports, can_list_gsusb, can_list_pcan, can_list_socketcan, can_connect, can_disconnect, can_send, can_send_text,
+            can_list_ports, can_list_gsusb, can_list_pcan, can_list_socketcan, can_connect, can_find_bitrate, can_disconnect, can_send, can_send_text,
             can_periodic_start, can_periodic_stop, can_set_layer,
             dbc_load, dbc_load_sim, dbc_sim_text, dbc_clear, dbc_encode, trace_decode,
             trace_open, trace_page, trace_ids, trace_close, record_start, record_stop,

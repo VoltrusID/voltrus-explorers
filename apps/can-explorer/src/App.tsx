@@ -48,9 +48,9 @@ import TrendPanel, { type TrendSeries } from "./TrendPanel";
 import {
   busStateBadge, dataRateOptions, mergeLatest, IFACE_DEFAULTS, TRACE_MAX, configOf, foldMonitor, ifaceProblem, keyOf, loadProfiles, loadTxList, needsPro,
   pushCapped, rateOptions, rateText, sameIface, saveProfiles, saveTxList, toCandump, traceCsv, type IfaceForm, type MonitorRow, type Profile, type TxItem,
-  ID_FILTER_HELP, ID_FILTER_PLACEHOLDER, monitorEvicted,
+  ID_FILTER_HELP, ID_FILTER_PLACEHOLDER, monitorEvicted, QUIET_AFTER_S, quietChecks, searchFailure, searchRates,
 } from "./can";
-import type { ConnInfo, DbcView, FrameView, GsUsbDevice, Layer, PcanChannel, PortInfo, RecordEvent, Stats, TraceIdView, TraceInfo } from "./types";
+import type { BitrateSearch, ConnInfo, DbcView, FrameView, GsUsbDevice, Layer, PcanChannel, PortInfo, RecordEvent, Stats, TraceIdView, TraceInfo } from "./types";
 import { hint } from "./ui";
 
 type Tab = "monitor" | "trace" | "transmit" | "signals" | "replay";
@@ -122,6 +122,14 @@ function App() {
   const [connIfname, setConnIfname] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [stats, setStats] = useState<Stats | null>(null);
+  /** The interface the open connection was made with. */
+  const [connForm, setConnForm] = useState<IfaceForm | null>(null);
+  /** A frame was received on this connection. */
+  const heardRef = useRef(false);
+  /** Connected for a while without receiving anything. */
+  const [quiet, setQuiet] = useState(false);
+  /** Bit rate being listened to by "Find"; 0 while it starts, null when it is not running. */
+  const [finding, setFinding] = useState<number | null>(null);
 
   // Profiles
   const [profiles, setProfiles] = useState<Profile[]>(loadProfiles);
@@ -181,6 +189,10 @@ function App() {
       listen<{ frames: FrameView[]; dropped: number }>("can-frames", (e) => {
         const { frames } = e.payload;
         if (frames.length === 0) return;
+        if (!heardRef.current && frames.some((f) => f.dir === "rx")) {
+          heardRef.current = true;
+          setQuiet(false);
+        }
         if (!importedRef.current) {
           foldMonitor(monitorRef.current, frames);
           setMonitorRows(Array.from(monitorRef.current.values()));
@@ -211,6 +223,7 @@ function App() {
           });
         }
       }),
+      listen<{ bitrate: number }>("can-find", (e) => setFinding((f) => (f === null ? f : e.payload.bitrate))),
       listen<RecordEvent>("can-record", (e) => {
         const p = e.payload;
         if (recordingRef.current === p.path) setRecording(null);
@@ -284,8 +297,10 @@ function App() {
     setLoading(true);
     setError(null);
     try {
+      heardRef.current = false;
       const info = await invoke<ConnInfo>("can_connect", { config: configOf(f) });
       clearData();
+      setConnForm(f);
       setConn(info);
       setConnVirtual(f.kind === "virtual");
       setConnIfname(f.kind === "socketcan" ? f.ifname.trim() : null);
@@ -307,6 +322,36 @@ function App() {
     setConnIfname(null);
     setTxRunning(new Set());
   }, []);
+
+  useEffect(() => {
+    setQuiet(false);
+    if (!conn || connVirtual) return;
+    const t = setTimeout(() => { if (!heardRef.current) setQuiet(true); }, QUIET_AFTER_S * 1000);
+    return () => clearTimeout(t);
+  }, [conn, connVirtual]);
+
+  const findBitrate = useCallback(async (f: IfaceForm) => {
+    if (f.kind !== "slcan" && f.kind !== "gsusb" && f.kind !== "pcan") return;
+    if (f.kind === "slcan" && !f.port) { setError("Pick the adapter's serial port."); return; }
+    setFinding(0);
+    setError(null);
+    try {
+      const r = await invoke<BitrateSearch>("can_find_bitrate", { config: configOf(f), rates: searchRates(f.kind) });
+      if (r.bitrate !== null) {
+        const bitrate = r.bitrate;
+        setForm((cur) => (cur.kind === f.kind && cur.port === f.port ? { ...cur, bitrate } : cur));
+        addLog("info", `Found traffic at ${rateText(bitrate)}. Press Connect to open the bus.`);
+      } else {
+        setError(searchFailure(r));
+        addLog("error", searchFailure(r));
+      }
+    } catch (e) {
+      setError(String(e));
+      addLog("error", String(e));
+    } finally {
+      setFinding(null);
+    }
+  }, [addLog]);
 
   // ── DBC and layer ──
   const loadDbc = useCallback(async () => {
@@ -525,6 +570,10 @@ function App() {
     ...ports.map((p) => ({ value: p.name, label: `${p.likelyCan ? "● " : ""}${p.name}${p.description ? ` · ${p.description}` : ""}` })),
   ];
 
+  const findButton = (
+    <Button size="sm" disabled={connected || loading || finding !== null} onClick={() => void findBitrate(form)}
+      title="Find the bit rate: listens at the common ones for about a second each. It never sends anything or acknowledges frames.">Find</Button>
+  );
   const busSidebar = (
     <>
       <Section title="Profiles">
@@ -573,8 +622,11 @@ function App() {
               </div>
             </Field>
             <Field label="Bit rate">
-              <SheetSelect aria-label="Bit rate" sheetTitle="Bit rate" value={String(form.bitrate)} disabled={connected}
-                options={rateOptions("slcan", form.bitrate)} onChange={(v) => set({ bitrate: Number(v) })} />
+              <div style={{ display: "flex", gap: 6 }}>
+                <SheetSelect aria-label="Bit rate" sheetTitle="Bit rate" value={String(form.bitrate)} disabled={connected || finding !== null}
+                  options={rateOptions("slcan", form.bitrate)} onChange={(v) => set({ bitrate: Number(v) })} />
+                {findButton}
+              </div>
             </Field>
             <Field label="CAN FD data rate">
               <SheetSelect aria-label="CAN FD data rate" sheetTitle="CAN FD data rate" value={String(form.dataBitrate)} disabled={connected}
@@ -608,8 +660,11 @@ function App() {
                 options={[0, 1, 2].map((c) => ({ value: String(c), label: `Channel ${c + 1}` }))} onChange={(v) => set({ channel: Number(v) })} />
             </Field>
             <Field label="Bit rate">
-              <SheetSelect aria-label="Bit rate" sheetTitle="Bit rate" value={String(form.bitrate)} disabled={connected}
-                options={rateOptions("gsusb", form.bitrate)} onChange={(v) => set({ bitrate: Number(v) })} />
+              <div style={{ display: "flex", gap: 6 }}>
+                <SheetSelect aria-label="Bit rate" sheetTitle="Bit rate" value={String(form.bitrate)} disabled={connected || finding !== null}
+                  options={rateOptions("gsusb", form.bitrate)} onChange={(v) => set({ bitrate: Number(v) })} />
+                {findButton}
+              </div>
             </Field>
             <Field label="CAN FD data rate">
               <SheetSelect aria-label="CAN FD data rate" sheetTitle="CAN FD data rate" value={String(form.dataBitrate)} disabled={connected}
@@ -640,8 +695,11 @@ function App() {
               </div>
             </Field>
             <Field label="Bit rate">
-              <SheetSelect aria-label="Bit rate" sheetTitle="Bit rate" value={String(form.bitrate)} disabled={connected}
-                options={rateOptions("pcan", form.bitrate)} onChange={(v) => set({ bitrate: Number(v) })} />
+              <div style={{ display: "flex", gap: 6 }}>
+                <SheetSelect aria-label="Bit rate" sheetTitle="Bit rate" value={String(form.bitrate)} disabled={connected || finding !== null}
+                  options={rateOptions("pcan", form.bitrate)} onChange={(v) => set({ bitrate: Number(v) })} />
+                {findButton}
+              </div>
             </Field>
             <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: "var(--fs-sm)" }}>
               <input type="checkbox" checked={form.listenOnly} disabled={connected} onChange={(e) => set({ listenOnly: e.target.checked })} /> Listen only (no ACK, no sending)
@@ -670,8 +728,8 @@ function App() {
         {connected ? (
           <Button variant="danger" block icon={<X size={14} strokeWidth={1.75} />} onClick={() => void disconnect()}>Disconnect</Button>
         ) : (
-          <Button variant="primary" block icon={<Plug size={14} strokeWidth={1.75} />} disabled={loading} onClick={() => void connectWith(form)}>
-            {loading ? "Opening" : "Connect"}
+          <Button variant="primary" block icon={<Plug size={14} strokeWidth={1.75} />} disabled={loading || finding !== null} onClick={() => void connectWith(form)}>
+            {finding ? `Listening at ${rateText(finding)}` : finding === 0 ? "Listening" : loading ? "Opening" : "Connect"}
           </Button>
         )}
       </Section>
@@ -818,6 +876,7 @@ function App() {
           filter={filter}
           onClear={() => { if (importedRef.current) closeImport(); else { monitorRef.current = new Map(); setMonitorRows([]); } }}
           evicted={monitorEvicted(monitorRef.current)}
+          quiet={connected && quiet && connForm && !imported ? quietChecks(connForm) : null}
           trending={new Set(trend.keys())}
           onToggleTrend={toggleTrend}
         />

@@ -428,6 +428,34 @@ export const IFACE_BITRATES: Record<RatedKind, { rate: number; note?: string }[]
   pcan: BITRATES.filter((rate) => rate !== 750000).map((rate) => ({ rate })),
 };
 
+/** The rates "Find bit rate" listens at, most common first. */
+export function searchRates(kind: RatedKind): number[] {
+  const order = [500000, 250000, 125000, 1000000, 100000, 83333, 50000, 800000, 750000, 20000, 10000];
+  return order.filter((r) => IFACE_BITRATES[kind].some((b) => b.rate === r));
+}
+
+/** What to tell the user after a search that found nothing. */
+export function searchFailure(r: { errors: boolean; tried: number[] }): string {
+  if (r.errors) {
+    return "The adapter saw errors but could not read a frame at any common bit rate. Check that CAN H and CAN L are not swapped. If only one other device is on the bus, nothing acknowledges its frames while the app only listens: pick the bit rate by hand and connect with listen only off.";
+  }
+  return `No traffic heard at ${r.tried.length} bit rates. Check that the machine or car is switched on and that CAN H, CAN L and ground are connected. Many cars, electric ones above all, keep their traffic behind a gateway, so the diagnostic (OBD-II) port stays silent.`;
+}
+
+/** Seconds without a received frame before the Monitor explains what to check. */
+export const QUIET_AFTER_S = 5;
+
+/** What to check when a connected bus stays silent, for the interface it was opened with. */
+export function quietChecks(f: Pick<IfaceForm, "kind" | "bitrate" | "listenOnly">): string[] {
+  const out: string[] = [];
+  if (f.kind === "socketcan") out.push("Bit rate: it is set on the interface (ip link) and must match the bus exactly.");
+  else out.push(`Bit rate: it must match the bus exactly, and this connection uses ${rateText(f.bitrate)}. Disconnect and use Find to listen at the common ones.`);
+  out.push("Wiring: CAN H and CAN L not swapped, ground connected, 120 ohm at each end of the bus, and the machine switched on.");
+  if (f.listenOnly) out.push("Listen only is on: if only one other device is on the bus, it needs an adapter that acknowledges its frames.");
+  out.push("In a car: switch the ignition on. Many cars, electric ones above all, keep their traffic behind a gateway, so the diagnostic (OBD-II) port stays silent even when everything is connected correctly.");
+  return out;
+}
+
 /** CAN FD data rates per adapter kind: CANable 2 slcan firmware only has 2 and 5 Mbit/s. */
 export const IFACE_DATA_BITRATES: Record<RatedKind, number[]> = {
   slcan: [2000000, 5000000],
