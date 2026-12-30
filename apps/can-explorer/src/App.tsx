@@ -29,6 +29,7 @@ import {
   noteDeviceError,
   noteDeviceSuccess,
   openTextFile,
+  pickOpenPath,
   pickSavePath,
   saveTextFile,
   useProStatus,
@@ -37,11 +38,14 @@ import {
 import type { LogEntry } from "@mactools/ui";
 import { Cable, ChevronLeft, ChevronRight, Play, Plug, Plus, RefreshCw, RotateCcw, Square, Trash2, X } from "lucide-react";
 import appIcon from "../src-tauri/icons/128x128.png";
+import AnalyzeView from "./AnalyzeView";
 import MonitorView from "./MonitorView";
 import ReplayView from "./ReplayView";
 import { REPLAY_INITIAL, TRACE_FILE_FILTER, applyReplayEvent, type ReplayEvent, type ReplayState } from "./replay";
 import SignalsView from "./SignalsView";
 import SimDashboard from "./SimView";
+import SnifferView from "./SnifferView";
+import { foldSniff, type SniffRow } from "./sniff";
 import TraceView from "./TraceView";
 import TransmitView from "./TransmitView";
 import TrendPanel, { type TrendSeries } from "./TrendPanel";
@@ -53,7 +57,7 @@ import {
 import type { BitrateSearch, ConnInfo, DbcView, FrameView, GsUsbDevice, Layer, PcanChannel, PortInfo, RecordEvent, Stats, TraceIdView, TraceInfo } from "./types";
 import { hint } from "./ui";
 
-type Tab = "monitor" | "trace" | "transmit" | "signals" | "replay";
+type Tab = "monitor" | "sniffer" | "analyze" | "trace" | "transmit" | "signals" | "replay";
 type Mode = "bus" | "simulator";
 
 const MAX_LOG = 2000;
@@ -103,6 +107,9 @@ function App() {
   const { requirePro, pro, status: proStatus } = useProStatus();
   const [mode, setMode] = useState<Mode>("bus");
   const [tab, setTab] = useState<Tab>("monitor");
+  /** Show the tabs with nothing connected or opened: comparing two files needs neither. */
+  const [tools, setToolsState] = useState(false);
+  const setTools = useCallback((on: boolean) => { setToolsState(on); if (on) setTab("analyze"); }, []);
   const [bottomTab, setBottomTab] = useState<"log" | "trend">("log");
   const [showInfo, setShowInfo] = useState(false);
   const [log, setLog] = useState<LogEntry[]>([]);
@@ -138,6 +145,7 @@ function App() {
 
   // Data
   const monitorRef = useRef(new Map<string, MonitorRow>());
+  const sniffRef = useRef(new Map<string, SniffRow>());
   const [monitorRows, setMonitorRows] = useState<MonitorRow[]>([]);
   const [trace, setTrace] = useState<FrameView[]>([]);
   const [traceSource, setTraceSource] = useState<string | null>(null);
@@ -193,6 +201,7 @@ function App() {
           heardRef.current = true;
           setQuiet(false);
         }
+        foldSniff(sniffRef.current, frames);
         if (!importedRef.current) {
           foldMonitor(monitorRef.current, frames);
           setMonitorRows(Array.from(monitorRef.current.values()));
@@ -278,6 +287,7 @@ function App() {
 
   // ── Connect ──
   const clearData = useCallback(() => {
+    sniffRef.current = new Map();
     monitorRef.current = new Map();
     setMonitorRows([]);
     setTrace([]);
@@ -451,15 +461,15 @@ function App() {
 
   const importTrace = useCallback(async () => {
     try {
-      const file = await openTextFile(TRACE_FILE_FILTER);
-      if (!file) return;
-      const info = await invoke<TraceInfo>("trace_open", { name: file.path, text: file.text });
+      const path = await pickOpenPath(TRACE_FILE_FILTER);
+      if (!path) return;
+      const info = await invoke<TraceInfo>("trace_open_path", { path });
       importedRef.current = true;
       setPaused(true);
-      setTraceSource(file.path);
+      setTraceSource(path);
       await showImported(info, 0);
       const pages = info.frames > IMPORT_PAGE ? ` The trace shows ${IMPORT_PAGE.toLocaleString()} at a time; move through the file with the arrows above the tabs.` : "";
-      addLog("info", `Opened ${file.path}: ${info.frames.toLocaleString()} frames (${info.format}).${pages} Live frames are not shown until the file is closed.`);
+      addLog("info", `Opened ${path}: ${info.frames.toLocaleString()} frames (${info.format}).${pages} Live frames are not shown until the file is closed.`);
       for (const n of info.notes) addLog("info", n);
     } catch (e) {
       setError(String(e));
@@ -814,13 +824,14 @@ function App() {
           <div style={{ display: "flex", gap: 8 }}>
             <Button variant="primary" icon={<Play size={14} strokeWidth={1.75} />} onClick={() => void monitorSim()}>Try the simulator <ProBadge /></Button>
             <Button onClick={() => void importTrace()}>Open a trace file</Button>
+            <Button onClick={() => setTools(true)}>Compare recordings</Button>
           </div>
         }
       />
     </div>
   );
 
-  const showBusTabs = connected || trace.length > 0 || imported != null;
+  const showBusTabs = tools || connected || trace.length > 0 || imported != null;
   const importBar = imported && (() => {
     const { info, start } = imported;
     const end = Math.min(info.frames, start + IMPORT_PAGE);
@@ -864,9 +875,11 @@ function App() {
         onChange={setTab}
         items={[
           { value: "monitor", label: "Monitor", count: monitorRows.length || undefined },
+          { value: "sniffer", label: "Sniffer" },
           { value: "trace", label: "Trace", count: trace.length || undefined },
           { value: "transmit", label: "Transmit", count: txRunning.size || undefined },
           { value: "signals", label: "Signals" },
+          { value: "analyze", label: "Analyze" },
           { value: "replay", label: "Replay" },
         ]}
       />
@@ -880,6 +893,10 @@ function App() {
           trending={new Set(trend.keys())}
           onToggleTrend={toggleTrend}
         />
+      )}
+      {tab === "sniffer" && <SnifferView rows={sniffRef} filter={filter} connected={connected} />}
+      {tab === "analyze" && (
+        <AnalyzeView connected={connected} file={imported?.info ?? null} dbc={dbc} requirePro={requirePro} addLog={addLog} onOpenFile={() => void importTrace()} />
       )}
       {tab === "trace" && (
         <TraceView
@@ -1005,7 +1022,7 @@ function App() {
             label J1939, CANopen and OBD-II traffic, and send frames.
           </p>
           <p style={{ margin: "0 0 12px" }}>
-            Pro adds cyclic transmit, sending by signal values, live signal trends, trace recording, candump and CSV export, replay of candump logs, the bus simulator and
+            Pro adds cyclic transmit, sending by signal values, live signal trends, trace recording, trace export, replay of logs, comparing recordings, the signal finders, the bus simulator and
             unlimited interface profiles.
           </p>
           <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, marginBottom: 12 }}>

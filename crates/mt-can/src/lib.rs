@@ -6,16 +6,22 @@
 //! - [`pcan`]: PEAK PCAN adapters on Windows, through PEAK's PCANBasic.dll (loaded at runtime, not shipped)
 //! - [`bus`]: opening an SLCAN or gs_usb adapter, a Linux SocketCAN interface or the in-process virtual bus
 //! - [`dbc`]: DBC parsing, signal decoding and encoding
-//! - [`log`]: candump log and CSV traces
+//! - [`log`]: trace files: reading, with [`logfmt`] (other tools' text logs) and [`binlog`] (Vector BLF, Wireshark),
+//!   and writing ([`logsave`])
+//! - [`analysis`]: finding signals in recordings: compare two, statistics of an identifier, smooth and on/off signals
 //! - [`protocols`]: J1939, CANopen and OBD-II labels
 //! - [`sim`]: a simulated genset (J1939 engine, generator, pump drive, CANopen I/O node, OBD-II)
 
+pub mod analysis;
+mod binlog;
 pub mod bus;
 pub mod dbc;
 pub mod error;
 pub mod frame;
 pub mod gsusb;
 pub mod log;
+mod logfmt;
+pub mod logsave;
 pub mod pcan;
 pub mod protocols;
 pub mod sim;

@@ -1,11 +1,13 @@
 import type { ReplayInfo } from "./types";
 
 /** Trace files the app opens and replays. */
-export const TRACE_FILE_FILTER = { name: "CAN trace (candump, ASC, TRC, CSV)", extensions: ["log", "txt", "candump", "asc", "trc", "csv"] };
+export const TRACE_FILE_FILTER = {
+  name: "CAN trace", extensions: ["log", "txt", "candump", "asc", "blf", "trc", "csv", "can", "crt", "crtd", "pcap", "pcapng"],
+};
 
 /** Replay settings and progress. Kept by the App so that leaving the Replay tab and coming back shows the running replay. */
 export interface ReplayState {
-  file: { path: string; text: string } | null;
+  file: { path: string } | null;
   speed: number;
   repeat: boolean;
   ids: string;

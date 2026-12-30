@@ -9,10 +9,12 @@ use std::io::{BufWriter, Write};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
+use mt_can::analysis::{self, Activity, Comparison, FieldSpec, IdDetails, SmoothSearch, SmoothSignal, ToggleBit};
 use mt_can::bus::rate_text;
 use mt_can::dbc::{Dbc, DbcWarning, PhysValue, encode_message_values};
 use mt_can::frame::{TimedFrame, now_us};
-use mt_can::log::{LogRecord, candump_line, parse_log};
+use mt_can::log::{LogRecord, ParsedLog, candump_line, parse_log, parse_log_bytes};
+use mt_can::logsave::{self, SaveFormat};
 use mt_can::protocols::{Decoder, Layer};
 use mt_can::sim::{SIM_DBC, SimAction, SimState, Simulator};
 use mt_can::{BusEvent, CanFrame, CanHandle, CanSender, Direction, InterfaceConfig, PortInfo, VirtualBus};
@@ -231,8 +233,12 @@ impl FrameIn {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplayRequest {
-    /// The log's text: candump, Vector ASC, PCAN TRC or CSV.
+    /// The log's text; not used when there is a path.
+    #[serde(default)]
     pub text: String,
+    /// The log file, in any format the app reads.
+    #[serde(default)]
+    pub path: Option<String>,
     /// 1.0 is the recorded timing.
     pub speed: f64,
     pub repeat: bool,
@@ -282,6 +288,110 @@ pub struct TraceIdView {
 pub struct RecordInfo {
     pub path: String,
     pub frames: u64,
+}
+
+/// Where an analysis takes its frames from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    /// The opened trace file.
+    Trace,
+    /// The last [`LIVE_MAX`] frames of the open bus.
+    Live,
+    A,
+    B,
+}
+
+/// One of the two recordings to compare.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    A,
+    B,
+}
+
+#[derive(Default)]
+struct SideData {
+    names: Vec<String>,
+    frames: Arc<Vec<LogRecord>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SideInfo {
+    /// Files and captures in it.
+    pub names: Vec<String>,
+    pub frames: usize,
+    pub capturing: bool,
+}
+
+/// What the reader of the bus keeps for the analyses.
+#[derive(Default)]
+struct Kept {
+    live: VecDeque<LogRecord>,
+    a: SideData,
+    b: SideData,
+    /// The side that takes the frames of the bus at the moment.
+    capture: Option<Side>,
+}
+
+impl Kept {
+    fn side(&mut self, s: Side) -> &mut SideData {
+        match s {
+            Side::A => &mut self.a,
+            Side::B => &mut self.b,
+        }
+    }
+
+    fn push(&mut self, f: &TimedFrame) {
+        let r = LogRecord { ts_us: f.ts_us, iface: String::new(), dir: f.dir, frame: f.frame.clone() };
+        if let Some(s) = self.capture {
+            let d = self.side(s);
+            if d.frames.len() < CAPTURE_MAX {
+                Arc::make_mut(&mut d.frames).push(r.clone());
+            } else {
+                self.capture = None;
+            }
+        }
+        if self.live.len() >= LIVE_MAX {
+            self.live.pop_front();
+        }
+        self.live.push_back(r);
+    }
+}
+
+type KeptSlot = Arc<StdMutex<Kept>>;
+
+/// Live frames kept for the Analyze tab: about a minute of a full 500 kbit/s bus.
+pub const LIVE_MAX: usize = 200_000;
+/// Frames one captured side holds at most.
+const CAPTURE_MAX: usize = 1_000_000;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveRequest {
+    pub source: Source,
+    pub path: String,
+    pub format: SaveFormat,
+    /// Only frames from this time to that, in seconds from the first frame.
+    #[serde(default)]
+    pub from_s: Option<f64>,
+    #[serde(default)]
+    pub to_s: Option<f64>,
+    /// Only these identifiers (keys, bit 31 set for 29-bit); all when empty.
+    #[serde(default)]
+    pub keys: Vec<u32>,
+}
+
+/// Reads a log file from disk, off the async threads.
+async fn read_log(path: &str) -> Result<ParsedLog, String> {
+    let p = path.to_string();
+    tokio::task::spawn_blocking(move || {
+        let bytes = std::fs::read(&p).map_err(|e| format!("Cannot read {p}: {e}"))?;
+        parse_log_bytes(&bytes).map_err(es)
+    })
+    .await
+    .map_err(es)?
 }
 
 /// Most frames [`Core::trace_page`] returns at once.
@@ -353,7 +463,8 @@ pub struct Core {
     recorder: RecorderSlot,
     periodic: Mutex<HashMap<String, JoinHandle<()>>>,
     replay: Mutex<Option<Replay>>,
-    trace: Mutex<Option<(String, Vec<LogRecord>)>>,
+    trace: Mutex<Option<(String, Arc<Vec<LogRecord>>)>>,
+    kept: KeptSlot,
     sim: Mutex<Option<Simulator>>,
 }
 
@@ -368,6 +479,7 @@ impl Core {
             periodic: Mutex::new(HashMap::new()),
             replay: Mutex::new(None),
             trace: Mutex::new(None),
+            kept: Arc::default(),
             sim: Mutex::new(None),
         }
     }
@@ -420,7 +532,8 @@ impl Core {
                 | InterfaceConfig::Pcan { listen_only: true, .. }
         );
         let rates = Rates { nominal: bitrate, data: data_bitrate };
-        let reader = tokio::spawn(reader(events, self.emit.clone(), self.shared.clone(), self.recorder.clone(), rates));
+        self.kept().live.clear();
+        let reader = tokio::spawn(reader(events, self.emit.clone(), self.shared.clone(), self.recorder.clone(), self.kept.clone(), rates));
         let sender = handle.sender();
         let description = handle.description.clone();
         let log_name = cfg.log_name();
@@ -450,6 +563,11 @@ impl Core {
             let _ = tokio::time::timeout(Duration::from_millis(200), b.reader).await;
         }
         finish_recording(&self.recorder, &self.emit, Some("disconnected"), None);
+        self.kept().capture = None;
+    }
+
+    fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
+        self.kept.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     async fn sender(&self) -> Result<CanSender, String> {
@@ -608,6 +726,16 @@ impl Core {
     pub async fn trace_open(&self, name: String, text: String) -> Result<TraceInfo, String> {
         let log = parse_log(&text).map_err(es)?;
         drop(text);
+        self.trace_keep(name, log).await
+    }
+
+    /// Opens a trace file of any format the app reads, text or binary.
+    pub async fn trace_open_path(&self, path: String) -> Result<TraceInfo, String> {
+        let log = read_log(&path).await?;
+        self.trace_keep(path, log).await
+    }
+
+    async fn trace_keep(&self, name: String, log: ParsedLog) -> Result<TraceInfo, String> {
         let notes = log.notes();
         let info = TraceInfo {
             name: name.clone(),
@@ -617,7 +745,7 @@ impl Core {
             last_ts: log.records.last().map(|r| r.ts_us).unwrap_or(0),
             notes,
         };
-        *self.trace.lock().await = Some((name, log.records));
+        *self.trace.lock().await = Some((name, Arc::new(log.records)));
         Ok(info)
     }
 
@@ -687,10 +815,141 @@ impl Core {
         *self.trace.lock().await = None;
     }
 
+    // ── Analysis ──
+
+    async fn source(&self, s: Source) -> Result<Arc<Vec<LogRecord>>, String> {
+        let frames = match s {
+            Source::Trace => self.trace.lock().await.as_ref().map(|t| t.1.clone()).ok_or("No trace file is open.")?,
+            Source::Live => Arc::new(self.kept().live.iter().cloned().collect()),
+            Source::A => self.kept().a.frames.clone(),
+            Source::B => self.kept().b.frames.clone(),
+        };
+        if frames.is_empty() {
+            return Err("There are no frames to analyze yet.".into());
+        }
+        Ok(frames)
+    }
+
+    /// Runs `f` over the frames of a source, off the async threads.
+    async fn analyze<T: Send + 'static>(&self, s: Source, f: impl FnOnce(&[LogRecord]) -> T + Send + 'static) -> Result<T, String> {
+        let frames = self.source(s).await?;
+        tokio::task::spawn_blocking(move || f(&frames)).await.map_err(es)
+    }
+
+    pub async fn details(&self, s: Source, key: u32) -> Result<Option<IdDetails>, String> {
+        self.analyze(s, move |r| analysis::details(r, key)).await
+    }
+
+    pub async fn series(&self, s: Source, key: u32, field: FieldSpec) -> Result<Vec<(u64, f64)>, String> {
+        self.analyze(s, move |r| analysis::series(r, key, field)).await
+    }
+
+    pub async fn find_smooth(&self, s: Source, search: SmoothSearch) -> Result<Vec<SmoothSignal>, String> {
+        self.analyze(s, move |r| analysis::find_smooth(r, &search)).await
+    }
+
+    pub async fn find_toggles(&self, s: Source, times: usize) -> Result<Vec<ToggleBit>, String> {
+        self.analyze(s, move |r| analysis::find_toggles(r, times)).await
+    }
+
+    pub async fn activity(&self, s: Source, bins: usize) -> Result<Activity, String> {
+        self.analyze(s, move |r| analysis::activity(r, bins)).await
+    }
+
+    pub async fn compare(&self) -> Result<Comparison, String> {
+        let (a, b) = {
+            let k = self.kept();
+            (k.a.frames.clone(), k.b.frames.clone())
+        };
+        if a.is_empty() || b.is_empty() {
+            return Err("Both sides need frames: open a file or capture from the bus.".into());
+        }
+        tokio::task::spawn_blocking(move || analysis::compare(&a, &b)).await.map_err(es)
+    }
+
+    /// The two sides to compare, A first.
+    pub fn sides(&self) -> [SideInfo; 2] {
+        let k = self.kept();
+        let info = |d: &SideData, s| SideInfo { names: d.names.clone(), frames: d.frames.len(), capturing: k.capture == Some(s) };
+        [info(&k.a, Side::A), info(&k.b, Side::B)]
+    }
+
+    /// Adds the frames of a file to a side; several files make one bigger side. Returns what was left out.
+    pub async fn side_add_file(&self, side: Side, path: String) -> Result<Vec<String>, String> {
+        let log = read_log(&path).await?;
+        let notes = log.notes();
+        let mut k = self.kept();
+        let d = k.side(side);
+        d.names.push(path);
+        Arc::make_mut(&mut d.frames).extend(log.records);
+        Ok(notes)
+    }
+
+    /// Starts taking the frames of the open bus into a side (adding to what it has), or stops.
+    pub async fn side_capture(&self, side: Side, on: bool) -> Result<(), String> {
+        if !on {
+            self.kept().capture = None;
+            return Ok(());
+        }
+        if self.bus.lock().await.is_none() {
+            return Err("Connect to a bus first.".into());
+        }
+        let mut k = self.kept();
+        k.capture = Some(side);
+        let d = k.side(side);
+        if d.names.last().map(String::as_str) != Some("Live capture") {
+            d.names.push("Live capture".into());
+        }
+        Ok(())
+    }
+
+    /// Forgets the live frames kept so far, so that an analysis starts from now.
+    pub fn live_clear(&self) {
+        self.kept().live.clear();
+    }
+
+    /// How many live frames are kept.
+    pub fn live_len(&self) -> usize {
+        self.kept().live.len()
+    }
+
+    pub fn side_clear(&self, side: Side) {
+        let mut k = self.kept();
+        if k.capture == Some(side) {
+            k.capture = None;
+        }
+        *k.side(side) = SideData::default();
+    }
+
+    /// Writes frames of a source to a file: all of them, a stretch of time, or some identifiers. Returns how many.
+    pub async fn save_frames(&self, req: SaveRequest) -> Result<u64, String> {
+        let frames = self.source(req.source).await?;
+        tokio::task::spawn_blocking(move || {
+            let t0 = frames[0].ts_us;
+            let keep = |r: &&LogRecord| {
+                let t = (r.ts_us as f64 - t0 as f64) / 1e6;
+                req.from_s.is_none_or(|from| t >= from) && req.to_s.is_none_or(|to| t <= to) && (req.keys.is_empty() || req.keys.contains(&r.frame.key()))
+            };
+            if !frames.iter().any(|r| keep(&r)) {
+                return Err("No frame is in that selection.".to_string());
+            }
+            let at = |e: std::io::Error| format!("Cannot write {}: {e}", req.path);
+            let mut out = BufWriter::new(File::create(&req.path).map_err(at)?);
+            let n = logsave::save(&mut out, req.format, frames.iter().filter(keep)).map_err(at)?;
+            out.flush().map_err(at)?;
+            Ok(n)
+        })
+        .await
+        .map_err(es)?
+    }
+
     // ── Replay ──
 
     pub async fn replay_start(&self, req: ReplayRequest) -> Result<ReplayInfo, String> {
-        let log = parse_log(&req.text).map_err(es)?;
+        let log = match &req.path {
+            Some(p) => read_log(p).await?,
+            None => parse_log(&req.text).map_err(es)?,
+        };
         let notes = log.notes();
         let mut recs = log.records;
         if !req.ids.is_empty() {
@@ -1033,6 +1292,7 @@ async fn reader(
     emit: Emit,
     shared: Arc<RwLock<Shared>>,
     recorder: RecorderSlot,
+    kept: KeptSlot,
     rates: Rates,
 ) {
     let mut batch = Batch::default();
@@ -1065,6 +1325,7 @@ async fn reader(
                     }
                     busy_s += rates.bus_time(&f.frame).unwrap_or(0.0);
                     record(&f);
+                    kept.lock().unwrap_or_else(|p| p.into_inner()).push(&f);
                     if batch.push(f) {
                         stats.dropped += 1;
                     }
@@ -1205,6 +1466,7 @@ mod tests {
         }
         let info = core
             .replay_start(ReplayRequest {
+                path: None,
                 text: "(1.000000) can0 100#01\n(1.010000) can0 200#02\n(1.020000) can0 100#03\n".into(),
                 speed: 2.0,
                 repeat: false,
@@ -1298,6 +1560,53 @@ mod tests {
         dir.join(name).to_string_lossy().into_owned()
     }
 
+    /// Capture both states of a machine from the bus, compare them, and save a part of it.
+    #[tokio::test]
+    async fn capture_compare_and_save() {
+        let (emit, _got) = sink();
+        let core = Core::new(emit);
+        assert!(core.compare().await.is_err());
+        assert!(core.side_capture(Side::A, true).await.is_err(), "no bus yet");
+        assert!(core.details(Source::Trace, 1).await.is_err());
+        let other = core.vbus.attach();
+        core.connect(InterfaceConfig::Virtual).await.unwrap();
+        for (side, pressed) in [(Side::A, 0x20u8), (Side::B, 0)] {
+            core.side_capture(side, true).await.unwrap();
+            for i in 0..20u8 {
+                other.send(CanFrame::new(0x165, &[i % 4, pressed]).unwrap()).await.unwrap();
+                other.send(CanFrame::new(0x200, &[7]).unwrap()).await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            core.side_capture(side, false).await.unwrap();
+            other.send(CanFrame::new(0x300, &[1]).unwrap()).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let [a, b] = core.sides();
+        assert_eq!((a.frames, b.frames, a.capturing, a.names), (40, 40, false, vec!["Live capture".to_string()]));
+        let c = core.compare().await.unwrap();
+        assert_eq!((c.changed.len(), c.changed[0].id, c.changed[0].bits[0].bit, c.same), (1, 0x165, 13, 1));
+        assert_eq!(core.details(Source::Live, 0x165).await.unwrap().unwrap().count, 40);
+        assert_eq!(core.find_toggles(Source::Live, 1).await.unwrap()[0].bit, 13);
+
+        let path = temp_path("part.asc");
+        let mut req = SaveRequest { source: Source::Live, path: path.clone(), format: SaveFormat::Asc, from_s: Some(0.0), to_s: None, keys: vec![0x165] };
+        assert_eq!(core.save_frames(req.clone()).await.unwrap(), 40);
+        let info = core.trace_open_path(path.clone()).await.unwrap();
+        assert_eq!((info.frames, info.format), (40, "Vector ASC"));
+        assert_eq!(core.side_add_file(Side::A, path).await.unwrap(), Vec::<String>::new());
+        assert_eq!(core.sides()[0].frames, 80);
+        req.to_s = Some(0.02);
+        let n = core.save_frames(req.clone()).await.unwrap();
+        assert!((1..40).contains(&n), "a stretch of time: {n}");
+        req.keys = vec![0x7FF];
+        req.path = temp_path("never.asc");
+        assert!(core.save_frames(req.clone()).await.is_err());
+        assert!(!std::path::Path::new(&req.path).exists(), "nothing to write leaves no file");
+        core.side_clear(Side::A);
+        assert_eq!(core.sides()[0].frames, 0);
+        core.disconnect().await;
+    }
+
     /// Recording writes every frame the bus delivers, even when the UI batches drop frames, and replaces the file.
     #[tokio::test]
     async fn recording_keeps_every_frame() {
@@ -1361,7 +1670,7 @@ mod tests {
         let (emit, got) = sink();
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let rates = Rates { nominal: None, data: None };
-        let task = tokio::spawn(reader(rx, emit, Arc::new(RwLock::new(Shared::default())), Arc::new(StdMutex::new(None)), rates));
+        let task = tokio::spawn(reader(rx, emit, Arc::new(RwLock::new(Shared::default())), Arc::new(StdMutex::new(None)), Arc::default(), rates));
         for i in 0..5000 {
             tx.send(BusEvent::Error(format!("error frame {i}"))).unwrap();
         }
@@ -1413,7 +1722,7 @@ mod tests {
         let (emit, got) = sink();
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let rates = Rates { nominal: Some(500_000), data: Some(2_000_000) };
-        let task = tokio::spawn(reader(rx, emit, Arc::new(RwLock::new(Shared::default())), Arc::new(StdMutex::new(None)), rates));
+        let task = tokio::spawn(reader(rx, emit, Arc::new(RwLock::new(Shared::default())), Arc::new(StdMutex::new(None)), Arc::default(), rates));
         let fd = CanFrame::fd(0x4A0, false, true, &[0xA5; 64]).unwrap();
         let per = rates.bus_time(&fd).unwrap();
         for _ in 0..1000 {
@@ -1437,6 +1746,7 @@ mod tests {
         // Unsorted: 0.5 s, then 0.1 s (backwards: no wait), then 0.9 s (0.8 s after the 0.1 s frame); at 4x.
         let t0 = std::time::Instant::now();
         core.replay_start(ReplayRequest {
+            path: None,
             text: "(1700000000.500000) can0 123#01\n(1700000000.100000) can0 123#02\n(1700000000.900000) can0 123#03\n".into(),
             speed: 4.0,
             repeat: false,
@@ -1460,7 +1770,7 @@ mod tests {
         // One frame on a loop: at most one pass per 10 ms, progress at most four times a second.
         got.lock().unwrap().clear();
         while ev.try_recv().is_ok() {}
-        core.replay_start(ReplayRequest { text: "(5.0) can0 7DF#02010C\n".into(), speed: 1.0, repeat: true, ids: vec![] }).await.unwrap();
+        core.replay_start(ReplayRequest { path: None, text: "(5.0) can0 7DF#02010C\n".into(), speed: 1.0, repeat: true, ids: vec![] }).await.unwrap();
         tokio::time::sleep(Duration::from_millis(600)).await;
         core.replay_stop().await;
         let mut sent = 0;
@@ -1476,7 +1786,7 @@ mod tests {
 
         // Disconnecting stops a replay and says so.
         got.lock().unwrap().clear();
-        core.replay_start(ReplayRequest { text: "(1.0) can0 1#01\n(100.0) can0 1#02\n".into(), speed: 1.0, repeat: false, ids: vec![] })
+        core.replay_start(ReplayRequest { path: None, text: "(1.0) can0 1#01\n(100.0) can0 1#02\n".into(), speed: 1.0, repeat: false, ids: vec![] })
             .await
             .unwrap();
         core.disconnect().await;
