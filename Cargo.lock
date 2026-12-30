@@ -492,8 +492,6 @@ dependencies = [
 [[package]]
 name = "async-opcua-nodes"
 version = "0.18.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c9aa04366fbb50e5e5eab459604657ee0872f1b7f4da7bd0eb086160ccc7cd04"
 dependencies = [
  "async-opcua-macros",
  "async-opcua-types",
@@ -4112,6 +4110,82 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-fs",
  "tokio",
+]
+
+[[package]]
+name = "iec61850-asn1"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "151df6a51c1b6600403c302999f17ce59fa97db2aba9638f839fd64630b210cb"
+dependencies = [
+ "bytes",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "iec61850-goose"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7eab1c672c905391ede668597fd4408e3199b32550a5eb9046598c3480d3c5c7"
+dependencies = [
+ "bytes",
+ "iec61850-asn1",
+ "iec61850-hal",
+ "iec61850-model",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "iec61850-hal"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb6338eb2827590be7ce127c996e57470575bc3dd8acdd94988e7f8c08a6034e"
+dependencies = [
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "iec61850-mms"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7807d4d5e1212c8e9292a5323e16ed698f5d0c3f5b6d9db1ac494bf0f79da79a"
+dependencies = [
+ "bytes",
+ "iec61850-asn1",
+ "iec61850-hal",
+ "iec61850-model",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "iec61850-model"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc01e9287de11f747dbc3f7a96fe618599a908e2bc5b9bbcdbcc172bb4449c6d"
+dependencies = [
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "iec61850-server"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f225d06b752641d977edf8ed92c4a33e602a51bdad7d5b8de9d33b82d95bcb05"
+dependencies = [
+ "bytes",
+ "iec61850-asn1",
+ "iec61850-goose",
+ "iec61850-mms",
+ "iec61850-model",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -10681,10 +10755,13 @@ dependencies = [
 
 [[package]]
 name = "voltrus-test-servers"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "async-opcua",
+ "async-trait",
+ "iec61850-model",
+ "iec61850-server",
  "mt-bacnet",
  "mt-dnp3",
  "mt-enip",
