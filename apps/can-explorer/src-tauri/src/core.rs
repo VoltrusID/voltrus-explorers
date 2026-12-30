@@ -11,13 +11,16 @@ use std::time::{Duration, Instant};
 
 use mt_can::analysis::{self, Activity, Comparison, FieldSpec, IdDetails, SmoothSearch, SmoothSignal, ToggleBit};
 use mt_can::bus::rate_text;
-use mt_can::dbc::{Dbc, DbcWarning, PhysValue, encode_message_values};
+use mt_can::dbc::{Dbc, DbcWarning, Message, PhysValue, SignalValue, encode_message_values};
+use mt_can::dbcedit::{self, MessageEdit};
 use mt_can::frame::{TimedFrame, now_us};
-use mt_can::log::{LogRecord, ParsedLog, candump_line, parse_log, parse_log_bytes};
+use mt_can::fuzz::{FuzzPlan, Fuzzer};
+use mt_can::log::{LogRecord, Marker, ParsedLog, candump_line, marker_line, parse_log, parse_log_bytes};
 use mt_can::logsave::{self, SaveFormat};
 use mt_can::obd::{self, Addressing, Car, Pid, Route, TroubleCodes};
 use mt_can::protocols::{Decoder, Layer, nrc_name};
 use mt_can::uds::{self, Custom, DataValue, Fault};
+use mt_can::rules::{Engine, Rule, parse_changes, parse_triggers};
 use mt_can::sim::{SIM_DBC, SimAction, SimState, Simulator};
 use mt_can::{BusEvent, CanFrame, CanHandle, CanSender, Direction, InterfaceConfig, PortInfo, VirtualBus};
 use serde::{Deserialize, Serialize};
@@ -66,7 +69,7 @@ pub struct FrameView {
 }
 
 /// `protocol` keeps ISO-TP / J1939 transport state between the frames of one stream.
-fn view(f: &TimedFrame, dbc: Option<&Dbc>, layer: Layer, protocol: &mut Decoder) -> FrameView {
+fn view(f: &TimedFrame, dbc: Option<&DbcSet>, layer: Layer, protocol: &mut Decoder) -> FrameView {
     let (msg, sigs) = match dbc.and_then(|d| d.decode(&f.frame)) {
         Some((m, v)) => (Some(m.name.clone()), v.into_iter().map(|s| (s.name, s.value, s.unit, s.label.or(s.text))).collect()),
         None => (None, Vec::new()),
@@ -126,6 +129,8 @@ pub struct DbcSignalView {
     pub max: f64,
     pub unit: String,
     pub multiplex: Option<String>,
+    /// Multiplexing as the SG_ line has it, for editing.
+    pub mux: Option<String>,
     pub comment: String,
     pub values: Vec<(i64, String)>,
 }
@@ -143,6 +148,18 @@ pub struct DbcMessageView {
     pub brs: bool,
     pub comment: String,
     pub signals: Vec<DbcSignalView>,
+    /// Number of the file it is in.
+    pub file: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbcFileView {
+    pub name: String,
+    pub messages: usize,
+    /// Messages another file, loaded before, already describes.
+    pub hidden: usize,
+    pub dirty: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -157,6 +174,7 @@ pub struct DbcView {
     pub warnings: Vec<DbcWarning>,
     /// J1939 database: frames match messages by PGN.
     pub j1939: bool,
+    pub files: Vec<DbcFileView>,
 }
 
 fn dbc_view(name: &str, d: &Dbc) -> DbcView {
@@ -167,6 +185,7 @@ fn dbc_view(name: &str, d: &Dbc) -> DbcView {
         skipped: d.skipped,
         warnings: d.warnings.clone(),
         j1939: d.j1939,
+        files: Vec::new(),
         messages: d
             .messages
             .iter()
@@ -180,6 +199,7 @@ fn dbc_view(name: &str, d: &Dbc) -> DbcView {
                 fd: m.fd,
                 brs: m.brs,
                 comment: m.comment.clone(),
+                file: 0,
                 signals: m
                     .signals
                     .iter()
@@ -195,6 +215,7 @@ fn dbc_view(name: &str, d: &Dbc) -> DbcView {
                         max: s.max,
                         unit: s.unit.clone(),
                         multiplex: s.mux_label(),
+                        mux: s.mux_label_plain(),
                         comment: s.comment.clone(),
                         values: s.values.clone(),
                     })
@@ -224,6 +245,10 @@ pub struct FrameIn {
 }
 
 impl FrameIn {
+    fn id_text(&self) -> String {
+        if self.ext { format!("{:08X}", self.id) } else { format!("{:03X}", self.id) }
+    }
+
     pub fn frame(&self) -> Result<CanFrame, String> {
         let data = mt_can::frame::parse_hex_bytes(&self.data).map_err(es)?;
         let f = CanFrame { id: self.id, extended: self.ext, rtr: self.rtr, fd: self.fd, brs: self.brs, esi: false, data, rtr_len: self.rtr_len };
@@ -270,6 +295,8 @@ pub struct TraceInfo {
     pub last_ts: u64,
     /// What was skipped or made up while reading the file.
     pub notes: Vec<String>,
+    /// Moments marked while it was recorded.
+    pub markers: Vec<Marker>,
 }
 
 /// One identifier of an opened trace, for the Monitor: its last frame, how many there were, and when each byte last changed.
@@ -337,6 +364,13 @@ struct Kept {
     capture: Option<Side>,
     /// Where the answers to diagnostic requests go.
     obd: Option<obd::Tap>,
+    /// Received frames for the rules that are running.
+    rules: Option<tokio::sync::mpsc::Sender<CanFrame>>,
+    /// Received frames for the bridge.
+    bridge: Option<tokio::sync::mpsc::Sender<CanFrame>>,
+    /// Moments marked on the open bus, and in the opened trace.
+    live_markers: Vec<Marker>,
+    trace_markers: Vec<Marker>,
 }
 
 impl Kept {
@@ -353,6 +387,11 @@ impl Kept {
         {
             tap.offer(&f.frame);
         }
+        if f.dir == Direction::Rx
+            && let Some(tx) = &self.rules
+        {
+            let _ = tx.try_send(f.frame.clone());
+        }
         let r = LogRecord { ts_us: f.ts_us, iface: String::new(), dir: f.dir, frame: f.frame.clone() };
         if let Some(s) = self.capture {
             let d = self.side(s);
@@ -361,6 +400,11 @@ impl Kept {
             } else {
                 self.capture = None;
             }
+        }
+        if f.dir == Direction::Rx
+            && let Some(tx) = &self.bridge
+        {
+            let _ = tx.try_send(f.frame.clone());
         }
         if self.live.len() >= LIVE_MAX {
             self.live.pop_front();
@@ -434,6 +478,80 @@ pub struct ObdScan {
     pub heard: bool,
 }
 
+/// A stretch of a recording between two markers.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Part {
+    /// The marker it starts with; empty for the time before the first one.
+    pub text: String,
+    pub from_ts: u64,
+    /// Not included.
+    pub to_ts: u64,
+    pub frames: usize,
+}
+
+/// A frame sent by triggers, as typed.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleIn {
+    pub key: String,
+    pub frame: FrameIn,
+    pub triggers: String,
+    #[serde(default)]
+    pub changes: String,
+}
+
+impl RuleIn {
+    pub fn rule(&self) -> Result<Rule, String> {
+        let r = Rule { key: self.key.clone(), frame: self.frame.frame()?, triggers: parse_triggers(&self.triggers)?, changes: parse_changes(&self.changes)? };
+        r.check()?;
+        Ok(r)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FuzzRequest {
+    pub plan: FuzzPlan,
+    /// Time between two bursts, and frames in each.
+    pub delay_ms: f64,
+    pub burst: u32,
+    /// Stop after this many frames.
+    pub count: Option<u64>,
+    /// The user accepted that anything can happen.
+    pub confirmed: bool,
+}
+
+/// A second bus, and which frames go across.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BridgeRequest {
+    pub config: InterfaceConfig,
+    /// From the open bus to the second one, and back.
+    pub there: bool,
+    pub back: bool,
+    /// Identifiers (keys, bit 31 for 29-bit) that go across, or that do not when `block` is set. Empty: all go.
+    pub keys: Vec<u32>,
+    pub block: bool,
+}
+
+impl BridgeRequest {
+    fn passes(&self, f: &CanFrame) -> bool {
+        self.keys.is_empty() || self.keys.contains(&f.key()) != self.block
+    }
+}
+
+struct BridgeRun {
+    task: JoinHandle<()>,
+    second: CanHandle,
+}
+
+/// How long the bus is listened to before control units are searched for: longer than the usual heartbeat of a second.
+const LISTEN_FIRST: Duration = Duration::from_millis(1300);
+
+/// Fuzzed frames kept to look back at.
+const FUZZ_KEEP: usize = 200;
+
 struct Bus {
     handle: CanHandle,
     /// Asks OBD-II requests; none on a listen-only connection.
@@ -445,9 +563,57 @@ struct Bus {
     log_name: String,
 }
 
+/// One loaded DBC file, with its text so that it can be changed and saved.
+struct DbcFile {
+    name: String,
+    text: String,
+    dbc: Dbc,
+    /// Changed since it was opened or saved.
+    dirty: bool,
+}
+
+/// The loaded DBC files. A frame is decoded by the first one that describes it.
+struct DbcSet(Vec<DbcFile>);
+
+impl DbcSet {
+    fn decode(&self, f: &CanFrame) -> Option<(&Message, Vec<SignalValue>)> {
+        // An exact identifier in any file goes before a J1939 match by parameter group.
+        let exact = self.0.iter().find(|d| d.dbc.message(f.id, f.extended).is_some());
+        exact.and_then(|d| d.dbc.decode(f)).or_else(|| self.0.iter().find_map(|d| d.dbc.decode(f)))
+    }
+
+    fn message_by_name(&self, name: &str) -> Option<&Message> {
+        self.0.iter().find_map(|d| d.dbc.message_by_name(name))
+    }
+
+    /// All files as one, for the screen: of messages with the same identifier or name only the one that is used.
+    fn view(&self) -> DbcView {
+        let mut out = DbcView { name: String::new(), version: String::new(), nodes: Vec::new(), messages: Vec::new(), skipped: 0, warnings: Vec::new(), j1939: false, files: Vec::new() };
+        let (mut ids, mut names) = (std::collections::HashSet::new(), std::collections::HashSet::new());
+        for (i, f) in self.0.iter().enumerate() {
+            let v = dbc_view(&f.name, &f.dbc);
+            let mut hidden = 0;
+            for mut m in v.messages {
+                m.file = i;
+                if ids.insert((m.id, m.ext)) && names.insert(m.name.clone()) { out.messages.push(m) } else { hidden += 1 }
+            }
+            out.name = if i == 0 { v.name } else { format!("{} + {}", out.name, v.name) };
+            if i == 0 {
+                out.version = v.version;
+            }
+            out.nodes.extend(v.nodes.into_iter().filter(|n| !out.nodes.contains(n)).collect::<Vec<_>>());
+            out.skipped += v.skipped;
+            out.warnings.extend(v.warnings);
+            out.j1939 |= v.j1939;
+            out.files.push(DbcFileView { name: f.name.clone(), messages: f.dbc.messages.len(), hidden, dirty: f.dirty });
+        }
+        out
+    }
+}
+
 #[derive(Default)]
 struct Shared {
-    dbc: Option<(String, Dbc)>,
+    dbc: Option<DbcSet>,
     layer: Layer,
 }
 
@@ -506,6 +672,11 @@ pub struct Core {
     kept: KeptSlot,
     obd_poll: Mutex<Option<JoinHandle<()>>>,
     uds_poll: Mutex<Option<JoinHandle<()>>>,
+    rules_task: Mutex<Option<JoinHandle<()>>>,
+    fuzz_task: Mutex<Option<JoinHandle<()>>>,
+    bridge: Mutex<Option<BridgeRun>>,
+    /// What the open bus was opened with.
+    config: StdMutex<Option<InterfaceConfig>>,
     /// Counts up to stop the search that is running.
     uds_search: Arc<std::sync::atomic::AtomicU32>,
     sim: Mutex<Option<Simulator>>,
@@ -525,6 +696,10 @@ impl Core {
             kept: Arc::default(),
             obd_poll: Mutex::new(None),
             uds_poll: Mutex::new(None),
+            rules_task: Mutex::new(None),
+            fuzz_task: Mutex::new(None),
+            bridge: Mutex::new(None),
+            config: StdMutex::new(None),
             uds_search: Arc::default(),
             sim: Mutex::new(None),
         }
@@ -570,12 +745,15 @@ impl Core {
             InterfaceConfig::Pcan { bitrate, .. } => (Some(*bitrate), None),
             InterfaceConfig::Virtual => (Some(500_000), Some(2_000_000)),
             InterfaceConfig::Socketcan { ifname } => socketcan_bitrates(ifname),
+            InterfaceConfig::Gvret { bitrate, .. } => (Some(*bitrate).filter(|b| *b > 0), None),
+            InterfaceConfig::Socketcand { .. } => (None, None),
         };
         let can_send = !matches!(
             cfg,
             InterfaceConfig::Slcan { listen_only: true, .. }
                 | InterfaceConfig::GsUsb { listen_only: true, .. }
                 | InterfaceConfig::Pcan { listen_only: true, .. }
+                | InterfaceConfig::Gvret { listen_only: true, .. }
         );
         let rates = Rates { nominal: bitrate, data: data_bitrate };
         let (obd, tap) = can_send.then(|| obd::Client::new(handle.sender())).unzip();
@@ -583,6 +761,7 @@ impl Core {
         {
             let mut k = self.kept();
             k.live.clear();
+            k.live_markers.clear();
             k.obd = tap;
         }
         let reader = tokio::spawn(reader(events, self.emit.clone(), self.shared.clone(), self.recorder.clone(), self.kept.clone(), rates));
@@ -596,6 +775,7 @@ impl Core {
             _ => String::new(),
         };
         self.log("info", format!("Opened {description}{rate}"));
+        *self.config.lock().unwrap_or_else(|p| p.into_inner()) = Some(cfg);
         Ok(ConnInfo { description, log_name, can_send })
     }
 
@@ -611,6 +791,9 @@ impl Core {
         self.stop_replay(Some("disconnected")).await;
         self.obd_stop().await;
         self.uds_stop().await;
+        self.rules_stop().await;
+        self.fuzz_stop().await;
+        self.bridge_stop().await;
         if let Some(b) = self.bus.lock().await.take() {
             b.handle.close().await;
             // The reader ends on `Closed`; give it a moment to flush its last batch.
@@ -722,17 +905,86 @@ impl Core {
 
     // ── DBC ──
 
+    /// Loads a file in place of the ones that are loaded.
     pub async fn dbc_load(&self, name: String, text: String) -> Result<DbcView, String> {
+        self.dbc_open(name, text, false).await
+    }
+
+    /// Loads a file, next to the loaded ones with `add`.
+    pub async fn dbc_open(&self, name: String, text: String, add: bool) -> Result<DbcView, String> {
         let d = mt_can::Dbc::parse(&text).map_err(es)?;
-        let v = dbc_view(&name, &d);
         self.log("info", format!("Loaded {name}: {} messages, {} signals", d.messages.len(), d.signal_count()));
         for w in &d.warnings {
             let at = if w.line > 0 { format!(" line {}", w.line) } else { String::new() };
             let src = if w.source.is_empty() { String::new() } else { format!(": {}", w.source) };
             self.log("error", format!("DBC{at}: {}{src}", w.message));
         }
-        self.shared.write().await.dbc = Some((name, d));
-        Ok(v)
+        let mut s = self.shared.write().await;
+        let set = s.dbc.get_or_insert_with(|| DbcSet(Vec::new()));
+        let file = DbcFile { name, text, dbc: d, dirty: false };
+        if add {
+            set.0.push(file);
+        } else {
+            // Files with changes that were not saved stay, after the new one.
+            set.0.retain(|f| f.dirty);
+            set.0.insert(0, file);
+        }
+        Ok(set.view())
+    }
+
+    /// Starts an empty file next to the loaded ones.
+    pub async fn dbc_new(&self) -> Result<DbcView, String> {
+        let n = self.shared.read().await.dbc.as_ref().map_or(0, |d| d.0.len()) + 1;
+        let mut s = self.shared.write().await;
+        let mut dbc = Dbc::parse(dbcedit::NEW_FILE).map_err(es)?;
+        // It has no messages because it is new.
+        dbc.warnings.clear();
+        let set = s.dbc.get_or_insert_with(|| DbcSet(Vec::new()));
+        set.0.push(DbcFile { name: format!("new-{n}.dbc"), text: dbcedit::NEW_FILE.into(), dbc, dirty: false });
+        Ok(set.view())
+    }
+
+    /// Unloads one file; `None` when no other is left.
+    pub async fn dbc_unload(&self, file: usize) -> Option<DbcView> {
+        let mut s = self.shared.write().await;
+        let set = s.dbc.as_mut()?;
+        if file < set.0.len() {
+            set.0.remove(file);
+        }
+        if set.0.is_empty() {
+            s.dbc = None;
+        }
+        s.dbc.as_ref().map(DbcSet::view)
+    }
+
+    /// Writes a message into a file: a new one, one in place of the message with key `old`, or none, which removes it.
+    pub async fn dbc_change(&self, file: usize, old: Option<u32>, message: Option<MessageEdit>) -> Result<DbcView, String> {
+        let mut s = self.shared.write().await;
+        let set = s.dbc.as_mut().ok_or("No DBC file is loaded.")?;
+        let f = set.0.get_mut(file).ok_or("The DBC file is not loaded any more.")?;
+        let text = dbcedit::change(&f.text, old, message.as_ref())?;
+        f.dbc = Dbc::parse(&text).map_err(es)?;
+        f.text = text;
+        f.dirty = true;
+        Ok(set.view())
+    }
+
+    /// One file on its own, with the messages another file hides.
+    pub async fn dbc_file(&self, file: usize) -> Result<DbcView, String> {
+        let s = self.shared.read().await;
+        let f = s.dbc.as_ref().and_then(|d| d.0.get(file)).ok_or("The DBC file is not loaded any more.")?;
+        Ok(dbc_view(&f.name, &f.dbc))
+    }
+
+    /// Writes a file to disk as it is now.
+    pub async fn dbc_save(&self, file: usize, path: String) -> Result<DbcView, String> {
+        let mut s = self.shared.write().await;
+        let set = s.dbc.as_mut().ok_or("No DBC file is loaded.")?;
+        let f = set.0.get_mut(file).ok_or("The DBC file is not loaded any more.")?;
+        std::fs::write(&path, dbc_bytes(&f.text)).map_err(|e| format!("Cannot write {path}: {e}"))?;
+        f.name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_string();
+        f.dirty = false;
+        Ok(set.view())
     }
 
     pub async fn dbc_load_sim(&self) -> Result<DbcView, String> {
@@ -751,7 +1003,7 @@ impl Core {
     /// Values are numbers, or text for exact integers of signals wider than 53 bits.
     pub async fn dbc_encode(&self, message: String, values: HashMap<String, PhysValue>) -> Result<FrameView, String> {
         let s = self.shared.read().await;
-        let (_, d) = s.dbc.as_ref().ok_or("No DBC file is loaded.")?;
+        let d = s.dbc.as_ref().ok_or("No DBC file is loaded.")?;
         let m = d.message_by_name(&message).ok_or_else(|| format!("{message} is not in the DBC file."))?;
         let data = encode_message_values(m, &values, None).map_err(es)?;
         // The DBC's frame format (VFrameFormat, CANFD_BRS); anything over 8 bytes is FD regardless.
@@ -770,7 +1022,7 @@ impl Core {
     pub async fn decode_frames(&self, text: String) -> Result<Vec<FrameView>, String> {
         let log = parse_log(&text).map_err(es)?;
         let s = self.shared.read().await;
-        let dbc = s.dbc.as_ref().map(|(_, d)| d);
+        let dbc = s.dbc.as_ref();
         let mut protocol = Decoder::new();
         Ok(log.records.iter().map(|r| view(&timed(r), dbc, s.layer, &mut protocol)).collect())
     }
@@ -800,7 +1052,9 @@ impl Core {
             first_ts: log.records.first().map(|r| r.ts_us).unwrap_or(0),
             last_ts: log.records.last().map(|r| r.ts_us).unwrap_or(0),
             notes,
+            markers: log.markers.clone(),
         };
+        self.kept().trace_markers = log.markers;
         *self.trace.lock().await = Some((name, Arc::new(log.records)));
         Ok(info)
     }
@@ -810,7 +1064,7 @@ impl Core {
         let t = self.trace.lock().await;
         let (_, recs) = t.as_ref().ok_or("No trace file is open.")?;
         let s = self.shared.read().await;
-        let dbc = s.dbc.as_ref().map(|(_, d)| d);
+        let dbc = s.dbc.as_ref();
         let end = start.saturating_add(count.min(TRACE_PAGE_MAX)).min(recs.len());
         let mut protocol = Decoder::new();
         Ok(recs[start.min(end)..end].iter().map(|r| view(&timed(r), dbc, s.layer, &mut protocol)).collect())
@@ -849,7 +1103,7 @@ impl Core {
             }
         }
         let s = self.shared.read().await;
-        let dbc = s.dbc.as_ref().map(|(_, d)| d);
+        let dbc = s.dbc.as_ref();
         Ok(order
             .into_iter()
             .filter_map(|k| by_key.remove(&k))
@@ -961,6 +1215,192 @@ impl Core {
         }
     }
 
+    // ── Rules and fuzzing ──
+
+    /// Runs the rules until [`Core::rules_stop`] or until all of them have used up their times. The counts go out as
+    /// `can-rules`.
+    pub async fn rules_start(&self, rules: Vec<RuleIn>) -> Result<(), String> {
+        let rules = rules.iter().map(|r| r.rule().map_err(|e| format!("{}: {e}", r.frame.id_text()))).collect::<Result<Vec<_>, _>>()?;
+        if rules.is_empty() {
+            return Err("Switch on at least one rule.".into());
+        }
+        let tx = self.sender().await?;
+        self.rules_stop().await;
+        let (send, mut frames) = tokio::sync::mpsc::channel(4096);
+        self.kept().rules = Some(send);
+        let emit = self.emit.clone();
+        *self.rules_task.lock().await = Some(tokio::spawn(async move {
+            let start = tokio::time::Instant::now();
+            let now = || start.elapsed().as_secs_f64() * 1000.0;
+            let mut engine = Engine::new(rules, 0.0);
+            let mut told = tokio::time::Instant::now();
+            let end = loop {
+                // Wakes at least four times a second to report.
+                let wait = engine.next_due().map_or(250.0, |d| (d - now()).clamp(0.0, 250.0));
+                tokio::select! {
+                    f = frames.recv() => match f {
+                        Some(f) => engine.received(&f, now()),
+                        None => break json!({ "stopped": true }),
+                    },
+                    _ = tokio::time::sleep(Duration::from_secs_f64(wait / 1000.0)) => {}
+                }
+                let mut failed = None;
+                for f in engine.poll(now()) {
+                    if let Err(e) = tx.send(f).await {
+                        failed = Some(e.to_string());
+                        break;
+                    }
+                }
+                if let Some(e) = failed {
+                    break json!({ "stopped": true, "error": e, "counts": engine.counts() });
+                }
+                if engine.finished() {
+                    break json!({ "stopped": true, "counts": engine.counts() });
+                }
+                if told.elapsed() >= Duration::from_millis(250) {
+                    told = tokio::time::Instant::now();
+                    emit("can-rules", json!({ "counts": engine.counts() }));
+                }
+            };
+            emit("can-rules", end);
+        }));
+        Ok(())
+    }
+
+    pub async fn rules_stop(&self) {
+        self.kept().rules = None;
+        if let Some(t) = self.rules_task.lock().await.take() {
+            t.abort();
+        }
+    }
+
+    /// Sends frames with changing identifiers and bits until [`Core::fuzz_stop`], the count, or everything was tried.
+    /// Returns how many that is, when it ends by itself. `can-fuzz` tells the latest frames.
+    pub async fn fuzz_start(&self, req: FuzzRequest) -> Result<Option<u64>, String> {
+        if !req.confirmed {
+            return Err("Confirm first that nothing can be hurt or damaged.".into());
+        }
+        let mut fuzz = Fuzzer::new(req.plan).map_err(es)?;
+        if !(req.delay_ms.is_finite() && (1.0..=60_000.0).contains(&req.delay_ms)) || !(1..=50).contains(&req.burst) {
+            return Err("The delay is 1 to 60000 ms, and a burst 1 to 50 frames.".into());
+        }
+        let tx = self.sender().await?;
+        self.fuzz_stop().await;
+        let total = match (fuzz.total(), req.count) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        let emit = self.emit.clone();
+        *self.fuzz_task.lock().await = Some(tokio::spawn(async move {
+            let mut last: VecDeque<Json> = VecDeque::new();
+            let mut timer = tokio::time::interval(Duration::from_secs_f64(req.delay_ms / 1000.0));
+            timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut told = tokio::time::Instant::now();
+            let (mut error, mut done) = (None, false);
+            while !done && error.is_none() {
+                timer.tick().await;
+                for _ in 0..req.burst {
+                    if total.is_some_and(|t| fuzz.made >= t) {
+                        done = true;
+                        break;
+                    }
+                    let sent = match fuzz.next_frame() {
+                        Ok(f) => tx.send(f.clone()).await.map(|_| f),
+                        Err(e) => Err(e),
+                    };
+                    match sent {
+                        Ok(f) => {
+                            if last.len() >= FUZZ_KEEP {
+                                last.pop_front();
+                            }
+                            last.push_back(json!({ "n": fuzz.made, "id": f.id, "ext": f.extended, "data": f.data }));
+                        }
+                        Err(e) => {
+                            error = Some(e.to_string());
+                            break;
+                        }
+                    }
+                }
+                if told.elapsed() >= Duration::from_millis(250) || done || error.is_some() {
+                    told = tokio::time::Instant::now();
+                    emit("can-fuzz", json!({ "sent": fuzz.made, "last": last, "stopped": done || error.is_some(), "error": error }));
+                }
+            }
+        }));
+        Ok(total)
+    }
+
+    pub async fn fuzz_stop(&self) {
+        if let Some(t) = self.fuzz_task.lock().await.take() {
+            t.abort();
+        }
+    }
+
+    // ── Bridge ──
+
+    /// Opens a second bus and passes frames between it and the open one until [`Core::bridge_stop`]. A frame that was
+    /// passed on is not passed back: only received frames go across. `can-bridge` tells the counts.
+    pub async fn bridge_start(&self, req: BridgeRequest) -> Result<String, String> {
+        if !req.there && !req.back {
+            return Err("Pick at least one direction.".into());
+        }
+        let here = self.config.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        // The same adapter or bus on both sides would pass each frame to itself for ever.
+        if here.is_some_and(|h| same_bus(&h, &req.config)) {
+            return Err("The second bus is the one that is already open. Pick another adapter.".into());
+        }
+        let first = self.sender().await?;
+        self.bridge_stop().await;
+        let mut second = mt_can::open(&req.config, &self.vbus).await.map_err(es)?;
+        let mut events = second.take_events().ok_or("bus has no event stream")?;
+        let to_second = second.sender();
+        let description = second.description.clone();
+        let (send, mut frames) = tokio::sync::mpsc::channel(8192);
+        self.kept().bridge = Some(send);
+        let emit = self.emit.clone();
+        let task = tokio::spawn(async move {
+            let (mut there, mut back, mut failed) = (0u64, 0u64, 0u64);
+            let mut problem: Option<String> = None;
+            let mut tell = tokio::time::interval(Duration::from_millis(500));
+            let end = loop {
+                let (sent, count) = tokio::select! {
+                    f = frames.recv() => match f {
+                        Some(f) if req.there && req.passes(&f) => (to_second.send(f).await, &mut there),
+                        Some(_) => continue,
+                        None => break None,
+                    },
+                    e = events.recv() => match e {
+                        Some(BusEvent::Frame(f)) if f.dir == Direction::Rx && req.back && req.passes(&f.frame) => (first.send(f.frame).await, &mut back),
+                        Some(BusEvent::Closed(reason)) => break Some(reason.unwrap_or_else(|| "The second bus was closed.".into())),
+                        Some(BusEvent::Error(e) | BusEvent::Errors { latest: e, .. }) => { problem = Some(e); continue }
+                        Some(_) => continue,
+                        None => break Some("The second bus was closed.".into()),
+                    },
+                    _ = tell.tick() => {
+                        emit("can-bridge", json!({ "there": there, "back": back, "failed": failed, "problem": problem }));
+                        continue;
+                    }
+                };
+                match sent {
+                    Ok(()) => *count += 1,
+                    Err(e) => { failed += 1; problem = Some(e.to_string()); }
+                }
+            };
+            emit("can-bridge", json!({ "there": there, "back": back, "failed": failed, "problem": end, "stopped": true }));
+        });
+        self.log("info", format!("Bridge to {description} started"));
+        *self.bridge.lock().await = Some(BridgeRun { task, second });
+        Ok(description)
+    }
+
+    pub async fn bridge_stop(&self) {
+        self.kept().bridge = None;
+        if let Some(b) = self.bridge.lock().await.take() {
+            b.task.abort();
+            b.second.close().await;
+        }
+    }
+
     // ── UDS ──
 
     /// A flag that stays true until the next search or [`Core::uds_stop`].
@@ -973,10 +1413,14 @@ impl Core {
 
     pub async fn uds_find(&self, ext: bool) -> Result<Vec<Route>, String> {
         let c = self.obd().await?;
-        // Identifiers of 700-7FF that are in use on this bus for something else.
-        let busy = self.kept().live.iter().filter(|r| r.dir == Direction::Rx && r.frame.extended == ext).map(|r| r.frame.id).collect();
+        self.obd_stop().await;
         let (go_on, emit) = (self.uds_go_on(), self.emit.clone());
         let mut c = c.lock().await;
+        // Identifiers in use on this bus for something else are those heard while nothing is asked. What came before
+        // does not count: a unit that answered an earlier question is one to find.
+        let from = now_us();
+        tokio::time::sleep(LISTEN_FIRST).await;
+        let busy = self.kept().live.iter().filter(|r| r.ts_us >= from && r.dir == Direction::Rx && r.frame.extended == ext).map(|r| r.frame.id).collect();
         uds::find_units(&mut c, ext, &busy, |p| {
             emit("can-uds-progress", json!({ "done": p }));
             go_on()
@@ -1177,7 +1621,66 @@ impl Core {
 
     /// Forgets the live frames kept so far, so that an analysis starts from now.
     pub fn live_clear(&self) {
-        self.kept().live.clear();
+        let mut k = self.kept();
+        k.live.clear();
+        k.live_markers.clear();
+    }
+
+    /// Marks this moment on the open bus, also in the recording when one runs.
+    pub async fn marker_add(&self, text: String) -> Result<Marker, String> {
+        if self.bus.lock().await.is_none() {
+            return Err("Connect to a bus first.".into());
+        }
+        let m = Marker { ts: now_us(), text: text.trim().replace(['\n', '\r'], " ") };
+        self.kept().live_markers.push(m.clone());
+        if let Some(r) = self.recorder.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
+            writeln!(r.out, "{}", marker_line(&m)).map_err(|e| format!("The marker could not be written to the recording: {e}"))?;
+        }
+        Ok(m)
+    }
+
+    pub fn markers(&self, s: Source) -> Vec<Marker> {
+        match s {
+            Source::Trace => self.kept().trace_markers.clone(),
+            Source::Live => self.kept().live_markers.clone(),
+            Source::A | Source::B => Vec::new(),
+        }
+    }
+
+    /// The recording cut at its markers; empty when it has none.
+    pub async fn parts(&self, s: Source) -> Result<Vec<Part>, String> {
+        let marks = self.markers(s);
+        if marks.is_empty() {
+            return Ok(Vec::new());
+        }
+        let frames = self.source(s).await?;
+        let (first, last) = (frames[0].ts_us, frames[frames.len() - 1].ts_us + 1);
+        let mut parts = vec![Part { text: String::new(), from_ts: first.min(marks[0].ts), to_ts: marks[0].ts, frames: 0 }];
+        for (i, m) in marks.iter().enumerate() {
+            parts.push(Part { text: m.text.clone(), from_ts: m.ts, to_ts: marks.get(i + 1).map_or(last.max(m.ts), |n| n.ts), frames: 0 });
+        }
+        for r in frames.iter() {
+            // The last part that starts at or before the frame.
+            let i = parts.partition_point(|p| p.from_ts <= r.ts_us);
+            parts[i.saturating_sub(1)].frames += 1;
+        }
+        parts.retain(|p| p.frames > 0);
+        Ok(parts)
+    }
+
+    /// Adds a stretch of a recording to a side to compare. Returns how many frames.
+    pub async fn side_add_part(&self, side: Side, source: Source, name: String, from_ts: u64, to_ts: u64) -> Result<usize, String> {
+        let frames = self.source(source).await?;
+        let new: Vec<LogRecord> = frames.iter().filter(|r| (from_ts..to_ts).contains(&r.ts_us)).cloned().collect();
+        if new.is_empty() {
+            return Err(format!("There are no frames in \"{name}\"."));
+        }
+        let n = new.len();
+        let mut k = self.kept();
+        let d = k.side(side);
+        d.names.push(name);
+        Arc::make_mut(&mut d.frames).extend(new);
+        Ok(n)
     }
 
     /// How many live frames are kept.
@@ -1196,6 +1699,7 @@ impl Core {
     /// Writes frames of a source to a file: all of them, a stretch of time, or some identifiers. Returns how many.
     pub async fn save_frames(&self, req: SaveRequest) -> Result<u64, String> {
         let frames = self.source(req.source).await?;
+        let markers = self.markers(req.source);
         tokio::task::spawn_blocking(move || {
             let t0 = frames[0].ts_us;
             let keep = |r: &&LogRecord| {
@@ -1208,6 +1712,17 @@ impl Core {
             let at = |e: std::io::Error| format!("Cannot write {}: {e}", req.path);
             let mut out = BufWriter::new(File::create(&req.path).map_err(at)?);
             let n = logsave::save(&mut out, req.format, frames.iter().filter(keep)).map_err(at)?;
+            let (from, to) = (t0 as f64 + req.from_s.unwrap_or(0.0) * 1e6, req.to_s.map_or(f64::MAX, |s| t0 as f64 + s * 1e6));
+            let mut marks = markers.iter().filter(|m| (from..=to).contains(&(m.ts as f64))).peekable();
+            match req.format {
+                SaveFormat::Candump => marks.try_for_each(|m| writeln!(out, "{}", marker_line(m))).map_err(at)?,
+                // As SavvyCAN writes its log notes.
+                SaveFormat::Gvret if marks.peek().is_some() => {
+                    writeln!(out, "# ## Markers").map_err(at)?;
+                    marks.try_for_each(|m| writeln!(out, "# - {:.6} s: {}", m.ts as f64 / 1e6, m.text)).map_err(at)?;
+                }
+                _ => {}
+            }
             out.flush().map_err(at)?;
             Ok(n)
         })
@@ -1385,6 +1900,28 @@ impl ReplayPlan {
 
 fn timed(r: &LogRecord) -> TimedFrame {
     TimedFrame { ts_us: r.ts_us, dir: r.dir, frame: r.frame.clone() }
+}
+
+/// The bytes of a DBC file: Windows-1252 as other DBC tools read it, or UTF-8 when it has characters that has not.
+fn dbc_bytes(text: &str) -> Vec<u8> {
+    let latin = |c: char| (c.is_ascii() || ('\u{A0}'..='\u{FF}').contains(&c)).then_some(c as u32 as u8);
+    text.chars().map(latin).collect::<Option<Vec<u8>>>().unwrap_or_else(|| text.as_bytes().to_vec())
+}
+
+/// Whether two configurations open the same bus (whatever the rate).
+fn same_bus(a: &InterfaceConfig, b: &InterfaceConfig) -> bool {
+    use InterfaceConfig::*;
+    match (a, b) {
+        (Slcan { port: a, .. }, Slcan { port: b, .. }) => a == b,
+        // "The first adapter found" can be any of them.
+        (GsUsb { device: a, channel: x, .. }, GsUsb { device: b, channel: y, .. }) => x == y && (a == b || a.is_none() || b.is_none()),
+        (Pcan { channel: a, .. }, Pcan { channel: b, .. }) => a == b,
+        (Gvret { port: a, bus: x, .. }, Gvret { port: b, bus: y, .. }) => a.trim() == b.trim() && x == y,
+        (Socketcand { address: a, bus: x }, Socketcand { address: b, bus: y }) => a.trim() == b.trim() && x == y,
+        (Socketcan { ifname: a }, Socketcan { ifname: b }) => a == b,
+        (Virtual, Virtual) => true,
+        _ => false,
+    }
 }
 
 /// Nominal and data bit rates of a SocketCAN interface, from `ip -details -json link show`.
@@ -1626,7 +2163,7 @@ async fn reader(
                 if let Some((frames, dropped)) = batch.take() {
                     let frames = {
                         let s = shared.read().await;
-                        let dbc = s.dbc.as_ref().map(|(_, d)| d);
+                        let dbc = s.dbc.as_ref();
                         frames.iter().map(|f| view(f, dbc, s.layer, &mut protocol)).collect::<Vec<_>>()
                     };
                     emit("can-frames", json!({ "frames": frames, "dropped": dropped }));
@@ -1660,7 +2197,7 @@ async fn reader(
     if let Some((frames, dropped)) = batch.take() {
         let frames = {
             let s = shared.read().await;
-            let dbc = s.dbc.as_ref().map(|(_, d)| d);
+            let dbc = s.dbc.as_ref();
             frames.iter().map(|f| view(f, dbc, s.layer, &mut protocol)).collect::<Vec<_>>()
         };
         emit("can-frames", json!({ "frames": frames, "dropped": dropped }));
@@ -1862,6 +2399,20 @@ mod tests {
         core.sim_stop().await;
     }
 
+    /// On a simulated clock: the search waits 50 ms at each of 255 identifiers.
+    #[tokio::test(start_paused = true)]
+    async fn uds_finds_units_that_answered_before() {
+        let (emit, _got) = sink();
+        let core = Core::new(emit);
+        core.sim_start(None).await.unwrap();
+        core.connect(InterfaceConfig::Virtual).await.unwrap();
+        assert_eq!(core.obd_scan().await.unwrap().car.ecus.len(), 1);
+        let units = core.uds_find(false).await.unwrap();
+        // The heartbeat of the CANopen node on 711 is not taken for a unit.
+        assert_eq!(units.iter().map(|u| u.rx).collect::<Vec<_>>(), vec![0x7E8, 0x7EC]);
+        core.sim_stop().await;
+    }
+
     #[tokio::test]
     async fn uds_reads_and_custom_values() {
         let (emit, got) = sink();
@@ -1888,6 +2439,174 @@ mod tests {
         assert!(seen.iter().any(|e| e["key"] == "far" && e["problem"].as_str().unwrap().contains("bytes")));
         assert!(seen.iter().any(|e| e["key"] == "none" && e["problem"] == "request out of range"));
         core.sim_stop().await;
+    }
+
+    #[tokio::test]
+    async fn rules_answer_and_fuzzing_ends() {
+        let (emit, got) = sink();
+        let core = Core::new(emit);
+        let mut other = core.vbus.attach();
+        let mut ev = other.take_events().unwrap();
+        core.connect(InterfaceConfig::Virtual).await.unwrap();
+        let rule = |triggers: &str, changes: &str| RuleIn {
+            key: triggers.into(),
+            frame: FrameIn { id: 0x321, ext: false, rtr: false, fd: false, brs: false, data: "00 00".into(), rtr_len: 0 },
+            triggers: triggers.into(),
+            changes: changes.into(),
+        };
+        assert!(core.rules_start(vec![rule("nonsense", "")]).await.unwrap_err().starts_with("321: "));
+        core.rules_start(vec![rule("id0x100 3x", "D0=D0+1,D1=ID:0x100:D0")]).await.unwrap();
+        for i in 0..3u8 {
+            other.send(CanFrame::new(0x100, &[0xA0 + i]).unwrap()).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        let mut answers = Vec::new();
+        while let Ok(Some(e)) = tokio::time::timeout(Duration::from_millis(200), ev.recv()).await {
+            if let BusEvent::Frame(f) = e
+                && f.frame.id == 0x321
+            {
+                answers.push(f.frame.data);
+            }
+        }
+        assert_eq!(answers, vec![vec![1, 0xA0], vec![2, 0xA1], vec![3, 0xA2]]);
+        let end = events_named(&got, "can-rules").pop().unwrap();
+        assert_eq!((end["stopped"].as_bool(), end["counts"]["id0x100 3x"].as_u64()), (Some(true), Some(3)));
+
+        let plan = FuzzPlan { from: 0x400, to: 0x403, ext: false, ids: vec![], random_ids: false, data: vec![0], mask: vec![3], bits: mt_can::fuzz::Bits::Count, seed: 1 };
+        let req = FuzzRequest { plan, delay_ms: 1.0, burst: 4, count: None, confirmed: false };
+        assert!(core.fuzz_start(req.clone()).await.is_err(), "needs a confirmation");
+        assert_eq!(core.fuzz_start(FuzzRequest { confirmed: true, ..req }).await.unwrap(), Some(16));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let end = events_named(&got, "can-fuzz").pop().unwrap();
+        assert_eq!((end["sent"].as_u64(), end["stopped"].as_bool(), end["last"].as_array().unwrap().len()), (Some(16), Some(true), 16));
+        core.disconnect().await;
+    }
+
+    /// The virtual bus bridged to a socketcand server on this computer.
+    #[tokio::test]
+    async fn bridge_passes_frames_both_ways() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let server = tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 512];
+            s.write_all(b"< hi >").await.unwrap();
+            for _ in 0..2 {
+                let _ = s.read(&mut buf).await.unwrap();
+                s.write_all(b"< ok >").await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            s.write_all(b"< frame 300 1.0 01 >< frame 301 1.0 02 >").await.unwrap();
+            let mut all = String::new();
+            while let Ok(n) = s.read(&mut buf).await
+                && n > 0
+            {
+                all.push_str(&String::from_utf8_lossy(&buf[..n]));
+            }
+            all
+        });
+        let (emit, got) = sink();
+        let core = Core::new(emit);
+        let mut other = core.vbus.attach();
+        let mut ev = other.take_events().unwrap();
+        core.connect(InterfaceConfig::Virtual).await.unwrap();
+        let req = BridgeRequest { config: InterfaceConfig::Socketcand { address, bus: "can0".into() }, there: true, back: true, keys: vec![0x301], block: true };
+        assert!(core.bridge_start(BridgeRequest { config: InterfaceConfig::Virtual, ..req.clone() }).await.unwrap_err().contains("already open"));
+        assert!(core.bridge_start(BridgeRequest { there: false, back: false, ..req.clone() }).await.is_err());
+        core.bridge_start(req).await.unwrap();
+        other.send(CanFrame::new(0x100, &[0xAA]).unwrap()).await.unwrap();
+        other.send(CanFrame::new(0x301, &[0xBB]).unwrap()).await.unwrap();
+        let mut ids = Vec::new();
+        while let Ok(Some(e)) = tokio::time::timeout(Duration::from_millis(600), ev.recv()).await {
+            if let BusEvent::Frame(f) = e
+                && f.dir == Direction::Rx
+            {
+                ids.push(f.frame.id);
+            }
+        }
+        assert_eq!(ids, vec![0x300], "301 is blocked, and nothing comes back as an echo");
+        let last = events_named(&got, "can-bridge").pop().unwrap();
+        assert_eq!((last["there"].as_u64(), last["back"].as_u64(), last["failed"].as_u64()), (Some(1), Some(1), Some(0)));
+        core.disconnect().await;
+        assert_eq!(server.await.unwrap(), "< send 100 1 AA >");
+    }
+
+    #[tokio::test]
+    async fn several_dbc_files_and_editing() {
+        let (emit, _got) = sink();
+        let core = Core::new(emit);
+        let file = |id: u32, name: &str, sig: &str| format!("BO_ {id} {name}: 8 X\n SG_ {sig} : 0|8@1+ (1,0) [0|0] \"\" X\n");
+        core.dbc_load("a.dbc".into(), file(256, "Engine", "Rpm")).await.unwrap();
+        let v = core.dbc_open("b.dbc".into(), file(256, "Other", "Hidden") + &file(512, "Brake", "Pressed"), true).await.unwrap();
+        assert_eq!((v.name.as_str(), v.messages.len(), v.files[1].hidden, v.messages[1].file), ("a.dbc + b.dbc", 2, 1, 1));
+        let names = |f: Vec<FrameView>| f.into_iter().map(|f| f.msg.unwrap_or_default()).collect::<Vec<_>>();
+        let log = "(1.0) can0 100#01\n(1.1) can0 200#02\n(1.2) can0 300#03\n";
+        assert_eq!(names(core.decode_frames(log.into()).await.unwrap()), ["Engine", "Brake", ""]);
+        let v = core.dbc_new().await.unwrap();
+        assert_eq!((v.files.len(), v.warnings.len()), (3, 0));
+        let sig = dbcedit::SignalEdit { was: None, name: "Door".into(), start_bit: 0, length: 1, motorola: false, value_type: "unsigned".into(), factor: 1.0, offset: 0.0, min: 0.0, max: 1.0, unit: "".into(), multiplex: None, comment: "".into(), values: vec![] };
+        let m = MessageEdit { id: 0x300, ext: false, name: "Doors".into(), size: 8, transmitter: "".into(), comment: "".into(), signals: vec![sig] };
+        let v = core.dbc_change(2, None, Some(m)).await.unwrap();
+        assert!(v.files[2].dirty && !v.files[0].dirty);
+        assert_eq!(names(core.decode_frames(log.into()).await.unwrap())[2], "Doors");
+        // Opening another file never throws unsaved changes away.
+        let v = core.dbc_load("c.dbc".into(), file(1, "C", "X")).await.unwrap();
+        assert_eq!(v.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["c.dbc", "new-3.dbc"]);
+        core.dbc_unload(0).await;
+        core.dbc_open("a.dbc".into(), file(256, "Engine", "Rpm"), true).await.unwrap();
+        core.dbc_open("b.dbc".into(), file(256, "Other", "Hidden"), true).await.unwrap();
+        let path = temp_path("doors.dbc");
+        let v = core.dbc_save(0, path.clone()).await.unwrap();
+        assert_eq!((v.files[0].name.as_str(), v.files[0].dirty), ("doors.dbc", false));
+        core.dbc_unload(0).await;
+        assert_eq!(core.dbc_file(1).await.unwrap().messages[0].name, "Other", "also what the first file hides");
+        assert!(Dbc::parse(&std::fs::read_to_string(path).unwrap()).unwrap().message(0x300, false).is_some());
+        assert_eq!((dbc_bytes("°C"), dbc_bytes("Ω")), (vec![0xB0, b'C'], "Ω".as_bytes().to_vec()));
+        assert_eq!(core.dbc_unload(0).await.unwrap().messages[0].name, "Other");
+        core.dbc_unload(0).await;
+        assert!(core.dbc_unload(0).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn markers_split_a_recording() {
+        let (emit, _got) = sink();
+        let core = Core::new(emit);
+        assert!(core.marker_add("x".into()).await.is_err());
+        let other = core.vbus.attach();
+        core.connect(InterfaceConfig::Virtual).await.unwrap();
+        let path = temp_path("marked.log");
+        core.record_start(path.clone()).await.unwrap();
+        for (mark, brake) in [("", 0u8), ("on", 1), ("off", 0), ("on", 1)] {
+            if !mark.is_empty() {
+                core.marker_add(mark.into()).await.unwrap();
+            }
+            for _ in 0..10 {
+                other.send(CanFrame::new(0x165, &[brake]).unwrap()).await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        core.record_stop().await;
+        let info = core.trace_open_path(path).await.unwrap();
+        assert_eq!((info.frames, info.markers.len()), (40, 3));
+        assert_eq!(core.parts(Source::Live).await.unwrap().len(), 4);
+        let parts = core.parts(Source::Trace).await.unwrap();
+        assert_eq!(parts.iter().map(|p| (p.text.as_str(), p.frames)).collect::<Vec<_>>(), vec![("", 10), ("on", 10), ("off", 10), ("on", 10)]);
+        for p in &parts {
+            let side = if p.text == "on" { Side::A } else { Side::B };
+            core.side_add_part(side, Source::Trace, p.text.clone(), p.from_ts, p.to_ts).await.unwrap();
+        }
+        let c = core.compare().await.unwrap();
+        assert_eq!((c.frames_a, c.frames_b, c.changed[0].bits[0].change), (20, 20, analysis::BitChange::Flips));
+        // Markers go along into saved files, also in SavvyCAN's way.
+        for format in [SaveFormat::Candump, SaveFormat::Gvret] {
+            let path = temp_path("again.log");
+            core.save_frames(SaveRequest { source: Source::Trace, path: path.clone(), format, from_s: None, to_s: None, keys: vec![] }).await.unwrap();
+            let text = std::fs::read(&path).unwrap();
+            let p = parse_log_bytes(&text).unwrap();
+            assert_eq!((p.markers.clone(), p.bad_lines), (info.markers.clone(), 0));
+        }
+        core.disconnect().await;
     }
 
     /// Capture both states of a machine from the bus, compare them, and save a part of it.

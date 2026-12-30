@@ -169,6 +169,34 @@ pub struct ParsedLog {
     pub synthesized_times: usize,
     /// The file ends in the middle of a line that could not be read; it was left out.
     pub truncated_last_line: bool,
+    /// Moments the user marked while recording, in order.
+    pub markers: Vec<Marker>,
+}
+
+/// A marked moment, on the clock of the frames.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Marker {
+    pub ts: u64,
+    pub text: String,
+}
+
+/// A marker as a comment line of a candump log (without a newline); other candump readers skip it.
+pub fn marker_line(m: &Marker) -> String {
+    format!("# MARK ({}.{:06}) {}", m.ts / 1_000_000, m.ts % 1_000_000, m.text.replace(['\n', '\r'], " "))
+}
+
+/// Reads [`marker_line`], or a marker in the notes SavvyCAN writes at the end of a GVRET CSV (`# - 12.345 s: AC on`).
+fn parse_marker(line: &str) -> Option<Marker> {
+    let l = line.strip_prefix('#')?.trim_start();
+    let (ts, text) = if let Some(m) = l.strip_prefix("MARK (") {
+        let (t, text) = m.split_once(')')?;
+        (parse_time(t)?, text)
+    } else {
+        let (t, text) = l.strip_prefix("- ")?.split_once(" s:")?;
+        (secs_to_us(t)?, text)
+    };
+    Some(Marker { ts, text: text.trim().to_string() })
 }
 
 impl ParsedLog {
@@ -241,6 +269,7 @@ pub fn parse_log(text: &str) -> Result<ParsedLog, CanError> {
         error_frames: 0,
         synthesized_times: 0,
         truncated_last_line: false,
+        markers: Vec::new(),
     };
     let mut times: Vec<Option<u64>> = Vec::new();
     let ends_cleanly = text.is_empty() || text.ends_with('\n') || text.ends_with('\r');
@@ -251,6 +280,10 @@ pub fn parse_log(text: &str) -> Result<ParsedLog, CanError> {
     let line_count = text.lines().count();
     for (n, raw) in text.lines().enumerate() {
         let line = clean_line(raw, n == 0);
+        if let Some(m) = parse_marker(line) {
+            out.markers.push(m);
+            continue;
+        }
         let result = match format {
             LogFormat::Candump => {
                 if is_comment(line) {
@@ -321,6 +354,7 @@ pub fn parse_log(text: &str) -> Result<ParsedLog, CanError> {
         };
         prev = Some(r.ts_us);
     }
+    out.markers.sort_by_key(|m| m.ts);
     Ok(out)
 }
 
@@ -991,6 +1025,16 @@ mod tests {
         assert_eq!(back[0].ts_us, frames[0].ts_us);
         assert_eq!(back[1].frame, frames[1].frame);
         assert_eq!(back[1].iface, "can0");
+    }
+
+    #[test]
+    fn markers_in_comments() {
+        let m = Marker { ts: 1_500_000, text: "brake on".into() };
+        let p = parse_log(&format!("(1.000000) can0 123#00\n{}\n# just a comment\n(2.000000) can0 123#01\n", marker_line(&m))).unwrap();
+        assert_eq!((p.records.len(), p.bad_lines, p.markers), (2, 0, vec![m]));
+        let p = parse_log("Time Stamp,ID,Extended,Dir,Bus,LEN,D1,D2,D3,D4,D5,D6,D7,D8\n1000000,123,false,Rx,0,1,00,,,,,,,,\n# ## Markers\n# - 1.25 s: AC on\n").unwrap();
+        assert_eq!(p.markers, vec![Marker { ts: 1_250_000, text: "AC on".into() }]);
+        assert!(parse_marker("# MARK (x) a").is_none() && parse_marker("# MARK").is_none());
     }
 
     #[test]

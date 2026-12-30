@@ -96,3 +96,19 @@ export const KIND_TEXT: Record<ByteKind, { text: string; title: string }> = {
   scrambled: { text: "checksum?", title: "Jumps to unrelated values nearly every frame, as checksums do" },
   changing: { text: "changing", title: "Holds something that changes" },
 };
+
+/** A stretch of a recording between two markers; `text` is empty before the first one. */
+export interface Part { text: string; fromTs: number; toTs: number; frames: number }
+
+/** Parts with the same name, in order of appearance. */
+export function groupParts(parts: Part[]): { text: string; parts: Part[]; frames: number; seconds: number }[] {
+  const out = new Map<string, Part[]>();
+  for (const p of parts) out.set(p.text, [...(out.get(p.text) ?? []), p]);
+  return [...out].map(([text, l]) => ({ text, parts: l, frames: l.reduce((n, p) => n + p.frames, 0), seconds: l.reduce((n, p) => n + (p.toTs - p.fromTs) / 1e6, 0) }));
+}
+
+/** The part without its first and last `s` seconds (a hand is never exact), or whole when it is too short for that. */
+export function trimPart(p: Part, s: number): Part {
+  const cut = s * 1e6;
+  return p.toTs - p.fromTs > cut * 3 ? { ...p, fromTs: p.fromTs + cut, toTs: p.toTs - cut } : p;
+}

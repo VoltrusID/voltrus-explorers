@@ -415,7 +415,7 @@ export const DATA_BITRATES = [1000000, 2000000, 4000000, 5000000, 8000000];
  * fixed table (`S0`-`S9`) and `S7` differs: 750k on CANable, 800k on Lawicel and USBtin. gs_usb
  * computes the timing from the adapter's clock, so it takes them all.
  */
-export type RatedKind = "slcan" | "gsusb" | "pcan";
+export type RatedKind = "slcan" | "gsusb" | "pcan" | "gvret";
 
 export const IFACE_BITRATES: Record<RatedKind, { rate: number; note?: string }[]> = {
   slcan: [
@@ -426,6 +426,7 @@ export const IFACE_BITRATES: Record<RatedKind, { rate: number; note?: string }[]
   gsusb: BITRATES.map((rate) => ({ rate })),
   // PCAN-Basic's predefined classic rates (no 750 kbit/s preset).
   pcan: BITRATES.filter((rate) => rate !== 750000).map((rate) => ({ rate })),
+  gvret: BITRATES.map((rate) => ({ rate })),
 };
 
 /** The rates "Find bit rate" listens at, most common first. */
@@ -446,9 +447,11 @@ export function searchFailure(r: { errors: boolean; tried: number[] }): string {
 export const QUIET_AFTER_S = 5;
 
 /** What to check when a connected bus stays silent, for the interface it was opened with. */
-export function quietChecks(f: Pick<IfaceForm, "kind" | "bitrate" | "listenOnly">): string[] {
+export function quietChecks(f: Pick<IfaceForm, "kind" | "bitrate" | "listenOnly"> & { keepRate?: boolean }): string[] {
   const out: string[] = [];
   if (f.kind === "socketcan") out.push("Bit rate: it is set on the interface (ip link) and must match the bus exactly.");
+  else if (f.kind === "socketcand") out.push("Bit rate: it is set on the computer the adapter is plugged into, and must match the bus exactly.");
+  else if (f.kind === "gvret" && f.keepRate) out.push("Bit rate: this connection uses the one the device is set to. It must match the bus exactly; to set it from here, untick Keep the device's bit rate.");
   else out.push(`Bit rate: it must match the bus exactly, and this connection uses ${rateText(f.bitrate)}. Disconnect and use Find to listen at the common ones.`);
   out.push("Wiring: CAN H and CAN L not swapped, ground connected, 120 ohm at each end of the bus, and the machine switched on.");
   if (f.listenOnly) out.push("Listen only is on: if only one other device is on the bus, it needs an adapter that acknowledges its frames.");
@@ -462,6 +465,8 @@ export const IFACE_DATA_BITRATES: Record<RatedKind, number[]> = {
   gsusb: DATA_BITRATES,
   // Classic CAN only on PCAN in this version.
   pcan: [],
+  // Set on the device itself.
+  gvret: [],
 };
 
 /** Status bar badge for the controller's error state; null while it is error active with no counters to show. */
@@ -507,10 +512,17 @@ export interface IfaceForm {
   channel: number;
   /** PCAN-Basic channel handle (0x51 = PCAN-USB 1). */
   pcanChannel: number;
+  /** Address of a GVRET device on the network, or of a socketcand server. */
+  address: string;
+  /** GVRET device on the network instead of a serial port. */
+  tcp: boolean;
+  /** Bus of a GVRET device, from 0, and whether it keeps its own bit rate. */
+  gvretBus: number;
+  keepRate: boolean;
 }
 
 export const IFACE_DEFAULTS: IfaceForm = {
-  kind: "slcan", port: "", bitrate: 500000, dataBitrate: 0, serialBaud: 115200, listenOnly: false, ifname: "can0", gsDevice: "", channel: 0, pcanChannel: 0x51,
+  kind: "slcan", port: "", bitrate: 500000, dataBitrate: 0, serialBaud: 115200, listenOnly: false, ifname: "can0", gsDevice: "", channel: 0, pcanChannel: 0x51, address: "", tcp: false, gvretBus: 0, keepRate: false,
 };
 
 export interface Profile extends IfaceForm {
@@ -520,6 +532,10 @@ export interface Profile extends IfaceForm {
 export function configOf(f: IfaceForm): InterfaceConfig {
   if (f.kind === "virtual") return { kind: "virtual" };
   if (f.kind === "socketcan") return { kind: "socketcan", ifname: f.ifname.trim() };
+  if (f.kind === "gvret") {
+    return { kind: "gvret", port: f.tcp ? f.address.trim() : f.port, tcp: f.tcp, bus: f.gvretBus, bitrate: f.keepRate ? 0 : f.bitrate, listenOnly: f.listenOnly };
+  }
+  if (f.kind === "socketcand") return { kind: "socketcand", address: f.address.trim(), bus: f.ifname.trim() };
   if (f.kind === "pcan") return { kind: "pcan", channel: f.pcanChannel, bitrate: f.bitrate, listenOnly: f.listenOnly };
   if (f.kind === "gsusb") {
     return { kind: "gsusb", device: f.gsDevice || null, channel: f.channel, bitrate: f.bitrate, dataBitrate: f.dataBitrate > 0 ? f.dataBitrate : null, listenOnly: f.listenOnly };
@@ -528,7 +544,9 @@ export function configOf(f: IfaceForm): InterfaceConfig {
 }
 
 export function ifaceProblem(f: IfaceForm): string | null {
-  if (f.kind === "slcan" && !f.port) return "Pick the adapter's serial port.";
+  if ((f.kind === "slcan" || (f.kind === "gvret" && !f.tcp)) && !f.port) return "Pick the adapter's serial port.";
+  if ((f.kind === "socketcand" || (f.kind === "gvret" && f.tcp)) && !f.address.trim()) return "Enter the address, for example 192.168.4.1.";
+  if (f.kind === "gvret" && f.gvretBus > 1 && (!f.keepRate || f.listenOnly)) return "Only the first two buses of a GVRET device can be set from here; tick Keep the device's bit rate for the others.";
   if (f.kind === "pcan" && !IFACE_BITRATES.pcan.some((b) => b.rate === f.bitrate)) return "PCAN has no preset for this bit rate; pick one of the listed ones.";
   if (f.kind === "slcan" || f.kind === "gsusb") {
     if (!IFACE_BITRATES[f.kind].some((b) => b.rate === f.bitrate)) return `Pick a bit rate this adapter type offers.`;
@@ -536,7 +554,7 @@ export function ifaceProblem(f: IfaceForm): string | null {
       return f.kind === "slcan" ? "SLCAN adapters (CANable 2) only have 2 and 5 Mbit/s CAN FD data rates." : "Pick a CAN FD data rate this adapter type offers.";
     }
   }
-  if (f.kind === "socketcan" && !/^[A-Za-z0-9_.-]{1,15}$/.test(f.ifname.trim())) return "Enter the interface name, e.g. can0.";
+  if ((f.kind === "socketcan" || f.kind === "socketcand") && !/^[A-Za-z0-9_.-]{1,15}$/.test(f.ifname.trim())) return "Enter the interface name, e.g. can0.";
   return null;
 }
 
@@ -545,7 +563,7 @@ export function normalizeProfile(raw: unknown): Profile | null {
   const r = raw as Record<string, unknown>;
   if (typeof r.name !== "string" || !r.name) return null;
   const d = IFACE_DEFAULTS;
-  const kind: InterfaceKind = r.kind === "socketcan" || r.kind === "virtual" || r.kind === "gsusb" || r.kind === "pcan" ? r.kind : "slcan";
+  const kind: InterfaceKind = r.kind === "socketcan" || r.kind === "virtual" || r.kind === "gsusb" || r.kind === "pcan" || r.kind === "gvret" || r.kind === "socketcand" ? r.kind : "slcan";
   const pick = (v: unknown, allowed: number[], def: number) => (typeof v === "number" && allowed.includes(v) ? v : def);
   return {
     name: r.name,
@@ -559,6 +577,10 @@ export function normalizeProfile(raw: unknown): Profile | null {
     gsDevice: typeof r.gsDevice === "string" ? r.gsDevice : d.gsDevice,
     channel: typeof r.channel === "number" && r.channel >= 0 && r.channel < 8 ? Math.floor(r.channel) : d.channel,
     pcanChannel: typeof r.pcanChannel === "number" && Number.isInteger(r.pcanChannel) && r.pcanChannel > 0 && r.pcanChannel < 0x10000 ? r.pcanChannel : d.pcanChannel,
+    address: typeof r.address === "string" ? r.address : d.address,
+    tcp: r.tcp === true,
+    gvretBus: typeof r.gvretBus === "number" && [0, 1, 2, 3, 4].includes(r.gvretBus) ? r.gvretBus : d.gvretBus,
+    keepRate: r.keepRate === true,
   };
 }
 
@@ -584,7 +606,8 @@ export function needsPro(profiles: Profile[], name: string, pro: boolean): boole
 export const sameIface = (a: IfaceForm, b: IfaceForm) =>
   a.kind === b.kind && a.port === b.port && a.bitrate === b.bitrate && a.dataBitrate === b.dataBitrate &&
   a.serialBaud === b.serialBaud && a.listenOnly === b.listenOnly && a.ifname === b.ifname &&
-  a.gsDevice === b.gsDevice && a.channel === b.channel && a.pcanChannel === b.pcanChannel;
+  a.gsDevice === b.gsDevice && a.channel === b.channel && a.pcanChannel === b.pcanChannel &&
+  a.address === b.address && a.tcp === b.tcp && a.gvretBus === b.gvretBus && a.keepRate === b.keepRate;
 
 // ── Transmit list ──
 

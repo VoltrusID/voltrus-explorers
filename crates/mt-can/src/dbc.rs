@@ -93,6 +93,15 @@ impl Signal {
         }
     }
 
+    /// The multiplexing as the SG_ line has it: `M`, `m3` or `m3M`.
+    pub fn mux_label_plain(&self) -> Option<String> {
+        self.multiplex.as_ref().map(|m| match m {
+            Multiplex::Switch => "M".into(),
+            Multiplex::Value(v) => format!("m{v}"),
+            Multiplex::ValueSwitch(v) => format!("m{v}M"),
+        })
+    }
+
     /// Whether this signal is a switch for other signals.
     pub fn is_switch(&self) -> bool {
         matches!(self.multiplex, Some(Multiplex::Switch) | Some(Multiplex::ValueSwitch(_)))

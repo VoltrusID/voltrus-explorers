@@ -7,6 +7,8 @@ import "./styles.css";
 const PRO_FEATURES = [
   "Cyclic transmit of any number of frames",
   "Sending a DBC message by its signal values",
+  "Rules that answer frames, scripts and fuzzing",
+  "Bridging two CAN buses",
   "Live trends of decoded signals",
   "Recording every frame to a candump file",
   "Compare two recordings, and finders for on/off and smoothly changing signals",

@@ -2,6 +2,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { Badge, Button, Callout, EmptyState, ProBadge } from "@mactools/ui";
 import { FileText, Send } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import DbcFiles from "./DbcFiles";
+import MessageEditor from "./MessageEditor";
+import { toEdit, type MessageEdit } from "./dbcEdit";
+import { keyNum } from "./analyze";
 import { cansendText, fmtNum, hex, idText } from "./can";
 import type { DbcMessageView, DbcView, FrameView } from "./types";
 import { Bytes, card, hint, row, th, type AddLog, type RequirePro } from "./ui";
@@ -36,11 +40,15 @@ interface Props {
   connected: boolean;
   requirePro: RequirePro;
   addLog: AddLog;
+  setDbc: (v: DbcView | null) => void;
+  /** Opens another file next to the loaded ones. */
+  onAdd: () => void;
   onLoad: () => void;
   onLoadSim: () => void;
 }
 
-export default function SignalsView({ dbc, latest, canSend, connected, requirePro, addLog, onLoad, onLoadSim }: Props) {
+export default function SignalsView({ dbc, latest, canSend, connected, requirePro, addLog, setDbc, onAdd, onLoad, onLoadSim }: Props) {
+  const [editing, setEditing] = useState<{ file: number; old: number | null; message: MessageEdit } | null>(null);
   const [query, setQuery] = useState("");
   const [sel, setSel] = useState<string | null>(null);
   const messages = useMemo(() => {
@@ -60,6 +68,7 @@ export default function SignalsView({ dbc, latest, canSend, connected, requirePr
           <div style={{ display: "flex", gap: 8 }}>
             <Button variant="primary" onClick={onLoad}>Open DBC file</Button>
             <Button onClick={onLoadSim}>Use the simulator's DBC</Button>
+            <Button onClick={() => { invoke<DbcView>("dbc_new").then(setDbc, (e) => addLog("error", String(e))); }}>New file</Button>
           </div>
         }
       />
@@ -77,6 +86,8 @@ export default function SignalsView({ dbc, latest, canSend, connected, requirePr
         </div>
       </Callout>
     )}
+    <DbcFiles dbc={dbc} setDbc={setDbc} onAdd={onAdd} addLog={addLog} onNewMessage={(file) => setEditing({ file, old: null, message: { id: 0x100, ext: false, name: "NewMessage", size: 8, transmitter: "", comment: "", signals: [] } })} />
+    {editing && <MessageEditor {...editing} onClose={() => setEditing(null)} onDone={(v) => { setDbc(v); setEditing(null); }} />}
     <div style={{ display: "flex", flex: 1, minHeight: 0, gap: 8 }}>
       <div style={{ ...card, width: 270, flexShrink: 0, display: "flex", flexDirection: "column", gap: 6, padding: 8 }}>
         <input className="vt-input" placeholder="Find message or signal" aria-label="Find message or signal" value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -100,13 +111,13 @@ export default function SignalsView({ dbc, latest, canSend, connected, requirePr
           })}
         </div>
       </div>
-      {current && <MessageDetail key={current.name} m={current} frame={latest.get(current.name) ?? null} canSend={canSend && connected} requirePro={requirePro} addLog={addLog} />}
+      {current && <MessageDetail key={current.name} m={current} onEdit={() => setEditing({ file: current.file ?? 0, old: keyNum(current.id, current.ext), message: toEdit(current) })} frame={latest.get(current.name) ?? null} canSend={canSend && connected} requirePro={requirePro} addLog={addLog} />}
     </div>
     </div>
   );
 }
 
-function MessageDetail({ m, frame, canSend, requirePro, addLog }: { m: DbcMessageView; frame: FrameView | null; canSend: boolean; requirePro: RequirePro; addLog: AddLog }) {
+function MessageDetail({ m, onEdit, frame, canSend, requirePro, addLog }: { m: DbcMessageView; onEdit: () => void; frame: FrameView | null; canSend: boolean; requirePro: RequirePro; addLog: AddLog }) {
   const values = new Map((frame?.sigs ?? []).map(([n, v, u, l]) => [n, { v, u, l }]));
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<FrameView | null>(null);
@@ -168,6 +179,7 @@ function MessageDetail({ m, frame, canSend, requirePro, addLog }: { m: DbcMessag
           {frame ? (
             frame.data.length > 8 ? <Badge tone="success">on the bus</Badge> : <Badge tone="success" mono>{hex(frame.data)}</Badge>
           ) : <Badge tone="neutral">not seen on the bus</Badge>}
+          <Button size="sm" onClick={onEdit}>Edit</Button>
         </div>
         {/* CAN FD payloads: 16 bytes a line under the header instead of one long badge. */}
         {frame && frame.data.length > 8 && (

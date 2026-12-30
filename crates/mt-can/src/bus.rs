@@ -73,6 +73,23 @@ pub enum InterfaceConfig {
         #[serde(default)]
         listen_only: bool,
     },
+    /// A device with GVRET firmware (ESP32RET, Macchina M2 and A0) on a serial port, or on the network with `tcp`.
+    Gvret {
+        /// Serial port, or host name or address (port 23 unless given).
+        port: String,
+        #[serde(default)]
+        tcp: bool,
+        /// Bus of the device, from 0.
+        #[serde(default)]
+        bus: u8,
+        /// 0 keeps the rate the device is set to.
+        #[serde(default)]
+        bitrate: u32,
+        #[serde(default)]
+        listen_only: bool,
+    },
+    /// A bus of a Linux machine over the network, through its socketcand server.
+    Socketcand { address: String, bus: String },
     /// A Linux SocketCAN interface (`can0`, `vcan0`), already configured and up.
     Socketcan { ifname: String },
     /// The in-process virtual bus.
@@ -102,6 +119,8 @@ impl InterfaceConfig {
                 let lo = if *listen_only { ", listen only" } else { "" };
                 format!("{} at {}{lo}", crate::pcan::channel_name(*channel), rate_text(*bitrate))
             }
+            InterfaceConfig::Gvret { port, bus, .. } => format!("GVRET {port} bus {}", bus + 1),
+            InterfaceConfig::Socketcand { address, bus } => format!("socketcand {address} {bus}"),
             InterfaceConfig::Socketcan { ifname } => format!("SocketCAN {ifname}"),
             InterfaceConfig::Virtual => "virtual bus".into(),
         }
@@ -113,6 +132,8 @@ impl InterfaceConfig {
             InterfaceConfig::Slcan { .. } => "slcan0".into(),
             InterfaceConfig::GsUsb { channel, .. } => format!("can{channel}"),
             InterfaceConfig::Pcan { .. } => "pcan0".into(),
+            InterfaceConfig::Gvret { bus, .. } => format!("can{bus}"),
+            InterfaceConfig::Socketcand { bus, .. } => bus.clone(),
             InterfaceConfig::Socketcan { ifname } => ifname.clone(),
             InterfaceConfig::Virtual => "vcan0".into(),
         }
@@ -347,6 +368,10 @@ pub async fn open(cfg: &InterfaceConfig, vbus: &VirtualBus) -> Result<CanHandle,
         InterfaceConfig::Pcan { channel, bitrate, listen_only } => {
             crate::pcan::open(*channel, *bitrate, *listen_only, cfg.describe()).await
         }
+        InterfaceConfig::Gvret { port, tcp, bus, bitrate, listen_only } => {
+            crate::netcan::open_gvret(port, *tcp, crate::netcan::Gvret { bus: *bus, bitrate: *bitrate, listen_only: *listen_only }).await
+        }
+        InterfaceConfig::Socketcand { address, bus } => crate::netcan::open_socketcand(address, bus).await,
         #[cfg(target_os = "linux")]
         InterfaceConfig::Socketcan { ifname } => crate::socketcan::open(ifname, cfg.describe()),
         #[cfg(not(target_os = "linux"))]
@@ -393,7 +418,11 @@ fn listening_at(cfg: &InterfaceConfig, rate: u32) -> Option<InterfaceConfig> {
             *bitrate = rate;
             *listen_only = true;
         }
-        InterfaceConfig::Socketcan { .. } | InterfaceConfig::Virtual => return None,
+        InterfaceConfig::Gvret { bus: 0 | 1, bitrate, listen_only, .. } => {
+            *bitrate = rate;
+            *listen_only = true;
+        }
+        InterfaceConfig::Gvret { .. } | InterfaceConfig::Socketcand { .. } | InterfaceConfig::Socketcan { .. } | InterfaceConfig::Virtual => return None,
     }
     Some(c)
 }

@@ -31,7 +31,7 @@ pub fn save<'a>(out: &mut impl Write, format: SaveFormat, recs: impl Iterator<It
         SaveFormat::Gvret => writeln!(out, "Time Stamp,ID,Extended,Dir,Bus,LEN,D1,D2,D3,D4,D5,D6,D7,D8")?,
         SaveFormat::Asc => writeln!(out, "date {}\nbase hex  timestamps absolute\nno internal events logged\nBegin TriggerBlock", asc_date(t0))?,
         // $STARTTIME counts days since 30 December 1899.
-        SaveFormat::Trc => writeln!(out, ";$FILEVERSION=2.1\n;$STARTTIME={:.10}\n;$COLUMNS=N,O,T,B,I,d,R,L,D\n;", t0 as f64 / 86_400e6 + 25_569.0)?,
+        SaveFormat::Trc => writeln!(out, ";$FILEVERSION=2.1\n;$STARTTIME={:.10}\n;$COLUMNS=N,O,T,B,I,d,l,D\n;", t0 as f64 / 86_400e6 + 25_569.0)?,
     }
     let mut n = 0;
     for r in recs {
@@ -84,7 +84,8 @@ pub fn save<'a>(out: &mut impl Write, format: SaveFormat, recs: impl Iterator<It
                     _ => "BI",
                 };
                 let id = if f.extended { format!("{:08X}", f.id) } else { format!("{:04X}", f.id) };
-                writeln!(out, "{n:>7} {:>13.3} {kind} {} {id:>8} {dir} - {:>2} {}", secs * 1000.0, bus.max(1), f.dlc(), hex.join(" "))?;
+                let len = if f.rtr { f.rtr_len as usize } else { f.data.len() };
+                writeln!(out, "{n:>7} {:>13.3} {kind} {} {id:>8} {dir} {len:>2} {}", secs * 1000.0, bus.max(1), hex.join(" "))?;
             }
         }
     }

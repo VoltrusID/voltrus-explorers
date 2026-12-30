@@ -39,6 +39,7 @@ import type { LogEntry } from "@mactools/ui";
 import { Cable, ChevronLeft, ChevronRight, Play, Plug, Plus, RefreshCw, RotateCcw, Square, Trash2, X } from "lucide-react";
 import appIcon from "../src-tauri/icons/128x128.png";
 import AnalyzeView from "./AnalyzeView";
+import MarkButton from "./MarkButton";
 import MonitorView from "./MonitorView";
 import DiagnosticsView from "./DiagnosticsView";
 import ReplayView from "./ReplayView";
@@ -48,7 +49,7 @@ import SimDashboard from "./SimView";
 import SnifferView from "./SnifferView";
 import { foldSniff, type SniffRow } from "./sniff";
 import TraceView from "./TraceView";
-import TransmitView from "./TransmitView";
+import SendTools from "./SendTools";
 import TrendPanel, { type TrendSeries } from "./TrendPanel";
 import {
   busStateBadge, dataRateOptions, mergeLatest, IFACE_DEFAULTS, TRACE_MAX, configOf, foldMonitor, ifaceProblem, keyOf, loadProfiles, loadTxList, needsPro,
@@ -89,9 +90,7 @@ const LAYERS: { value: Layer; label: string }[] = [
   { value: "obd2", label: "OBD-II" },
 ];
 
-const toForm = (p: Profile): IfaceForm => ({
-  kind: p.kind, port: p.port, bitrate: p.bitrate, dataBitrate: p.dataBitrate, serialBaud: p.serialBaud, listenOnly: p.listenOnly, ifname: p.ifname, gsDevice: p.gsDevice, channel: p.channel, pcanChannel: p.pcanChannel,
-});
+const toForm = ({ name: _name, ...form }: Profile): IfaceForm => form;
 
 /** Windows offers PCAN (PEAK's driver) and no SocketCAN. */
 const IS_WINDOWS = typeof navigator !== "undefined" && /Windows/.test(navigator.userAgent);
@@ -365,11 +364,11 @@ function App() {
   }, [addLog]);
 
   // ── DBC and layer ──
-  const loadDbc = useCallback(async () => {
+  const loadDbc = useCallback(async (add = false) => {
     try {
       const file = await openTextFile(DBC_FILTER);
       if (!file) return;
-      const v = await invoke<DbcView>("dbc_load", { name: file.path.split(/[\\/]/).pop() ?? file.path, text: file.text });
+      const v = await invoke<DbcView>("dbc_load", { name: file.path.split(/[\\/]/).pop() ?? file.path, text: file.text, add });
       setDbc(v);
       setLatest(new Map());
       if (v.skipped > 0) addLog("info", `${v.skipped} DBC statements not used (value tables, environment variables, signal groups)`);
@@ -389,6 +388,9 @@ function App() {
       if (path) addLog("info", `Simulator DBC saved to ${path}`);
     } catch (e) { addLog("error", String(e)); }
   }, [addLog]);
+
+  /** After a file was edited, unloaded or started. */
+  const changeDbc = useCallback((v: DbcView | null) => { setDbc(v); setLatest(new Map()); if (!v) setTrend(new Map()); }, []);
 
   const clearDbc = useCallback(async () => {
     await invoke("dbc_clear");
@@ -614,15 +616,16 @@ function App() {
         {!pro && <span style={hint}>One saved profile. More <ProBadge /></span>}
       </Section>
       <Section title="Interface">
-        <Segmented
-          label="Interface kind"
-          block
-          value={form.kind}
-          onChange={(k) => set({ kind: k })}
-          options={IS_WINDOWS
-            ? [{ value: "slcan", label: "SLCAN" }, { value: "gsusb", label: "gs_usb" }, { value: "pcan", label: "PCAN (beta)" }, { value: "virtual", label: "Virtual" }]
-            : [{ value: "slcan", label: "SLCAN" }, { value: "gsusb", label: "gs_usb" }, { value: "socketcan", label: "SocketCAN" }, { value: "virtual", label: "Virtual" }]}
-        />
+        <SheetSelect aria-label="Interface kind" sheetTitle="Interface" value={form.kind} disabled={connected || finding !== null} searchable={false} onChange={(k) => set({ kind: k })}
+          options={[
+            { value: "slcan" as const, label: "SLCAN (CANable, CANUSB, USBtin)" },
+            { value: "gsusb" as const, label: "gs_usb (candleLight)" },
+            ...(IS_WINDOWS ? [{ value: "pcan" as const, label: "PCAN (beta)" }] : []),
+            { value: "gvret" as const, label: "GVRET, beta (ESP32RET, Macchina)" },
+            ...(IS_WINDOWS ? [] : [{ value: "socketcan" as const, label: "SocketCAN (Linux)" }]),
+            { value: "socketcand" as const, label: "socketcand, beta (network)" },
+            { value: "virtual" as const, label: "Virtual bus (in the app)" },
+          ]} />
         {form.kind === "slcan" && (
           <>
             <Field label="Serial port">
@@ -721,6 +724,47 @@ function App() {
             </span>
           </>
         )}
+        {form.kind === "gvret" && (
+          <>
+            <Segmented label="Connection" size="sm" value={form.tcp ? "tcp" : "usb"} onChange={(v) => set({ tcp: v === "tcp" })} options={[{ value: "usb", label: "USB" }, { value: "tcp", label: "Wi-Fi or network" }]} />
+            {form.tcp ? (
+              <Field label="Address"><input className="vt-input vt-input--mono" value={form.address} disabled={connected} placeholder="192.168.4.1" onChange={(e) => set({ address: e.target.value })} /></Field>
+            ) : (
+              <Field label="Serial port">
+                <div style={{ display: "flex", gap: 6 }}>
+                  <SheetSelect aria-label="Serial port" sheetTitle="Serial port" value={form.port} disabled={connected}
+                    options={portOptions.length > 0 ? portOptions : [{ value: "", label: "No serial ports found" }]} onChange={(v) => set({ port: String(v) })} />
+                  <Button size="sm" variant="ghost" aria-label="Refresh ports" icon={<RefreshCw size={14} strokeWidth={1.75} />} onClick={() => void refreshPorts()} disabled={connected} />
+                </div>
+              </Field>
+            )}
+            <Field label="Bus of the device">
+              <SheetSelect aria-label="Bus of the device" sheetTitle="Bus of the device" value={form.gvretBus} disabled={connected} options={[0, 1, 2, 3, 4].map((b) => ({ value: b, label: `Bus ${b + 1}` }))} onChange={(v) => set({ gvretBus: v })} />
+            </Field>
+            {!form.keepRate && (
+              <Field label="Bit rate">
+                <div style={{ display: "flex", gap: 6 }}>
+                  <SheetSelect aria-label="Bit rate" sheetTitle="Bit rate" value={String(form.bitrate)} disabled={connected || finding !== null} options={rateOptions("gvret", form.bitrate)} onChange={(v) => set({ bitrate: Number(v) })} />
+                  {findButton}
+                </div>
+              </Field>
+            )}
+            <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: "var(--fs-sm)" }}>
+              <input type="checkbox" checked={form.keepRate} disabled={connected} onChange={(e) => set({ keepRate: e.target.checked })} /> Keep the device's bit rate
+            </label>
+            <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: "var(--fs-sm)" }}>
+              <input type="checkbox" checked={form.listenOnly} disabled={connected} onChange={(e) => set({ listenOnly: e.target.checked })} /> Listen only (no ACK, no sending)
+            </label>
+            <span style={hint}>Devices with GVRET firmware, as SavvyCAN uses them: ESP32RET boards, Macchina M2 and A0. An ESP32 can take a few seconds to answer. On Wi-Fi, join the device's network first; its address is then usually 192.168.4.1. Beta: checked against the firmware's source and a simulated device, not yet on real ones. Tell us how yours does.</span>
+          </>
+        )}
+        {form.kind === "socketcand" && (
+          <>
+            <Field label="Address of the server"><input className="vt-input vt-input--mono" value={form.address} disabled={connected} placeholder="192.168.1.20" onChange={(e) => set({ address: e.target.value })} /></Field>
+            <Field label="Bus on the server"><input className="vt-input vt-input--mono" value={form.ifname} disabled={connected} placeholder="can0" onChange={(e) => set({ ifname: e.target.value })} /></Field>
+            <span style={hint}>A CAN adapter on a Linux computer or Raspberry Pi, over the network. There, bring the bus up and run <span className="mono">socketcand -v -i can0</span>. Port 29536 unless you add another one after a colon. Classic CAN only; the connection is not encrypted, so keep it on your own network.</span>
+          </>
+        )}
         {form.kind === "socketcan" && (
           <>
             <Field label="Interface">
@@ -753,7 +797,7 @@ function App() {
             <Badge tone="success" title={dbc.name}>{dbc.name}</Badge>
             <span style={hint}>{dbc.messages.length} msgs</span>
             <span style={{ flex: 1 }} />
-            <Button size="sm" variant="ghost" onClick={() => void clearDbc()}>Unload</Button>
+            <Button size="sm" variant="ghost" disabled={dbc.files?.some((f) => f.dirty)} title={dbc.files?.some((f) => f.dirty) ? "There are changes that are not saved: save or unload the files in the Signals tab" : undefined} onClick={() => void clearDbc()}>Unload</Button>
           </div>
         ) : (
           <div style={{ display: "flex", gap: 6 }}>
@@ -811,6 +855,7 @@ function App() {
         </>
       )}
       <span style={{ flex: 1 }} />
+      <MarkButton addLog={addLog} />
       <input className="vt-input vt-input--mono" aria-label="Filter" placeholder={ID_FILTER_PLACEHOLDER} title={ID_FILTER_HELP} value={filter} onChange={(e) => setFilter(e.target.value)} style={{ width: 240 }} />
     </div>
   );
@@ -899,7 +944,7 @@ function App() {
       <DiagnosticsView visible={tab === "obd"} connected={connected} canSend={canSend} requirePro={requirePro} addLog={addLog} />
       {tab === "sniffer" && <SnifferView rows={sniffRef} filter={filter} connected={connected} />}
       {tab === "analyze" && (
-        <AnalyzeView connected={connected} file={imported?.info ?? null} dbc={dbc} requirePro={requirePro} addLog={addLog} onOpenFile={() => void importTrace()} />
+        <AnalyzeView connected={connected} file={imported?.info ?? null} dbc={dbc} setDbc={changeDbc} requirePro={requirePro} addLog={addLog} onOpenFile={() => void importTrace()} />
       )}
       {tab === "trace" && (
         <TraceView
@@ -916,13 +961,14 @@ function App() {
           source={traceSource}
         />
       )}
-      {tab === "transmit" && (
-        connected ? (
-          <TransmitView pro={pro} items={txItems} setItems={setTxItems} running={txRunning} setRunning={setTxRunning} canSend={canSend} requirePro={requirePro} addLog={addLog} />
-        ) : <EmptyState title="Not connected" description="Connect to a bus to send frames." />
-      )}
+      <SendTools
+        visible={tab === "transmit"}
+        connected={connected}
+        bridge={{ profiles, addLog }}
+        transmit={{ pro, items: txItems, setItems: setTxItems, running: txRunning, setRunning: setTxRunning, canSend, requirePro, addLog }}
+      />
       {tab === "signals" && (
-        <SignalsView dbc={dbc} latest={latest} canSend={canSend} connected={connected} requirePro={requirePro} addLog={addLog} onLoad={() => void loadDbc()} onLoadSim={() => void loadSimDbc()} />
+        <SignalsView dbc={dbc} latest={latest} canSend={canSend} connected={connected} requirePro={requirePro} addLog={addLog} setDbc={changeDbc} onAdd={() => void loadDbc(true)} onLoad={() => void loadDbc()} onLoadSim={() => void loadSimDbc()} />
       )}
       {tab === "replay" && <ReplayView connected={connected} canSend={canSend} requirePro={requirePro} addLog={addLog} state={replay} update={updateReplay} />}
     </div>
@@ -1025,7 +1071,7 @@ function App() {
             label J1939, CANopen and OBD-II traffic, and send frames.
           </p>
           <p style={{ margin: "0 0 12px" }}>
-            Pro adds cyclic transmit, sending by signal values, live signal trends, trace recording, trace export, replay of logs, comparing recordings, the signal finders, live OBD-II and UDS values, the bus simulator and
+            Pro adds cyclic transmit, sending by signal values, live signal trends, trace recording, trace export, replay of logs, comparing recordings, the signal finders, sending by rules, scripts and fuzzing, bridging two buses, live OBD-II and UDS values, the bus simulator and
             unlimited interface profiles.
           </p>
           <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, marginBottom: 12 }}>
