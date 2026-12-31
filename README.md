@@ -11,7 +11,7 @@ Product pages: [voltrus.id/explorers](https://voltrus.id/explorers/) (the single
 ## Start here
 
 1. **Want every protocol in one app?** Get [Voltrus Tools](https://voltrus.id/voltrus-tools/) from the [Mac App Store](https://apps.apple.com/app/id6827042077).
-2. **Need just one protocol?** Pick its Explorer in the table below. Most are a free download, and each has a built-in simulator, so it works without hardware.
+2. **Need just one protocol?** Pick its Explorer in the table below. Most are a free download, and most come with a built-in simulator, so you can try them without hardware.
 3. **No PLC on your desk?** Point any app at the [public test servers](https://voltrus.id/test-servers/) (Modbus, OPC UA, MQTT, S7, EtherNet/IP, DNP3, IEC 104, BACnet and more), free, no sign-up. For example, connect Modbus Poll to `demo-modbus.voltrus.id:502`.
 
 | App | What it does | Get it |
