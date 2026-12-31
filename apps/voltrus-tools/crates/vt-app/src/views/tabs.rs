@@ -18,9 +18,9 @@ use crate::actions::{NewTab, tip};
 use crate::model::AppModel;
 
 /// Tabs share one title width, like a browser's.
-const TAB_TITLE: f32 = 150.0;
+const TAB_TITLE: f32 = 160.0;
 /// Tabs stand on the strip's bottom edge, a little below its top.
-const TAB_HEIGHT: Pixels = px(32.0);
+const TAB_HEIGHT: Pixels = px(38.0);
 
 /// Which ends of a strip too narrow for its tabs have more to scroll to; `None` when all fit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,21 +199,24 @@ pub fn render(model: &AppModel, window: &Window, cx: &mut Context<AppModel>) -> 
             .flex()
             .flex_none()
             .items_center()
-            .gap(SPACE_3)
+            .gap(SPACE_4)
             .h(TAB_HEIGHT)
-            .pl(SPACE_5)
-            .pr(SPACE_2)
+            .pl(SPACE_7)
+            .pr(SPACE_4)
             .rounded_t(RADIUS_LG)
-            .text_size(FONT_SMALL)
+            .text_size(FONT_BODY)
             .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
             .when(selected, |this| {
                 this.bg(theme.bg)
-                    .border_t_1()
-                    .border_l_1()
-                    .border_r_1()
-                    .border_color(theme.border)
                     .text_color(theme.fg)
+                    // The dark page stands out from its strip by itself.
+                    .when(!theme.dark, |this| {
+                        this.border_t_1()
+                            .border_l_1()
+                            .border_r_1()
+                            .border_color(theme.border)
+                    })
             })
             .when(!selected, |this| {
                 this.text_color(theme.fg_muted)
@@ -277,7 +280,7 @@ pub fn render(model: &AppModel, window: &Window, cx: &mut Context<AppModel>) -> 
                 .right_0()
                 .bottom_0()
                 .h(px(1.0))
-                .bg(theme.border),
+                .when(!theme.dark, |this| this.bg(theme.border)),
         )
         .when(!sidebar_open, |this| {
             this.child(band(

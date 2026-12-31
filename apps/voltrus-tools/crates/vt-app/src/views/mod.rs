@@ -44,7 +44,6 @@ mod s7;
 mod scan;
 pub mod sidebar;
 mod splits;
-pub mod status_bar;
 pub mod tabs;
 mod terminal;
 mod toast;
@@ -120,7 +119,9 @@ impl Render for AppModel {
                             .min_w_0()
                             .h_full()
                             .when(has_tabs, |this| this.child(splits::render(self, cx)))
-                            .when(!has_tabs, |this| this.child(welcome::render(self, cx))),
+                            .when(!has_tabs, |this| {
+                                this.child(welcome::render(self, window, cx))
+                            }),
                     )
                     .when(ui.inspector_open && has_tabs, |this| {
                         this.child(
@@ -295,16 +296,6 @@ impl Render for AppModel {
                     })
                     .child(content),
             )
-            .child(
-                AnyView::from(chrome.status_bar.clone()).cached(
-                    div()
-                        .flex_none()
-                        .w_full()
-                        .h(STATUS_BAR_HEIGHT)
-                        .style()
-                        .clone(),
-                ),
-            )
             .map(|this| match &self.overlay {
                 Overlay::None => this,
                 Overlay::Palette(_) => this.child(palette::render(self, cx)),
@@ -428,6 +419,26 @@ pub(crate) fn state_color(state: &vt_protocol::SessionState, theme: &Theme) -> g
         SessionState::Closed { error: Some(_) } => theme.danger,
         SessionState::Closed { error: None } => theme.fg_dim,
     }
+}
+
+/// A rounded square with an icon: green for the one in use, quiet otherwise.
+pub(crate) fn tile(icon: Icon, active: bool, size: gpui::Pixels, theme: &Theme) -> gpui::Div {
+    let (background, color) = if active {
+        (theme.accent.alpha(0.16), theme.accent)
+    } else if theme.dark {
+        (theme.surface, theme.fg_muted)
+    } else {
+        (theme.fg.alpha(0.06), theme.fg_muted)
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(size)
+        .rounded(RADIUS_MD)
+        .bg(background)
+        .child(vt_ui::icon(icon, size * 0.5, color))
 }
 
 /// The icon that stands for `protocol` in badges (sidebar, pane header, New menu, welcome).

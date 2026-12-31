@@ -742,6 +742,7 @@ pub fn trend(
         end
     };
     let options = ChartOptions {
+        stacked: false,
         labels: Some(Rc::new(|at, step| {
             if step <= 1000.0 {
                 #[allow(clippy::cast_possible_truncation)]

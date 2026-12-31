@@ -68,7 +68,7 @@ sequenceDiagram
   1 800 and 45 000 samples, and grows only as samples arrive.
 - Trends request a new frame only while their session is live. gpui redraws
   a notified view and its ancestors, so the sidebar, tab strip, inspector,
-  status bar and each pane are drawn by their own cached views
+  watch list and each pane are drawn by their own cached views
   (`vt-app/src/views/cached.rs`, after muxy): an animating trend redraws its
   pane and the thin window shell, while everything else replays its last frame
   until the model changes.

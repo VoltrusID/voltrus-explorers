@@ -4104,3 +4104,91 @@ fn the_palette_signs_in_and_opens_account_deletion(cx: &mut TestAppContext) {
     assert_eq!(cx.opened_url(), Some(expected));
     assert!(shown(cx, "licence-delete-account"));
 }
+
+/// The start screen's protocol cards: a click on one opens a new connection of its protocol.
+#[gpui::test]
+fn a_protocol_card_opens_a_new_connection(cx: &mut TestAppContext) {
+    use vt_protocol::Protocol;
+
+    let (model, cx) = open(cx);
+    for protocol in Protocol::ALL {
+        bounds(cx, format!("welcome-card-{}", protocol.monogram()));
+    }
+    click(cx, format!("welcome-card-{}", Protocol::Modbus.monogram()));
+    assert!(model.read_with(cx, |model, _| matches!(
+        model.overlay,
+        crate::model::Overlay::Editor(_)
+    )));
+}
+
+/// A pane with the page to itself has its views as tabs and "Write value", which waits for a
+/// point that can be written and then puts the cursor in the inspector's field. Split, the panes
+/// go back to the short header.
+#[gpui::test]
+fn a_lone_pane_has_the_page_header(cx: &mut TestAppContext) {
+    use vt_app_core::{Axis, PaneView};
+
+    let (model, cx) = open(cx);
+    let (client, simulator) = model
+        .update(cx, |model, cx| model.start_demo_plant(cx))
+        .expect("the demo plant starts");
+    wait(cx, "the simulator lists its points", |cx| {
+        model.read_with(cx, |model, _| {
+            model
+                .live
+                .get(&simulator)
+                .is_some_and(|live| live.points.iter().any(|point| point.writable))
+        })
+    });
+    let client_pane = pane_of(&model, client, cx);
+    let pane = pane_of(&model, simulator, cx);
+    let header = format!("pane-header-{}", pane.0);
+    let short = bounds(cx, header.clone()).size.height;
+    model.update(cx, |model, cx| {
+        model.workspace.close_pane(client_pane);
+        model.workspace.ui.inspector_open = false;
+        if let Some(live) = model.live.get_mut(&simulator) {
+            live.selected = None;
+        }
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(
+        bounds(cx, header.clone()).size.height > short,
+        "a lone pane has the tall header"
+    );
+
+    // Nothing selected: the button does nothing.
+    let write = format!("pane-write-{}", pane.0);
+    click(cx, write.clone());
+    assert!(!model.read_with(cx, |model, _| model.workspace.ui.inspector_open));
+    let point = model.read_with(cx, |model, _| {
+        model.live[&simulator]
+            .points
+            .iter()
+            .position(|point| point.writable)
+            .and_then(|index| u32::try_from(index).ok())
+            .expect("a writable point")
+    });
+    model.update(cx, |model, cx| {
+        model.select_point(simulator, point, cx);
+        model.workspace.ui.inspector_open = false;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    click(cx, write);
+    cx.simulate_input("12.5");
+    model.read_with(cx, |model, cx| {
+        assert!(model.workspace.ui.inspector_open, "the inspector opens");
+        assert_eq!(model.write_input.read(cx).value(), "12.5");
+    });
+
+    click(cx, format!("views-{}-segment-1", pane.0));
+    assert_eq!(
+        model.read_with(cx, |model, _| model.workspace.pane(pane).map(|p| p.view)),
+        Some(PaneView::Trend)
+    );
+    model.update(cx, |model, cx| model.split(Axis::Horizontal, cx));
+    cx.run_until_parked();
+    assert_eq!(bounds(cx, header).size.height, short, "split: short again");
+}

@@ -435,7 +435,7 @@ the palette:
 | ⌘T | **New Tab**: pick a saved connection to open, or start a new one or a demo | File menu; the **+** at the end of the tab strip |
 | ⌘N | **New Connection…**: pick the protocol of a new client | File menu; the **+** beside *Devices* |
 | ⇧⌘N | **New Simulator…**: pick the protocol of a new simulator | File menu; the **+** beside *Simulators* |
-| ⌘K (or ⇧⌘P) | **Command Palette**: every command and connection | View menu; *Search and commands* in the sidebar |
+| ⌘K (or ⇧⌘P) | **Command Palette**: every command and connection | View menu; *Search or run* at the top of the sidebar |
 | ⌘, | **Settings…**: appearance, usage ping, account, data folder | App menu |
 | ⌘M | Minimize (macOS) | Window menu, with Zoom |
 

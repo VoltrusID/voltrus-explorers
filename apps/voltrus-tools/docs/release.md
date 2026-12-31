@@ -164,9 +164,9 @@ the other protocols and the demos stop), and Pro's prices from the App Store.
 
 | State | When | The app |
 | --- | --- | --- |
-| Not started | no trial item, no subscription | Community; Pro protocols, simulators and demos show the upsell with "Start free trial"; status bar: "Community · Try Pro free" |
-| Trial | trial item bought less than 14 days ago | everything works; status bar: "Trial · N days left" (rounded up, amber from 3) |
-| Expired | 14 × 24 h after the trial's start | Community: the free clients work; Pro sessions stop at the moment it expires and the trial-ended screen opens; Pro features show the upsell with "Upgrade"; status bar: "Community · Upgrade" |
+| Not started | no trial item, no subscription | Community; Pro protocols, simulators and demos show the upsell with "Start free trial"; bottom of the sidebar: "Community · Try Pro free" |
+| Trial | trial item bought less than 14 days ago | everything works; bottom of the sidebar: "Trial · N days left" (rounded up, amber from 3) |
+| Expired | 14 × 24 h after the trial's start | Community: the free clients work; Pro sessions stop at the moment it expires and the trial-ended screen opens; Pro features show the upsell with "Upgrade"; bottom of the sidebar: "Community · Upgrade" |
 | Pro / Fallback | subscription, Team seat, or a fallback covering this build | everything (cloud services with an active subscription only) |
 | Unlocked | old unlock bought | every local feature, for good |
 
@@ -214,7 +214,7 @@ Swift is built and every store call fails. Calls block, so the app makes them on
 
 ### Screens
 
-- Pro sheet: opens from the status bar, the menu (Voltrus Tools › Unlock Voltrus Tools…), "Upgrade", or when the trial
+- Pro sheet: opens from the bottom of the sidebar, the menu (Voltrus Tools › Unlock Voltrus Tools…), "Upgrade", or when the trial
   ends. Enter runs the main button (start trial before the trial, subscribe after), Esc closes. It compares Community
   and Pro, lists the plans with their prices and says how they work: monthly or yearly, the 14-day trial, Community
   after it, the permanent fallback licence once 12 months are paid.
@@ -365,7 +365,7 @@ Test purchases in TestFlight builds use the sandbox, so nothing is charged.
     Re-read it against the protocols that ship before submitting. Marketing, support and privacy URLs:
     `https://voltrus.id/voltrus-tools/`, `…/support`, `…/privacy`.
   - App Review notes (top of App Review Information): "Community (free): the Modbus, MQTT and OPC UA clients and the
-    historian viewer (3 tags, the last 7 days; try 'Demo historian' on the welcome screen) work without an account. To test Pro, click 'Community · Try Pro free' in the status bar and choose 'Start free trial'
+    historian viewer (3 tags, the last 7 days; try 'Demo historian' on the welcome screen) work without an account. To test Pro, click 'Community · Try Pro free' at the bottom of the sidebar and choose 'Start free trial'
     (the free '14-day Trial' in-app purchase); every simulator and protocol unlocks, including 'Start demo plant' on
     the welcome screen, which starts a Modbus simulator on 127.0.0.1:5020 and a client polling it (this is why the app
     has the network.server entitlement). Subscribing needs a Voltrus account (Sign in with Voltrus, created on the

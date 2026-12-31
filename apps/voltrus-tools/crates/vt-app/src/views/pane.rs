@@ -5,15 +5,17 @@ use gpui::{
     AnyElement, ClickEvent, Context, ElementId, FontWeight, HighlightStyle, MouseButton,
     StyledText, Window, anchored, canvas, div, point, px,
 };
-use vt_app_core::{Layout, PaneId, PaneView};
+use vt_app_core::{Connection, Layout, PaneId, PaneView};
 use vt_protocol::{Role, SessionSpec, SessionState};
 use vt_ui::Icon;
 use vt_ui::components::{
-    Button, IconButton, Segment, empty_state, protocol_badge, segmented, status_dot,
+    Button, IconButton, Segment, empty_state, segmented, status_dot, truncated_with_tooltip,
 };
 use vt_ui::theme::*;
 
 use super::{log, points, state_color, terminal, traffic, trend};
+use crate::model::live::Live;
+use crate::model::register_map::AiAccess;
 use crate::model::{AppModel, Overlay};
 
 /// Header chrome around the name column: padding (16 each side), protocol
@@ -44,6 +46,10 @@ fn header_layout(width: f32, views: usize) -> (bool, f32) {
         (true, (width - HEADER_CHROME - OVERFLOW_WIDTH).max(40.0))
     }
 }
+
+/// A lone pane at least this wide gets the page header: a large name, one
+/// line about the session, its actions, and the views as tabs.
+pub(crate) const PAGE: f32 = 600.0;
 
 /// The views a connection's pane offers, in switcher order.
 fn views_of(spec: &SessionSpec) -> Vec<PaneView> {
@@ -130,14 +136,19 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
     // Serial lines arrive when the device prints them: no round trip.
     // Nor do CAN frames: a bus is listened to, not polled.
     let latency = live
-        .filter(|live| live.state == SessionState::Connected && live.stats.polls > 0)
+        .filter(|live| live.state == SessionState::Connected && live.stats.last_latency_us > 0)
         .filter(|_| {
             !matches!(
                 connection.spec.protocol(),
                 vt_protocol::Protocol::Serial | vt_protocol::Protocol::Can
             )
         })
-        .map(|live| format!("{:.1} ms", f64::from(live.stats.last_latency_us) / 1000.0));
+        .map(|live| {
+            format!(
+                "answers in {:.1} ms",
+                f64::from(live.stats.last_latency_us) / 1000.0
+            )
+        });
     let (session_label, session_icon) = session_action(running, simulator);
     let views = views_of(&connection.spec);
     let (folded, text_width) = header_layout(width, views.len());
@@ -154,8 +165,21 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
             let via_remote = model
                 .remote_site_for(&connection.spec.address())
                 .map(|site| format!("via Remote: {}", site.name));
+            // A stopped session says how old its values are.
+            let last_read = live
+                .filter(|live| !live.state.is_live() && live.last_frame_ms > 0)
+                .map(|live| format!("last read {}", super::clock(live.last_frame_ms)));
+            let points = live
+                .map(|live| live.points.len())
+                .filter(|count| *count > 0)
+                .map(|count| match count {
+                    1 => "1 point".to_owned(),
+                    count => format!("{count} points"),
+                });
             for part in latency
                 .into_iter()
+                .chain(points)
+                .chain(last_read)
                 .chain([connection.spec.endpoint()])
                 .chain(via_remote)
             {
@@ -165,6 +189,7 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
             (state.label().to_string(), quiet)
         }
     };
+    let status_text = format!("{status}{quiet}");
     let status_len = status.len();
     let quiet_len = quiet.len();
     let status_line = StyledText::new(format!("{status}{quiet}")).with_highlights(
@@ -184,6 +209,17 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
             )
         }),
     );
+
+    let page = width >= PAGE
+        && model
+            .workspace
+            .tab_of(pane_id)
+            .is_some_and(|tab| matches!(tab.layout, Layout::Leaf(_)));
+    // A Modbus device's points offer the AI register map: in the page header, else over the table.
+    let map = (view == PaneView::Points
+        && matches!(connection.spec, SessionSpec::ModbusMaster(_))
+        && !model.connection_locked(connection))
+    .then(|| model.ai_access());
 
     let toolbar = if folded {
         IconButton::new(
@@ -239,51 +275,67 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
 
     // Text only truncates inside a known width, so the name and the state get
     // what the header leaves after its chrome and toolbar.
-    let header = div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(SPACE_5)
-        .h(px(48.0))
-        .px(SPACE_7)
-        .border_b_1()
-        .border_color(theme.border)
-        .debug_selector(move || format!("pane-header-{}", pane_id.0))
-        .child(protocol_badge(
-            super::protocol_icon(connection.spec.protocol()),
-            theme.series(usize::try_from(connection_id.0).unwrap_or(0)),
-            px(28.0),
-        ))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .w(px(text_width))
-                .child(
-                    div()
-                        .w(px(text_width))
-                        .truncate()
-                        .text_size(FONT_EMPHASIS)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(connection.name.clone()),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(SPACE_3)
-                        .child(status_dot(color))
-                        .child(
-                            div()
-                                .w(px((text_width - 14.0).max(24.0)))
-                                .truncate()
-                                .text_size(FONT_CAPTION)
-                                .child(status_line),
-                        ),
-                ),
+    let compact = || {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(SPACE_5)
+            .h(px(48.0))
+            .px(SPACE_7)
+            .border_b_1()
+            .border_color(theme.border)
+            .debug_selector(move || format!("pane-header-{}", pane_id.0))
+            .child(super::tile(
+                super::protocol_icon(connection.spec.protocol()),
+                running,
+                px(28.0),
+                &theme,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .w(px(text_width))
+                    .child(
+                        div()
+                            .w(px(text_width))
+                            .truncate()
+                            .text_size(FONT_EMPHASIS)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(connection.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(SPACE_3)
+                            .child(status_dot(color))
+                            .child(
+                                div()
+                                    .w(px((text_width - 14.0).max(24.0)))
+                                    .truncate()
+                                    .text_size(FONT_CAPTION)
+                                    .child(status_line),
+                            ),
+                    ),
+            )
+            .child(toolbar)
+    };
+    let header = if page {
+        page_header(
+            pane_id,
+            connection,
+            live,
+            view,
+            (status_dot(color).into_any_element(), status_text),
+            map,
+            cx,
         )
-        .child(toolbar);
+    } else {
+        compact().into_any_element()
+    };
 
     // Only template simulators hold values; a plain register image has
     // nothing that drifts.
@@ -323,10 +375,7 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
                     super::historian::trend(model, pane_id, connection_id, width, cx)
                 }
                 PaneView::Points => {
-                    // A Modbus device's points offer the AI register map.
-                    let map = (matches!(connection.spec, SessionSpec::ModbusMaster(_))
-                        && !model.connection_locked(connection))
-                    .then(|| model.ai_access());
+                    let map = map.filter(|_| !page);
                     points::render(pane_id, connection_id, live, holds, width, scroll.points, map, cx)
                 }
                 PaneView::Trend => trend::render(connection_id, live, width, cx),
@@ -514,6 +563,162 @@ pub fn render(model: &AppModel, pane_id: PaneId, cx: &mut Context<AppModel>) -> 
                     .debug_selector(move || format!("pane-dim-{}", pane_id.0)),
             )
         })
+        .into_any_element()
+}
+
+/// The header of a pane that has the page to itself.
+#[allow(clippy::too_many_arguments)]
+fn page_header(
+    pane_id: PaneId,
+    connection: &Connection,
+    live: Option<&Live>,
+    view: PaneView,
+    (dot, status): (AnyElement, String),
+    map: Option<AiAccess>,
+    cx: &mut Context<AppModel>,
+) -> AnyElement {
+    let theme = theme(cx).clone();
+    let id = connection.id;
+    let running = live.is_some_and(|live| live.session.is_some());
+    let simulator = connection.spec.role() == Role::Simulator;
+    let (session_label, session_icon) = session_action(running, simulator);
+    let writes = live.is_some_and(|live| live.points.iter().any(|point| point.writable));
+    let picked = live
+        .and_then(|live| live.point(live.selected?))
+        .is_some_and(|(info, _)| info.writable);
+    let find_map = map.and_then(|access| {
+        super::register_map::button(
+            "points-find-register-map",
+            access,
+            move |model, window, cx| model.find_register_map(id, window, cx),
+            cx,
+        )
+    });
+    let views = views_of(&connection.spec)
+        .into_iter()
+        .enumerate()
+        .map(|(index, option)| {
+            let (label, _) = view_label(option, &connection.spec);
+            let selected = option == view;
+            let element = ElementId::NamedInteger(
+                format!("views-{}-segment", pane_id.0).into(),
+                index as u64,
+            );
+            let hover = theme.fg;
+            let ring = theme.accent;
+            div()
+                .debug_selector(|| element.to_string())
+                .id(element)
+                .h_full()
+                .flex()
+                .items_center()
+                .border_b_2()
+                .border_color(if selected {
+                    theme.accent
+                } else {
+                    gpui::transparent_black()
+                })
+                .text_size(FONT_EMPHASIS)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if selected { theme.fg } else { theme.fg_muted })
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .tab_index(0)
+                .focus(move |style| style.border_color(ring))
+                .hover(move |style| style.text_color(hover))
+                .on_click(cx.listener(move |model, _, _, cx| {
+                    model.set_pane_view(pane_id, option, cx);
+                }))
+                .child(label)
+        })
+        .collect::<Vec<_>>();
+
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .px(SPACE_9)
+        .pt(SPACE_8)
+        .border_b_1()
+        .border_color(theme.border)
+        .debug_selector(move || format!("pane-header-{}", pane_id.0))
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap(SPACE_7)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(SPACE_2)
+                        .child(
+                            truncated_with_tooltip("pane-name", connection.name.clone())
+                                .text_size(px(28.0))
+                                .line_height(px(36.0))
+                                .font_weight(FontWeight::BOLD),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(SPACE_4)
+                                .text_size(FONT_EMPHASIS)
+                                .text_color(theme.fg_muted)
+                                .child(dot)
+                                .child(truncated_with_tooltip("pane-status", status).flex_1()),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(SPACE_4)
+                        .pt(SPACE_2)
+                        .children(find_map)
+                        .when(running && writes, |this| {
+                            this.child(
+                                Button::new(
+                                    ElementId::NamedInteger("pane-write".into(), pane_id.0),
+                                    "Write value",
+                                )
+                                .disabled(!picked)
+                                .tooltip(if picked {
+                                    "Write the selected point"
+                                } else {
+                                    "Select a point that can be written first"
+                                })
+                                .on_click(cx.listener(
+                                    move |model, _, window, cx| {
+                                        model.focus_write(id, window, cx);
+                                    },
+                                )),
+                            )
+                        })
+                        .child(
+                            Button::new(
+                                ElementId::NamedInteger("session".into(), pane_id.0),
+                                session_label,
+                            )
+                            .icon(session_icon)
+                            .on_click(
+                                cx.listener(move |model, _, _, cx| model.toggle_session(id, cx)),
+                            ),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(SPACE_9)
+                .h(px(44.0))
+                .mt(SPACE_3)
+                .children(views),
+        )
         .into_any_element()
 }
 

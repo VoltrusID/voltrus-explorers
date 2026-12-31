@@ -208,7 +208,6 @@ pub struct Chrome {
     pub sidebar: Entity<CachedView>,
     pub tabs: Entity<CachedView>,
     pub inspector: Entity<CachedView>,
-    pub status_bar: Entity<CachedView>,
     pub watch: Entity<CachedView>,
     /// One per open pane, made as panes appear.
     pub panes: HashMap<PaneId, Entity<CachedView>>,
@@ -394,10 +393,6 @@ impl AppModel {
                 ),
                 inspector: CachedView::new(
                     |model, _, cx| views::inspector::render(model, cx).into_any_element(),
-                    cx,
-                ),
-                status_bar: CachedView::new(
-                    |model, _, cx| views::status_bar::render(model, cx).into_any_element(),
                     cx,
                 ),
                 watch: CachedView::new(|model, _, cx| views::watch::render(model, cx), cx),
@@ -830,6 +825,27 @@ impl AppModel {
         self.prune_watch();
         self.close_overlay(window, cx);
         self.save(cx);
+    }
+
+    /// "Write value": opens the inspector on the selected point, the cursor in its value field.
+    pub fn focus_write(
+        &mut self,
+        connection: ConnectionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.workspace.ui.inspector_open = true;
+        let opcua = self
+            .workspace
+            .connection(connection)
+            .is_some_and(|saved| saved.spec.protocol() == Protocol::Opcua);
+        let input = if opcua {
+            self.opcua.write_input.clone()
+        } else {
+            self.write_input.clone()
+        };
+        input.update(cx, |input, _| input.focus(window));
+        cx.notify();
     }
 
     /// A simulated SMA inverter and a client polling it, side by side.

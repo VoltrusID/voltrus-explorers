@@ -133,13 +133,13 @@ impl Default for UiState {
     fn default() -> Self {
         Self {
             sidebar_open: true,
-            sidebar_width: 248.0,
+            sidebar_width: 264.0,
             inspector_open: true,
-            inspector_width: 300.0,
+            inspector_width: 340.0,
             assistant_open: false,
             assistant_width: 360.0,
             watch_open: false,
-            watch_height: 220.0,
+            watch_height: 300.0,
             appearance: Appearance::System,
             dark_theme: "Voltrus".into(),
             light_theme: "Voltrus Light".into(),

@@ -1195,7 +1195,73 @@ pub fn sparkline(
                 )
             };
             let series = Series::new(SharedString::default(), color, history.clone());
-            stroke(&series, since, now_ms, &to_point, px(1.25), window);
+            stroke(&series, since, now_ms, &to_point, px(1.5), window);
+            if let Some((at, value)) = history.latest().filter(|(at, _)| *at >= since) {
+                paint_dot(to_point(at, value), px(5.0), color, window);
+            }
+        },
+    )
+    .size_full()
+}
+
+/// A filled circle on a line's latest sample.
+fn paint_dot(at: Point<Pixels>, diameter: Pixels, color: Hsla, window: &mut Window) {
+    let radius = diameter * 0.5;
+    window.paint_quad(
+        fill(
+            Bounds::new(
+                point(at.x - radius, at.y - radius),
+                size(diameter, diameter),
+            ),
+            color,
+        )
+        .corner_radii(radius),
+    );
+}
+
+/// One point's recent values over three quiet rules, the area under the line tinted and its
+/// latest sample marked. It draws no labels: the caller puts the scale ([`value_scale`] of the
+/// range) and the times around it.
+pub fn area_chart(series: Series, now_ms: f64, window_ms: f64, cx: &App) -> impl IntoElement {
+    let rule = theme(cx).border;
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let since = now_ms - window_ms;
+            for share in [0.0, 0.5, 1.0] {
+                let y = bounds.top() + (bounds.size.height - px(1.0)) * share;
+                window.paint_quad(fill(
+                    Bounds::new(point(bounds.left(), y), size(bounds.size.width, px(1.0))),
+                    rule,
+                ));
+            }
+            let Some((low, high)) = series.range(since, now_ms) else {
+                return;
+            };
+            let (low, high) = value_scale(low, high);
+            // The dot on the newest sample stays inside.
+            let width = bounds.size.width - px(4.0);
+            let to_point = |at: f64, value: f64| -> Point<Pixels> {
+                let x = ((at - since) / window_ms).clamp(0.0, 1.0);
+                let y = ((value - low) / (high - low)).clamp(0.0, 1.0);
+                point(
+                    bounds.left() + width * x as f32,
+                    bounds.bottom() - bounds.size.height * y as f32,
+                )
+            };
+            paint_area(&series, since, now_ms, bounds.bottom(), &to_point, window);
+            stroke(&series, since, now_ms, &to_point, px(2.0), window);
+            if let Some((at, value)) = series.history.latest()
+                && at >= since
+                && value.is_finite()
+            {
+                paint_dot(
+                    to_point(at, series.map(value)),
+                    px(8.0),
+                    series.color,
+                    window,
+                );
+            }
         },
     )
     .size_full()

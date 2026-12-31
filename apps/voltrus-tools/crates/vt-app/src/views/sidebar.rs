@@ -9,7 +9,7 @@ use vt_app_core::Connection;
 use vt_protocol::Role;
 use vt_ui::Icon;
 use vt_ui::components::{
-    IconButton, brand_mark, kbd, protocol_badge, section_label, status_dot, truncated_with_tooltip,
+    IconButton, brand_mark, divider, section_label, status_dot, truncated, truncated_with_tooltip,
 };
 use vt_ui::theme::*;
 
@@ -23,9 +23,9 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
     let theme = theme(cx).clone();
     let width = model.workspace.ui.sidebar_width;
     let top_pad = if cfg!(target_os = "macos") {
-        TRAFFIC_LIGHT_WIDTH
+        TRAFFIC_LIGHT_WIDTH + SPACE_3
     } else {
-        SPACE_4
+        SPACE_7
     };
     // Connections shared with a team have their own group.
     let devices: Vec<&Connection> = model
@@ -70,10 +70,21 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
                 .flex()
                 .flex_none()
                 .items_center()
-                .justify_end()
+                .gap(SPACE_4)
                 .h(TITLE_BAR_HEIGHT)
                 .pl(top_pad)
                 .pr(SPACE_4)
+                // macOS's window buttons take the mark's place.
+                .when(!cfg!(target_os = "macos"), |this| {
+                    this.child(brand_mark(px(24.0)))
+                })
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_size(FONT_EMPHASIS)
+                        .font_weight(FontWeight::BOLD)
+                        .child(truncated("Voltrus Tools")),
+                )
                 .child(caption::drag_area())
                 .child(
                     IconButton::new("hide-sidebar", Icon::PanelLeft)
@@ -81,32 +92,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
                         .on_click(cx.listener(|model, _, _, cx| model.toggle_sidebar(cx))),
                 ),
         )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(SPACE_4)
-                .px(SPACE_6)
-                .pb(SPACE_6)
-                .child(brand_mark(px(28.0)))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .text_size(FONT_EMPHASIS)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child("Voltrus Tools"),
-                        )
-                        .child(
-                            div()
-                                .text_size(FONT_CAPTION)
-                                .text_color(theme.fg_dim)
-                                .child("Industrial protocol suite"),
-                        ),
-                ),
-        )
+        .child(search(cx))
         .child(
             div()
                 .id("connections")
@@ -124,13 +110,12 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
                     cx,
                 ))
                 .children(device_rows)
-                .child(map_from_manual(cx))
                 // The welcome screen offers the demo plant; this stays quiet.
                 .when(empty, |this| this.child(hint("No connections yet", cx)))
                 .when(devices.is_empty() && !empty, |this| {
                     this.child(hint("No devices yet. ⌘N adds one.", cx))
                 })
-                .child(div().h(SPACE_6))
+                .child(div().h(SPACE_7))
                 .child(section(
                     "Simulators",
                     "new-simulator",
@@ -143,7 +128,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
                     this.child(hint("Simulators serve a device on this computer.", cx))
                 })
                 .when(!team_rows.is_empty(), |this| {
-                    this.child(div().h(SPACE_6))
+                    this.child(div().h(SPACE_7))
                         .child(team_section(cx))
                         .when(lapsed, |this| {
                             this.child(hint("Not syncing: kept here, read-only.", cx))
@@ -151,51 +136,16 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
                         .children(team_rows)
                 })
                 .when(model.licensing.has_account(), |this| {
-                    this.child(div().h(SPACE_6))
+                    this.child(div().h(SPACE_7))
                         .child(super::remote::section(model, cx))
                 }),
         )
         .when(model.licensing.has_account(), |this| {
             this.child(sync_status(model, cx))
         })
-        .child(
-            div()
-                .id("palette-hint")
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_between()
-                .mx(SPACE_4)
-                .mb(SPACE_4)
-                .px(SPACE_5)
-                .h(CONTROL_LG)
-                .rounded(RADIUS_MD)
-                // A quiet search field: the input background and border, a
-                // stronger border and text on hover.
-                .bg(theme.bg)
-                .border_1()
-                .border_color(theme.border)
-                .text_size(FONT_SMALL)
-                .text_color(theme.fg_dim)
-                .cursor_pointer()
-                .hover(|style| {
-                    style
-                        .border_color(theme.border_strong)
-                        .text_color(theme.fg_muted)
-                })
-                .on_click(cx.listener(|model, _, window, cx| {
-                    model.open_palette(Mode::Commands, window, cx);
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(SPACE_3)
-                        .child(vt_ui::icon(Icon::Search, ICON_MD, theme.fg_dim))
-                        .child("Search and commands"),
-                )
-                .child(kbd("⌘K", cx)),
-        )
+        .child(div().px(SPACE_7).child(divider(cx)))
+        .child(map_from_manual(cx))
+        .child(footer(model, cx))
         .child(
             resize_handle(
                 "sidebar-resize",
@@ -221,13 +171,13 @@ fn section(
         .flex()
         .items_center()
         .justify_between()
-        .px(SPACE_6)
-        .pr(SPACE_4)
-        .h(px(24.0))
+        .pl(SPACE_7)
+        .pr(SPACE_5)
+        .h(px(30.0))
         .child(section_label(title, cx))
         .child(
             IconButton::new(id, Icon::Plus)
-                .size(px(20.0))
+                .size(px(24.0))
                 .tooltip(tooltip)
                 .on_click(cx.listener(move |model, event: &ClickEvent, _, cx| {
                     model.open_new_menu(role, event.position(), cx);
@@ -240,9 +190,9 @@ fn team_section(cx: &mut Context<AppModel>) -> impl IntoElement {
         .flex()
         .items_center()
         .justify_between()
-        .px(SPACE_6)
-        .pr(SPACE_4)
-        .h(px(24.0))
+        .pl(SPACE_7)
+        .pr(SPACE_5)
+        .h(px(30.0))
         .child(section_label("Team", cx))
         .child(
             IconButton::new("manage-teams", Icon::Building)
@@ -374,9 +324,9 @@ fn sync_status(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
 
 fn hint(text: &'static str, cx: &Context<AppModel>) -> impl IntoElement {
     div()
-        .px(SPACE_6)
+        .px(SPACE_7)
         .py(SPACE_2)
-        .text_size(FONT_SMALL)
+        .text_size(FONT_BODY)
         .text_color(theme(cx).fg_dim)
         .child(vt_ui::shortcut(text))
 }
@@ -387,7 +337,6 @@ fn row(model: &AppModel, connection: &Connection, cx: &mut Context<AppModel>) ->
     let live = model.live.get(&id);
     let running = live.is_some_and(|live| live.session.is_some());
     let focused = model.focused_connection() == Some(id);
-    let color = theme.series(usize::try_from(id.0).unwrap_or(0));
     let simulator = connection.spec.role() == Role::Simulator;
     let group: SharedString = format!("connection-{}", id.0).into();
     let state = live.map(|live| (state_color(&live.state, &theme), live.state.label()));
@@ -408,28 +357,30 @@ fn row(model: &AppModel, connection: &Connection, cx: &mut Context<AppModel>) ->
         }
         None => connection.spec.address().into(),
     };
+    let protocol = connection.spec.protocol().name();
     // Devices in a joined Voltrus Remote site's networks: traffic goes
     // through the site's tunnel.
     let via_remote = model
         .remote_site_for(&connection.spec.address())
         .map(|site| site.name.clone());
     let address: SharedString = match &via_remote {
-        Some(_) => format!("via Remote · {address}").into(),
-        None => address,
+        Some(_) => format!("{protocol}, via Remote · {address}").into(),
+        None => format!("{protocol}, {address}").into(),
     };
 
     div()
         .id(ElementId::NamedInteger("connection".into(), id.0))
         .group(group.clone())
+        .relative()
         .flex()
         .items_center()
-        .gap(SPACE_4)
-        .mx(SPACE_3)
-        .px(SPACE_3)
-        .h(px(44.0))
+        .gap(SPACE_5)
+        .mx(SPACE_4)
+        .px(SPACE_4)
+        .h(px(52.0))
         .rounded(RADIUS_MD)
         .cursor_pointer()
-        .when(focused, |this| this.bg(theme.selected))
+        .when(focused, |this| this.bg(theme.fg.alpha(0.09)))
         .when(!focused, |this| this.hover(|style| style.bg(theme.hover)))
         .on_click(cx.listener(move |model, _, _, cx| model.open_connection(id, cx)))
         .on_mouse_down(
@@ -439,10 +390,11 @@ fn row(model: &AppModel, connection: &Connection, cx: &mut Context<AppModel>) ->
                 model.open_connection_menu(id, event.position, cx);
             }),
         )
-        .child(protocol_badge(
+        .child(super::tile(
             super::protocol_icon(connection.spec.protocol()),
-            color,
-            px(28.0),
+            focused,
+            px(34.0),
+            &theme,
         ))
         .child(
             div()
@@ -458,8 +410,7 @@ fn row(model: &AppModel, connection: &Connection, cx: &mut Context<AppModel>) ->
                 )
                 .child(
                     truncated_with_tooltip("address", address)
-                        .font_family(MONO)
-                        .text_size(FONT_CAPTION)
+                        .text_size(FONT_SMALL)
                         .text_color(theme.fg_dim),
                 ),
         )
@@ -469,57 +420,6 @@ fn row(model: &AppModel, connection: &Connection, cx: &mut Context<AppModel>) ->
                 .flex_none()
                 .items_center()
                 .gap(SPACE_2)
-                .child(
-                    div()
-                        .flex()
-                        .invisible()
-                        .group_hover(group.clone(), |style| style.visible())
-                        .when(!locked || needs_secret, |this| {
-                            this.child(
-                                IconButton::new(
-                                    ElementId::NamedInteger("edit".into(), id.0),
-                                    Icon::Pencil,
-                                )
-                                .size(px(20.0))
-                                .tooltip(if locked { "Enter password" } else { "Edit" })
-                                .on_click(cx.listener(
-                                    move |model, _, window, cx| {
-                                        cx.stop_propagation();
-                                        model.open_editor(EditorKind::Master, Some(id), window, cx);
-                                    },
-                                )),
-                            )
-                        })
-                        .child(
-                            IconButton::new(
-                                ElementId::NamedInteger("toggle".into(), id.0),
-                                if running { Icon::Unplug } else { Icon::Play },
-                            )
-                            .size(px(20.0))
-                            .tooltip(match (running, simulator) {
-                                (true, true) => "Stop simulator",
-                                (true, false) => "Disconnect",
-                                (false, true) => "Start simulator",
-                                (false, false) => "Connect",
-                            })
-                            .on_click(cx.listener(
-                                move |model, _, window, cx| {
-                                    cx.stop_propagation();
-                                    if model.is_running(id) {
-                                        model.disconnect(id, cx);
-                                    } else if model
-                                        .workspace
-                                        .connection(id)
-                                        .is_some_and(|saved| saved.needs_secret)
-                                    {
-                                        model.ask_for_secret(id, window, cx);
-                                    } else {
-                                        model.launch(id, cx);
-                                    }
-                                },
-                            )),
-                        ),
-                )
                 .when(
                     !running
                         && super::licence::badge_protocol(
@@ -585,26 +485,155 @@ fn row(model: &AppModel, connection: &Connection, cx: &mut Context<AppModel>) ->
                     this.child(status_dot(color))
                 }),
         )
+        // Over the row's end, so the name and address keep its whole width.
+        .child(
+            div()
+                .absolute()
+                .right(SPACE_3)
+                .flex()
+                .items_center()
+                .rounded_full()
+                .bg(theme.elevated)
+                .invisible()
+                .group_hover(group.clone(), |style| style.visible())
+                .when(!locked || needs_secret, |this| {
+                    this.child(
+                        IconButton::new(ElementId::NamedInteger("edit".into(), id.0), Icon::Pencil)
+                            .size(px(28.0))
+                            .tooltip(if locked { "Enter password" } else { "Edit" })
+                            .on_click(cx.listener(move |model, _, window, cx| {
+                                cx.stop_propagation();
+                                model.open_editor(EditorKind::Master, Some(id), window, cx);
+                            })),
+                    )
+                })
+                .child(
+                    IconButton::new(
+                        ElementId::NamedInteger("toggle".into(), id.0),
+                        if running { Icon::Unplug } else { Icon::Play },
+                    )
+                    .size(px(28.0))
+                    .tooltip(match (running, simulator) {
+                        (true, true) => "Stop simulator",
+                        (true, false) => "Disconnect",
+                        (false, true) => "Start simulator",
+                        (false, false) => "Connect",
+                    })
+                    .on_click(cx.listener(move |model, _, window, cx| {
+                        cx.stop_propagation();
+                        if model.is_running(id) {
+                            model.disconnect(id, cx);
+                        } else if model
+                            .workspace
+                            .connection(id)
+                            .is_some_and(|saved| saved.needs_secret)
+                        {
+                            model.ask_for_secret(id, window, cx);
+                        } else {
+                            model.launch(id, cx);
+                        }
+                    })),
+                ),
+        )
         .into_any_element()
 }
 
-/// "Map from manual…" under Devices: the assistant's drop flow.
+/// "Map a device from its manual": the assistant's drop flow.
 fn map_from_manual(cx: &mut Context<AppModel>) -> impl IntoElement {
     let theme = theme(cx).clone();
     div()
         .id("map-from-manual")
         .flex()
+        .flex_none()
+        .items_center()
+        .gap(SPACE_5)
+        .mx(SPACE_4)
+        .mt(SPACE_4)
+        .px(SPACE_4)
+        .py(SPACE_3)
+        .rounded(RADIUS_MD)
+        .cursor_pointer()
+        .hover(|style| style.bg(theme.hover))
+        .on_click(cx.listener(|model, _, window, cx| model.open_assistant(window, cx)))
+        .child(vt_ui::icon(Icon::Sparkles, ICON_LG, theme.accent))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(truncated("Map a device from its manual")),
+                )
+                .child(
+                    div()
+                        .text_size(FONT_SMALL)
+                        .text_color(theme.fg_dim)
+                        .child(truncated("PDF, CSV or Excel")),
+                ),
+        )
+}
+
+/// The way to every command, first in the sidebar.
+fn search(cx: &mut Context<AppModel>) -> impl IntoElement {
+    let theme = theme(cx).clone();
+    div()
+        .id("palette-hint")
+        .flex()
+        .flex_none()
         .items_center()
         .gap(SPACE_4)
-        .mx(SPACE_4)
-        .px(SPACE_5)
-        .h(ROW_HEIGHT)
-        .rounded(RADIUS_MD)
-        .text_size(FONT_SMALL)
-        .text_color(theme.fg_muted)
+        .mx(SPACE_6)
+        .mt(SPACE_3)
+        .mb(SPACE_6)
+        .px(SPACE_6)
+        .h(CONTROL_LG)
+        .rounded_full()
+        .bg(if theme.dark {
+            theme.surface
+        } else {
+            theme.fg.alpha(0.05)
+        })
+        .text_color(theme.fg_dim)
         .cursor_pointer()
-        .hover(|style| style.bg(theme.hover).text_color(theme.fg))
-        .on_click(cx.listener(|model, _, window, cx| model.open_assistant(window, cx)))
-        .child(vt_ui::icon(Icon::Sparkles, ICON_SM, theme.accent))
-        .child("Map from manual…")
+        .hover(|style| style.text_color(theme.fg))
+        .on_click(cx.listener(|model, _, window, cx| {
+            model.open_palette(Mode::Commands, window, cx);
+        }))
+        .child(vt_ui::icon(Icon::Search, ICON_MD, theme.fg_dim))
+        .child(div().flex_1().min_w_0().child(truncated("Search or run")))
+        .child(
+            div()
+                .flex_none()
+                .text_size(FONT_SMALL)
+                .child(vt_ui::shortcut("⌘K")),
+        )
+}
+
+/// The version, the plan (sold builds) and the theme.
+fn footer(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement {
+    let theme = theme(cx).clone();
+    div()
+        .flex()
+        .flex_none()
+        .flex_wrap()
+        .items_center()
+        .gap(SPACE_3)
+        .pl(SPACE_7)
+        .pr(SPACE_4)
+        .py(SPACE_4)
+        .text_size(FONT_SMALL)
+        .text_color(theme.fg_dim)
+        .child(concat!("Version ", env!("CARGO_PKG_VERSION")))
+        .children(super::licence::status_item(model, cx))
+        .child(div().flex_1())
+        .child(
+            IconButton::new("theme", Icon::Palette)
+                .tooltip(format!("Theme: {}", theme.name))
+                .on_click(cx.listener(|model, _, window, cx| {
+                    model.open_palette(Mode::Themes, window, cx);
+                })),
+        )
 }
