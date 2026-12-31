@@ -10,6 +10,7 @@ pub mod handoff;
 mod layout;
 pub mod library;
 pub mod links;
+pub mod live_check;
 pub mod point_list;
 pub mod remote;
 pub mod report;

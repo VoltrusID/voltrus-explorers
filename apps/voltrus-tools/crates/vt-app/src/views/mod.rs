@@ -27,6 +27,7 @@ mod historian;
 pub mod inspector;
 mod library;
 mod licence;
+mod live_check;
 mod log;
 mod nats;
 mod new_menu;

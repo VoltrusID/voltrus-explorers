@@ -33,6 +33,9 @@
 //! - `io_address`: the address as the I/O list wrote it, only when it
 //!   differs from `address`; shown next to it.
 //! - `tag`, `type`, `eu`, `lo`, `hi`: shown with the point.
+//! - `expected`, `tol`: the value the point has to show and how close, when
+//!   the I/O list has them; with the range they decide what a live check
+//!   has to see ([`crate::live_check`]).
 //! - `report`: the live-verify endpoint; `https://` (or `http://` to this
 //!   computer). Its origin also gives the project's page, `<origin>/p/<project>`.
 //!
@@ -81,6 +84,9 @@ pub struct CommissioningLink {
     pub eu: String,
     pub lo: Option<f64>,
     pub hi: Option<f64>,
+    /// The value the I/O list expects; may be empty.
+    pub expected: String,
+    pub tolerance: Option<f64>,
     /// Lower case; may be empty.
     pub protocol: String,
     /// As the link wrote it (validated); may be empty.
@@ -185,6 +191,8 @@ pub fn parse(url: &str) -> Result<CommissioningLink, LinkError> {
     let eu = f.text("eu", MAX_EU)?.unwrap_or_default();
     let lo = f.number("lo")?;
     let hi = f.number("hi")?;
+    let expected = f.text("expected", MAX_NUMBER)?.unwrap_or_default();
+    let tolerance = f.number("tol")?.filter(|tolerance| *tolerance >= 0.0);
     let protocol = match f.text("protocol", 40)? {
         Some(protocol) => {
             slug(&protocol.to_ascii_lowercase()).ok_or(LinkError::Field("protocol"))?
@@ -226,6 +234,8 @@ pub fn parse(url: &str) -> Result<CommissioningLink, LinkError> {
         eu,
         lo,
         hi,
+        expected,
+        tolerance,
         protocol,
         endpoint,
         unit,
@@ -434,6 +444,91 @@ fn prefill(link: &mut CommissioningLink) -> Result<Option<Prefill>, LinkError> {
         }
     };
     Ok(Some(Prefill { name, spec, focus }))
+}
+
+/// How a saved connection can take a link's point.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Merged {
+    /// The connection with the point added; `None` when it already reads it.
+    pub spec: Option<SessionSpec>,
+    /// The point's name in the connection.
+    pub focus: String,
+}
+
+/// `saved` with the point of `prefill`, when both reach the same device: the
+/// next point of a panel joins the connection the first one made. `None`
+/// for another device, a simulator, or a protocol whose points aren't listed
+/// one by one.
+pub fn merge(saved: &SessionSpec, prefill: &Prefill) -> Option<Merged> {
+    let mut spec = saved.clone();
+    let there = |name: &str, address: String| {
+        Some(Merged {
+            spec: None,
+            focus: if name.trim().is_empty() {
+                address
+            } else {
+                name.to_owned()
+            },
+        })
+    };
+    let focus = match (&mut spec, &prefill.spec) {
+        (SessionSpec::ModbusMaster(spec), SessionSpec::ModbusMaster(new)) => {
+            if spec.link != new.link || spec.unit_id != new.unit_id {
+                return None;
+            }
+            let block = new.blocks.first()?;
+            // A block of one value is named as the point is; in a longer one
+            // the point has no name of its own, so it gets its own block.
+            if let Some(same) = spec
+                .blocks
+                .iter()
+                .find(|b| b.area == block.area && b.start == block.start && b.count == 1)
+            {
+                return there(&same.name, String::new());
+            }
+            spec.blocks.push(block.clone());
+            block.name.clone()
+        }
+        (SessionSpec::S7Client(spec), SessionSpec::S7Client(new)) => {
+            if (&spec.host, spec.port) != (&new.host, new.port) {
+                return None;
+            }
+            let tag = new.tags.first()?;
+            if let Some(same) = spec.tags.iter().find(|t| t.address == tag.address) {
+                return there(&same.name, same.address.to_string());
+            }
+            spec.tags.push(tag.clone());
+            tag.name.clone()
+        }
+        (SessionSpec::OpcuaClient(spec), SessionSpec::OpcuaClient(new)) => {
+            if spec.endpoint.trim_end_matches('/') != new.endpoint.trim_end_matches('/') {
+                return None;
+            }
+            let node = new.nodes.first()?;
+            if let Some(same) = spec.nodes.iter().find(|n| n.node_id == node.node_id) {
+                return there(&same.name, same.node_id.clone());
+            }
+            spec.nodes.push(node.clone());
+            node.name.clone()
+        }
+        (SessionSpec::EnipClient(spec), SessionSpec::EnipClient(new)) => {
+            // No points: it reads every tag, so adding one would drop the rest.
+            if (&spec.host, spec.port) != (&new.host, new.port) || spec.points.is_empty() {
+                return None;
+            }
+            let point = new.points.first()?;
+            if let Some(same) = spec.points.iter().find(|p| p.address == point.address) {
+                return there(&same.name, same.address.to_string());
+            }
+            spec.points.push(point.clone());
+            point.name.clone()
+        }
+        _ => return None,
+    };
+    Some(Merged {
+        spec: Some(spec),
+        focus,
+    })
 }
 
 /// `holding:100` (0-based) or `40101` / `400101` (1-based) → (area, start).
@@ -665,6 +760,54 @@ mod tests {
 
     fn prefilled(query: &str) -> SessionSpec {
         link(query).unwrap().prefill.expect(query).spec
+    }
+
+    /// The next point of a device joins its connection; another device, unit
+    /// or simulator does not.
+    #[test]
+    fn a_point_joins_the_connection_to_its_device() {
+        let next = |query: &str| link(query).unwrap().prefill.unwrap();
+        let modbus = |rest: &str| format!("protocol=modbus&endpoint=10.0.0.5&{rest}");
+        let first = prefilled(&modbus("unit=3&address=holding:100"));
+        let merged = merge(&first, &next(&modbus("unit=3&address=holding:102"))).unwrap();
+        let Some(SessionSpec::ModbusMaster(spec)) = merged.spec else {
+            panic!("{merged:?}")
+        };
+        let starts: Vec<u16> = spec.blocks.iter().map(|block| block.start).collect();
+        assert_eq!(starts, [100, 102]);
+        assert_eq!(
+            merge(&first, &next(&modbus("unit=3&address=40101"))),
+            Some(Merged {
+                spec: None,
+                focus: "TT-1".into()
+            }),
+            "already read"
+        );
+        for other in [
+            "protocol=modbus&endpoint=10.0.0.6&unit=3&address=holding:102",
+            "protocol=modbus&endpoint=10.0.0.5&unit=4&address=holding:102",
+            "protocol=s7&endpoint=10.0.0.5&address=IW2",
+        ] {
+            assert_eq!(merge(&first, &next(other)), None, "{other}");
+        }
+        for (one, two) in [
+            (
+                "protocol=s7&endpoint=10.0.0.5&address=IW2",
+                "protocol=s7&endpoint=10.0.0.5&address=IW4",
+            ),
+            (
+                "protocol=opcua&endpoint=opc.tcp://a:4840&address=ns%3D2%3Bs%3DA",
+                "protocol=opcua&endpoint=opc.tcp://a:4840&address=ns%3D2%3Bs%3DB",
+            ),
+            (
+                "protocol=enip&endpoint=10.0.0.5&address=Tank.Level",
+                "protocol=enip&endpoint=10.0.0.5&address=Tank.Temp",
+            ),
+        ] {
+            let saved = prefilled(one);
+            assert!(merge(&saved, &next(two)).unwrap().spec.is_some(), "{two}");
+            assert!(merge(&saved, &next(one)).unwrap().spec.is_none(), "{one}");
+        }
     }
 
     #[test]

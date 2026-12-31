@@ -311,6 +311,10 @@ fn point_detail(
                 }),
         );
 
+    if let Some(card) = super::live_check::card(model, connection, live, point, cx) {
+        content = content.child(card);
+    }
+
     if text_value.is_none()
         && let Some(history) = live.history(point).filter(|history| history.len() > 1)
     {

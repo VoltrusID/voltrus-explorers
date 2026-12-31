@@ -13,7 +13,7 @@ helper="$(mktemp -d)/window-id"
 swiftc -O -o "$helper" "$here/window-id.swift"
 
 status=0
-for scenario in welcome points trend traffic simulator editor palette light \
+for scenario in welcome points live-check trend traffic simulator editor palette light \
   mqtt-points mqtt-trend mqtt-traffic mqtt-inspector mqtt-editor \
   bacnet-points bacnet-trend bacnet-traffic bacnet-discover bacnet-command \
   opcua-points opcua-trend opcua-method opcua-editor \
