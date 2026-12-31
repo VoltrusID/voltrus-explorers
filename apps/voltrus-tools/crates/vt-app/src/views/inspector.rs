@@ -1,22 +1,53 @@
 //! The right-hand inspector: the selected point in detail, or the focused
 //! session's summary.
 
+use std::rc::Rc;
+
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, px};
+use gpui::{AnyElement, Context, FontWeight, Pixels, SharedString, div, px};
 use vt_protocol::{Protocol, Quality, Role, SessionSpec};
 use vt_ui::Icon;
-use vt_ui::chart::format_value;
-use vt_ui::components::{Button, divider, pill, section_label, truncated, truncated_with_tooltip};
+use vt_ui::chart::{History, Series, area_chart, format_value, value_scale};
+use vt_ui::components::{
+    Button, ButtonKind, IconButton, Segment, divider, pill, section_label, segmented, truncated,
+    truncated_with_tooltip,
+};
 use vt_ui::theme::*;
 
 use super::ble;
+use super::trend::WINDOWS;
 use super::{cip, now_ms, publish, resize_handle, state_color};
 use crate::model::editor::EditorKind;
+use crate::model::live::Live;
 use crate::model::{AppModel, Drag};
+
+/// The selected point's value.
+const BIG_VALUE: Pixels = px(40.0);
 
 pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement {
     let theme = theme(cx).clone();
     let width = model.workspace.ui.inspector_width;
+    let title: SharedString = model
+        .focused_connection()
+        .filter(|connection| !super::opcua::inspects_node(model, *connection))
+        .map_or_else(
+            || "Inspector".into(),
+            |connection| {
+                model
+                    .live
+                    .get(&connection)
+                    .and_then(|live| live.point(live.selected?))
+                    .map(|(info, _)| info.name.clone())
+                    .or_else(|| {
+                        model
+                            .workspace
+                            .connection(connection)
+                            .map(|saved| saved.name.clone())
+                    })
+                    .unwrap_or_default()
+                    .into()
+            },
+        );
     let body = match model.focused_connection() {
         Some(connection) if super::opcua::inspects_node(model, connection) => {
             super::opcua::node_detail(model, connection, cx)
@@ -34,32 +65,54 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
 
     div()
         .relative()
-        .flex()
-        .flex_col()
         .flex_none()
         .w(px(width))
         .h_full()
-        .bg(theme.chrome)
-        .border_l_1()
-        .border_color(theme.border)
+        .bg(theme.bg)
+        .pt(SPACE_6)
+        .pr(SPACE_6)
+        .pb(SPACE_6)
         .child(
             div()
                 .flex()
-                .flex_none()
-                .items_center()
-                .h(px(48.0))
-                .px(SPACE_7)
-                .border_b_1()
+                .flex_col()
+                .size_full()
+                .rounded(RADIUS_XL)
+                .overflow_hidden()
+                .bg(theme.surface)
+                .border_1()
                 .border_color(theme.border)
-                .child(section_label("Inspector", cx)),
-        )
-        .child(
-            div()
-                .id("inspector-body")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(body),
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(SPACE_4)
+                        .pl(SPACE_7)
+                        .pr(SPACE_5)
+                        .pt(SPACE_5)
+                        .child(
+                            truncated_with_tooltip("inspector-title", title)
+                                .flex_1()
+                                .text_size(FONT_TITLE)
+                                .font_weight(FontWeight::SEMIBOLD),
+                        )
+                        .child(
+                            IconButton::new("inspector-close", Icon::X)
+                                .tooltip("Hide the inspector  ⌘I")
+                                .on_click(
+                                    cx.listener(|model, _, _, cx| model.toggle_inspector(cx)),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("inspector-body")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(body),
+                ),
         )
         .child(
             resize_handle(
@@ -78,7 +131,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> impl IntoElement 
 fn point_detail(
     model: &AppModel,
     connection: vt_app_core::ConnectionId,
-    live: &crate::model::live::Live,
+    live: &Live,
     point: u32,
     cx: &mut Context<AppModel>,
 ) -> AnyElement {
@@ -137,9 +190,6 @@ fn point_detail(
     let locked = live.locked.contains(&point);
     let trended = live.trend_points().contains(&point);
     let watched = model.is_watched(connection, point);
-    let summary = live
-        .history(point)
-        .and_then(|history| history.summary(now_ms() - 60_000.0));
 
     // Multi-state points show their state's name, with the number beside it.
     let state = info
@@ -162,18 +212,14 @@ fn point_detail(
         .flex()
         .flex_col()
         .gap(SPACE_7)
-        .p(SPACE_7)
+        .px(SPACE_7)
+        .pt(SPACE_1)
+        .pb(SPACE_7)
         .child(
             div()
                 .flex()
                 .flex_col()
                 .gap(SPACE_2)
-                .child(
-                    div()
-                        .text_size(FONT_TITLE)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(info.name.clone()),
-                )
                 .child(
                     div()
                         .font_family(MONO)
@@ -216,11 +262,6 @@ fn point_detail(
                 .flex()
                 .flex_col()
                 .gap(SPACE_4)
-                .p(SPACE_7)
-                .rounded(RADIUS_LG)
-                .bg(theme.surface)
-                .border_1()
-                .border_color(theme.border)
                 .child(
                     div()
                         .flex()
@@ -228,12 +269,16 @@ fn point_detail(
                         .gap(SPACE_3)
                         .child(
                             div()
-                                .font_family(MONO)
-                                .when(text_value.is_none(), |this| this.text_size(FONT_VALUE))
-                                .when(text_value.is_some(), |this| {
-                                    this.text_size(FONT_TITLE).min_w_0().overflow_hidden()
+                                .min_w_0()
+                                .when(text_value.is_none(), |this| {
+                                    this.text_size(BIG_VALUE).line_height(BIG_VALUE * 1.15)
                                 })
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .when(text_value.is_some(), |this| {
+                                    this.font_family(MONO)
+                                        .text_size(FONT_TITLE)
+                                        .overflow_hidden()
+                                })
+                                .font_weight(FontWeight::BOLD)
                                 .text_color(if good { theme.fg } else { theme.danger })
                                 .child(truncated(big_value)),
                         )
@@ -255,17 +300,22 @@ fn point_detail(
                             )
                         }),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .gap(SPACE_3)
-                        .child(pill(
-                            if good { "GOOD" } else { "BAD" },
-                            if good { theme.success } else { theme.danger },
-                        ))
-                        .when(locked, |this| this.child(pill("HELD", theme.warning))),
-                ),
+                .when(!good || locked, |this| {
+                    this.child(
+                        div()
+                            .flex()
+                            .gap(SPACE_3)
+                            .when(!good, |this| this.child(pill("Bad quality", theme.danger)))
+                            .when(locked, |this| this.child(pill("Held", theme.warning))),
+                    )
+                }),
         );
+
+    if text_value.is_none()
+        && let Some(history) = live.history(point).filter(|history| history.len() > 1)
+    {
+        content = content.child(recent(connection, live, info, history.clone(), cx));
+    }
 
     // BLE: the characteristic, its notifications and decoder, right under its value.
     if spec.is_some_and(|spec| spec.protocol() == Protocol::Ble) {
@@ -382,39 +432,6 @@ fn point_detail(
                                 .lines()
                                 .map(|line| div().min_h(px(14.0)).child(line.to_owned())),
                         ),
-                ),
-        );
-    }
-
-    if let Some(summary) = summary {
-        let stat = |label: &'static str, value: String| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(SPACE_1)
-                .flex_1()
-                .child(
-                    div()
-                        .text_size(FONT_CAPTION)
-                        .text_color(theme.fg_dim)
-                        .child(label),
-                )
-                .child(div().font_family(MONO).text_size(FONT_BODY).child(value))
-        };
-        content = content.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(SPACE_4)
-                .child(section_label("Last minute", cx))
-                .child(
-                    div()
-                        .flex()
-                        .gap(SPACE_4)
-                        .child(stat("MIN", format_value(summary.min)))
-                        .child(stat("MAX", format_value(summary.max)))
-                        .child(stat("MEAN", format_value(summary.mean)))
-                        .child(stat("SAMPLES", summary.count.to_string())),
                 ),
         );
     }
@@ -554,14 +571,13 @@ fn point_detail(
     content = content.child(
         div()
             .flex()
-            .gap(SPACE_3)
+            .flex_wrap()
+            .gap(SPACE_4)
             .child(
                 Button::new(
                     "inspector-trend",
                     if trended { "On trend" } else { "Add to trend" },
                 )
-                .icon(Icon::ChartLine)
-                .compact()
                 .on_click(
                     cx.listener(move |model, _, _, cx| model.toggle_trend(connection, point, cx)),
                 ),
@@ -569,10 +585,18 @@ fn point_detail(
             .child(
                 Button::new(
                     "inspector-watch",
-                    if watched { "Watching" } else { "Watch" },
+                    if watched {
+                        "On watch list"
+                    } else {
+                        "Add to watch list"
+                    },
                 )
-                .icon(Icon::Eye)
-                .compact()
+                // Writing is the main thing to do with a point that can be written.
+                .kind(if watched || info.writable {
+                    ButtonKind::Secondary
+                } else {
+                    ButtonKind::Primary
+                })
                 .tooltip(if watched {
                     "On the watch list: click to take it off"
                 } else {
@@ -589,7 +613,6 @@ fn point_detail(
                         if locked { "Release" } else { "Hold value" },
                     )
                     .icon(if locked { Icon::LockOpen } else { Icon::Lock })
-                    .compact()
                     .on_click(
                         cx.listener(move |model, _, _, cx| {
                             model.toggle_lock(connection, point, cx)
@@ -628,6 +651,113 @@ fn point_detail(
             .child(super::nats::card(model, connection, live, client, cx));
     }
     content.into_any_element()
+}
+
+/// The point over the trend's window: the line, its scale, and the lowest, highest and average.
+fn recent(
+    connection: vt_app_core::ConnectionId,
+    live: &Live,
+    info: &vt_protocol::PointInfo,
+    history: Rc<History>,
+    cx: &mut Context<AppModel>,
+) -> AnyElement {
+    let theme = theme(cx).clone();
+    let window_ms = live.trend_window_ms;
+    #[allow(clippy::cast_precision_loss)]
+    let now = if live.state.is_live() {
+        now_ms()
+    } else {
+        live.last_frame_ms as f64
+    };
+    let since = now - window_ms;
+    let scale = history
+        .range(since)
+        .map(|(low, high)| value_scale(low, high));
+    let summary = history.summary(since);
+    let windows = WINDOWS
+        .into_iter()
+        .map(|(label, span)| {
+            Segment::new(
+                label,
+                (window_ms - span).abs() < 1.0,
+                cx.listener(move |model, _, _, cx| model.set_trend_window(connection, span, cx)),
+            )
+        })
+        .collect();
+    let edge = |text: String| {
+        div()
+            .text_size(FONT_SMALL)
+            .text_color(theme.fg_dim)
+            .child(text)
+    };
+    let unit = |value: String| {
+        if info.unit.is_empty() {
+            value
+        } else {
+            format!("{value} {}", info.unit)
+        }
+    };
+    let row = |label: &'static str, value: String| {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(SPACE_4)
+            .py(SPACE_4)
+            .border_t_1()
+            .border_color(theme.border)
+            .child(div().flex_none().text_color(theme.fg_muted).child(label))
+            .child(
+                truncated_with_tooltip(label, value)
+                    .font_family(MONO)
+                    .text_size(FONT_SMALL),
+            )
+    };
+    let series = Series::new(info.name.clone(), theme.accent, history).stepped(info.boolean);
+    div()
+        .flex()
+        .flex_col()
+        .gap(SPACE_3)
+        .child(
+            div()
+                .flex()
+                .child(segmented("inspector-window", windows, cx)),
+        )
+        .child(edge(
+            scale.map_or_else(String::new, |(_, high)| format_value(high)),
+        ))
+        .child(
+            div()
+                .h(px(132.0))
+                .child(area_chart(series, now, window_ms, cx)),
+        )
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .child(edge(
+                    scale.map_or_else(String::new, |(low, _)| format_value(low)),
+                ))
+                .child(edge("now".to_owned())),
+        )
+        .when_some(summary, |this, summary| {
+            this.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(row(
+                        "Lowest and highest",
+                        unit(format!(
+                            "{} to {}",
+                            format_value(summary.min),
+                            format_value(summary.max)
+                        )),
+                    ))
+                    .child(row("Average", unit(format_value(summary.mean))))
+                    .child(row("Samples", summary.count.to_string())),
+            )
+        })
+        .into_any_element()
 }
 
 /// "Decode in all orders": the value in each of the four word orders, the
@@ -756,25 +886,17 @@ fn session_summary(
         .flex()
         .flex_col()
         .gap(SPACE_6)
-        .p(SPACE_7)
+        .px(SPACE_7)
+        .pt(SPACE_1)
+        .pb(SPACE_7)
         .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(SPACE_2)
-                .child(
-                    div()
-                        .text_size(FONT_TITLE)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(saved.name.clone()),
-                )
-                .child(
-                    div()
-                        .font_family(MONO)
-                        .text_size(FONT_SMALL)
-                        .text_color(theme.fg_dim)
-                        .child(saved.spec.endpoint()),
-                ),
+            div().flex().flex_col().gap(SPACE_2).child(
+                div()
+                    .font_family(MONO)
+                    .text_size(FONT_SMALL)
+                    .text_color(theme.fg_dim)
+                    .child(saved.spec.endpoint()),
+            ),
         )
         .when_some(state, |this, state| {
             this.child(
@@ -892,7 +1014,7 @@ fn session_summary(
 fn serial_card(
     connection: vt_app_core::ConnectionId,
     spec: &SessionSpec,
-    live: Option<&crate::model::live::Live>,
+    live: Option<&Live>,
     cx: &mut Context<AppModel>,
 ) -> AnyElement {
     let theme = theme(cx).clone();

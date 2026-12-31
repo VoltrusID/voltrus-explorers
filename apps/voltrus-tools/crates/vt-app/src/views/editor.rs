@@ -312,7 +312,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                 .key_context(EDITOR)
                 .flex()
                 .flex_col()
-                .w(px(680.0))
+                .w(px(748.0))
                 .max_w_full()
                 .max_h_full()
                 .rounded(RADIUS_XL)

@@ -20,10 +20,12 @@ use crate::model::report::{Format, Source};
 use crate::model::watch::now;
 use crate::model::{AppModel, Drag};
 
-const HEADER: f32 = 34.0;
-const QUALITY: f32 = 132.0;
-const ADDRESS: f32 = 150.0;
-const VALUE: f32 = 120.0;
+const HEADER: f32 = 52.0;
+const ROW: f32 = 52.0;
+const QUALITY: f32 = 150.0;
+const VALUE: f32 = 140.0;
+/// The unit beside a value, so the digits line up.
+const UNIT: f32 = 44.0;
 const TIME: f32 = 72.0;
 const RANGE: f32 = 72.0;
 const REMOVE: f32 = 24.0;
@@ -168,8 +170,8 @@ fn demo_fault(model: &AppModel, theme: &Theme, cx: &mut Context<AppModel>) -> Op
             .flex_none()
             .items_center()
             .gap(SPACE_4)
-            .min_h(px(30.0))
-            .px(SPACE_6)
+            .min_h(px(38.0))
+            .px(SPACE_7)
             .bg(theme.warning.alpha(0.12))
             .border_b_1()
             .border_color(theme.border)
@@ -226,7 +228,9 @@ pub fn local_time(at_ms: u64, seconds: bool) -> String {
 pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
     let theme = theme(cx).clone();
     let height = model.workspace.ui.watch_height;
-    let rows = rows(model, now());
+    let mut rows = rows(model, now());
+    // What stopped updating comes first; the rest keep their order.
+    rows.sort_by_key(|row| !matches!(row.status, Status::Stale(_)));
     let stale = rows
         .iter()
         .filter(|row| matches!(row.status, Status::Stale(_)))
@@ -255,12 +259,10 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         .items_center()
         .gap(SPACE_5)
         .h(px(HEADER))
-        .px(SPACE_6)
-        .border_b_1()
-        .border_color(theme.border)
-        .child(vt_ui::icon(Icon::Eye, ICON_SM, theme.accent))
+        .px(SPACE_7)
         .child(
             div()
+                .text_size(FONT_TITLE)
                 .font_weight(FontWeight::SEMIBOLD)
                 .whitespace_nowrap()
                 .child("Watch list"),
@@ -276,7 +278,7 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                 }),
         )
         .when(stale > 0, |this| {
-            this.child(pill(format!("{stale} stale"), theme.danger))
+            this.child(pill(format!("{stale} stale"), theme.warning))
         })
         .child(div().flex_1())
         .child(
@@ -289,7 +291,6 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         .child(segmented("watch-stale", choices, cx))
         .child(
             Button::new("watch-export-html", "Report")
-                .icon(Icon::Download)
                 .compact()
                 .disabled(rows.is_empty())
                 .tooltip(
@@ -301,7 +302,6 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         )
         .child(
             Button::new("watch-export-csv", "CSV")
-                .icon(Icon::Download)
                 .compact()
                 .disabled(rows.is_empty())
                 .tooltip("Save every value with its time as CSV")
@@ -310,8 +310,8 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
                 })),
         )
         .child(
-            IconButton::new("watch-close", Icon::X)
-                .size(px(22.0))
+            Button::new("watch-close", "Hide")
+                .compact()
                 .tooltip("Hide the watch list")
                 .on_click(cx.listener(|model, _, _, cx| model.toggle_watch_list(cx))),
         );
@@ -331,22 +331,25 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         .flex_none()
         .items_center()
         .gap(SPACE_5)
-        .h(px(26.0))
-        .px(SPACE_6)
-        .bg(theme.surface)
+        .h(px(28.0))
+        .mx(SPACE_4)
+        .px(SPACE_4)
         .border_b_1()
         .border_color(theme.border)
-        .text_size(FONT_CAPTION)
-        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(FONT_SMALL)
+        .font_weight(FontWeight::MEDIUM)
         .text_color(theme.fg_dim)
-        .child(heading(None, "DEVICE"))
-        .child(heading(None, "POINT"))
-        .child(heading(Some(ADDRESS), "ADDRESS"))
-        .child(heading(Some(VALUE), "VALUE").text_right())
-        .child(heading(Some(QUALITY), "QUALITY"))
-        .child(heading(Some(TIME), "CHANGED"))
-        .child(heading(Some(RANGE), "MIN").text_right())
-        .child(heading(Some(RANGE), "MAX").text_right())
+        .child(heading(None, "Device"))
+        .child(heading(None, "Point"))
+        .child(
+            heading(Some(VALUE), "Value")
+                .text_right()
+                .pr(px(UNIT) + SPACE_3),
+        )
+        .child(heading(Some(QUALITY), "Quality"))
+        .child(heading(Some(TIME), "Changed"))
+        .child(heading(Some(RANGE), "Min").text_right())
+        .child(heading(Some(RANGE), "Max").text_right())
         .child(div().w(px(REMOVE)).flex_none());
 
     let body = if rows.is_empty() {
@@ -389,12 +392,23 @@ pub fn render(model: &AppModel, cx: &mut Context<AppModel>) -> AnyElement {
         .w_full()
         .h(px(height))
         .bg(theme.bg)
-        .border_t_1()
-        .border_color(theme.border)
-        .child(header)
-        .children(demo_fault(model, &theme, cx))
-        .child(columns)
-        .child(body)
+        .px(SPACE_6)
+        .pb(SPACE_6)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .rounded(RADIUS_XL)
+                .overflow_hidden()
+                .bg(theme.surface)
+                .border_1()
+                .border_color(theme.border)
+                .child(header)
+                .children(demo_fault(model, &theme, cx))
+                .child(columns)
+                .child(body),
+        )
         .child(
             div()
                 .id("watch-resize")
@@ -422,7 +436,7 @@ fn row_element(index: usize, row: Row, theme: &Theme, cx: &mut Context<AppModel>
     let (status_color, status_icon) = match row.status {
         Status::Live => (theme.success, Icon::CircleCheck),
         Status::Bad => (theme.danger, Icon::CircleAlert),
-        Status::Stale(_) => (theme.danger, Icon::Clock),
+        Status::Stale(_) => (theme.warning, Icon::Clock),
         Status::Waiting | Status::Connecting => (theme.fg_dim, Icon::Circle),
     };
     let status = row.status_text();
@@ -433,15 +447,17 @@ fn row_element(index: usize, row: Row, theme: &Theme, cx: &mut Context<AppModel>
         .id(ElementId::NamedInteger("watch-row".into(), index))
         .debug_selector(move || format!("watch-row-{index}"))
         .flex()
-        .w_full()
         .flex_none()
         .items_center()
         .gap(SPACE_5)
-        .h(ROW_HEIGHT)
-        .px(SPACE_6)
+        .h(px(ROW))
+        .mx(SPACE_4)
+        .px(SPACE_4)
         .border_b_1()
-        .border_color(theme.border.alpha(0.6))
-        .when(stale, |this| this.bg(theme.danger.alpha(0.12)))
+        .border_color(theme.border.alpha(0.7))
+        .when(stale, |this| {
+            this.rounded(RADIUS_LG).bg(theme.warning.alpha(0.14))
+        })
         .when(!stale, |this| this.hover(move |style| style.bg(hover)))
         .cursor_pointer()
         .on_click(cx.listener(move |model, _, _, cx| model.reveal_watched(id, cx)))
@@ -453,23 +469,31 @@ fn row_element(index: usize, row: Row, theme: &Theme, cx: &mut Context<AppModel>
                 .items_center()
                 .gap(SPACE_3)
                 .when_some(row.protocol, |this, protocol| {
-                    this.child(vt_ui::icon(protocol_icon(protocol), ICON_SM, theme.fg_dim))
+                    this.child(vt_ui::icon(
+                        protocol_icon(protocol),
+                        ICON_MD,
+                        if stale { theme.warning } else { theme.fg_dim },
+                    ))
                 })
-                .child(truncated_with_tooltip("device", row.device).min_w_0()),
+                .child(
+                    truncated_with_tooltip("device", row.device)
+                        .min_w_0()
+                        .text_color(theme.fg_muted),
+                ),
         )
         .child(
-            truncated_with_tooltip("name", row.name)
+            div()
+                .flex()
+                .flex_col()
                 .flex_1()
                 .min_w_0()
-                .font_weight(FontWeight::MEDIUM),
-        )
-        .child(
-            truncated_with_tooltip("address", row.address)
-                .w(px(ADDRESS))
-                .flex_none()
-                .font_family(MONO)
-                .text_size(FONT_SMALL)
-                .text_color(theme.fg_muted),
+                .child(truncated_with_tooltip("name", row.name).font_weight(FontWeight::MEDIUM))
+                .child(
+                    truncated_with_tooltip("address", row.address)
+                        .font_family(MONO)
+                        .text_size(FONT_CAPTION)
+                        .text_color(theme.fg_dim),
+                ),
         )
         .child(
             div()
@@ -484,19 +508,24 @@ fn row_element(index: usize, row: Row, theme: &Theme, cx: &mut Context<AppModel>
                 .child(
                     div()
                         .font_family(MONO)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if stale { theme.fg_muted } else { theme.fg })
+                        .min_w_0()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(if stale { theme.warning } else { theme.fg })
                         .child(truncated(row.value)),
                 )
-                .when(!row.unit.is_empty(), |this| {
-                    this.child(
-                        div()
-                            .flex_none()
-                            .text_size(FONT_CAPTION)
-                            .text_color(theme.fg_dim)
-                            .child(row.unit),
-                    )
-                }),
+                .child(
+                    div()
+                        .w(px(UNIT))
+                        .flex_none()
+                        .pl(SPACE_1)
+                        .text_size(FONT_SMALL)
+                        .text_color(theme.fg_dim)
+                        .relative()
+                        .top(px(-1.0))
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .child(row.unit),
+                ),
         )
         .child(
             div()
@@ -508,8 +537,13 @@ fn row_element(index: usize, row: Row, theme: &Theme, cx: &mut Context<AppModel>
                 .gap(SPACE_2)
                 .overflow_hidden()
                 .text_size(FONT_SMALL)
-                .text_color(status_color)
-                .child(vt_ui::icon(status_icon, ICON_SM, status_color))
+                .text_color(if matches!(row.status, Status::Live) {
+                    theme.fg_muted
+                } else {
+                    status_color
+                })
+                .when(stale, |this| this.font_weight(FontWeight::SEMIBOLD))
+                .child(vt_ui::icon(status_icon, ICON_MD, status_color))
                 .child(truncated(status)),
         )
         .child(

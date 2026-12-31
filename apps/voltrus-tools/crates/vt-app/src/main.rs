@@ -231,7 +231,12 @@ fn main() -> ExitCode {
                 std::process::exit(1);
             }
         };
-        cx.activate(true);
+        // Screenshot runs on a computer someone is using stay behind their windows.
+        if std::env::var_os("VOLTRUS_TOOLS_BACKGROUND").is_none() {
+            cx.activate(true);
+        } else {
+            keep_drawing(window.into(), cx);
+        }
 
         // Launches handed over by later instances (Windows), and the
         // deep links this one started with: bring the window forward and
@@ -246,6 +251,30 @@ fn main() -> ExitCode {
         .detach();
     });
     ExitCode::SUCCESS
+}
+
+/// macOS stops drawing a window other windows cover, so a screenshot of one would show its first
+/// frame. A change of size draws it: a point more and a point less, in turn.
+fn keep_drawing(window: gpui::AnyWindowHandle, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let mut wider = false;
+        loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(500))
+                .await;
+            wider = !wider;
+            let step = px(if wider { 1.0 } else { -1.0 });
+            let drawn = window.update(cx, |_, window, _| {
+                let mut size = window.viewport_size();
+                size.height += step;
+                window.resize(size);
+            });
+            if drawn.is_err() {
+                return;
+            }
+        }
+    })
+    .detach();
 }
 
 /// The system's vault for connection secrets, as the workspace store

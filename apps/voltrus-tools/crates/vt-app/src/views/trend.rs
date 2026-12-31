@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, ElementId, FontWeight, SharedString, canvas, div, px};
 use vt_app_core::ConnectionId;
 use vt_ui::Icon;
-use vt_ui::chart::{Series, format_value, needs_lanes, trend_chart};
+use vt_ui::chart::{ChartOptions, Series, format_value, needs_lanes, trend_chart_with};
 use vt_ui::components::{Segment, empty_state, segmented, truncated};
 use vt_ui::theme::*;
 
@@ -12,7 +12,7 @@ use super::now_ms;
 use crate::model::AppModel;
 use crate::model::live::Live;
 
-const WINDOWS: [(&str, f64); 4] = [
+pub(crate) const WINDOWS: [(&str, f64); 4] = [
     ("30 s", 30_000.0),
     ("1 min", 60_000.0),
     ("5 min", 300_000.0),
@@ -63,30 +63,37 @@ pub fn render(
     .w(px(0.0))
     .h(px(0.0));
 
+    // Lanes carry their own names and values; a shared axis needs a legend.
+    let since = now - live.trend_window_ms;
+    let ranges: Vec<(f64, f64)> = points
+        .iter()
+        .filter_map(|point| live.history(*point)?.range(since))
+        .collect();
+    let lanes = points.len() == 1 || needs_lanes(&ranges);
+
     let series: Vec<Series> = points
         .iter()
         .enumerate()
         .filter_map(|(index, point)| {
             let (info, _) = live.point(*point)?;
-            let label = if info.unit.is_empty() {
+            let history = live.history(*point)?.clone();
+            let latest = history
+                .latest()
+                .map_or_else(|| "—".to_owned(), |(_, value)| format_value(value));
+            // Lanes put the unit beside the value; a shared axis names it.
+            let label = if lanes || info.unit.is_empty() {
                 info.name.clone()
             } else {
                 format!("{} ({})", info.name, info.unit)
             };
-            Some(
-                Series::new(label, theme.series(index), live.history(*point)?.clone())
-                    .stepped(info.boolean),
-            )
+            let series = Series::new(label, theme.series(index), history).stepped(info.boolean);
+            Some(if lanes {
+                series.reading(latest, info.unit.clone())
+            } else {
+                series
+            })
         })
         .collect();
-
-    // Lanes carry their own names and values; a shared axis needs a legend.
-    let since = now - live.trend_window_ms;
-    let ranges: Vec<(f64, f64)> = series
-        .iter()
-        .filter_map(|series| series.history.range(since))
-        .collect();
-    let lanes = needs_lanes(&ranges);
 
     let legend = series.iter().map(|series| {
         let latest = series
@@ -139,10 +146,8 @@ pub fn render(
         .flex_none()
         .items_center()
         .gap(SPACE_4)
-        .h(px(36.0))
+        .h(px(48.0))
         .px(SPACE_7)
-        .border_b_1()
-        .border_color(theme.border)
         .text_size(FONT_SMALL)
         .text_color(theme.fg_muted)
         .whitespace_nowrap()
@@ -188,7 +193,16 @@ pub fn render(
                 .min_h_0()
                 .px(SPACE_7)
                 .py(SPACE_6)
-                .child(trend_chart(series, now, live.trend_window_ms, cx)),
+                .child(trend_chart_with(
+                    series,
+                    now,
+                    live.trend_window_ms,
+                    ChartOptions {
+                        stacked: lanes,
+                        ..ChartOptions::default()
+                    },
+                    cx,
+                )),
         )
         .when(pane_width >= ROOMY, |this| {
             this.child(

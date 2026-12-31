@@ -110,7 +110,12 @@ impl RenderOnce for Button {
                 theme.accent,
                 theme.accent.opacity(0.88),
             ),
-            ButtonKind::Secondary => (theme.surface, theme.fg, theme.border_strong, theme.hover),
+            ButtonKind::Secondary => (
+                transparent_black(),
+                theme.fg,
+                theme.border_strong,
+                theme.hover,
+            ),
             ButtonKind::Ghost => (
                 transparent_black(),
                 theme.fg_muted,
@@ -142,14 +147,14 @@ impl RenderOnce for Button {
             .justify_center()
             .gap(SPACE_3)
             .h(height)
-            .px(if self.compact { SPACE_4 } else { SPACE_6 })
-            .rounded(RADIUS_MD)
+            .px(if self.compact { SPACE_6 } else { SPACE_7 })
+            .rounded_full()
             .border_1()
             .border_color(border)
             .bg(background)
             .text_color(foreground)
             .text_size(if self.compact { FONT_SMALL } else { FONT_BODY })
-            .font_weight(FontWeight::MEDIUM)
+            .font_weight(FontWeight::SEMIBOLD)
             .whitespace_nowrap()
             .when_some(self.icon, |this, glyph| {
                 this.child(icon(glyph, ICON_MD, foreground))
@@ -258,7 +263,7 @@ impl RenderOnce for IconButton {
             .items_center()
             .justify_center()
             .size(self.size)
-            .rounded(RADIUS_MD)
+            .rounded_full()
             // Transparent until focused, so the ring does not move the icon.
             .border_1()
             .border_color(transparent_black())
@@ -379,6 +384,14 @@ pub struct TruncatedLayout {
     full_width: Pixels,
 }
 
+/// `width` rounded up to whole pixels of the screen. Layout rounds both edges
+/// of a box to screen pixels: a box with a fraction in its width can come out
+/// a pixel narrower than its text, which was then cut (at 125 % scaling,
+/// "MQTT" read "MQ…").
+fn whole_pixels(width: Pixels, scale: f32) -> Pixels {
+    px((f32::from(width) * scale).ceil() / scale)
+}
+
 impl IntoElement for Truncated {
     type Element = Self;
 
@@ -420,6 +433,7 @@ impl Element for Truncated {
                 None,
             )
             .width;
+        let whole_width = whole_pixels(full_width, window.scale_factor());
         let mut layout = Style::default();
         // Shrinks to nothing as a flex item; the text is cut to fit.
         layout.min_size.width = px(0.0).into();
@@ -429,8 +443,8 @@ impl Element for Truncated {
             // zero minimum width above, or a `min_w_0` or `overflow_hidden`
             // parent.
             let width = known.width.unwrap_or(match available.width {
-                AvailableSpace::Definite(room) => full_width.min(room),
-                AvailableSpace::MinContent | AvailableSpace::MaxContent => full_width,
+                AvailableSpace::Definite(room) => whole_width.min(room),
+                AvailableSpace::MinContent | AvailableSpace::MaxContent => whole_width,
             });
             size(width, known.height.unwrap_or(line_height))
         });
@@ -516,9 +530,9 @@ pub fn status_dot(color: Hsla) -> impl IntoElement {
 pub fn pill(text: impl Into<SharedString>, color: Hsla) -> impl IntoElement {
     div()
         .flex_none()
-        .px(SPACE_3)
+        .px(SPACE_4)
         .py(px(1.0))
-        .rounded(RADIUS_SM)
+        .rounded_full()
         .bg(color.opacity(0.14))
         .text_color(color)
         .text_size(FONT_CAPTION)
@@ -563,14 +577,14 @@ pub fn brand_mark_asset(size: Pixels) -> &'static str {
     }
 }
 
-/// A small uppercase heading over a group of controls.
+/// A small heading over a group of controls.
 pub fn section_label(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
     let theme = theme(cx);
     div()
-        .text_size(FONT_CAPTION)
+        .text_size(FONT_SMALL)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme.fg_dim)
-        .child(text.into().to_uppercase())
+        .child(text.into())
 }
 
 /// A keyboard shortcut hint, e.g. `⌘K` (`Ctrl+K` off macOS).
@@ -675,8 +689,8 @@ pub fn segmented(id: impl Into<ElementId>, segments: Vec<Segment>, cx: &App) -> 
         .flex_none()
         .items_center()
         .gap(px(2.0))
-        .p(px(2.0))
-        .rounded(RADIUS_MD)
+        .p(px(3.0))
+        .rounded_full()
         .bg(theme.surface)
         .border_1()
         .border_color(border)
@@ -706,10 +720,10 @@ pub fn segmented(id: impl Into<ElementId>, segments: Vec<Segment>, cx: &App) -> 
                         .items_center()
                         .justify_center()
                         .gap(SPACE_2)
-                        .h(px(20.0))
-                        .when(icon_only, |this| this.w(px(26.0)))
-                        .when(!icon_only, |this| this.px(SPACE_4))
-                        .rounded(RADIUS_SM)
+                        .h(px(26.0))
+                        .when(icon_only, |this| this.w(px(34.0)))
+                        .when(!icon_only, |this| this.px(SPACE_6))
+                        .rounded_full()
                         .text_size(FONT_SMALL)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(color)
@@ -769,7 +783,7 @@ pub fn checkbox(
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .size(px(16.0))
+                .size(px(18.0))
                 .rounded(RADIUS_SM)
                 .border_1()
                 .border_color(if checked {
@@ -841,8 +855,29 @@ pub fn divider(cx: &App) -> impl IntoElement {
 mod tests {
     use gpui::{AssetSource, px};
 
-    use super::brand_mark_asset;
+    use super::{brand_mark_asset, whole_pixels};
     use crate::Assets;
+
+    #[test]
+    fn a_line_keeps_its_width_wherever_it_starts() {
+        // Layout rounds both edges of a box to screen pixels.
+        let laid_out = |x: f32, width: f32, scale: f32| {
+            (((x + width) * scale).round() - (x * scale).round()) / scale
+        };
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            for step in 0..200 {
+                let x = 100.0 + step as f32 * 0.13;
+                let text = 40.0 + step as f32 * 0.37;
+                let width = f32::from(whole_pixels(px(text), scale));
+                let got = laid_out(x, width, scale);
+                assert!(got > text - 0.01, "{text} at {x}, scale {scale}: {got}");
+            }
+        }
+        assert!(
+            laid_out(0.4, 42.3, 1.25) < 42.3 - 0.5,
+            "what it guards against"
+        );
+    }
 
     #[test]
     fn the_brand_mark_is_the_bundled_plate_icon() {

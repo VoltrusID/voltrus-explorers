@@ -44,9 +44,9 @@ pub struct Theme {
 /// How strongly `pane_dim` covers an unfocused pane.
 pub const PANE_DIM: f32 = 0.3;
 
-const FALLBACK_BACKGROUND: u32 = 0x11_11_13;
-const FALLBACK_FOREGROUND: u32 = 0xe4_e4_e7;
-const FALLBACK_ACCENT: u32 = 0x22_c5_5e;
+const FALLBACK_BACKGROUND: u32 = 0x19_19_1c;
+const FALLBACK_FOREGROUND: u32 = 0xf5_f5_f6;
+const FALLBACK_ACCENT: u32 = 0x00_e5_75;
 
 impl Theme {
     pub fn from_scheme(name: impl Into<String>, scheme: &ColorScheme) -> Self {
@@ -59,8 +59,10 @@ impl Theme {
 
         let chrome = if dark { on_bg(0.03) } else { on_bg(0.025) };
         let tab_strip = darker(bg.into(), if dark { 0.035 } else { 0.04 });
-        Self {
-            name: name.into(),
+        let name = name.into();
+        let house = name == super::DEFAULT_DARK || name == super::DEFAULT_LIGHT;
+        let theme = Self {
+            name,
             dark,
             bg: bg.into(),
             chrome,
@@ -89,7 +91,7 @@ impl Theme {
             } else {
                 rgb(0xff_ff_ff).into()
             },
-            success: color(2, 0x22_c5_5e).into(),
+            success: color(2, 0x00_e5_75).into(),
             warning: color(3, 0xf5_9e_0b).into(),
             danger: color(1, 0xef_44_44).into(),
             info: color(6, 0x38_bd_f8).into(),
@@ -101,6 +103,45 @@ impl Theme {
                 color(1, 0xf8_71_71).into(),
                 color(12, 0x60_a5_fa).into(),
             ],
+        };
+        if house { theme.house() } else { theme }
+    }
+
+    /// The house themes, whose series hold no alarm colours, take the exact shades of voltrus.id and the SCADA web
+    /// client, which the derived steps only come near.
+    fn house(self) -> Self {
+        let hex = |value: u32| -> Hsla { rgb(value).into() };
+        if self.dark {
+            Self {
+                chrome: hex(0x13_13_15),
+                surface: hex(0x23_23_27),
+                elevated: hex(0x2a_2a_2f),
+                fg_muted: hex(0xbd_bd_c4),
+                fg_dim: hex(0x9d_9d_a5),
+                border: hex(0x34_34_3a),
+                border_strong: hex(0x4c_4c_54),
+                accent_fg: hex(0x03_14_0b),
+                series: [
+                    0x00_e5_75, 0x6a_a9_e6, 0xb9_a4_ff, 0x3f_d8_d0, 0xf2_9a_c0, 0xc9_d0_d8,
+                ]
+                .map(hex),
+                ..self
+            }
+        } else {
+            Self {
+                chrome: hex(0xff_ff_ff),
+                surface: hex(0xff_ff_ff),
+                elevated: hex(0xff_ff_ff),
+                fg_muted: hex(0x3f_3f_46),
+                fg_dim: hex(0x5c_5c_66),
+                border: hex(0xde_de_e2),
+                border_strong: hex(0xc4_c4_ca),
+                series: [
+                    0x00_73_3e, 0x1f_5f_a8, 0x5b_3f_c4, 0x0b_6f_6a, 0xa8_3a_72, 0x4b_55_63,
+                ]
+                .map(hex),
+                ..self
+            }
         }
     }
 
@@ -205,6 +246,35 @@ mod tests {
                 dimmed >= 4.5,
                 "{name}: dimmed values keep a 4.5:1 contrast, got {dimmed:.1}"
             );
+        }
+    }
+
+    /// Secondary text and the status colours are read as text on the page and
+    /// on cards: 4.5:1 in both house themes (WCAG AA).
+    #[test]
+    fn house_text_colours_are_readable() {
+        let catalog = ThemeCatalog::bundled();
+        for name in [DEFAULT_DARK, DEFAULT_LIGHT] {
+            let theme = catalog.get(name).expect("a house theme");
+            for (what, color) in [
+                ("fg", theme.fg),
+                ("fg_muted", theme.fg_muted),
+                ("fg_dim", theme.fg_dim),
+                ("accent", theme.accent),
+                ("success", theme.success),
+                ("warning", theme.warning),
+                ("danger", theme.danger),
+            ] {
+                for (ground, bg) in [("page", theme.bg), ("card", theme.surface)] {
+                    let ratio = contrast(color, bg);
+                    assert!(
+                        ratio >= 4.5,
+                        "{name}: {what} on the {ground} is {ratio:.2}:1"
+                    );
+                }
+            }
+            let ratio = contrast(theme.accent_fg, theme.accent);
+            assert!(ratio >= 4.5, "{name}: text on the accent is {ratio:.2}:1");
         }
     }
 
