@@ -176,18 +176,6 @@ fn protocol_card(model: &AppModel, protocol: Protocol, cx: &mut Context<AppModel
     let client = EditorKind::for_protocol(protocol, Role::Client).is_some();
     let simulator = EditorKind::for_protocol(protocol, Role::Simulator).is_some();
     let glyph = super::protocol_icon(protocol);
-    let badges = |cx: &mut Context<AppModel>| {
-        div()
-            .flex()
-            .flex_none()
-            .gap(SPACE_2)
-            .when(is_beta(protocol), |this| {
-                this.child(beta_badge(id("beta"), protocol, cx))
-            })
-            .when(super::licence::badge_any_role(model, protocol), |this| {
-                this.child(super::licence::pro_badge(id("pro"), cx))
-            })
-    };
     let ring = theme.accent;
     let raised = theme.elevated;
     let edge = theme.border_strong;
@@ -218,12 +206,25 @@ fn protocol_card(model: &AppModel, protocol: Protocol, cx: &mut Context<AppModel
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(truncated(protocol.name())),
                         )
-                        .child(badges(cx)),
+                        .when(super::licence::badge_any_role(model, protocol), |this| {
+                            this.child(super::licence::pro_badge(id("pro"), cx))
+                        }),
                 )
                 .child(
+                    // Beside the name, two badges left no room for "FANUC CNC".
                     div()
-                        .text_color(theme.fg_dim)
-                        .child(truncated(met_in(protocol))),
+                        .flex()
+                        .items_center()
+                        .gap(SPACE_3)
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_color(theme.fg_dim)
+                                .child(truncated(met_in(protocol))),
+                        )
+                        .when(is_beta(protocol), |this| {
+                            this.child(beta_badge(id("beta"), protocol, cx))
+                        }),
                 ),
         );
     let actions = div()

@@ -384,6 +384,14 @@ pub struct TruncatedLayout {
     full_width: Pixels,
 }
 
+/// `width` rounded up to whole pixels of the screen. Layout rounds both edges
+/// of a box to screen pixels: a box with a fraction in its width can come out
+/// a pixel narrower than its text, which was then cut (at 125 % scaling,
+/// "MQTT" read "MQ…").
+fn whole_pixels(width: Pixels, scale: f32) -> Pixels {
+    px((f32::from(width) * scale).ceil() / scale)
+}
+
 impl IntoElement for Truncated {
     type Element = Self;
 
@@ -425,6 +433,7 @@ impl Element for Truncated {
                 None,
             )
             .width;
+        let whole_width = whole_pixels(full_width, window.scale_factor());
         let mut layout = Style::default();
         // Shrinks to nothing as a flex item; the text is cut to fit.
         layout.min_size.width = px(0.0).into();
@@ -434,8 +443,8 @@ impl Element for Truncated {
             // zero minimum width above, or a `min_w_0` or `overflow_hidden`
             // parent.
             let width = known.width.unwrap_or(match available.width {
-                AvailableSpace::Definite(room) => full_width.min(room),
-                AvailableSpace::MinContent | AvailableSpace::MaxContent => full_width,
+                AvailableSpace::Definite(room) => whole_width.min(room),
+                AvailableSpace::MinContent | AvailableSpace::MaxContent => whole_width,
             });
             size(width, known.height.unwrap_or(line_height))
         });
@@ -846,8 +855,29 @@ pub fn divider(cx: &App) -> impl IntoElement {
 mod tests {
     use gpui::{AssetSource, px};
 
-    use super::brand_mark_asset;
+    use super::{brand_mark_asset, whole_pixels};
     use crate::Assets;
+
+    #[test]
+    fn a_line_keeps_its_width_wherever_it_starts() {
+        // Layout rounds both edges of a box to screen pixels.
+        let laid_out = |x: f32, width: f32, scale: f32| {
+            (((x + width) * scale).round() - (x * scale).round()) / scale
+        };
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            for step in 0..200 {
+                let x = 100.0 + step as f32 * 0.13;
+                let text = 40.0 + step as f32 * 0.37;
+                let width = f32::from(whole_pixels(px(text), scale));
+                let got = laid_out(x, width, scale);
+                assert!(got > text - 0.01, "{text} at {x}, scale {scale}: {got}");
+            }
+        }
+        assert!(
+            laid_out(0.4, 42.3, 1.25) < 42.3 - 0.5,
+            "what it guards against"
+        );
+    }
 
     #[test]
     fn the_brand_mark_is_the_bundled_plate_icon() {
