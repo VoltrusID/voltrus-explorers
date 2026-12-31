@@ -748,11 +748,8 @@ mod tests {
                     scale: 0.1,
                 }),
             };
-            queue.push(
-                origin,
-                project,
-                device.sign(origin, project, &reading).unwrap(),
-            );
+            let signed = device.sign(origin, project, &reading).unwrap();
+            queue.push(origin, project, signed).1.unwrap();
         }
         let answers = send(&Http, queue.waiting());
         let verified: Vec<bool> = answers
