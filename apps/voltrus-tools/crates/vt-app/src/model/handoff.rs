@@ -161,10 +161,68 @@ impl AppModel {
             return;
         }
         link.notes.truncate(4);
+        // The next point of a device that already has a connection joins it.
+        let joined = self
+            .workspace
+            .connections
+            .iter()
+            .filter(|saved| !saved.demo && !self.connection_locked(saved))
+            .find_map(|saved| {
+                commissioning::merge(&saved.spec, &prefill)
+                    .map(|merged| (saved.id, saved.name.clone(), merged))
+            });
+        if let Some((id, name, merged)) = joined {
+            if let Some(prefill) = &mut link.prefill {
+                prefill.focus = Some(merged.focus.clone());
+            }
+            match merged.spec {
+                Some(spec) => {
+                    link.notes.insert(
+                        0,
+                        format!("This device is saved as “{name}”: the point is added to it."),
+                    );
+                    let mut editor = Editor::new(kind, Some((Some(id), name, spec)), window, cx);
+                    editor.commissioning = Some(Box::new(link));
+                    self.overlay = Overlay::Editor(Box::new(editor));
+                    cx.notify();
+                }
+                None => self.show_commissioning_point(id, &name, &merged.focus, &link, cx),
+            }
+            return;
+        }
         let mut editor = Editor::new(kind, Some((None, prefill.name, prefill.spec)), window, cx);
         editor.commissioning = Some(Box::new(link));
         self.overlay = Overlay::Editor(Box::new(editor));
         cx.notify();
+    }
+
+    /// A link's point that `id` already reads: select it and offer its check.
+    fn show_commissioning_point(
+        &mut self,
+        id: vt_app_core::ConnectionId,
+        name: &str,
+        point: &str,
+        link: &CommissioningLink,
+        cx: &mut Context<Self>,
+    ) {
+        self.overlay = Overlay::None;
+        self.open_connection(id, cx);
+        let listed = self.live.get(&id).and_then(|live| {
+            let mut points = live.points.iter();
+            points.find(|info| info.name == point).map(|info| info.id)
+        });
+        match listed {
+            Some(listed) => self.select_point(id, listed, cx),
+            None => self.live.entry(id).or_default().focus = Some(point.to_owned()),
+        }
+        self.add_live_check(link, id, Some(point.to_owned()), cx);
+        let action = (!self.is_running(id)).then_some(ToastAction::Connect(id));
+        self.show_toast_with(
+            format!("{} is in “{name}”.", link.label()),
+            false,
+            action,
+            cx,
+        );
     }
 
     /// The Commissioning project's page, from the editor's link.

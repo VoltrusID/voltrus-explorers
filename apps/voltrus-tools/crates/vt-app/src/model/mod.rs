@@ -21,6 +21,7 @@ pub mod historian;
 pub mod library;
 pub mod licence;
 pub mod live;
+pub mod live_check;
 pub mod nats;
 pub mod opcua;
 pub mod opcua_inventory;
@@ -263,6 +264,8 @@ pub struct AppModel {
     /// BLE: the inspector's characteristic tools and the adapter new
     /// connections start on.
     pub ble: ble::BleState,
+    /// Live checks for Voltrus Commissioning and their signed readings.
+    pub checks: live_check::LiveChecks,
     /// When to ask for an App Store rating.
     review: review::ReviewGate,
     /// When the app started: a rating is never asked for at launch.
@@ -360,7 +363,9 @@ impl AppModel {
         let assistant = assistant::Assistant::default();
         let review =
             review::ReviewGate::new(env!("CARGO_PKG_VERSION"), &boot.workspace.review_prompted);
+        let checks = live_check::LiveChecks::new(boot.store.as_deref());
         let mut model = Self {
+            checks,
             workspace: boot.workspace,
             store: boot.store,
             secrets: boot.secrets,
@@ -437,6 +442,9 @@ impl AppModel {
         model.start_licensing(cx);
         model.start_handoffs(window, cx);
         model.start_watch_ticker(cx);
+        // Readings an earlier run could not send.
+        model.send_readings(cx);
+        model.run_check_ticker(cx);
         if let Some(notice) = boot.notice {
             model.show_toast(notice, true, cx);
         }
@@ -568,6 +576,14 @@ impl AppModel {
         }
         if let Some(observed) = observed {
             self.watch_observe(connection, observed, cx);
+        }
+        if self
+            .checks
+            .entries
+            .iter()
+            .any(|entry| entry.connection == connection)
+        {
+            self.observe_checks(cx);
         }
         if closed {
             self.sessions.remove(&event.session);
@@ -1316,8 +1332,8 @@ impl AppModel {
         };
         let editing = editor.editing;
         let add_client = editor.add_client;
-        let focus = editor
-            .commissioning
+        let link = editor.commissioning.clone();
+        let focus = link
             .as_ref()
             .and_then(|link| link.prefill.as_ref())
             .and_then(|prefill| prefill.focus.clone());
@@ -1347,8 +1363,13 @@ impl AppModel {
                 {
                     saved.needs_secret = false;
                 }
-                if self.is_running(id) {
+                // A Commissioning point joined it: read it now, and select it.
+                if self.is_running(id) || link.is_some() {
+                    self.workspace.open(id);
                     self.connect(id, cx);
+                }
+                if let Some(focus) = &focus {
+                    self.live.entry(id).or_default().focus = Some(focus.clone());
                 }
                 id
             }
@@ -1357,12 +1378,15 @@ impl AppModel {
                 self.workspace.open(id);
                 self.connect(id, cx);
                 // From a Commissioning link: select its point once listed.
-                if let Some(focus) = focus {
-                    self.live.entry(id).or_default().focus = Some(focus);
+                if let Some(focus) = &focus {
+                    self.live.entry(id).or_default().focus = Some(focus.clone());
                 }
                 id
             }
         };
+        if let Some(link) = link {
+            self.add_live_check(&link, saved, focus, cx);
+        }
         if editing.is_none()
             && add_client
             && let SessionSpec::ModbusSlave(slave) = &spec

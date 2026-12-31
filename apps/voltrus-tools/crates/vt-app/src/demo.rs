@@ -18,6 +18,8 @@ use crate::model::palette::Mode;
 pub enum Scenario {
     Welcome,
     Points,
+    /// A point from Voltrus Commissioning, halfway through its live check.
+    LiveCheck,
     Trend,
     Traffic,
     Simulator,
@@ -368,6 +370,7 @@ impl Scenario {
         "sync-dont-sync",
         "toast-long",
         "watch",
+        "live-check",
         "try-demo",
         "network-scan",
         "drawings-points",
@@ -391,6 +394,7 @@ impl Scenario {
             "welcome" => Self::Welcome,
             "points" => Self::Points,
             "watch" => Self::Watch,
+            "live-check" => Self::LiveCheck,
             "try-demo" => Self::TryDemo,
             "try-demo-fault" => Self::TryDemoFault,
             "trend" => Self::Trend,
@@ -849,6 +853,7 @@ pub fn apply(
             }
         }
         Scenario::Watch => watch(model, cx),
+        Scenario::LiveCheck => live_check(model, cx),
         Scenario::TryDemo => {
             model.workspace.ui.inspector_open = false;
             model.workspace.ui.watch_height = 300.0;
@@ -958,6 +963,42 @@ fn watch(model: &mut AppModel, cx: &mut Context<AppModel>) {
                 model.watch_add(mqtt, point, cx);
             }
             model.disconnect(broker, cx);
+        });
+    })
+    .detach();
+}
+
+/// The live check card with one value recorded, one waiting to be sent and
+/// one still to come. Nothing is signed or sent.
+fn live_check(model: &mut AppModel, cx: &mut Context<AppModel>) {
+    use vt_app_core::live_check::{Phase, Sent, Taken};
+
+    let Some((client, _)) = model.start_demo_plant(cx) else {
+        return;
+    };
+    let link = "voltrus-tools://open?v=1&project=demo&point=demo&tag=JT-1101&type=AI&eu=W\
+        &lo=0&hi=60000&report=https%3A%2F%2Fapp.commissioning.voltrus.id%2Fapi%2Fv1%2Flive%2Freadings";
+    let Ok(link) = vt_app_core::commissioning::parse(link) else {
+        return;
+    };
+    model.workspace.ui.inspector_open = true;
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(MQTT_SETTLE).await;
+        let _ = this.update(cx, |model, cx| {
+            model.select_point(client, INTERESTING[0], cx);
+            let live = model.live.get(&client);
+            let name = live
+                .and_then(|live| live.point(INTERESTING[0]))
+                .map(|(info, _)| info.name.clone());
+            model.add_live_check(&link, client, name, cx);
+            if let Some(Ok(check)) = model.checks.entries.last_mut().map(|e| &mut e.check) {
+                check.phase = Phase::Running;
+                for (step, value, sent) in [(0, 12.0, Sent::Received), (1, 30_040.0, Sent::Waiting)]
+                {
+                    check.steps[step].taken = Some(Taken { value, sent });
+                }
+            }
+            cx.notify();
         });
     })
     .detach();

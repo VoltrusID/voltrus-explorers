@@ -1109,8 +1109,8 @@ fn commissioning(
     }
     lines.extend(link.notes.iter().cloned());
     lines.push(
-        "Check the address, then press Save and connect. Posting readings back to \
-         Commissioning (live verify) comes in a later version."
+        "Check the address, then press Save and connect. The live check is in the inspector \
+         once the point is read."
             .to_owned(),
     );
     div()

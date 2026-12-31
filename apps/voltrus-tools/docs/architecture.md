@@ -332,3 +332,20 @@ elsewhere) and the file keeps only its `vault_key`. A file from an earlier
 release is migrated at launch; a secret whose vault write fails stays in the
 (owner-only) file and moves at a later save, and an unreadable (locked)
 vault leaves its items alone and asks for the secret instead.
+
+## Live checks for Voltrus Commissioning
+
+A `voltrus-tools://open?…` link (`vt-app-core/src/commissioning.rs`) opens the editor filled in, or adds its point to
+the connection that already reaches the device (`merge`). Once the point is read, the inspector offers its live check:
+
+- `vt-app-core/src/live_check.rs` (pure) says what the point has to show (on and off, 0/50/100 % of the range, or the
+  expected value) and takes a value once it has stayed there for 2 seconds. The rules mirror Commissioning's
+  `src/shared/verify.ts`; the server decides.
+- `vt-store/src/commissioning.rs` signs it with this copy's ed25519 key (kept in the system's vault), keeps it in
+  `commissioning-readings.json` beside the workspace until the server has answered, and posts it. The contract is
+  Commissioning's `docs/live-verify-api.md`, with its test vector in the tests. Signed readings only go to
+  `app.commissioning.voltrus.id` (or this computer, for development), whatever a link says.
+- `vt-app/src/model/live_check.rs` joins the two. Nothing is watched or sent before the user presses Start; the first
+  start connects this copy to the user's account in the browser, where the page shows the same code as the card.
+
+`a_real_server_verifies_the_point` runs against a local Commissioning: see its doc comment.

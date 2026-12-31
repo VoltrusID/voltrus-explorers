@@ -51,6 +51,7 @@ pub mod account;
 pub mod ai;
 pub mod app_store;
 pub mod cloud;
+pub mod commissioning;
 pub mod connection_vault;
 #[cfg(any(test, windows))]
 mod credentials;

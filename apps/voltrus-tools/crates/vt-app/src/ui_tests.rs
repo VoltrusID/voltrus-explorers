@@ -1175,6 +1175,204 @@ fn a_commissioning_link_fills_in_the_editor_and_never_connects(cx: &mut TestAppC
     });
 }
 
+/// Commissioning, for the live check tests: not connected until `id` is set, unreachable while
+/// `down`, and it verifies the point with the third reading.
+#[derive(Default)]
+struct FakeCommissioning {
+    id: std::sync::Mutex<Option<String>>,
+    down: std::sync::atomic::AtomicBool,
+    posted: std::sync::Mutex<Vec<serde_json::Value>>,
+}
+
+impl vt_store::commissioning::Service for FakeCommissioning {
+    fn find_device(&self, _: &str, _: &str) -> Result<Option<String>, String> {
+        Ok(self.id.lock().expect("lock").clone())
+    }
+
+    fn post(
+        &self,
+        origin: &str,
+        project: &str,
+        readings: &[serde_json::Value],
+    ) -> Result<Vec<vt_store::commissioning::Outcome>, String> {
+        if self.down.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("offline".into());
+        }
+        assert_eq!((origin, project), ("http://localhost:8977", "p1"));
+        let mut posted = self.posted.lock().expect("lock");
+        Ok(readings
+            .iter()
+            .map(|reading| {
+                posted.push(reading.clone());
+                vt_store::commissioning::Outcome::Recorded {
+                    verified: posted.len() == 3,
+                    reason: None,
+                }
+            })
+            .collect())
+    }
+}
+
+/// A Commissioning point end to end: the link, the connection, connecting this computer in the
+/// browser, and the three values an analog point needs, two of them taken without internet. The
+/// next point of the same device joins the connection.
+#[gpui::test]
+fn a_live_check_signs_what_the_point_shows(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+    use vt_app_core::live_check::Phase;
+    use vt_protocol::{ModbusSlaveSpec, SessionSpec};
+
+    let (model, cx) = open(cx);
+    let service = Arc::new(FakeCommissioning::default());
+    let port = loopback_port();
+    model.update(cx, |model, cx| {
+        model.checks.service = service.clone();
+        let simulator = model.workspace.add_connection(
+            "PLC".to_owned(),
+            SessionSpec::ModbusSlave(ModbusSlaveSpec {
+                bind: "127.0.0.1".into(),
+                port,
+                unit_id: 1,
+                template: None,
+                registers: 200,
+                ..ModbusSlaveSpec::default()
+            }),
+        );
+        model.connect(simulator, cx);
+    });
+    let link = |tag: &str, register: u16| {
+        format!(
+            "voltrus-tools://open?v=1&protocol=modbus&endpoint=127.0.0.1:{port}&unit=1\
+             &address=holding:{register}&tag={tag}&type=AI&eu=%25&lo=0&hi=100&project=p1&point=x\
+             &report=http%3A%2F%2Flocalhost%3A8977%2Fapi%2Fv1%2Flive%2Freadings"
+        )
+    };
+    let apply = |cx: &mut VisualTestContext, link: String| {
+        cx.update(|window, cx| model.update(cx, |model, cx| model.apply_link(&link, window, cx)));
+        cx.run_until_parked();
+    };
+    apply(cx, link("LT-1101", 100));
+    click(cx, "editor-save".to_owned());
+    let connection = model.read_with(cx, |model, _| model.checks.entries[0].connection);
+    wait(cx, "the point is read", |cx| {
+        model.read_with(cx, |model, _| {
+            let live = &model.live[&connection];
+            live.state == SessionState::Connected && live.selected.is_some()
+        })
+    });
+    let phase = |cx: &mut VisualTestContext| {
+        model.read_with(cx, |model, _| {
+            model.checks.entries[0]
+                .check
+                .as_ref()
+                .expect("it can be checked")
+                .phase
+                .clone()
+        })
+    };
+
+    // Not connected: the card shows the code the page has to show, and nothing is taken.
+    click(cx, "live-check-start".to_owned());
+    wait(cx, "the code is shown", |cx| {
+        model.read_with(cx, |model, _| model.checks.pairing.is_some())
+    });
+    bounds(cx, "live-check-code".to_owned());
+    assert_eq!(phase(cx), Phase::Ready);
+
+    // The user connected it in the browser; the next look finds it and the check starts.
+    *service.id.lock().expect("lock") = Some("dev_1".into());
+    model.update(cx, |model, cx| {
+        model.checks.pairing = None;
+        model.start_live_check("p1", "LT-1101", cx);
+    });
+    wait(cx, "the check starts", |cx| phase(cx) == Phase::Running);
+
+    let taken = |cx: &mut VisualTestContext| {
+        model.read_with(cx, |model, _| {
+            let check = model.checks.entries[0].check.as_ref().expect("a check");
+            check
+                .steps
+                .iter()
+                .filter(|step| step.taken.is_some())
+                .count()
+        })
+    };
+    // Zero is what the register holds already.
+    wait(cx, "0 % is taken", |cx| taken(cx) == 1);
+    wait(cx, "0 % is sent", |_| {
+        service.posted.lock().expect("lock").len() == 1
+    });
+    // No internet: the values are taken and kept.
+    service.down.store(true, Ordering::Relaxed);
+    for (count, value) in [(2, "50"), (3, "100")] {
+        cx.update(|window, cx| {
+            model.update(cx, |model, cx| {
+                model
+                    .write_input
+                    .update(cx, |input, cx| input.set_text(value, cx));
+                model.write_selected(window, cx);
+            });
+        });
+        wait(cx, value, |cx| taken(cx) == count);
+    }
+    assert_eq!(phase(cx), Phase::Running, "the server has not answered");
+    service.down.store(false, Ordering::Relaxed);
+    wait(cx, "Commissioning verifies the point", |cx| {
+        model.update(cx, |model, cx| model.send_readings(cx));
+        phase(cx) == Phase::Verified
+    });
+    bounds(cx, "live-check-verified".to_owned());
+
+    let posted = service.posted.lock().expect("lock").clone();
+    let values: Vec<_> = posted
+        .iter()
+        .map(|reading| reading["value"].clone())
+        .collect();
+    assert_eq!(values, [0.0, 50.0, 100.0]);
+    let last = &posted[2];
+    assert_eq!(last["point"], "LT-1101");
+    assert_eq!(last["device"], "dev_1");
+    assert_eq!(last["raw"]["area"], "holding");
+    assert_eq!(last["raw"]["address"], 100);
+    assert_eq!(last["raw"]["registers"], serde_json::json!([100]));
+    let source = last["source"].as_str().expect("a source");
+    assert!(
+        source.contains(&format!("modbus 127.0.0.1:{port} unit 1")),
+        "{source}"
+    );
+
+    // The next point of the device joins its connection, once the user agrees.
+    let saved = model.read_with(cx, |model, _| model.workspace.connections.len());
+    apply(cx, link("LT-1102", 102));
+    click(cx, "editor-save".to_owned());
+    wait(cx, "both points are read", |cx| {
+        model.read_with(cx, |model, _| model.live[&connection].points.len() == 2)
+    });
+    model.read_with(cx, |model, _| {
+        assert_eq!(model.workspace.connections.len(), saved);
+        assert_eq!(model.checks.entries[1].connection, connection);
+    });
+    // Opened again, it is there already: no editor.
+    apply(cx, link("LT-1101", 100));
+    model.read_with(cx, |model, _| {
+        assert!(matches!(model.overlay, crate::model::Overlay::None));
+        assert_eq!(model.live[&connection].selected, Some(0));
+    });
+}
+
+/// Signed readings go to Commissioning only: a link that names another server gets no check.
+#[gpui::test]
+fn a_link_to_another_server_gets_no_live_check(cx: &mut TestAppContext) {
+    let (model, cx) = open(cx);
+    let link = "voltrus-tools://open?v=1&protocol=modbus&endpoint=127.0.0.1:1&address=holding:1\
+        &tag=LT-1&type=AI&lo=0&hi=100&project=p1&point=x\
+        &report=https%3A%2F%2Fevil.example%2Fapi%2Fv1%2Flive%2Freadings";
+    cx.update(|window, cx| model.update(cx, |model, cx| model.apply_link(link, window, cx)));
+    click(cx, "editor-save".to_owned());
+    model.read_with(cx, |model, _| assert!(model.checks.entries.is_empty()));
+}
+
 /// Links of other actions or schemes, and malformed Commissioning links, change nothing.
 #[gpui::test]
 fn hostile_links_change_nothing(cx: &mut TestAppContext) {
