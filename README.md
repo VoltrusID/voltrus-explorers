@@ -8,6 +8,12 @@ protocol and is built with Tauri v2 (Rust + React). [Voltrus Tools](https://volt
 Product pages: [voltrus.id/explorers](https://voltrus.id/explorers/) (the single-protocol apps) and
 [voltrus.id/voltrus-tools](https://voltrus.id/voltrus-tools/) (the main protocols in one app).
 
+## Start here
+
+1. **Want every protocol in one app?** Get [Voltrus Tools](https://voltrus.id/voltrus-tools/) from the [Mac App Store](https://apps.apple.com/app/id6827042077).
+2. **Need just one protocol?** Pick its Explorer in the table below. Most are a free download, and each has a built-in simulator, so it works without hardware.
+3. **No PLC on your desk?** Point any app at the [public test servers](https://voltrus.id/test-servers/) (Modbus, OPC UA, MQTT, S7, EtherNet/IP, DNP3, IEC 104, BACnet and more), free, no sign-up. For example, connect Modbus Poll to `demo-modbus.voltrus.id:502`.
+
 | App | What it does | Get it |
 | --- | --- | --- |
 | **Voltrus Tools** | Modbus, MQTT, OPC UA, BACnet, S7, EtherNet/IP, DNP3, CAN and more in one native window (Rust and GPUI), with simulators, live traffic and trends; see [its README](apps/voltrus-tools/README.md) | [Mac App Store](https://apps.apple.com/app/id6827042077) · [voltrus.id](https://voltrus.id/voltrus-tools/) |
