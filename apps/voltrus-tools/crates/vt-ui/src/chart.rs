@@ -10,8 +10,9 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, ContentMask, Hsla, PathBuilder, Pixels, Point, ShapedLine, SharedString, TextRun,
-    Window, canvas, fill, font, point, px, size,
+    App, Bounds, ContentMask, FontWeight, Hsla, PathBuilder, Pixels, Point, ShapedLine,
+    SharedString, TextRun, Window, canvas, fill, font, linear_color_stop, linear_gradient, point,
+    px, size,
 };
 
 use crate::theme::*;
@@ -175,6 +176,12 @@ pub struct Series {
     /// Series with the same lane share one when the chart stacks lanes (a live point over the
     /// history it is compared with); `None` gets a lane of its own.
     pub lane: Option<u32>,
+    /// Limits drawn as dashed lines where they fall inside the lane's scale (stacked lanes only).
+    pub limits: Vec<(f64, Hsla)>,
+    /// The latest value as it reads, unit included; else formatted from the samples.
+    pub reading: Option<(SharedString, SharedString)>,
+    /// A state, 0 or 1: its lane runs from Off to On instead of over numbers.
+    pub on_off: bool,
 }
 
 impl Series {
@@ -189,7 +196,32 @@ impl Series {
             scale: 1.0,
             offset: 0.0,
             lane: None,
+            limits: Vec::new(),
+            reading: None,
+            on_off: false,
         }
+    }
+
+    /// Steps between Off and On.
+    pub fn on_off(mut self, on_off: bool) -> Self {
+        self.on_off = on_off;
+        self.stepped = on_off;
+        self
+    }
+
+    pub fn limits(mut self, limits: Vec<(f64, Hsla)>) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    /// The latest value and its unit, as the lane's header shows them.
+    pub fn reading(
+        mut self,
+        value: impl Into<SharedString>,
+        unit: impl Into<SharedString>,
+    ) -> Self {
+        self.reading = Some((value.into(), unit.into()));
+        self
     }
 
     pub fn stepped(mut self, stepped: bool) -> Self {
@@ -234,6 +266,9 @@ pub struct ChartOptions {
     pub selection: Option<(f64, f64)>,
     /// Receives the plot area at each paint, for mapping the mouse to time.
     pub plot: Option<Rc<Cell<Option<Bounds<Pixels>>>>>,
+    /// A lane for every series, whatever their sizes, in large type with the area under each
+    /// line tinted and the cursor's values beside the lines.
+    pub stacked: bool,
 }
 
 /// The value axis of a trend: padded around the data, never zero-height.
@@ -308,8 +343,9 @@ pub fn trend_chart_with(
                 })
                 .collect();
             let grouped: Vec<(f64, f64)> = group_ranges.iter().flatten().copied().collect();
-            let lanes =
-                needs_lanes(&grouped) && lanes_fit(groups.len(), f32::from(bounds.size.height));
+            let lanes = (options.stacked || needs_lanes(&grouped))
+                && lanes_fit(groups.len(), f32::from(bounds.size.height));
+            let spoken = lanes && options.stacked;
             let frame = Frame {
                 now_ms,
                 window_ms,
@@ -333,7 +369,11 @@ pub fn trend_chart_with(
                 if let Some(sink) = &options.plot {
                     sink.set(Some(plot));
                 }
-                paint_overlays(&series, &frame, plot, &theme, window, cx);
+                if spoken {
+                    paint_cursor_line(&frame, plot, &theme, window);
+                } else {
+                    paint_overlays(&series, &frame, plot, &theme, window, cx);
+                }
             });
         },
     )
@@ -350,6 +390,21 @@ struct Frame<'a> {
 impl Frame<'_> {
     fn since(&self) -> f64 {
         self.now_ms - self.window_ms
+    }
+}
+
+/// The cursor's line down every lane of a stacked chart; its values are in the lanes.
+fn paint_cursor_line(frame: &Frame, plot: Bounds<Pixels>, theme: &Theme, window: &mut Window) {
+    let Some(cursor) = frame.options.cursor else {
+        return;
+    };
+    let share = (cursor - frame.since()) / frame.window_ms;
+    if (0.0..=1.0).contains(&share) {
+        let x = plot.left() + plot.size.width * share as f32;
+        window.paint_quad(fill(
+            Bounds::new(point(x, plot.top()), size(px(1.0), plot.size.height)),
+            theme.fg_muted,
+        ));
     }
 }
 
@@ -539,14 +594,15 @@ fn paint_lanes(
     cx: &mut App,
 ) -> Bounds<Pixels> {
     let (now_ms, window_ms) = (frame.now_ms, frame.window_ms);
-    const HEADER: f32 = 18.0;
+    let stacked = frame.options.stacked;
+    let header_height: f32 = if stacked { 34.0 } else { 18.0 };
     const GAP: f32 = LANE_GAP;
     let since = now_ms - window_ms;
     let count = groups.len().max(1);
     #[allow(clippy::cast_precision_loss)]
     let lanes = count as f32;
     let usable = bounds.size.height - px(TIME_STRIP + GAP * (lanes - 1.0));
-    let lane_height = (usable * (1.0 / lanes)).max(px(HEADER + 16.0));
+    let lane_height = (usable * (1.0 / lanes)).max(px(header_height + 16.0));
     let plot_left = bounds.left() + px(LABEL_GUTTER);
     let plot_width = (bounds.size.width - px(LABEL_GUTTER + 8.0)).max(px(10.0));
     let mut last_plot = None;
@@ -558,38 +614,69 @@ fn paint_lanes(
         let top = bounds.top() + (lane_height + px(GAP)) * index as f32;
 
         // Header: colour key and name on the left, latest value on the right.
-        window.paint_quad(
-            fill(
-                Bounds::new(point(plot_left, top + px(5.0)), size(px(8.0), px(8.0))),
-                line.color,
-            )
-            .corner_radii(px(4.0)),
-        );
-        paint_text(
-            &line.label,
-            point(plot_left + px(14.0), top + px(2.0)),
-            theme.fg_muted,
-            SANS,
-            window,
-            cx,
-        );
-        let latest = line
-            .value_at(now_ms)
-            .map_or_else(|| "—".to_owned(), format_value);
-        let shaped = shape(&latest, theme.fg, MONO, window);
-        let _ = shaped.paint(
-            point(plot_left + plot_width - shaped.width, top + px(2.0)),
-            px(14.0),
-            window,
-            cx,
-        );
+        if stacked {
+            paint_lane_header(
+                line,
+                now_ms,
+                point(bounds.left(), top),
+                plot_left + plot_width,
+                theme,
+                window,
+                cx,
+            );
+        } else {
+            window.paint_quad(
+                fill(
+                    Bounds::new(point(plot_left, top + px(5.0)), size(px(8.0), px(8.0))),
+                    line.color,
+                )
+                .corner_radii(px(4.0)),
+            );
+            paint_text(
+                &line.label,
+                point(plot_left + px(14.0), top + px(2.0)),
+                theme.fg_muted,
+                SANS,
+                window,
+                cx,
+            );
+            let latest = line
+                .value_at(now_ms)
+                .map_or_else(|| "—".to_owned(), format_value);
+            let shaped = shape(&latest, theme.fg, MONO, window);
+            let _ = shaped.paint(
+                point(plot_left + plot_width - shaped.width, top + px(2.0)),
+                px(14.0),
+                window,
+                cx,
+            );
+        }
 
         let plot = Bounds::new(
-            point(plot_left, top + px(HEADER + 4.0)),
-            size(plot_width, (lane_height - px(HEADER + 8.0)).max(px(8.0))),
+            point(plot_left, top + px(header_height + 4.0)),
+            size(
+                plot_width,
+                (lane_height - px(header_height + 8.0)).max(px(8.0)),
+            ),
         );
-        let (low, high) = range.map_or((0.0, 1.0), |(low, high)| value_scale(low, high));
-        paint_grid(plot, low, high, 1, theme, bounds.left(), window, cx);
+        let states = stacked && line.on_off;
+        let (low, high) = if states {
+            (-0.08, 1.08)
+        } else {
+            range.map_or((0.0, 1.0), |(low, high)| value_scale(low, high))
+        };
+        if states {
+            for (word, y) in [("On", plot.top()), ("Off", plot.bottom())] {
+                window.paint_quad(fill(
+                    Bounds::new(point(plot.left(), y), size(plot.size.width, px(1.0))),
+                    theme.border,
+                ));
+                let at = point(bounds.left() + px(4.0), y - px(7.0));
+                paint_label(word, at, theme.fg_dim, window, cx);
+            }
+        } else {
+            paint_grid(plot, low, high, 1, theme, bounds.left(), window, cx);
+        }
         let to_point = |at: f64, value: f64| -> Point<Pixels> {
             let x = ((at - since) / window_ms).clamp(0.0, 1.0);
             let y = ((value - low) / (high - low)).clamp(0.0, 1.0);
@@ -599,7 +686,15 @@ fn paint_lanes(
             )
         };
         for member in group.iter().filter_map(|index| series.get(*index)) {
-            stroke(member, since, now_ms, &to_point, px(1.75), window);
+            if stacked {
+                paint_limits(member, plot, (low, high), window);
+                paint_area(member, since, now_ms, plot.bottom(), &to_point, window);
+            }
+            let width = px(if stacked { 2.0 } else { 1.75 });
+            stroke(member, since, now_ms, &to_point, width, window);
+        }
+        if stacked {
+            paint_lane_marks(line, frame, plot, &to_point, theme, window, cx);
         }
         last_plot = Some(plot);
     }
@@ -613,6 +708,215 @@ fn paint_lanes(
             last_plot.map_or(bounds.size.height, |plot| plot.bottom() - bounds.top()),
         ),
     )
+}
+
+/// A stacked lane's header: the colour, the name, and the latest value in large type.
+fn paint_lane_header(
+    line: &Series,
+    now_ms: f64,
+    origin: Point<Pixels>,
+    right: Pixels,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window.paint_quad(
+        fill(
+            Bounds::new(
+                point(origin.x, origin.y + px(14.0)),
+                size(px(14.0), px(3.0)),
+            ),
+            line.color,
+        )
+        .corner_radii(px(1.5)),
+    );
+    let name = shape_at(&line.label, theme.fg, FONT_BODY, FontWeight::MEDIUM, window);
+    let _ = name.paint(
+        point(origin.x + px(24.0), origin.y + px(5.0)),
+        px(20.0),
+        window,
+        cx,
+    );
+    let (value, unit) = line.reading.clone().unwrap_or_else(|| {
+        let value = line
+            .value_at(now_ms)
+            .map_or_else(|| "—".to_owned(), format_value);
+        (value.into(), SharedString::default())
+    });
+    let unit = shape_at(&unit, theme.fg_dim, FONT_SMALL, FontWeight::NORMAL, window);
+    let value = shape_at(&value, theme.fg, px(20.0), FontWeight::BOLD, window);
+    let gap = if unit.width > px(0.0) {
+        px(5.0)
+    } else {
+        px(0.0)
+    };
+    let _ = unit.paint(
+        point(right - unit.width, origin.y + px(8.0)),
+        px(20.0),
+        window,
+        cx,
+    );
+    let _ = value.paint(
+        point(right - unit.width - gap - value.width, origin.y + px(2.0)),
+        px(26.0),
+        window,
+        cx,
+    );
+}
+
+/// The limits inside the lane's scale, dashed.
+fn paint_limits(line: &Series, plot: Bounds<Pixels>, (low, high): (f64, f64), window: &mut Window) {
+    for (limit, color) in &line.limits {
+        if *limit <= low || *limit >= high {
+            continue;
+        }
+        let share = ((limit - low) / (high - low)) as f32;
+        let y = plot.bottom() - plot.size.height * share;
+        let mut path = PathBuilder::stroke(px(1.0)).dash_array(&[px(5.0), px(4.0)]);
+        path.move_to(point(plot.left(), y));
+        path.line_to(point(plot.right(), y));
+        if let Ok(path) = path.build() {
+            window.paint_path(path, *color);
+        }
+    }
+}
+
+/// The tint under a line, fading to nothing at the lane's foot. A gap in the samples is a gap
+/// in the tint.
+fn paint_area(
+    series: &Series,
+    since: f64,
+    until: f64,
+    bottom: Pixels,
+    to_point: &impl Fn(f64, f64) -> Point<Pixels>,
+    window: &mut Window,
+) {
+    let samples = series.history.samples.borrow();
+    let inside: Vec<(f64, f64)> = samples
+        .iter()
+        .skip_while(|(at, _)| *at < since)
+        .take_while(|(at, _)| *at <= until)
+        .map(|(at, value)| (*at, series.map(*value)))
+        .collect();
+    let tint = linear_gradient(
+        180.0,
+        linear_color_stop(series.color.opacity(0.26), 0.0),
+        linear_color_stop(series.color.opacity(0.0), 1.0),
+    );
+    for run in inside
+        .split(|(_, value)| !value.is_finite())
+        .filter(|run| run.len() > 1)
+    {
+        let mut path = PathBuilder::fill();
+        let first = to_point(run[0].0, run[0].1);
+        path.move_to(point(first.x, bottom));
+        let mut previous = first;
+        for (at, value) in run {
+            let next = to_point(*at, *value);
+            if series.stepped {
+                path.line_to(point(next.x, previous.y));
+            }
+            path.line_to(next);
+            previous = next;
+        }
+        path.line_to(point(previous.x, bottom));
+        path.close();
+        if let Ok(path) = path.build() {
+            window.paint_path(path, tint);
+        }
+    }
+}
+
+/// The dot at a line's newest value, and the value under the cursor beside it.
+fn paint_lane_marks(
+    line: &Series,
+    frame: &Frame,
+    plot: Bounds<Pixels>,
+    to_point: &impl Fn(f64, f64) -> Point<Pixels>,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let dot = |at: Point<Pixels>, window: &mut Window| {
+        window.paint_quad(
+            fill(
+                Bounds::new(
+                    point(at.x - px(4.0), at.y - px(4.0)),
+                    size(px(8.0), px(8.0)),
+                ),
+                line.color,
+            )
+            .corner_radii(px(4.0)),
+        );
+    };
+    if let Some((at, value)) = line.history.latest()
+        && value.is_finite()
+        && at >= frame.since()
+    {
+        dot(to_point(at.min(frame.now_ms), line.map(value)), window);
+    }
+    let Some(cursor) = frame.options.cursor else {
+        return;
+    };
+    let Some(value) = line.value_at(cursor).filter(|_| cursor >= frame.since()) else {
+        return;
+    };
+    let at = to_point(cursor, value);
+    dot(at, window);
+    let text = shape_at(
+        &if line.on_off {
+            if value > 0.5 { "On" } else { "Off" }.to_owned()
+        } else {
+            format_value(value)
+        },
+        theme.fg,
+        FONT_SMALL,
+        FontWeight::BOLD,
+        window,
+    );
+    let (width, height) = (text.width + px(16.0), px(22.0));
+    let left = if at.x + px(10.0) + width > plot.right() {
+        at.x - px(10.0) - width
+    } else {
+        at.x + px(10.0)
+    };
+    let top = (at.y - height * 0.5)
+        .max(plot.top())
+        .min((plot.bottom() - height).max(plot.top()));
+    window.paint_quad(
+        fill(
+            Bounds::new(point(left, top), size(width, height)),
+            theme.elevated,
+        )
+        .corner_radii(px(11.0))
+        .border_widths(px(1.0))
+        .border_color(theme.border_strong),
+    );
+    let _ = text.paint(point(left + px(8.0), top + px(2.0)), px(18.0), window, cx);
+}
+
+/// A line of the UI face at `size` and `weight`.
+fn shape_at(
+    text: &str,
+    color: Hsla,
+    size: Pixels,
+    weight: FontWeight,
+    window: &Window,
+) -> ShapedLine {
+    let run = TextRun {
+        len: text.len(),
+        font: gpui::Font {
+            weight,
+            ..font(SANS)
+        },
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window
+        .text_system()
+        .shape_line(text.to_owned().into(), size, &[run], None)
 }
 
 /// Horizontal grid lines with their values in the gutter left of the plot.

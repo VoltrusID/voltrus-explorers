@@ -110,7 +110,12 @@ impl RenderOnce for Button {
                 theme.accent,
                 theme.accent.opacity(0.88),
             ),
-            ButtonKind::Secondary => (theme.surface, theme.fg, theme.border_strong, theme.hover),
+            ButtonKind::Secondary => (
+                transparent_black(),
+                theme.fg,
+                theme.border_strong,
+                theme.hover,
+            ),
             ButtonKind::Ghost => (
                 transparent_black(),
                 theme.fg_muted,
@@ -142,14 +147,14 @@ impl RenderOnce for Button {
             .justify_center()
             .gap(SPACE_3)
             .h(height)
-            .px(if self.compact { SPACE_4 } else { SPACE_6 })
-            .rounded(RADIUS_MD)
+            .px(if self.compact { SPACE_6 } else { SPACE_7 })
+            .rounded_full()
             .border_1()
             .border_color(border)
             .bg(background)
             .text_color(foreground)
             .text_size(if self.compact { FONT_SMALL } else { FONT_BODY })
-            .font_weight(FontWeight::MEDIUM)
+            .font_weight(FontWeight::SEMIBOLD)
             .whitespace_nowrap()
             .when_some(self.icon, |this, glyph| {
                 this.child(icon(glyph, ICON_MD, foreground))
@@ -258,7 +263,7 @@ impl RenderOnce for IconButton {
             .items_center()
             .justify_center()
             .size(self.size)
-            .rounded(RADIUS_MD)
+            .rounded_full()
             // Transparent until focused, so the ring does not move the icon.
             .border_1()
             .border_color(transparent_black())
@@ -516,9 +521,9 @@ pub fn status_dot(color: Hsla) -> impl IntoElement {
 pub fn pill(text: impl Into<SharedString>, color: Hsla) -> impl IntoElement {
     div()
         .flex_none()
-        .px(SPACE_3)
+        .px(SPACE_4)
         .py(px(1.0))
-        .rounded(RADIUS_SM)
+        .rounded_full()
         .bg(color.opacity(0.14))
         .text_color(color)
         .text_size(FONT_CAPTION)
@@ -563,14 +568,14 @@ pub fn brand_mark_asset(size: Pixels) -> &'static str {
     }
 }
 
-/// A small uppercase heading over a group of controls.
+/// A small heading over a group of controls.
 pub fn section_label(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
     let theme = theme(cx);
     div()
-        .text_size(FONT_CAPTION)
+        .text_size(FONT_SMALL)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme.fg_dim)
-        .child(text.into().to_uppercase())
+        .child(text.into())
 }
 
 /// A keyboard shortcut hint, e.g. `⌘K` (`Ctrl+K` off macOS).
@@ -675,8 +680,8 @@ pub fn segmented(id: impl Into<ElementId>, segments: Vec<Segment>, cx: &App) -> 
         .flex_none()
         .items_center()
         .gap(px(2.0))
-        .p(px(2.0))
-        .rounded(RADIUS_MD)
+        .p(px(3.0))
+        .rounded_full()
         .bg(theme.surface)
         .border_1()
         .border_color(border)
@@ -706,10 +711,10 @@ pub fn segmented(id: impl Into<ElementId>, segments: Vec<Segment>, cx: &App) -> 
                         .items_center()
                         .justify_center()
                         .gap(SPACE_2)
-                        .h(px(20.0))
-                        .when(icon_only, |this| this.w(px(26.0)))
-                        .when(!icon_only, |this| this.px(SPACE_4))
-                        .rounded(RADIUS_SM)
+                        .h(px(26.0))
+                        .when(icon_only, |this| this.w(px(34.0)))
+                        .when(!icon_only, |this| this.px(SPACE_6))
+                        .rounded_full()
                         .text_size(FONT_SMALL)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(color)
@@ -769,7 +774,7 @@ pub fn checkbox(
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .size(px(16.0))
+                .size(px(18.0))
                 .rounded(RADIUS_SM)
                 .border_1()
                 .border_color(if checked {
